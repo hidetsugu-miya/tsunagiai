@@ -658,6 +658,22 @@ describe("orca: split panes (A-17)", () => {
     await expect(titleOf("p2")).toHaveText("zsh");
   });
 
+  it("names a session above its project when its row has a conversation name, and keeps the badge alone for a tab with none (A-57)", async () => {
+    const named = orcaOverview(
+      sample().map((r, i) => (i === 0 ? { ...r, conversation: "impl-api-server" } : r)),
+      worktrees(),
+      { terminals: [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash")] },
+    );
+    await openSplit(named);
+    expect(await textsOf(".orca-tab[data-named] .orca-tab-name")).toEqual(["impl-api-server"]);
+    expect(await textsOf(".orca-tab[data-named] .orca-tab-sub")).toEqual(["example-app"]);
+    expect(await count(".orca-tab[data-named]")).toBe(1);
+    expect(await textsOf(".orca-pane .orca-tab-proj")).toEqual(["example-app", "example-app"]);
+    expect(await count(".orca-pane .orca-tab-title")).toBe(0);
+    await expect(tabOf(claude).$(".orca-tab-btn")).toHaveAttribute("title", "Write the docs");
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-title')).toHaveText("Write the docs");
+  });
+
   it("has only 「別ウィンドウで開く」 (A-46) in the menu of a tab that is alone in its pane: it cannot be split", async () => {
     await openSplit();
     await rightClick(zsh);
@@ -2274,6 +2290,17 @@ describe("orca: the label of a project (A-56)", () => {
     expect(await callsOf(set)).toEqual([]);
   });
 
+  it("closes when another screen is shown by a click that sends no press, and writes nothing", async () => {
+    await openStopped();
+    const set = await mock("project_label_set", []);
+    await openEdit("example-app");
+    // The sidebar's button is activated by the page itself, as Enter on it does: no pointerdown reaches the page (WebDriver's keys do not activate a focused button in this WebView).
+    await browser.execute((once) => window.__e2e_once__(once) && document.getElementById("nav-todo")!.click(), onceId());
+    await expect($("#todo")).toBeDisplayed();
+    await waitForCount(POP, 0);
+    expect(await callsOf(set)).toEqual([]);
+  });
+
   describe("under a list that is drawn again", () => {
     const studioOnly = { target: "Studio", environments: ["Studio"], local: beside([], []) };
     const trees = () => [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "main")];
@@ -3716,6 +3743,36 @@ describe("orca: the groups of the projects (A-58)", () => {
     // A card of a box is pressed as any other: it opens the group tab of its project.
     await $('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active').click();
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
+  });
+
+  it("folds a box of the work by its head, counts what it holds, and marks the folded box that holds the selected card", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api"), group("bugfix", "purple", "example-lib")] });
+    await waitForCount("#orca-feed .orca-active", 3);
+    const FEATURE = '#orca-feed .orca-active-group[data-group="feature-dev"]';
+    const BUGFIX = '#orca-feed .orca-active-group[data-group="bugfix"]';
+    await expect($(`${FEATURE} .orca-active-group-head`)).toHaveAttribute("aria-expanded", "true");
+    expect(await count(`${FEATURE} .orca-active-group-count`)).toBe(0);
+    // The head folds its box: no card, the count of the sessions at work and of the others, and the other box stays open.
+    await $(`${FEATURE} .orca-active-group-head`).click();
+    await expect($(`${FEATURE} .orca-active-group-head`)).toHaveAttribute("aria-expanded", "false");
+    expect(await count(`${FEATURE} .orca-active`)).toBe(0);
+    expect(await textsOf(`${FEATURE} .orca-active-count`)).toEqual(["1", "1"]);
+    expect(await count(`${BUGFIX} .orca-active`)).toBe(1);
+    expect(await count(`${FEATURE}.has-selected`)).toBe(0);
+    await $(`${FEATURE} .orca-active-group-head`).click();
+    await expect($(`${FEATURE} .orca-active-group-head`)).toHaveAttribute("aria-expanded", "true");
+    expect(await count(`${FEATURE} .orca-active`)).toBe(2);
+    // With the selected card in it, a folded box is marked; the box of no selected card is not.
+    await (await $$(`${FEATURE} .orca-active`))[0].click();
+    await expect($(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBeDisplayed();
+    await $(`${BUGFIX} .orca-active-group-head`).click();
+    expect(await textsOf(`${BUGFIX} .orca-active-count`)).toEqual(["0", "1"]);
+    expect(await count(`${BUGFIX}.has-selected`)).toBe(0);
+    await $(`${FEATURE} .orca-active-group-head`).click();
+    expect(await count(`${FEATURE}.has-selected`)).toBe(1);
+    await $(`${FEATURE} .orca-active-group-head`).click();
+    expect(await count(`${FEATURE}.has-selected`)).toBe(0);
+    expect(await count(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBe(1);
   });
 
   // The cards of the work as the list draws them: a box (a group's, or a single tab's) with its cards (title, mark), or a heading or a card outside the boxes.

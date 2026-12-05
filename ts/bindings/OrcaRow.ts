@@ -20,6 +20,10 @@ line: string,
  */
 latest: string | null, 
 /**
+ * The first line of the agent's conversation name (`conversationName`: the name `claude -n` gave a teammate, else the name Claude gave the session), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. The tab of a session shows it above the project's name (A-57).
+ */
+conversation?: string | null, 
+/**
  * The first line of the agent's last prompt (`prompt`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the prompt whether or not the answer is newer.
  */
 promptLine?: string | null, 

@@ -594,33 +594,96 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
   };
-  // The section heading and the compact rows in order: the name, Week and Limit of a row, and a dot for the login.
+  // The section heading and the rows in order: the address (or "Antigravity") of a row, and a dot for the login.
   const drawn = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#ai-usage > *")].map((e) => {
         if (e.classList.contains("orca-dock-head")) return e.textContent;
-        const text = (c: string) => e.querySelector(c)!.textContent;
-        return [text(".ai-name-text"), text(".ai-pct"), text(".ai-reset"), e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
+        return [e.querySelector(".ai-name-text")!.textContent, e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
       }),
+    );
+  // What each tile holds under its first line: the children of `.ai-row`, the profile chips, and each `.ai-sub` (its label, date or time, percentage and the classes of the percentage).
+  const lines = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => ({
+        key: tile.dataset.key,
+        row: [...tile.querySelector<HTMLElement>(".ai-row")!.children].map((c) => c.className),
+        rowWhen: tile.querySelector(".ai-row > .ai-reset")?.textContent ?? null,
+        rowPct: tile.querySelector(".ai-row > .ai-pct")?.textContent ?? null,
+        chips: [...tile.querySelectorAll(".ai-profiles > .ai-profile")].map((c) => c.textContent),
+        chipRows: tile.querySelectorAll(".ai-profiles").length,
+        subs: [...tile.querySelectorAll<HTMLElement>(".ai-sub")].map((sub) => ({
+          order: [...sub.children].map((c) => c.classList[0]),
+          label: sub.querySelector(".ai-sub-label")!.textContent,
+          when: sub.querySelector(".ai-reset")!.textContent,
+          pct: sub.querySelector(".ai-pct")!.textContent,
+          pctClasses: [...sub.querySelector(".ai-pct")!.classList],
+        })),
+        // The order of the parts of the tile: the first line, the chips, then the lines.
+        parts: [...tile.children].map((c) => c.classList[0]),
+      })),
     );
   const tileOf = (key: string) => $(`.ai-tile[data-key="${key}"]`);
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
 
-  it("draws a compact row for each Claude account, then one for Antigravity, inside #orca-dock and not #sidebar-bottom", async () => {
+  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #sidebar-bottom", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     await expect($("#sidebar-bottom #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
     await expect($("#ai-usage .orca-dock-head svg")).toExist();
+    // The heading's icon is not the star of the Antigravity row.
+    expect(
+      await browser.execute(() => document.querySelector("#ai-usage .orca-dock-head svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
+    ).toBe(true);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
-    expect(await drawn()).toEqual([
-      "AI 使用量",
-      `work・side 42% ${formatLocal(r1)} ●`,
-      `home 83% ${formatLocal(r2)}`,
-      `only@example.com 10% ${formatLocal(r3)}`,
-      `Antigravity 67% ${formatLocal(r4)}`,
+    expect(await drawn()).toEqual(["AI 使用量", "Claude@Example.com ●", "home@example.com", "only@example.com", "Antigravity"]);
+    const ordered = ["ai-sub-label", "ai-reset", "ai-pct"];
+    expect(await lines()).toEqual([
+      {
+        key: "claude:u1",
+        row: ["ai-icon", "ai-name"],
+        rowWhen: null,
+        rowPct: null,
+        chips: ["work", "side"],
+        chipRows: 1,
+        subs: [{ order: ordered, label: "Week", when: formatLocal(r1), pct: "42%", pctClasses: ["ai-pct"] }],
+        parts: ["ai-row", "ai-profiles", "ai-sub"],
+      },
+      {
+        key: "claude:u2",
+        row: ["ai-icon", "ai-name"],
+        rowWhen: null,
+        rowPct: null,
+        chips: ["home"],
+        chipRows: 1,
+        subs: [{ order: ordered, label: "Week", when: formatLocal(r2), pct: "83%", pctClasses: ["ai-pct", "hot"] }],
+        parts: ["ai-row", "ai-profiles", "ai-sub"],
+      },
+      // An account that only ~/.claude holds has no profile, so no row of chips.
+      {
+        key: "claude:u3",
+        row: ["ai-icon", "ai-name"],
+        rowWhen: null,
+        rowPct: null,
+        chips: [],
+        chipRows: 0,
+        subs: [{ order: ordered, label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }],
+        parts: ["ai-row", "ai-sub"],
+      },
+      // Antigravity has only the Week, so it stays one line: the name, the date, then the percentage.
+      {
+        key: "antigravity",
+        row: ["ai-icon", "ai-name", "ai-reset", "ai-pct"],
+        rowWhen: formatLocal(r4),
+        rowPct: "67%",
+        chips: [],
+        chipRows: 0,
+        subs: [],
+        parts: ["ai-row"],
+      },
     ]);
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
     await expect($("#claude-btn")).not.toExist();
@@ -639,14 +702,14 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await start();
     await waitForCount(".ai-tile", 4);
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".ai-tile")].filter((t) => t.querySelector(".ai-login")).map((t) => t.dataset.key))).toEqual(["claude:u1"]);
-    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: work・side（ログイン中）");
-    await expect(tileOf("claude:u2")).toHaveAttribute("aria-label", "Claude: home");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: Claude@Example.com（ログイン中）");
+    await expect(tileOf("claude:u2")).toHaveAttribute("aria-label", "Claude: home@example.com");
   });
 
   it("moves the login dot with claude_status, and takes it away with an API key", async () => {
     await start({ claude_status: { ...claudeReady, email: "home@example.com" } });
     await waitForCount(".ai-tile", 4);
-    expect(await drawn()).toContain(`home 83% ${formatLocal(r2)} ●`);
+    expect(await drawn()).toContain("home@example.com ●");
     await start({ claude_status: claudeKeyReady });
     await waitForCount(".ai-tile", 4);
     expect((await drawn()).filter((t) => t?.endsWith("●"))).toEqual([]);
@@ -852,33 +915,18 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ),
     });
     await waitForCount(".ai-tile", 4);
-    const subs = await browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => {
-        const sub = tile.querySelector<HTMLElement>(".ai-sub");
-        if (!sub) return [tile.dataset.key, null];
-        const pct = sub.querySelector<HTMLElement>(".ai-pct")!;
-        return [
-          tile.dataset.key,
-          {
-            label: sub.querySelector(".ai-sub-label")!.textContent,
-            pct: pct.textContent,
-            hot: pct.classList.contains("hot"),
-            reset: sub.querySelector(".ai-reset")!.textContent,
-          },
-        ];
-      }),
-    );
-    expect(subs).toEqual([
-      ["claude:u1", { label: "5時間", pct: "85%", hot: true, reset: formatLocalTime(s1) }],
-      ["claude:u2", { label: "5時間", pct: "32%", hot: false, reset: formatLocalTime(s2) }],
-      ["claude:u3", null],
-      ["antigravity", null],
+    const subsOf = async () => (await lines()).map((t) => [t.key, t.subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])]);
+    expect(await subsOf()).toEqual([
+      ["claude:u1", [["Week", formatLocal(r1), "13%", false], ["5hour", formatLocalTime(s1), "85%", true]]],
+      ["claude:u2", [["Week", formatLocal(r2), "24%", false], ["5hour", formatLocalTime(s2), "32%", false]]],
+      ["claude:u3", [["Week", formatLocal(r3), "10%", false]]],
+      ["antigravity", []],
     ]);
 
-    // Popup shows the "5時間" row before "Week" when session is present, with .hot at >= 80%.
+    // Popup shows the "5hour" row before "Week" when session is present, with .hot at >= 80%.
     await tileOf("claude:u1").click();
     expect(await popupRows()).toEqual([
-      ["5時間", `85%${formatLocalTime(s1)} まで`],
+      ["5hour", `85%${formatLocalTime(s1)} まで`],
       ["Week", "13%"],
       ["Limit", formatLocal(r1)],
       ["プロファイル", "work"],
@@ -889,7 +937,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     // Session below 80% is not marked .hot.
     await tileOf("claude:u2").click();
     expect(await popupRows()).toEqual([
-      ["5時間", `32%${formatLocalTime(s2)} まで`],
+      ["5hour", `32%${formatLocalTime(s2)} まで`],
       ["Week", "24%"],
       ["Limit", formatLocal(r2)],
       ["プロファイル", "side"],
@@ -897,7 +945,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     ]);
     expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual([]);
 
-    // Account without session omits the "5時間" row.
+    // Account without session omits the "5hour" row.
     await tileOf("claude:u3").click();
     expect(await popupRows()).toEqual([
       ["Week", "10%"],
@@ -957,67 +1005,42 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ),
     });
     await waitForCount(".ai-tile", 6);
-    const tileSubs = await browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => [
-        tile.dataset.key,
-        [...tile.querySelectorAll<HTMLElement>(".ai-sub")].map((sub) => {
-          const pct = sub.querySelector<HTMLElement>(".ai-pct")!;
-          const reserve = sub.querySelector<HTMLElement>(".ai-reserve");
-          return {
-            label: sub.querySelector(".ai-sub-label")!.textContent,
-            pct: pct.textContent,
-            pctClasses: [...pct.classList],
-            reset: sub.querySelector(".ai-reset")!.textContent,
-            reserve: reserve ? { text: reserve.textContent, classes: [...reserve.classList] } : null,
-          };
-        }),
-      ]),
-    );
+    const tileSubs = (await lines()).map((t) => [t.key, t.subs.map((x) => ({ label: x.label, when: x.when, pct: x.pct, pctClasses: x.pctClasses }))]);
     expect(tileSubs).toEqual([
       [
         "claude:u1",
         [
-          { label: "5時間", pct: "30%", pctClasses: ["ai-pct"], reset: formatLocalTime(s1), reserve: null },
-          { label: "今日", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"], reset: "", reserve: null },
+          { label: "Week", when: formatLocal(r1), pct: "12%", pctClasses: ["ai-pct"] },
+          { label: "5hour", when: formatLocalTime(s1), pct: "30%", pctClasses: ["ai-pct"] },
+          { label: "Today", when: "", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] },
         ],
       ],
       [
         "claude:u2",
         [
-          {
-            label: "今日",
-            pct: "8%",
-            pctClasses: ["ai-pct", "ai-level-cutting"],
-            reset: "予備 16%",
-            reserve: { text: "16%", classes: ["ai-reserve", "ai-level-low"] },
-          },
+          { label: "Week", when: formatLocal(r2), pct: "38%", pctClasses: ["ai-pct"] },
+          { label: "Today", when: "", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] },
+          { label: "Budget", when: "", pct: "16%", pctClasses: ["ai-pct", "ai-level-low"] },
         ],
       ],
       [
         "claude:u3",
         [
-          {
-            label: "今日",
-            pct: "2%",
-            pctClasses: ["ai-pct", "ai-level-low"],
-            reset: "予備 5%",
-            reserve: { text: "5%", classes: ["ai-reserve", "ai-level-low"] },
-          },
+          { label: "Week", when: formatLocal(r3), pct: "55%", pctClasses: ["ai-pct"] },
+          { label: "Today", when: "", pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] },
+          { label: "Budget", when: "", pct: "5%", pctClasses: ["ai-pct", "ai-level-low"] },
         ],
       ],
       [
         "claude:u4",
         [
-          {
-            label: "今日",
-            pct: "0%",
-            pctClasses: ["ai-pct", "ai-level-out"],
-            reset: "予備 -4%",
-            reserve: { text: "-4%", classes: ["ai-reserve", "ai-level-out"] },
-          },
+          { label: "Week", when: formatLocal(r3), pct: "100%", pctClasses: ["ai-pct", "hot"] },
+          { label: "Today", when: "", pct: "0%", pctClasses: ["ai-pct", "ai-level-out"] },
+          { label: "Budget", when: "", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] },
         ],
       ],
-      ["claude:u5", []],
+      // Without dayBudget the account has the Week only: no Today and no Budget.
+      ["claude:u5", [{ label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }]],
       ["antigravity", []],
     ]);
 
@@ -1029,63 +1052,63 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         }),
       );
 
-    // With session and dayBudget (no reserve): "今日" sits after "5時間" and above "Week", with no "予備" row.
+    // With session and dayBudget (no reserve): "Today" sits after "5hour" and above "Week", with no "Budget" row.
     await tileOf("claude:u1").click();
     expect(await popupRows()).toEqual([
-      ["5時間", `30%${formatLocalTime(s1)} まで`],
-      ["今日", "12%"],
+      ["5hour", `30%${formatLocalTime(s1)} まで`],
+      ["Today", "12%"],
       ["Week", "12%"],
       ["Limit", formatLocal(r1)],
       ["プロファイル", "intact"],
       ["PC", "my-mac"],
     ]);
     expect(await popupLevelVals()).toEqual([
-      ["5時間", "30%", []],
-      ["今日", "12%", ["ai-level-intact"]],
+      ["5hour", "30%", []],
+      ["Today", "12%", ["ai-level-intact"]],
       ["Week", "12%", []],
     ]);
 
-    // With dayBudget and reserve (cutting / low): "今日" then "予備" above "Week".
+    // With dayBudget and reserve (cutting / low): "Today" then "Budget" above "Week".
     await tileOf("claude:u2").click();
     expect(await popupRows()).toEqual([
-      ["今日", "8%"],
-      ["予備", "16%"],
+      ["Today", "8%"],
+      ["Budget", "16%"],
       ["Week", "38%"],
       ["Limit", formatLocal(r2)],
       ["プロファイル", "cutting"],
       ["PC", "my-mac"],
     ]);
     expect(await popupLevelVals()).toEqual([
-      ["今日", "8%", ["ai-level-cutting"]],
-      ["予備", "16%", ["ai-level-low"]],
+      ["Today", "8%", ["ai-level-cutting"]],
+      ["Budget", "16%", ["ai-level-low"]],
       ["Week", "38%", []],
     ]);
 
     // With low today and low reserve.
     await tileOf("claude:u3").click();
     expect(await popupLevelVals()).toEqual([
-      ["今日", "2%", ["ai-level-low"]],
-      ["予備", "5%", ["ai-level-low"]],
+      ["Today", "2%", ["ai-level-low"]],
+      ["Budget", "5%", ["ai-level-low"]],
       ["Week", "55%", []],
     ]);
 
     // With out today and negative out reserve.
     await tileOf("claude:u4").click();
     expect(await popupRows()).toEqual([
-      ["今日", "0%"],
-      ["予備", "-4%"],
+      ["Today", "0%"],
+      ["Budget", "-4%"],
       ["Week", "100%"],
       ["Limit", formatLocal(r3)],
       ["プロファイル", "out"],
       ["PC", "my-mac"],
     ]);
     expect(await popupLevelVals()).toEqual([
-      ["今日", "0%", ["ai-level-out"]],
-      ["予備", "-4%", ["ai-level-out"]],
+      ["Today", "0%", ["ai-level-out"]],
+      ["Budget", "-4%", ["ai-level-out"]],
       ["Week", "100%", ["hot"]],
     ]);
 
-    // Without dayBudget: neither "今日" nor "予備" appears.
+    // Without dayBudget: neither "Today" nor "Budget" appears.
     await tileOf("claude:u5").click();
     expect(await popupRows()).toEqual([
       ["Week", "10%"],

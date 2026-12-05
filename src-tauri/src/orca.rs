@@ -112,6 +112,9 @@ pub struct OrcaRow {
     pub line: String,
     /// The first line of the newer of the agent's prompt and its last answer (the one `answer_is_newer` picks), which the list shows in place of the line; `None` when the newer one has no text, or is data, the output of a process or a message of the harness (the list then shows the line).
     pub latest: Option<String>,
+    /// The first line of the agent's conversation name (`conversationName`: the name `claude -n` gave a teammate, else the name Claude gave the session), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. The tab of a session shows it above the project's name (A-57).
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub conversation: Option<String>,
     /// The first line of the agent's last prompt (`prompt`), read as `first_text_line` says; `None` when it has no text, or is data, the output of a process or a message of the harness. It is the prompt whether or not the answer is newer.
     #[cfg_attr(test, ts(optional = nullable))]
     pub prompt_line: Option<String>,
@@ -818,6 +821,7 @@ pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
                         .unwrap_or_default()
                         .to_owned(),
                     line: line_of(agent, terminal.and_then(|(_, _, title)| *title)),
+                    conversation: text_of(agent, "conversationName").and_then(first_text_line),
                     latest,
                     prompt_line,
                     answer_line,
@@ -4319,6 +4323,7 @@ mod tests {
                 repo: "example".into(),
                 branch: "feat/a".into(),
                 line: "Write the docs".into(),
+                conversation: None,
                 latest: Some("Write the docs".into()),
                 prompt_line: Some("Write the docs".into()),
                 answer_line: None,
@@ -4407,6 +4412,26 @@ mod tests {
         assert_eq!(line_of(&a, Some("◑ Terminal title")), "Terminal title");
         // The last answer is the latest message of the row, never its line.
         assert_eq!(line_of(&a, None), "");
+    }
+
+    #[test]
+    fn a_row_carries_the_first_line_of_the_conversation_name_as_its_own_field() {
+        let mut a = agent("tabA:leaf1", "working");
+        assert_eq!(
+            rows_of(&ps(&[a.clone()]), &terminals())[0].conversation,
+            None
+        );
+        a["conversationName"] = json!("impl-api-server\nsecond");
+        let row = &rows_of(&ps(&[a.clone()]), &terminals())[0];
+        assert_eq!(row.conversation.as_deref(), Some("impl-api-server"));
+        assert_eq!(row.line, "impl-api-server");
+        a["conversationName"] = json!(" \n ");
+        assert_eq!(
+            rows_of(&ps(&[a.clone()]), &terminals())[0].conversation,
+            None
+        );
+        a["conversationName"] = json!("<system-reminder>x</system-reminder>");
+        assert_eq!(rows_of(&ps(&[a]), &terminals())[0].conversation, None);
     }
 
     #[test]
@@ -5218,6 +5243,7 @@ mod tests {
                 repo: String::new(),
                 branch: String::new(),
                 line: String::new(),
+                conversation: None,
                 latest: None,
                 prompt_line: None,
                 answer_line: None,

@@ -1114,11 +1114,19 @@ button.status:hover { filter: brightness(.95); }
 /* The list of the work: the sessions of a group in a box of its color, those of a single tab in a gray box, and the others under 「グループなし」. */
 .orca-active-tab { --g: var(--tab-box-dot); --g-line: var(--tab-box-line); --g-bg: var(--tab-box-bg); --g-text: var(--tab-box-text); }
 .orca-active-group, .orca-active-tab { margin-bottom: 8px; padding: 4px; border: 1px solid var(--g-line); border-radius: 9px; background: var(--g-bg); }
-.orca-active-group-head { display: flex; align-items: center; gap: 6px; padding: 3px 6px 4px; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); }
+.orca-active-group-head { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 3px 6px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); text-align: left; cursor: pointer; }
+.orca-active-group-head:hover { background: var(--tab-box-hover); }
+.orca-active-group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.orca-active-group-chevron { flex: none; display: inline-flex; color: var(--g-text); transform: rotate(90deg); }
+.orca-active-group-head[aria-expanded="false"] .orca-active-group-chevron { transform: none; }
+.orca-active-group-chevron svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.orca-active-group-count { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.orca-active-count { display: inline-flex; align-items: center; gap: 3px; }
 .orca-active-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-active-group .orca-active, .orca-active-tab .orca-active { margin-bottom: 2px; background: rgba(255, 255, 255, .65); }
 .orca-active-group .orca-active:hover, .orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active:hover, .orca-active-tab .orca-active[aria-pressed="true"] { background: var(--surface); }
-.orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active[aria-pressed="true"] { box-shadow: inset 3px 0 0 var(--g); }
+.orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active[aria-pressed="true"] { background: var(--surface); box-shadow: 0 0 0 1.5px var(--g); }
+.orca-active-group.has-selected .orca-active-group-head, .orca-active-tab.has-selected .orca-active-group-head { background: var(--surface); box-shadow: 0 0 0 1.5px var(--g); }
 .orca-active-solo-head { padding: 4px 8px; font-size: calc(10.5px * var(--fs)); font-weight: 700; color: var(--muted); }
 /* The mark of a shell with no agent, after its title. */
 .orca-active-badge { flex: none; padding: 0 6px; border-radius: 999px; background: var(--terminal-mark-bg); color: var(--terminal-mark-fg); font-size: calc(10px * var(--fs)); font-weight: 700; line-height: 16px; }
@@ -1127,7 +1135,7 @@ button.status:hover { filter: brightness(.95); }
 /* The colors of a diagram that Pele draws (A-26), from the variables of :root. */
 .pele { --pele-bg: var(--surface); --pele-fg: var(--ink-soft); --pele-muted: var(--muted); --pele-line: var(--ink-soft); --pele-surface: var(--soft); --pele-surface-alt: var(--bar); --pele-border: var(--accent-dim); --pele-accent: var(--accent); --pele-critical: var(--danger); --pele-error: var(--danger); }
 /* The blue of an AI mark and of an in-progress Jira status. */
-:root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; --tab-box-bg: rgba(156, 163, 175, .10); --tab-box-line: #d1d5db; --tab-box-text: #4b5563; --tab-box-dot: #9ca3af; --terminal-mark-bg: var(--soft); --terminal-mark-fg: var(--accent-text); }
+:root { --codex-bg: #e6edfb; --codex-fg: #1d3f8a; --tab-box-bg: rgba(156, 163, 175, .10); --tab-box-line: #d1d5db; --tab-box-text: #4b5563; --tab-box-dot: #9ca3af; --tab-box-hover: rgba(255, 255, 255, .6); --terminal-mark-bg: var(--soft); --terminal-mark-fg: var(--accent-text); }
 
 /* The Orca screen (A-6, A-8, A-12): the list on the left (`--list-w` is where the divider put it, 15% to 50% of the screen), a divider, and the work pane: the tabs of the selected project and the terminal of the selected tab. */
 #orca { flex: 1; min-height: 0; display: flex; }
@@ -1218,6 +1226,8 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .ai-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 20px; }
 .ai-sub { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; box-sizing: border-box; padding-left: 20px; font-size: calc(12px * var(--fs)); color: var(--muted); line-height: 1.3; }
 .ai-sub-label { flex: 1; font-size: calc(11px * var(--fs)); color: var(--muted); }
+.ai-profiles { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; min-width: 0; box-sizing: border-box; padding-left: 20px; }
+.ai-profile { max-width: 100%; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 999px; background: var(--bar); color: var(--ink-soft); font-size: calc(11px * var(--fs)); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-sub .ai-pct { color: var(--ink); }
 .ai-sub .ai-pct.hot { color: var(--warn); }
 .ai-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
@@ -1227,13 +1237,12 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .ai-name { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ai-name-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ai-login { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--agent-done); }
-.ai-pct { flex: none; font-weight: 700; }
+.ai-pct { flex: none; min-width: calc(34px * var(--fs)); font-weight: 700; text-align: right; }
 .ai-pct.hot { color: var(--warn); }
 .ai-pct.ai-level-intact, .ai-sub .ai-pct.ai-level-intact { color: var(--ai-level-intact); }
 .ai-pct.ai-level-cutting, .ai-sub .ai-pct.ai-level-cutting { color: var(--ai-level-cutting); }
-.ai-pct.ai-level-low, .ai-sub .ai-pct.ai-level-low, .ai-reserve.ai-level-low { color: var(--ai-level-low); }
-.ai-pct.ai-level-out, .ai-sub .ai-pct.ai-level-out, .ai-reserve.ai-level-out { color: var(--ai-level-out); }
-.ai-reserve { font-weight: 700; }
+.ai-pct.ai-level-low, .ai-sub .ai-pct.ai-level-low { color: var(--ai-level-low); }
+.ai-pct.ai-level-out, .ai-sub .ai-pct.ai-level-out { color: var(--ai-level-out); }
 .ai-reset { flex: none; min-width: calc(72px * var(--fs)); font-size: calc(11.5px * var(--fs)); color: var(--muted); text-align: right; white-space: nowrap; }
 #orca-resources { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 6px 5px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); }
 #orca-resources .res-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; box-sizing: border-box; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: calc(13px * var(--fs)); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -1370,6 +1379,12 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-tab-btn[aria-selected="true"] { font-weight: 600; }
 .orca-tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-tab-proj { flex: none; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 4px; background: var(--soft); color: var(--ink-soft); font-size: calc(10.5px * var(--fs)); font-weight: 500; line-height: 17px; }
+.orca-tab[data-named] { min-width: 160px; max-width: 325px; }
+.orca-tab[data-named] .orca-tab-btn { flex: 1; }
+.orca-tab-stack { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.orca-tab-name, .orca-tab-sub { max-width: 15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-tab-name { font-size: calc(12px * var(--fs)); font-weight: 600; }
+.orca-tab-sub { font-size: calc(10.5px * var(--fs)); font-weight: 400; color: var(--muted); }
 .orca-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-tab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-tab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }

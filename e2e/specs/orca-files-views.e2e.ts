@@ -1688,6 +1688,29 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     expect(await textsOf(`${popup} .cm-completionDetail`)).toContain("shop");
   });
 
+  it("closes the tree and the tabs of a connection that the read of the tables for the completion shows lost (A-43, D-6)", async () => {
+    await openShop({ database_schema: rejects("MySQL との接続が切れました。もう一度開いてください: broken pipe"), database_connections: [] });
+    await dbRightPress("p1/d/shop");
+    await $('.menu button[role="menuitem"]:first-child').click();
+    // The failed read closes the tab, so the editor is not waited for.
+    await waitForCalls("database_schema");
+    await expect(dbRow("p1/d/shop")).not.toBeExisting();
+    await expect(dbDot("p1")).toHaveAttribute("data-state", "closed");
+    expect(await dbTabs()).toEqual([]);
+  });
+
+  it("keeps the tree and the tab of a connection that Rust still holds when the read of the tables for the completion fails (A-43, D-6)", async () => {
+    await openShop({ database_schema: rejects("MySQL がエラーを返しました (1142): SELECT command denied"), database_connections: ["p1"] });
+    await dbRightPress("p1/d/shop");
+    await $('.menu button[role="menuitem"]:first-child').click();
+    await waitForDbSql();
+    await waitForCalls("database_schema");
+    await waitForCalls("database_connections");
+    await expect(dbDot("p1")).toHaveAttribute("data-state", "connected");
+    expect(await dbTabs()).toEqual(["SQL · shop · Example direct"]);
+    expect(await count(CARDS)).toBe(0);
+  });
+
   it("splits a database tab from the work pane like any tab (A-43, A-17)", async () => {
     await openShop();
     await dbRow("p1/d/shop/t/orders").click();

@@ -3381,12 +3381,18 @@ describe("database: tree", () => {
       );
       const popup = "#database-work .database-sql-text .cm-tooltip-autocomplete";
       // The query tab on shop, with `database_schema` mocked before the field is made; answers the command's name.
-      async function openQueryWithSchema(answer: unknown) {
+      // `open` is what `database_connections` answers from then on (the connections Rust still holds); it is set after the page was booted, which forgets every mock.
+      async function startQueryWithSchema(answer: unknown, open?: string[]) {
         await openTree();
         await row("p1/d/shop").click();
         await waitForCount("#database-work tbody tr", 3);
         const command = await mock("database_schema", answer);
+        if (open) await mock("database_connections", open);
         await add().click();
+        return command;
+      }
+      async function openQueryWithSchema(answer: unknown, open?: string[]) {
+        const command = await startQueryWithSchema(answer, open);
         await waitForSqlEditor();
         return command;
       }
@@ -3505,15 +3511,29 @@ describe("database: tree", () => {
         await browser.waitUntil(async () => (await candidates()).some((c) => c.label === "users"), { timeoutMsg: "the popup never came while typing" });
       });
 
-      it("goes on with the keywords when the tables cannot be read, shows no card, and asks again for the next field", async () => {
-        const command = await openQueryWithSchema(rejects("MySQL との接続が切れました"));
+      it("goes on with the keywords when the tables cannot be read and Rust still holds the connection, shows no card, and asks again for the next field", async () => {
+        const command = await openQueryWithSchema(rejects("MySQL がエラーを返しました (1142): SELECT command denied"), ["p1"]);
         expect(await waitForCalls(command)).toHaveLength(1);
+        await waitForCalls("database_connections");
         await typeAtEnd("sel");
         await completeUntil("SELECT");
         expect(await count(CARDS)).toBe(0);
+        await expect(dot("p1")).toHaveAttribute("data-state", "connected");
         await add().click();
         await waitForSqlEditor();
         expect(await waitForCalls(command, 2)).toHaveLength(2);
+      });
+
+      it("closes the tree of a connection that the read of the tables shows lost, with its query tabs, and says why on a card", async () => {
+        // The failed read closes the tab, so the editor is not waited for.
+        const command = await startQueryWithSchema(rejects(lost), []);
+        await waitForCalls(command);
+        await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
+        await waitForCard(lost);
+        expect(await notes()).toEqual([]);
+        await expect(dot("p1")).toHaveAttribute("data-state", "closed");
+        expect(await count("#database-work > *")).toBe(0);
+        await expect($(strip)).not.toBeDisplayed();
       });
 
       it("reads the tables again after the connection was disconnected and opened again", async () => {
