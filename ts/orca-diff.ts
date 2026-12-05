@@ -93,6 +93,25 @@ function htmlLines(lines: string[], language: string | null): string[] {
   return out;
 }
 
+// Whether two answers of Rust are the same, by their lengths and then their fields in loops that stop at the first difference (a read every 10 seconds of a large file does not build two JSON texts to compare).
+const sameLines = (a: string[], b: string[]) => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+const sameRows = (a: OrcaDiffRow[], b: OrcaDiffRow[]) => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i].kind !== b[i].kind || a[i].old !== b[i].old || a[i].new !== b[i].new) return false;
+  return true;
+};
+
+function sameDiff(a: OrcaFileDiff, b: OrcaFileDiff) {
+  if (a.language !== b.language || a.highlight !== b.highlight || a.changes.length !== b.changes.length) return false;
+  for (let i = 0; i < a.changes.length; i++) if (a.changes[i].side !== b.changes[i].side || a.changes[i].inline !== b.changes[i].inline) return false;
+  return sameRows(a.side, b.side) && sameRows(a.inline, b.inline) && sameLines(a.oldLines, b.oldLines) && sameLines(a.newLines, b.newLines);
+}
+
 const lineOf = (html: string[], n: number | null) => (n === null ? "" : (html[n - 1] ?? ""));
 
 // The HTML of one row. Side by side: the number and the line of HEAD, the number and the line of the working tree (a side with no line is a blank). In one column: the two numbers, the mark and the line (a removed line is HEAD's, any other the working tree's).
@@ -213,7 +232,7 @@ async function reread(d: DiffTab, again = false) {
   try {
     const diff = await invoke("orca_file_diff", { path: d.path, relative: d.relative, environment: d.target });
     if (mine !== d.seq || diffs.get(d.id) !== d) return;
-    if (d.diff !== null && JSON.stringify(diff) === JSON.stringify(d.diff)) return;
+    if (d.diff !== null && sameDiff(diff, d.diff)) return;
     adopt(d, diff, d.diff === null);
   } catch {
     // What is shown stays.

@@ -10,15 +10,19 @@ const MIN_WIDTH = 48;
 const widths = new Map<string, Map<string, number>>();
 
 // A column that has a width is cut at that width, with no upper limit; the width is the one of the whole cell, padding included.
-function setWidth(cells: HTMLElement[], px: number) {
+// The width of column `i` is the custom property `--dw{i}` of the table: the cells of the column point to it once (the first time the column gets a width), and every width after that is one write to the table, not one to each cell.
+function setWidth(table: HTMLElement, cells: HTMLElement[], i: number, px: number) {
+  const name = `--dw${i}`;
+  table.style.setProperty(name, `${px}px`);
+  if (cells[0].style.width === `var(${name})`) return;
   for (const cell of cells) {
     cell.style.boxSizing = "border-box";
-    cell.style.width = cell.style.minWidth = cell.style.maxWidth = `${px}px`;
+    cell.style.width = cell.style.minWidth = cell.style.maxWidth = `var(${name})`;
   }
 }
 
 // The grip at the right edge of a header: dragged with pointer events on the document, so the drag goes on when the pointer leaves it. The writes of a drag are gathered into one per animation frame.
-function gripOf(table: HTMLElement, th: HTMLElement, cells: HTMLElement[], remember: (px: number) => void) {
+function gripOf(table: HTMLElement, th: HTMLElement, cells: HTMLElement[], column: number, remember: (px: number) => void) {
   const grip = tag("span", "database-grip");
   grip.setAttribute("role", "separator");
   grip.setAttribute("aria-orientation", "vertical");
@@ -32,7 +36,7 @@ function gripOf(table: HTMLElement, th: HTMLElement, cells: HTMLElement[], remem
     let frame = 0;
     const flush = () => {
       frame = 0;
-      if (width !== start) setWidth(cells, width);
+      if (width !== start) setWidth(table, cells, column, width);
     };
     const move = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
@@ -227,7 +231,7 @@ export function gridNode(columns: string[], rows: DatabaseCell[][], widthKey: st
     columnCells[i].push(th);
     const id = `${i}:${name}`;
     th.append(
-      gripOf(table, th, columnCells[i], (px) => {
+      gripOf(table, th, columnCells[i], i, (px) => {
         const sized = widths.get(widthKey) ?? new Map<string, number>();
         widths.set(widthKey, sized.set(id, px));
       }),
@@ -266,7 +270,7 @@ export function gridNode(columns: string[], rows: DatabaseCell[][], widthKey: st
   });
   columns.forEach((name, i) => {
     const px = kept?.get(`${i}:${name}`);
-    if (px !== undefined) setWidth(columnCells[i], px);
+    if (px !== undefined) setWidth(table, columnCells[i], i, px);
   });
   table.append(thead, body);
   return table;
