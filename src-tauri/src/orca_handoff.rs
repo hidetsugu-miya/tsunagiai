@@ -44,19 +44,9 @@ pub struct HandoffContext {
     pub body: String,
 }
 
-/// Characters taken out of the title and the body before they are quoted: C0 controls other than the line break and the tab, DEL, zero-width characters, bidi controls and tag characters.
-/// They are invisible or change how text reads, so text could hide in them or break the block's tags apart (`<` + U+200B + `/tsunagiai-context>`).
-fn is_hidden_char(c: char) -> bool {
-    (c < ' ' && c != '\n' && c != '\t')
-        || c == '\u{7f}'
-        || matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
-        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        || matches!(c, '\u{e0000}'..='\u{e007f}')
-}
-
-pub(crate) fn without_hidden(text: &str) -> String {
-    text.chars().filter(|c| !is_hidden_char(*c)).collect()
-}
+#[cfg(test)]
+use tsunagiai_core::is_hidden_char;
+pub(crate) use tsunagiai_core::without_hidden;
 
 /// An attribute value on one line, with nothing that could end it or the tag.
 fn escape_attr(value: &str) -> String {

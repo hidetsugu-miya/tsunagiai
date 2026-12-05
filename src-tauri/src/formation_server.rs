@@ -27,7 +27,7 @@ use crypto_secretbox::{
 };
 use futures_util::{SinkExt, StreamExt};
 use hkdf::Hkdf;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -48,7 +48,7 @@ pub const PORT: u16 = 47823;
 const PROTOCOL: &str = "tsunagiai-formation/v1";
 const HANDSHAKE_VERSION: u8 = 1;
 /// The most a frame carries before it is sealed (a request or a reply).
-pub const MAX_PAYLOAD: usize = 1024 * 1024;
+pub use tsunagiai_core::push::{PushRequest, MAX_PAYLOAD, MAX_RESULT};
 const TAG_LENGTH: usize = 16;
 /// A sealed frame: the tag, then the payload.
 const MAX_FRAME: usize = MAX_PAYLOAD + TAG_LENGTH;
@@ -116,8 +116,7 @@ const GROUP_START_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const GROUP_START_WAIT: Duration = Duration::from_secs(335);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
-/// The most bytes of the value a handler gives back for one push; more is answered as a refusal, so that the answer (and the daemon's reply to the `tsunagiai-mcp`) stays under `MAX_PAYLOAD`.
-pub const MAX_RESULT: usize = MAX_PAYLOAD - 1024;
+
 /// The most bytes of an HTML file `html.read` reads (A-31, #1795).
 pub const HTML_LIMIT: usize = 10 * 1024 * 1024;
 /// The bytes of an HTML file one `html.read` reply carries (base64 in a frame of 1 MiB).
@@ -608,14 +607,6 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
 }
 
 // ---- the pushes ----
-
-/// What the daemon asks of the app: a method and its parameters, as a `Request` is. The daemon does not read them; the app's handler does.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PushRequest {
-    pub method: String,
-    #[serde(default)]
-    pub params: Value,
-}
 
 /// How long a push waits: for the app's answer (`ack`), and in all (`whole`: the wait for the line, the push and the answer).
 #[derive(Clone, Copy, Debug, PartialEq)]

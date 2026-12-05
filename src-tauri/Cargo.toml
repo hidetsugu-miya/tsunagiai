@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/tsunagiai-core",
+    "crates/tsunagiai-database",
     "crates/tsunagiai-jira",
     "crates/tsunagiai-mail",
     "crates/tsunagiai-notion",
@@ -67,6 +68,7 @@ tokio = { version = "1", features = ["net", "io-util", "macros", "process", "rt"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 tsunagiai-core = { path = "crates/tsunagiai-core" }
+tsunagiai-database = { path = "crates/tsunagiai-database" }
 tsunagiai-jira = { path = "crates/tsunagiai-jira" }
 tsunagiai-mail = { path = "crates/tsunagiai-mail" }
 tsunagiai-notion = { path = "crates/tsunagiai-notion" }

@@ -1,6 +1,6 @@
 pub use tsunagiai_core::accounts;
 pub mod ai_usage;
-pub mod app_log;
+pub use tsunagiai_core::app_log;
 pub mod auth;
 pub use tsunagiai_mail::{
     calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_send,
@@ -8,7 +8,7 @@ pub use tsunagiai_mail::{
 pub mod claude;
 pub mod claude_auth;
 pub mod claude_code;
-pub mod database;
+pub use tsunagiai_database::database;
 pub mod fonts;
 pub mod formation;
 pub mod formation_assets;

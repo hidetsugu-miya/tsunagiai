@@ -1,11 +1,13 @@
 pub mod accounts;
 pub mod api_error;
+pub mod app_log;
 pub mod auth;
 pub mod fs;
 pub mod identity;
 pub mod images;
 pub mod keychain;
 pub mod markdown_patch;
+pub mod push;
 pub mod side_menu;
 
 use std::path::PathBuf;
@@ -54,4 +56,17 @@ pub struct SlackThread {
 
 pub fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
+/// Characters taken out before text is quoted or shown: C0 controls other than the line break and the tab, DEL, zero-width characters, bidi controls and tag characters.
+pub fn is_hidden_char(c: char) -> bool {
+    (c < ' ' && c != '\n' && c != '\t')
+        || c == '\u{7f}'
+        || matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        || matches!(c, '\u{e0000}'..='\u{e007f}')
+}
+
+pub fn without_hidden(text: &str) -> String {
+    text.chars().filter(|c| !is_hidden_char(*c)).collect()
 }

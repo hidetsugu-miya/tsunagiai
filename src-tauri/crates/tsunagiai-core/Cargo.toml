@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
 getrandom = "0.4"
 keyring = "4"
