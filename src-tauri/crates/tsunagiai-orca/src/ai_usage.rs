@@ -52,6 +52,10 @@ pub struct AiUsageEntry {
     /// holds none (written by a `tsunagiai-mcp` of before #1877).
     #[serde(default)]
     pub updated_at: i64,
+    /// Antigravity's 5-hour limit (`gemini-5h`, #2154). Only the `antigravity` entry carries it;
+    /// Claude's own is `ClaudeAccountUsage::session`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionUsage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +167,7 @@ pub struct MergedClaudeAccount {
 
 /// Antigravity usage across machines (A-48, #1762): the entry that was fetched last
 /// (`AiUsageEntry::updated_at`; on a tie the machine with the newer file `updated_at`, then the first
-/// one listed), and the names of the machines that hold an entry.
+/// one listed), whose 5-hour limit is taken with it (#2154), and the names of the machines that hold an entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -173,6 +177,12 @@ pub struct MergedAntigravity {
     #[cfg_attr(test, ts(type = "number"))]
     pub resets_at: i64,
     pub machines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub session: Option<SessionUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub day_budget: Option<DayBudget>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,6 +264,7 @@ fn parse_usage_entry(value: &Value, now_secs: i64) -> Option<AiUsageEntry> {
         used_percent,
         resets_at,
         updated_at,
+        session: None,
     })
 }
 
@@ -317,9 +328,13 @@ fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
                 .collect()
         })
         .unwrap_or_default();
-    let antigravity = map
-        .get("antigravity")
-        .and_then(|v| parse_usage_entry(v, now_secs));
+    let antigravity = map.get("antigravity").and_then(|v| {
+        let mut entry = parse_usage_entry(v, now_secs)?;
+        entry.session = v
+            .get("session")
+            .and_then(|s| parse_session_usage(s, now_secs));
+        Some(entry)
+    });
     AiUsage {
         updated_at,
         claude_accounts,
@@ -928,6 +943,7 @@ fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<ClaudePa
             used_percent,
             resets_at,
             updated_at: now_utc.timestamp(),
+            session: None,
         },
         session,
     })
@@ -955,6 +971,21 @@ fn parse_iso_timestamp(reset_str: &str) -> Option<i64> {
     None
 }
 
+/// `(used_percent, resets_at)` of one bucket of `agy -p /usage`: `remaining_fraction` must be a number in
+/// 0..=1 and `reset_time` a time.
+fn antigravity_bucket(bucket: &serde_json::Map<String, Value>) -> Option<(u32, i64)> {
+    let rem = bucket.get("remaining_fraction")?.as_f64()?;
+    if !rem.is_finite() || !(0.0..=1.0).contains(&rem) {
+        return None;
+    }
+    let resets_at = parse_iso_timestamp(bucket.get("reset_time")?.as_str()?)?;
+    let used_percent = ((1.0 - rem) * 100.0).round().clamp(0.0, 100.0) as u32;
+    Some((used_percent, resets_at))
+}
+
+/// Reads `gemini-weekly` and, from the same group, `gemini-5h` (#2154). The `3p-*` buckets of
+/// "Claude and GPT models" are not read: they have no reset time while unused. A `gemini-5h` that is
+/// missing or invalid leaves `session` empty and keeps the weekly value.
 fn parse_antigravity_usage(raw_json: &str, now_secs: i64) -> Option<AiUsageEntry> {
     let payload: Value = serde_json::from_str(raw_json).ok()?;
     let groups = payload
@@ -966,28 +997,29 @@ fn parse_antigravity_usage(raw_json: &str, now_secs: i64) -> Option<AiUsageEntry
         .get("groups")?
         .as_array()?;
 
-    let weekly = groups.iter().find_map(|g| {
-        g.as_object()?
-            .get("buckets")?
-            .as_array()?
-            .iter()
-            .find_map(|b| {
+    let (weekly, five_hour) = groups.iter().find_map(|g| {
+        let buckets = g.as_object()?.get("buckets")?.as_array()?;
+        let by_id = |id: &str| {
+            buckets.iter().find_map(|b| {
                 let obj = b.as_object()?;
-                (obj.get("id").and_then(Value::as_str) == Some("gemini-weekly")).then_some(obj)
+                (obj.get("id").and_then(Value::as_str) == Some(id)).then_some(obj)
             })
+        };
+        Some((by_id("gemini-weekly")?, by_id("gemini-5h")))
     })?;
 
-    let rem = weekly.get("remaining_fraction")?.as_f64()?;
-    if !rem.is_finite() || !(0.0..=1.0).contains(&rem) {
-        return None;
-    }
-    let reset_time = weekly.get("reset_time")?.as_str()?;
-    let resets_at = parse_iso_timestamp(reset_time)?;
-    let used_percent = ((1.0 - rem) * 100.0).round().clamp(0.0, 100.0) as u32;
+    let (used_percent, resets_at) = antigravity_bucket(weekly)?;
+    let session = five_hour
+        .and_then(antigravity_bucket)
+        .map(|(used_percent, resets_at)| SessionUsage {
+            used_percent,
+            resets_at,
+        });
     Some(AiUsageEntry {
         used_percent,
         resets_at,
         updated_at: now_secs,
+        session,
     })
 }
 
@@ -1144,6 +1176,7 @@ fn merge_claude_accounts(
                             used_percent: p.used_percent,
                             resets_at: p.resets_at,
                             updated_at: p.updated_at,
+                            session: None,
                         },
                         session: p.session.clone(),
                     })
@@ -1635,10 +1668,13 @@ pub fn day_budget(
     })
 }
 
-fn attach_day_budgets(accounts: &mut [MergedClaudeAccount], now: i64, tz_offset_secs: i32) {
-    for account in accounts {
+fn attach_day_budgets(merged: &mut AiUsageAll, now: i64, tz_offset_secs: i32) {
+    for account in &mut merged.claude_accounts {
         account.day_budget =
             day_budget(account.used_percent, account.resets_at, now, tz_offset_secs);
+    }
+    if let Some(ag) = &mut merged.antigravity {
+        ag.day_budget = day_budget(ag.used_percent, ag.resets_at, now, tz_offset_secs);
     }
 }
 
@@ -1705,6 +1741,8 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                         used_percent: ag.used_percent,
                         resets_at: ag.resets_at,
                         machines: Vec::new(),
+                        session: ag.session.clone(),
+                        day_budget: None,
                     },
                 )
             });
@@ -1712,6 +1750,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                 merged.0 = stamp;
                 merged.1.used_percent = ag.used_percent;
                 merged.1.resets_at = ag.resets_at;
+                merged.1.session = ag.session.clone();
             }
             if !merged.1.machines.contains(&machine.name) {
                 merged.1.machines.push(machine.name.clone());
@@ -1781,11 +1820,7 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     all.extend(remotes);
     let mut merged = merge_ai_usage(all);
     let now = Local::now();
-    attach_day_budgets(
-        &mut merged.claude_accounts,
-        now.timestamp(),
-        now.offset().local_minus_utc(),
-    );
+    attach_day_budgets(&mut merged, now.timestamp(), now.offset().local_minus_utc());
     merged
 }
 
@@ -1994,6 +2029,7 @@ mod tests {
                     used_percent: 45,
                     resets_at: 1_796_349_600,
                     updated_at: 0,
+                    session: None,
                 }),
             }
         );
@@ -2015,6 +2051,7 @@ mod tests {
                     used_percent: 35,
                     resets_at: 1_796_349_700,
                     updated_at: 0,
+                    session: None,
                 }),
             }
         );
@@ -2518,6 +2555,7 @@ mod tests {
                         used_percent: 12,
                         resets_at: 1_796_349_600,
                         updated_at: 1_795_933_000,
+                        session: None,
                     },
                     session: None,
                 }),
@@ -2759,6 +2797,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                     used_percent,
                     resets_at: 1_796_349_600 + i64::from(used_percent),
                     updated_at: 0,
+                    session: None,
                 }),
             },
         }
@@ -2843,6 +2882,8 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 used_percent: 55,
                 resets_at: 1_796_349_600 + 55,
                 machines: vec!["my-mac".to_owned(), "PC 1".to_owned(), "PC 3".to_owned()],
+                session: None,
+                day_budget: None,
             })
         );
     }
@@ -2970,6 +3011,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             used_percent: percent,
             resets_at: resets,
             updated_at: t,
+            session: None,
         };
         merge_and_write_usage_in(
             &there,
@@ -3034,6 +3076,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 used_percent: percent,
                 resets_at: 1_796_700_000,
                 updated_at: t,
+                session: None,
             },
             session: None,
         };
@@ -3446,7 +3489,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             .get("dayBudget")
             .is_none());
 
-        attach_day_budgets(&mut merged.claude_accounts, now, JST);
+        attach_day_budgets(&mut merged, now, JST);
 
         let v0 = serde_json::to_value(&merged.claude_accounts[0]).unwrap();
         assert_eq!(v0["dayBudget"]["today"], 0);
@@ -3459,5 +3502,153 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert_eq!(v1["dayBudget"]["todayLevel"], "cutting");
         assert!(v1["dayBudget"].get("reserve").is_none());
         assert!(v1["dayBudget"].get("reserveLevel").is_none());
+    }
+
+    // The real output of `agy -p /usage` (2026-12-06): the 5-hour limit sits in the group of the weekly one,
+    // and the `3p-*` buckets of another group have no reset time while unused.
+    const AGY_SAMPLE: &str = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.2446,"reset_time":"2026-12-08T07:43:23Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":1,"reset_time":"2026-12-06T02:39:50Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+
+    #[test]
+    fn parses_the_antigravity_five_hour_limit_of_the_weekly_group() {
+        let entry = parse_antigravity_usage(AGY_SAMPLE, 1_796_518_800).unwrap();
+        assert_eq!(entry.used_percent, 76);
+        assert_eq!(entry.resets_at, 1_796_715_803);
+        assert_eq!(
+            entry.session,
+            Some(SessionUsage {
+                used_percent: 0,
+                resets_at: 1_796_524_790,
+            })
+        );
+    }
+
+    #[test]
+    fn a_missing_or_invalid_antigravity_five_hour_limit_keeps_the_weekly_value() {
+        let weekly = r#"{"id":"gemini-weekly","remaining_fraction":0.5,"reset_time":"2026-12-08T07:43:23Z"}"#;
+        let with = |rest: &str| {
+            format!(
+                r#"{{"command":{{"data":{{"groups":[{{"name":"Gemini Models","buckets":[{weekly}{rest}]}}]}}}}}}"#
+            )
+        };
+        let cases = [
+            with(""),
+            with(r#",{"id":"gemini-5h","remaining_fraction":1.5,"reset_time":"2026-12-06T02:39:50Z"}"#),
+            with(r#",{"id":"gemini-5h","remaining_fraction":-0.1,"reset_time":"2026-12-06T02:39:50Z"}"#),
+            with(r#",{"id":"gemini-5h","remaining_fraction":"0.5","reset_time":"2026-12-06T02:39:50Z"}"#),
+            with(r#",{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":"soon"}"#),
+            with(r#",{"id":"gemini-5h","remaining_fraction":0.5}"#),
+            // Only the `3p-5h` bucket of another group is there: it is not read.
+            r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.5,"reset_time":"2026-12-08T07:43:23Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-5h","remaining_fraction":0.5,"reset_time":"2026-12-06T02:39:50Z"}]}]}}}"#.to_owned(),
+            // A `gemini-5h` in a group that holds no weekly bucket is not the weekly group's.
+            r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","remaining_fraction":0.5,"reset_time":"2026-12-08T07:43:23Z"}]},{"name":"Other","buckets":[{"id":"gemini-5h","remaining_fraction":0.5,"reset_time":"2026-12-06T02:39:50Z"}]}]}}}"#.to_owned(),
+        ];
+        for raw in cases {
+            let entry = parse_antigravity_usage(&raw, 1_796_518_800).expect(&raw);
+            assert_eq!(entry.used_percent, 50, "{raw}");
+            assert_eq!(entry.session, None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn the_antigravity_five_hour_limit_is_written_read_and_dropped_when_it_ends() {
+        let home = temp_home("agy-session");
+        let entry = parse_antigravity_usage(AGY_SAMPLE, 1_796_518_800).unwrap();
+        merge_and_write_usage_in(&home, 1_796_518_800, None, Some(entry.clone())).unwrap();
+        let text = std::fs::read_to_string(usage_path_in(&home)).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["antigravity"]["session"]["usedPercent"], 0);
+        assert_eq!(v["antigravity"]["session"]["resetsAt"], 1_796_524_790);
+
+        assert_eq!(
+            read_ai_usage_in(&home, 1_796_524_789).antigravity,
+            Some(entry.clone())
+        );
+        // The 5-hour limit has ended, and the weekly one has not.
+        let after = read_ai_usage_in(&home, 1_796_524_790).antigravity.unwrap();
+        assert_eq!(after.session, None);
+        assert_eq!(after.used_percent, 76);
+        assert_eq!(after.resets_at, 1_796_715_803);
+
+        // A fetch without a 5-hour limit does not keep the old one.
+        let mut without = entry;
+        without.session = None;
+        merge_and_write_usage_in(&home, 1_796_519_000, None, Some(without)).unwrap();
+        let text = std::fs::read_to_string(usage_path_in(&home)).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert!(v["antigravity"].get("session").is_none());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_invalid_antigravity_session_in_the_file_is_dropped_and_the_weekly_value_is_kept() {
+        for session in [
+            r#""session": {"usedPercent": "bad", "resetsAt": 1796349700}"#,
+            r#""session": {"usedPercent": 10}"#,
+            r#""session": "x""#,
+        ] {
+            let json = format!(
+                r#"{{"updatedAt": 1795933000, "antigravity": {{"usedPercent": 35, "resetsAt": 1796349600, {session}}}}}"#
+            );
+            let got = parse_ai_usage(&json, 1_795_933_100).antigravity.unwrap();
+            assert_eq!(got.used_percent, 35, "{session}");
+            assert_eq!(got.session, None, "{session}");
+        }
+    }
+
+    #[test]
+    fn merge_takes_the_antigravity_session_of_the_machine_whose_value_is_newest() {
+        let session = |used_percent, resets_at| {
+            Some(SessionUsage {
+                used_percent,
+                resets_at,
+            })
+        };
+        let mut old = machine("my-mac", 300, vec![], Some(20));
+        old.usage.antigravity.as_mut().unwrap().updated_at = 100;
+        old.usage.antigravity.as_mut().unwrap().session = session(10, 1_796_000_000);
+        let mut new = machine("PC 1", 200, vec![], Some(55));
+        new.usage.antigravity.as_mut().unwrap().updated_at = 250;
+        new.usage.antigravity.as_mut().unwrap().session = session(70, 1_796_100_000);
+        let merged = merge_ai_usage(vec![old.clone(), new.clone()]);
+        let ag = merged.antigravity.unwrap();
+        assert_eq!(ag.used_percent, 55);
+        assert_eq!(ag.session, session(70, 1_796_100_000));
+
+        // The newest value has no 5-hour limit: the older machine's is not mixed in.
+        new.usage.antigravity.as_mut().unwrap().session = None;
+        let merged = merge_ai_usage(vec![old, new]);
+        let ag = merged.antigravity.unwrap();
+        assert_eq!(ag.used_percent, 55);
+        assert_eq!(ag.session, None);
+    }
+
+    #[test]
+    fn attach_day_budgets_gives_antigravity_the_budget_of_a_claude_account() {
+        const JST: i32 = 9 * 3600;
+        let now = local_ts(2026, 12, 3, 12, 0, 0, JST);
+        let mut a1 = account("a1", "work@example.com", Some("Max"), &[], 24);
+        a1.resets_at = local_ts(2026, 12, 9, 16, 59, 0, JST);
+        let mut m = machine("my-mac", 100, vec![a1], Some(24));
+        m.usage.antigravity.as_mut().unwrap().resets_at = local_ts(2026, 12, 9, 16, 59, 0, JST);
+        m.usage.antigravity.as_mut().unwrap().session = Some(SessionUsage {
+            used_percent: 3,
+            resets_at: now + 3600,
+        });
+        let mut merged = merge_ai_usage(vec![m]);
+        let before = serde_json::to_value(merged.antigravity.as_ref().unwrap()).unwrap();
+        assert!(before.get("dayBudget").is_none());
+        assert_eq!(before["session"]["usedPercent"], 3);
+
+        attach_day_budgets(&mut merged, now, JST);
+
+        let v = serde_json::to_value(merged.antigravity.as_ref().unwrap()).unwrap();
+        assert_eq!(v["dayBudget"]["today"], 0);
+        assert_eq!(v["dayBudget"]["todayLevel"], "out");
+        assert_eq!(v["dayBudget"]["reserve"], 9);
+        assert_eq!(v["dayBudget"]["reserveLevel"], "low");
+        assert_eq!(
+            merged.antigravity.unwrap().day_budget,
+            merged.claude_accounts[0].day_budget
+        );
     }
 }
