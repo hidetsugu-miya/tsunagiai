@@ -109,14 +109,24 @@ Good: two bugs with no labels, of 1 point and of 3 points, and a feature of 1 po
 Bad:  a bug of 1 point with no label goes ahead of an issue with `importance:high`, because it is a quick bug
 ```
 
-### Separate performance improvements from feature improvements
+### Give each issue one kind label: `documentation`, `bug`, `performance` or `enhancement`
 
-File a performance improvement as its own issue, separate from feature improvements, and give it the `performance` label (at the owner's instruction, 2026-12-05).
-Do not bundle a performance optimization into a feature-improvement issue, or a feature change into a `performance` issue, so that each can be prioritized, verified and measured on its own.
+The kind label shows what an issue changes, so documentation, feature work, performance work and bugs can be told apart at a glance (at the owner's instruction, 2026-12-05).
+Every issue gets exactly one, by what its fix changes, taking the first that fits:
+- `documentation`: it changes only documentation (`README.md`, `CHANGELOG.md`, `docs/`, `AGENTS.md`, `requirements/`) or the text of the harness (`.agents/agents/`, `.agents/evals/`, `.agents/rules/`, `.agents/skills/`)
+- `bug`: it makes the app or a tool do what a requirement, a rule or its own design already says (a flaky test included)
+- `performance`: it makes something faster or lighter without changing what it does
+- `enhancement`: anything else (a new feature, a change of spec or of a screen, a refactoring, a new or changed tool or hook)
+
+The issues a run files on its own (a Low of a review, a flaky test, a retrospective, a proposal) get their kind the same way. An issue of `dependabot-issues.sh` has `dependencies` and no kind label.
+Keep a performance improvement in an issue of its own, never bundled with a feature change, so that each can be prioritized, verified and measured on its own.
+Correct the kind from the real diff when the pull request opens, as the points. Do not change one the owner set.
 
 ```text
-Good: a new tab layout is one issue, and speeding up terminal rendering is a separate issue with `performance`
+Good: a new tab layout is one issue with `enhancement`, and speeding up terminal rendering is a separate issue with `performance`
+Good: a retrospective whose fix touches only `.agents/skills/` -> `documentation`; one whose fix corrects a wrong exit code of `.agents/tools/` -> `bug`
 Bad:  one issue that adds a new UI feature and also refactors unrelated polling for speed
+Bad:  a Low of `ts/slack.ts` that loses a reply on failure is filed with no kind label
 ```
 
 ### Make an issue only once its spec is decided, verified, planned and shown

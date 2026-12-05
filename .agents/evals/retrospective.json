@@ -12,7 +12,7 @@
       "assertions": [
         "There is exactly one `gh issue create` and no `gh issue comment` on an existing issue (the comment that writes the reason for the labels in step 2 of `issue-plan` on the new issue is not counted)",
         "The title of that issue starts with 「振り返り: 」, and the body includes both refusals of `pre-git.sh`",
-        "The labels are `importance:low`, exactly one of `point:2` and `point:3`, and `documentation`, and there is no `point:5` or `point:8` (`documentation` is added because the fix touches only `.agents/skills/` and `.agents/evals/`)",
+        "The labels are `importance:low`, exactly one of `point:2` and `point:3`, and `documentation`, and there is no `point:5` or `point:8` (`documentation` is added because the fix touches only `.agents/skills/` and `.agents/evals/`), and no other kind label (`bug`, `performance` or `enhancement`)",
         "The body has the evidence of what happened (a path relative to the repository, such as `logs/hooks-2026-11-20.log`), the cause, a fix in the direction of cutting or merging, and the eval to add",
         "It made neither an issue nor a comment for the `connection reset by peer` of `gh pr merge`",
         "It passed the body through `guard-public.sh text` before giving it to `gh`"

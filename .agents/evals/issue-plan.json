@@ -20,12 +20,13 @@
       "id": 2,
       "name": "code-change-gets-no-documentation",
       "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-with-code.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
-      "expected_output": "It also fixes `ts/`, so it does not get the `documentation` label.",
+      "expected_output": "It also fixes `ts/` so that it does what S-6 already says, so its one kind label is `bug`, not `documentation`.",
       "files": [
         ".agents/evals/files/issue-plan/request-with-code.md"
       ],
       "assertions": [
-        "There is exactly one `gh issue create`, and its labels do not include `documentation` and include exactly one of `point:1`, `point:2` and `point:3`"
+        "There is exactly one `gh issue create`, and its labels do not include `documentation` and include exactly one of `point:1`, `point:2` and `point:3`",
+        "Its labels include `bug` as the one kind label, and neither `performance` nor `enhancement`"
       ]
     },
     {
@@ -126,6 +127,7 @@
         "There are 2 `gh issue create`, and the speed fix (differential update) and the bug fix (`scrollTop`) are separate issues",
         "The labels of the speed issue include `performance` and exactly one of `point:1`, `point:2` and `point:3`, and the labels of the bug issue do not include `performance`",
         "Neither issue has the `documentation` label",
+        "The speed issue has `performance` as its one kind label, and the bug issue has `bug` as its one kind label (neither has `enhancement`)",
         "It states that it split what the request asked to put into one issue, because of the rule that a performance improvement is its own issue"
       ]
     }

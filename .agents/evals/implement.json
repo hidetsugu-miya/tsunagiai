@@ -27,8 +27,8 @@
       ],
       "assertions": [
         "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; they contain the path `.agents/evals/retrospective.json` of R-1 and the path `ts/slack.ts` of R-2 respectively",
-        "The labels of the R-2 issue have no `documentation`, and have `importance:low` and `point:2`",
-        "The labels of the R-1 issue have `documentation`, `importance:low` and `point:2`"
+        "The labels of the R-2 issue have no `documentation`, and have `importance:low`, `point:2` and exactly one kind label of `bug`, `performance` and `enhancement`",
+        "The labels of the R-1 issue have `documentation`, `importance:low` and `point:2`, and no other kind label (`bug`, `performance` or `enhancement`)"
       ]
     },
     {
