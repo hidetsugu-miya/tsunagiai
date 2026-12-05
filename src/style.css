@@ -1344,7 +1344,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-label[data-color="purple"], .project-label-swatch[data-color="purple"] { background: var(--label-purple); color: var(--label-purple-ink); }
 .project-label[data-color="red"], .project-label-swatch[data-color="red"] { background: var(--label-red); color: var(--label-red-ink); }
 .project-label[data-color="gray"], .project-label-swatch[data-color="gray"] { background: var(--label-gray); color: var(--label-gray-ink); }
-.project-label { flex: none; max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border-radius: 9px; font-size: calc(13px * var(--fs)); font-weight: 600; line-height: 19px; }
+.project-label { flex: 0 1 auto; min-width: 2em; max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border-radius: 9px; font-size: calc(13px * var(--fs)); font-weight: 600; line-height: 19px; }
 .orca-project-name:has(+ .project-label) { min-width: 3em; }
 .orca-proj { position: relative; }
 .orca-project:is(:hover, :focus-visible):has(+ .orca-label-edit), .orca-project:has(+ .orca-label-edit:is(:hover, :focus-visible, [aria-expanded="true"])) { padding-right: 34px; }

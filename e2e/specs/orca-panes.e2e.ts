@@ -2219,6 +2219,26 @@ describe("orca: the label of a project (A-56)", () => {
     expect(shown.chipRight).toBeLessThanOrEqual(shown.buttonLeft);
   });
 
+  it("cuts the name and then the label when the list is narrow, so that the label, the chip and the button lie on none of one another and leave no row", async () => {
+    const place = "Studio-production-pc";
+    const long = { ...labelOf("studio-1", place), text: "あいうえおかきくけこさしすせそたちつてと" };
+    await openStopped(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: place, environments: [place], local: beside([], []) }), { project_labels: [long] }, 1);
+    await browser.execute(() => (document.querySelector<HTMLElement>("#orca-list")!.style.width = "260px"));
+    const box = () =>
+      browser.execute(() => {
+        const r = (s: string) => document.querySelector(`#orca-stopped-feed ${s}`)!.getBoundingClientRect();
+        return { rowRight: r(".orca-project").right, nameRight: r(".orca-project-name").right, labelLeft: r(".project-label").left, labelRight: r(".project-label").right, chipLeft: r(".orca-env").left, chipRight: r(".orca-env").right, buttonLeft: r(".orca-label-edit").left };
+      });
+    const hidden = await box();
+    expect(hidden.nameRight).toBeLessThanOrEqual(hidden.labelLeft);
+    expect(hidden.labelRight).toBeLessThanOrEqual(hidden.chipLeft);
+    expect(hidden.chipRight).toBeLessThanOrEqual(hidden.rowRight);
+    await openEdit("studio-1");
+    const shown = await box();
+    expect(shown.labelRight).toBeLessThanOrEqual(shown.chipLeft);
+    expect(shown.chipRight).toBeLessThanOrEqual(shown.buttonLeft);
+  });
+
   it("saves the text and the color with the project's place and key, draws the label and closes the popup", async () => {
     await openStopped();
     const set = await mock("project_label_set", [labelOf("example-app")]);
