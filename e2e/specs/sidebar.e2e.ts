@@ -621,9 +621,9 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["claude:u1", "false", ["ai-head"], ["ai-icon", "ai-name"]],
       ["claude:u2", "false", ["ai-head"], ["ai-icon", "ai-name"]],
       ["claude:u3", "false", ["ai-head"], ["ai-icon", "ai-name"]],
-      ["antigravity", null, ["ai-head"], ["ai-icon", "ai-name", "ai-reset", "ai-pct"]],
+      ["antigravity", "false", ["ai-head"], ["ai-icon", "ai-name"]],
     ]);
-    await openAccounts("claude:u1", "claude:u2", "claude:u3");
+    await openAccounts("claude:u1", "claude:u2", "claude:u3", "antigravity");
     const ordered = ["ai-sub-label", "ai-reset", "ai-pct"];
     expect(await lines()).toEqual([
       {
@@ -668,15 +668,15 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       {
         key: "antigravity",
         hot: false,
-        toggle: null,
-        row: ["ai-icon", "ai-name", "ai-reset", "ai-pct"],
-        rowWhen: formatLocal(r4),
-        rowPct: "67%",
+        toggle: "true",
+        row: ["ai-icon", "ai-name"],
+        rowWhen: null,
+        rowPct: null,
         stat: null,
         chips: [],
         chipRows: 0,
-        subs: [],
-        parts: ["ai-head"],
+        subs: [{ order: ordered, label: "Week", when: formatLocal(r4), pct: "67%", pctClasses: ["ai-pct"] }],
+        parts: ["ai-head", "ai-detail"],
       },
     ]);
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
@@ -765,7 +765,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.ai-tile[aria-expanded="true"]')].map((t) => t.dataset.key))).toEqual(["claude:u3"]);
   });
 
-  it("opens the popup of Antigravity with its Week, Limit and PCs and no account rows, and 設定を開く opens its tab", async () => {
+  it("opens the popup of Antigravity with its Week, Limit and PCs only when it has no session and no dayBudget, and 設定を開く opens its tab", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     await tileOf("antigravity").click();
@@ -913,7 +913,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await head.click();
     await expect(head).toHaveAttribute("aria-expanded", "true");
     expect(await drawn()).toHaveLength(5);
-    expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", null]]);
+    expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
     expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("head");
   });
 
@@ -969,7 +969,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($('.ai-account[data-account="claude:u3"]')).not.toHaveElementClass("hot");
   });
 
-  it("draws the 5-hour session row in the tile and popup only for Claude accounts with session, highlighting 80% and over", async () => {
+  it("draws the 5-hour session row in the tile and popup only for accounts with session, highlighting 80% and over", async () => {
     const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
     const s2 = Math.floor(Date.now() / 1000) + 4 * 3600;
     await start({
@@ -1086,7 +1086,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["claude:u4", { label: "Budget", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["claude:u5", null, ["ai-icon", "ai-name"]],
       ["claude:u6", null, ["ai-icon", "ai-name"]],
-      ["antigravity", null, ["ai-icon", "ai-name", "ai-reset", "ai-pct"]],
+      ["antigravity", null, ["ai-icon", "ai-name"]],
     ]);
     await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4", "claude:u5", "claude:u6");
     const tileSubs = (await lines()).map((t) => [t.key, t.subs.map((x) => ({ label: x.label, when: x.when, pct: x.pct, pctClasses: x.pctClasses }))]);
@@ -1182,5 +1182,62 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["プロファイル", "none"],
       ["PC", "my-mac"],
     ]);
+  });
+
+  const antigravity = (over: Partial<NonNullable<AiUsageAll["antigravity"]>> = {}): NonNullable<AiUsageAll["antigravity"]> => ({ usedPercent: 46, resetsAt: r4, machines: ["Studio"], ...over });
+
+  it("draws the 5hour line of Antigravity under its Week and the 5hour row of its popup above Week when it has session", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({ ai_usage_all: usageAll([], antigravity({ session: { usedPercent: 30, resetsAt: s1 } })) });
+    await waitForCount(".ai-tile", 1);
+    await openAccounts("antigravity");
+    const [row] = await lines();
+    expect(row.subs.map((x) => [x.label, x.when, x.pct])).toEqual([["Week", formatLocal(r4), "46%"], ["5hour", formatLocalTime(s1), "30%"]]);
+    await tileOf("antigravity").click();
+    expect(await popupRows()).toEqual([["5hour", `30%${formatLocalTime(s1)} まで`], ["Week", "46%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
+  });
+
+  it("draws the Today of Antigravity at the right end of its row and its Today and Budget rows above Week in the popup when it has dayBudget", async () => {
+    await start({ ai_usage_all: usageAll([], antigravity({ dayBudget: { today: 8, todayLevel: "cutting", reserve: 16, reserveLevel: "low" } })) });
+    await waitForCount(".ai-tile", 1);
+    const [row] = await lines();
+    expect([row.row, row.rowWhen, row.rowPct, row.stat]).toEqual([["ai-icon", "ai-name", "ai-stat"], null, null, { label: "Today", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }]);
+    await tileOf("antigravity").click();
+    expect(await popupRows()).toEqual([["Today", "8%"], ["Budget", "16%"], ["Week", "46%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
+  });
+
+  it("draws the Budget of Antigravity at the right end of its row when its Today is 0", async () => {
+    await start({ ai_usage_all: usageAll([], antigravity({ dayBudget: { today: 0, todayLevel: "out", reserve: -4, reserveLevel: "out" } })) });
+    await waitForCount(".ai-tile", 1);
+    const [row] = await lines();
+    expect(row.stat).toEqual({ label: "Budget", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] });
+  });
+
+  it("opens and closes the lines of Antigravity with its own button, apart from its popup", async () => {
+    await start({ ai_usage_all: usageAll([], antigravity()) });
+    await waitForCount(".ai-tile", 1);
+    const toggle = toggleOf("antigravity");
+    await expect(toggle).toHaveAttribute("aria-label", "Antigravity の詳細");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect($(".ai-detail")).not.toExist();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect($(".ai-detail")).toBeDisplayed();
+    await expect($("#account-popup")).not.toBeDisplayed();
+    await tileOf("antigravity").click();
+    await expect($("#account-popup")).toBeDisplayed();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect($(".ai-detail")).not.toExist();
+    await expect($("#account-popup")).toBeDisplayed();
+  });
+
+  it("colours the row of Antigravity when only its 5hour is 80 and over", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({ ai_usage_all: usageAll([], antigravity({ usedPercent: 10, session: { usedPercent: 80, resetsAt: s1 } })) });
+    await waitForCount(".ai-tile", 1);
+    expect((await lines()).map((t) => [t.key, t.hot])).toEqual([["antigravity", true]]);
+    await openAccounts("antigravity");
+    expect((await lines())[0].subs.map((x) => [x.label, x.pctClasses.includes("hot")])).toEqual([["Week", false], ["5hour", true]]);
   });
 });
