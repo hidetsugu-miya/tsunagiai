@@ -2476,7 +2476,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await expect($("#orca-server")).toBeDisplayed();
     await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
     await pickProj("#orca-files-title .orca-files-proj", "\0proj_example-api");
-    expect(await waitForCalls(lspDetect)).toContainEqual({ path: "/work/example-api", environment: null });
+    expect(await waitForCalls(lspDetect, 2)).toContainEqual({ worktree: "/work/example-api", project: "proj_example-api", environment: null });
     await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-api");
   });
 });
