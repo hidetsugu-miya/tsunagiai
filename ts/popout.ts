@@ -19,7 +19,7 @@ import { initToast, toast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { onSchemaFailed } from "./database-schema.js";
 import { setCopy, setCsvReport } from "./database-work.js";
-import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
+import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, resolveServers, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
 import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
@@ -415,7 +415,10 @@ async function init() {
     },
   });
   initLsp({
-    changed: ({ target, project }) => void invoke("orca_popout_lsp_changed", { target, project }).catch(fail),
+    changed: ({ target, project }) => {
+      resolveServers(target, project);
+      void invoke("orca_popout_lsp_changed", { target, project }).catch(fail);
+    },
     started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
   });
   initOrcaDatabase({
