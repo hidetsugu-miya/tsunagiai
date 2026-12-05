@@ -140,6 +140,7 @@ npm run e2e:build   # build the app for E2E (feature e2e)
 npm run e2e         # WebdriverIO
 scripts/check-version.sh   # the source version is the fixed one: 0.0.0 in Cargo.toml and Cargo.lock, none in tauri.conf.json
 .agents/tools/check-icons.sh   # the shape of an icon is written only in ts/icons.ts (index.html has <svg data-svg="..."> and no child)
+.agents/tools/check-html.sh    # src/index.html stays a thin shell (150 lines, no screen sections) and ts/views/*.ts stay within 200 lines; ids are unique across them, and every literal $("id") in ts/ has a source
 ```
 
 `.agents/tools/run-ci.sh` runs the static checks and unit tests above (all but the E2E two) on a clean working tree and writes a record for HEAD, and `.agents/tools/run-e2e.sh` does the same for E2E.
