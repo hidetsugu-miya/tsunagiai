@@ -160,7 +160,6 @@ blocked() {
   mkcommit "$@"
   check_gate "CI・E2E" "$name" "$work2" "git push -u origin HEAD" "変更があります"
 }
-exempt ".agents/rules だけ（記録なし）" .agents/rules/r.md
 exempt "requirements、AGENTS.md、src-tauri/AGENTS.md、.agents/tools/watch-ci.sh（記録なし）" requirements/m.md AGENTS.md src-tauri/AGENTS.md .agents/tools/watch-ci.sh
 exempt ".agents/agents、.agents/evals、.agents/hooks、.agents/hooks.json、.agents/skills（記録なし）" .agents/agents/a.md .agents/evals/e.json .agents/hooks/h.sh .agents/hooks.json .agents/skills/implement/SKILL.md
 blocked ".agents/rules と ts/ が同じ差分（記録なし）" .agents/rules/r.md ts/a.ts
@@ -177,6 +176,9 @@ done
 # README だけの差分は、今までどおりレビューも免除される
 mkcommit README.md
 check_logged_pass "レビュー" "README だけの新しいコミットで push（記録なし、レビューも免除）" "$work2" "git push -u origin HEAD"
+# .agents/rules だけの差分も、レビューも免除される（2026-12-05）
+mkcommit .agents/rules/r.md
+check_logged_pass "レビュー" ".agents/rules だけの新しいコミットで push（記録なし、レビューも免除）" "$work2" "git push -u origin HEAD"
 # 記録のあるコードのコミットの上に、検査の読まないファイルだけのコミットを積むと、CI・E2E は通る（レビューは別）
 mkcommit ts/a.ts
 code=$(git -C "$work2" rev-parse HEAD)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 使い方: release-only-diff.sh [--untested] A B
-# 既定: A..B の差分がリリース作業だけ（README、CHANGELOG、docs）なら exit 0。そうでなければ、外れたパスを標準エラーに出して exit 1。
+# 既定: A..B の差分がリリース作業とルール文書だけ（README、CHANGELOG、docs、.agents/rules）なら exit 0。そうでなければ、外れたパスを標準エラーに出して exit 1。
 # pre-git.sh と post-checks.sh が、記録のあるコミット（または範囲の基点、origin/main）から HEAD までがリリース作業だけかを確かめるのに使う（.agents/rules/review.md）。
-# リリース作業だけなら、HEAD にレビューの合格記録も CI（run-ci.sh）と E2E の記録も求めない（#931）。
+# リリース作業とルール文書だけなら、HEAD にレビューの合格記録も CI（run-ci.sh）と E2E の記録も求めない（#931。ルール文書は 2026-12-05 のオーナーの指示）。
 # --untested: A..B の差分が、静的検査（run-ci.sh）と E2E が読まないファイルだけなら exit 0。そうでなければ、外れたパスを標準エラーに出して exit 1。
 # check-records.sh が使い、HEAD に CI と E2E の記録を求めるかを決める（レビューの免除ではない。#1502）。
 # A か B を解決できないときは exit 2（差分が取れないまま通ることはない）。
@@ -19,10 +19,11 @@ b=$2
 git rev-parse -q --verify "$a^{commit}" >/dev/null || { echo "解決できません: $a" >&2; exit 2; }
 git rev-parse -q --verify "$b^{commit}" >/dev/null || { echo "解決できません: $b" >&2; exit 2; }
 
-# リリース作業のパスか
+# リリース作業かルール文書のパスか（.claude/rules は .agents/rules へのシンボリックリンク）
 release_path() {
   case "$1" in
     README.md | CHANGELOG.md | docs/*) return 0 ;;
+    .agents/rules/* | .claude/rules | .claude/rules/*) return 0 ;;
     *) return 1 ;;
   esac
 }
