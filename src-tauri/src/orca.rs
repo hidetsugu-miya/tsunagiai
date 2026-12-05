@@ -2367,7 +2367,7 @@ pub(crate) fn worktree_listed(path: &str, environment: Option<&str>) -> Result<b
     Ok(worktrees_of(&ps).iter().any(|w| w.path == path))
 }
 
-/// The arguments of `orca worktree rm` for the worktree at `path` (A-59, #2032): no `--force`, and no `--delete-branch`, so the branch stays.
+/// The arguments of `orca worktree rm` for the worktree at `path` (A-59, #2032): no `--force`, and no `--delete-branch`, so the branch stays. `--delete-branch` is not used even when the branch is to go (#2073): Orca takes a branch as merged only into the checkout's HEAD or its tracked branch, never into the feature branch a teammate's branch was merged into, so `teammate::folder_remove_with_branch` deletes it with `git` after this removal.
 fn worktree_rm_args(path: &str, environment: Option<&str>) -> Vec<String> {
     with_environment(
         vec![
