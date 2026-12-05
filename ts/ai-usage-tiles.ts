@@ -13,7 +13,7 @@ import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 
 const AI_USAGE_MS = 60_000;
-// A Week at or over this is drawn in orange.
+// A Week or a 5hour at or over this is drawn in orange, and its account row is coloured.
 const HOT = 80;
 const NONE = "—";
 
@@ -26,6 +26,9 @@ let openKey: string | null = null;
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
 let popupDrawnKey = "";
+// Whether the list under the heading is shown, and the Claude accounts whose lines are shown (by key). Kept for the redraws; not saved, so the app starts with the list open and every account closed.
+let usageOpen = true;
+const openAccounts = new Set<string>();
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -128,12 +131,33 @@ function subOf(label: string, when: string, pct: string, pctClass: string) {
   return sub;
 }
 
+// The Today (while it is above 0) or else the Budget (when there is a reserve) at the right end of the row, with a small label; none when the account has neither.
+function statOf(s: Shown): HTMLElement | null {
+  const b = s.dayBudget;
+  if (!b) return null;
+  let label: string;
+  let pct: number;
+  let level: string | null;
+  if (b.today > 0) {
+    [label, pct, level] = ["Today", b.today, b.todayLevel];
+  } else if (b.reserve != null) {
+    [label, pct, level] = ["Budget", b.reserve, b.reserveLevel ?? null];
+  } else {
+    return null;
+  }
+  const stat = span("ai-stat", "");
+  stat.append(span("ai-stat-label", label), span(`ai-pct${level ? ` ai-level-${level}` : ""}`, `${pct}%`));
+  return stat;
+}
+
+// The button of the row: it opens the popup of the account.
 function tileOf(s: Shown) {
   const tile = tag("button", "ai-tile");
   const login = isLoggedIn(s);
   tile.type = "button";
   tile.dataset.key = s.key;
   tile.dataset.kind = s.kind;
+  tile.dataset.focus = `tile:${s.key}`;
   tile.setAttribute("aria-label", `${s.kind === "claude" ? "Claude" : "Antigravity"}: ${s.name}${login ? "（ログイン中）" : ""}`);
   tile.setAttribute("aria-haspopup", "dialog");
   tile.setAttribute("aria-controls", "account-popup");
@@ -148,22 +172,54 @@ function tileOf(s: Shown) {
   row.append(icon, name);
   // Antigravity has the Week alone, so it stays one line in the columns of the lines under a Claude row (date, then percentage).
   if (s.kind === "antigravity") row.append(span("ai-reset", formatReset(s.resetsAt)), span(`ai-pct${hot(s.usedPercent)}`, `${s.usedPercent}%`));
-  tile.append(row);
-  if (s.kind === "claude") {
-    if (s.profiles.length) {
-      const chips = el("ai-profiles");
-      chips.append(...s.profiles.map((p) => span("ai-profile", p)));
-      tile.append(chips);
-    }
-    tile.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
-    if (s.session) tile.append(subOf("5hour", formatTime(s.session.resetsAt), `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
-    if (s.dayBudget) {
-      tile.append(subOf("Today", "", `${s.dayBudget.today}%`, ` ai-level-${s.dayBudget.todayLevel}`));
-      if (s.dayBudget.reserve != null) tile.append(subOf("Budget", "", `${s.dayBudget.reserve}%`, s.dayBudget.reserveLevel ? ` ai-level-${s.dayBudget.reserveLevel}` : ""));
-    }
+  else {
+    const stat = statOf(s);
+    if (stat) row.append(stat);
   }
+  tile.append(row);
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
+}
+
+// What a Claude account shows when it is opened: the profile chips, the Week and the 5hour.
+function detailOf(s: Shown) {
+  const detail = el("ai-detail");
+  if (s.profiles.length) {
+    const chips = el("ai-profiles");
+    chips.append(...s.profiles.map((p) => span("ai-profile", p)));
+    detail.append(chips);
+  }
+  detail.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
+  if (s.session) detail.append(subOf("5hour", formatTime(s.session.resetsAt), `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
+  return detail;
+}
+
+// A Week or a 5hour at or over HOT colours the whole account row.
+const isHot = (s: Shown) => s.usedPercent >= HOT || (s.session?.usedPercent ?? 0) >= HOT;
+
+// A Claude account: the opening button, the row that opens the popup (two buttons side by side, never one inside the other), and, when opened, its lines. Antigravity has the row alone.
+function accountOf(s: Shown) {
+  const box = el(`ai-account${isHot(s) ? " hot" : ""}`);
+  box.dataset.account = s.key;
+  const head = el("ai-head");
+  if (s.kind === "claude") {
+    const open = openAccounts.has(s.key);
+    const toggle = tag("button", "ai-toggle");
+    toggle.type = "button";
+    toggle.dataset.focus = `toggle:${s.key}`;
+    toggle.setAttribute("aria-label", `${s.name} の詳細`);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.onclick = () => {
+      if (open) openAccounts.delete(s.key);
+      else openAccounts.add(s.key);
+      drawUsage();
+    };
+    head.append(toggle);
+  }
+  head.append(tileOf(s));
+  box.append(head);
+  if (s.kind === "claude" && openAccounts.has(s.key)) box.append(detailOf(s));
+  return box;
 }
 
 function drawTiles(shown: Shown[]) {
@@ -174,10 +230,25 @@ function drawTiles(shown: Shown[]) {
     syncOrcaDock();
     return;
   }
+  const active = document.activeElement;
+  const focus = active instanceof HTMLElement && box.contains(active) ? active.dataset.focus : undefined;
   const head = tag("h2", "orca-dock-head");
-  head.innerHTML = GAUGE_SVG;
-  head.append("AI 使用量");
-  box.replaceChildren(head, ...shown.map(tileOf));
+  const toggle = tag("button", "ai-head-toggle");
+  toggle.type = "button";
+  toggle.dataset.focus = "head";
+  toggle.setAttribute("aria-expanded", String(usageOpen));
+  toggle.innerHTML = GAUGE_SVG;
+  toggle.append(span("ai-head-label", "AI 使用量"));
+  toggle.onclick = () => {
+    usageOpen = !usageOpen;
+    // The rows go, so the popup of one of them goes too.
+    if (!usageOpen) openKey = null;
+    drawUsage();
+  };
+  head.append(toggle);
+  box.replaceChildren(head, ...(usageOpen ? shown.map(accountOf) : []));
+  // A redraw replaces the buttons, so the focus is put back on the one that had it.
+  if (focus) [...box.querySelectorAll<HTMLElement>("[data-focus]")].find((n) => n.dataset.focus === focus)?.focus();
   syncOrcaDock();
 }
 
@@ -271,7 +342,7 @@ function drawPopup(shown: Shown[]) {
 // Draws the tiles and the open popup from the last answer and the usable state of Claude. Each is drawn again only when what it shows changed.
 export function drawUsage() {
   const shown = shownAll();
-  const key = JSON.stringify([shown, loggedInEmail()]);
+  const key = JSON.stringify([shown, loggedInEmail(), usageOpen, [...openAccounts]]);
   if (key !== drawnKey) {
     drawnKey = key;
     drawTiles(shown);

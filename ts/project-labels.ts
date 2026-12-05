@@ -96,6 +96,21 @@ function placeEdit(pop: HTMLElement, anchor: HTMLElement) {
   pop.style.top = `${Math.max(8, Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 8))}px`;
 }
 
+// Called before the list is drawn again: when the focus is on a project's edit button, the function it returns puts the focus on that project's new button (A-56). The new button is hidden until it has the focus, so it is shown for the moment of the call.
+export function keepLabelEditFocus() {
+  const active = document.activeElement as HTMLElement | null;
+  if (active === null || !active.classList.contains("orca-label-edit")) return () => {};
+  const environment = active.dataset.labelEnvironment ?? null;
+  const project = active.dataset.labelProject ?? "";
+  return () => {
+    const button = buttonOf(environment, project);
+    if (button === undefined) return;
+    button.style.visibility = "visible";
+    button.focus({ preventScroll: true });
+    button.style.removeProperty("visibility");
+  };
+}
+
 // Called after the list was drawn again: the popup stays (with what was typed in it) under its project's new button, and goes when the project's row is gone.
 export function syncLabelEdit() {
   if (edit === null) return;

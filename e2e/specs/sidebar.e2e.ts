@@ -602,27 +602,39 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         return [e.querySelector(".ai-name-text")!.textContent, e.querySelector(".ai-login") ? "●" : ""].join(" ").trim();
       }),
     );
-  // What each tile holds under its first line: the children of `.ai-row`, the profile chips, and each `.ai-sub` (its label, date or time, percentage and the classes of the percentage).
+  // What each account holds: the opening button's state, the colour class, the children of `.ai-row` and its Today or Budget at the right end, and, when it is opened, the profile chips and each `.ai-sub` (its label, date or time, percentage and the classes of the percentage).
   const lines = () =>
     browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>(".ai-tile")].map((tile) => ({
-        key: tile.dataset.key,
-        row: [...tile.querySelector<HTMLElement>(".ai-row")!.children].map((c) => c.className),
-        rowWhen: tile.querySelector(".ai-row > .ai-reset")?.textContent ?? null,
-        rowPct: tile.querySelector(".ai-row > .ai-pct")?.textContent ?? null,
-        chips: [...tile.querySelectorAll(".ai-profiles > .ai-profile")].map((c) => c.textContent),
-        chipRows: tile.querySelectorAll(".ai-profiles").length,
-        subs: [...tile.querySelectorAll<HTMLElement>(".ai-sub")].map((sub) => ({
-          order: [...sub.children].map((c) => c.classList[0]),
-          label: sub.querySelector(".ai-sub-label")!.textContent,
-          when: sub.querySelector(".ai-reset")!.textContent,
-          pct: sub.querySelector(".ai-pct")!.textContent,
-          pctClasses: [...sub.querySelector(".ai-pct")!.classList],
-        })),
-        // The order of the parts of the tile: the first line, the chips, then the lines.
-        parts: [...tile.children].map((c) => c.classList[0]),
-      })),
+      [...document.querySelectorAll<HTMLElement>(".ai-account")].map((box) => {
+        const tile = box.querySelector<HTMLElement>(".ai-tile")!;
+        const stat = tile.querySelector(".ai-stat");
+        return {
+          key: tile.dataset.key,
+          hot: box.classList.contains("hot"),
+          toggle: box.querySelector(".ai-toggle")?.getAttribute("aria-expanded") ?? null,
+          row: [...tile.querySelector<HTMLElement>(".ai-row")!.children].map((c) => c.className),
+          rowWhen: tile.querySelector(".ai-row > .ai-reset")?.textContent ?? null,
+          rowPct: tile.querySelector(".ai-row > .ai-pct")?.textContent ?? null,
+          stat: stat ? { label: stat.querySelector(".ai-stat-label")!.textContent, pct: stat.querySelector(".ai-pct")!.textContent, pctClasses: [...stat.querySelector(".ai-pct")!.classList] } : null,
+          chips: [...box.querySelectorAll(".ai-detail .ai-profiles > .ai-profile")].map((c) => c.textContent),
+          chipRows: box.querySelectorAll(".ai-profiles").length,
+          subs: [...box.querySelectorAll<HTMLElement>(".ai-detail .ai-sub")].map((sub) => ({
+            order: [...sub.children].map((c) => c.classList[0]),
+            label: sub.querySelector(".ai-sub-label")!.textContent,
+            when: sub.querySelector(".ai-reset")!.textContent,
+            pct: sub.querySelector(".ai-pct")!.textContent,
+            pctClasses: [...sub.querySelector(".ai-pct")!.classList],
+          })),
+          // The order of the parts of the account: the row, then the lines of an opened account.
+          parts: [...box.children].map((c) => c.classList[0]),
+        };
+      }),
     );
+  const toggleOf = (key: string) => $(`.ai-account[data-account="${key}"] .ai-toggle`);
+  // Opens the lines of the accounts, one press each (every account starts closed).
+  const openAccounts = async (...keys: string[]) => {
+    for (const key of keys) await toggleOf(key).click();
+  };
   const tileOf = (key: string) => $(`.ai-tile[data-key="${key}"]`);
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
@@ -640,49 +652,69 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
     expect(await drawn()).toEqual(["AI 使用量", "Claude@Example.com ●", "home@example.com", "only@example.com", "Antigravity"]);
+    // Every Claude account starts closed: its row alone, no chips and no lines. Antigravity has no opening button.
+    expect((await lines()).map((t) => [t.key, t.toggle, t.parts, t.row])).toEqual([
+      ["claude:u1", "false", ["ai-head"], ["ai-icon", "ai-name"]],
+      ["claude:u2", "false", ["ai-head"], ["ai-icon", "ai-name"]],
+      ["claude:u3", "false", ["ai-head"], ["ai-icon", "ai-name"]],
+      ["antigravity", null, ["ai-head"], ["ai-icon", "ai-name", "ai-reset", "ai-pct"]],
+    ]);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3");
     const ordered = ["ai-sub-label", "ai-reset", "ai-pct"];
     expect(await lines()).toEqual([
       {
         key: "claude:u1",
+        hot: false,
+        toggle: "true",
         row: ["ai-icon", "ai-name"],
         rowWhen: null,
         rowPct: null,
+        stat: null,
         chips: ["work", "side"],
         chipRows: 1,
         subs: [{ order: ordered, label: "Week", when: formatLocal(r1), pct: "42%", pctClasses: ["ai-pct"] }],
-        parts: ["ai-row", "ai-profiles", "ai-sub"],
+        parts: ["ai-head", "ai-detail"],
       },
       {
         key: "claude:u2",
+        hot: true,
+        toggle: "true",
         row: ["ai-icon", "ai-name"],
         rowWhen: null,
         rowPct: null,
+        stat: null,
         chips: ["home"],
         chipRows: 1,
         subs: [{ order: ordered, label: "Week", when: formatLocal(r2), pct: "83%", pctClasses: ["ai-pct", "hot"] }],
-        parts: ["ai-row", "ai-profiles", "ai-sub"],
+        parts: ["ai-head", "ai-detail"],
       },
       // An account that only ~/.claude holds has no profile, so no row of chips.
       {
         key: "claude:u3",
+        hot: false,
+        toggle: "true",
         row: ["ai-icon", "ai-name"],
         rowWhen: null,
         rowPct: null,
+        stat: null,
         chips: [],
         chipRows: 0,
         subs: [{ order: ordered, label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }],
-        parts: ["ai-row", "ai-sub"],
+        parts: ["ai-head", "ai-detail"],
       },
       // Antigravity has only the Week, so it stays one line: the name, the date, then the percentage.
       {
         key: "antigravity",
+        hot: false,
+        toggle: null,
         row: ["ai-icon", "ai-name", "ai-reset", "ai-pct"],
         rowWhen: formatLocal(r4),
         rowPct: "67%",
+        stat: null,
         chips: [],
         chipRows: 0,
         subs: [],
-        parts: ["ai-row"],
+        parts: ["ai-head"],
       },
     ]);
     expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
@@ -692,6 +724,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   it("draws 80% and over in orange, and no other number", async () => {
     await start({ ai_usage_all: usageAll([account({ accountUuid: "u1", usedPercent: 79 }), account({ accountUuid: "u2", usedPercent: 80 }), account({ accountUuid: "u3", usedPercent: 95 })]) });
     await waitForCount(".ai-tile", 3);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3");
     expect(await browser.execute(() => [...document.querySelectorAll(".ai-pct.hot")].map((n) => n.textContent))).toEqual(["80%", "95%"]);
     // The popup says the same of the account that is pressed.
     await tileOf("claude:u2").click();
@@ -816,11 +849,14 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   it("reads ai_usage_all by the period, and draws the new answer in the tiles and in the open popup, until the account leaves it", async () => {
     await start({ machine_resources: [], ...timers({ aiUsage: 300, machineResources: 600_000 }) });
     await waitForCount(".ai-tile", 4);
+    await openAccounts("claude:u1");
     await tileOf("claude:u1").click();
     const next = answer();
     next.claudeAccounts[0] = { ...next.claudeAccounts[0], usedPercent: 91 };
     await mock("ai_usage_all", next);
     await waitForText("#ai-usage", "91%");
+    // The opened account stays opened across the redraw.
+    await expect(toggleOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
     expect(await popupRows()).toEqual([["Week", "91%"], ["Limit", formatLocal(r1)], ["プロファイル", "work・side"], ["PC", "Studio、Laptop"]]);
     await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
     await mock("ai_usage_all", usageAll(next.claudeAccounts.slice(1), null));
@@ -901,6 +937,90 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls(machines);
   });
 
+  it("opens and closes the heading of the list (open at first), keeping what each account had and closing the popup", async () => {
+    await start();
+    await waitForCount(".ai-tile", 4);
+    const head = $("#ai-usage .ai-head-toggle");
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    await openAccounts("claude:u1");
+    await tileOf("claude:u2").click();
+    await expect($("#account-popup")).toBeDisplayed();
+    // The press of a button gives it no focus in WKWebView, so the focus is put there as a keyboard does.
+    await browser.execute(() => {
+      const button = document.querySelector<HTMLElement>("#ai-usage .ai-head-toggle")!;
+      button.focus();
+      button.click();
+    });
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    // Only the heading is left, still on screen, and the popup went with the rows.
+    expect(await drawn()).toEqual(["AI 使用量"]);
+    await expect($("#ai-usage")).toBeDisplayed();
+    await expect($("#account-popup")).not.toBeDisplayed();
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    expect(await drawn()).toHaveLength(5);
+    expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", null]]);
+    // The focus stayed on the heading across its redraws.
+    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("head");
+  });
+
+  it("opens an account with its own button (closed at first), showing the chips, the Week and the 5hour, and keeps the address row for the popup", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({ ai_usage_all: usageAll([account({ accountUuid: "u1", email: "one@example.com", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 30, resetsAt: s1 } })], null) });
+    await waitForCount(".ai-tile", 1);
+    const toggle = toggleOf("claude:u1");
+    await expect(toggle).toHaveAttribute("aria-label", "one@example.com の詳細");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect($(".ai-detail")).not.toExist();
+    // The two buttons are side by side: none holds another.
+    expect(await browser.execute(() => document.querySelectorAll("#ai-usage button button").length)).toBe(0);
+    await browser.execute(() => {
+      const button = document.querySelector<HTMLElement>(".ai-toggle")!;
+      button.focus();
+      button.click();
+    });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect($(".ai-detail")).toBeDisplayed();
+    const [row] = await lines();
+    expect([row.chips, row.subs.map((x) => [x.label, x.when, x.pct])]).toEqual([["work"], [["Week", formatLocal(r1), "13%"], ["5hour", formatLocalTime(s1), "30%"]]]);
+    // The focus is on the new button of the account, and the popup is not opened by it.
+    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("toggle:claude:u1");
+    await expect($("#account-popup")).not.toBeDisplayed();
+    // The address row opens the popup and leaves the lines as they are.
+    await tileOf("claude:u1").click();
+    await expect($("#account-popup")).toBeDisplayed();
+    await expect($("#account-popup .popup-email")).toHaveText("one@example.com");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect($(".ai-detail")).not.toExist();
+    // The popup is still the account's, at the row's height.
+    await expect($("#account-popup")).toBeDisplayed();
+  });
+
+  it("colours the row of an account whose Week or 5hour is 80 and over, and of Antigravity at 80 and over, whether it is opened or not", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll(
+        [
+          account({ accountUuid: "u1", usedPercent: 85, resetsAt: r1, session: { usedPercent: 10, resetsAt: s1 } }),
+          account({ accountUuid: "u2", usedPercent: 10, resetsAt: r2, session: { usedPercent: 90, resetsAt: s1 } }),
+          account({ accountUuid: "u3", usedPercent: 79, resetsAt: r3, session: { usedPercent: 79, resetsAt: s1 } }),
+          account({ accountUuid: "u4", usedPercent: 80, resetsAt: r3, session: null }),
+        ],
+        { usedPercent: 80, resetsAt: r4, machines: ["Studio"] },
+      ),
+    });
+    await waitForCount(".ai-tile", 5);
+    const hots = async () => (await lines()).filter((t) => t.hot).map((t) => t.key);
+    expect(await hots()).toEqual(["claude:u1", "claude:u2", "claude:u4", "antigravity"]);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3");
+    expect(await hots()).toEqual(["claude:u1", "claude:u2", "claude:u4", "antigravity"]);
+    // Below 80 in both: no colour.
+    await expect($('.ai-account[data-account="claude:u3"]')).not.toHaveElementClass("hot");
+  });
+
   it("draws the 5-hour session row in the tile and popup only for Claude accounts with session, highlighting 80% and over", async () => {
     const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
     const s2 = Math.floor(Date.now() / 1000) + 4 * 3600;
@@ -915,6 +1035,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ),
     });
     await waitForCount(".ai-tile", 4);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3");
     const subsOf = async () => (await lines()).map((t) => [t.key, t.subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])]);
     expect(await subsOf()).toEqual([
       ["claude:u1", [["Week", formatLocal(r1), "13%", false], ["5hour", formatLocalTime(s1), "85%", true]]],
@@ -1000,11 +1121,31 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
             session: null,
             dayBudget: null,
           }),
+          account({
+            accountUuid: "u6",
+            profiles: ["zero"],
+            usedPercent: 20,
+            resetsAt: r3,
+            session: null,
+            dayBudget: { today: 0, todayLevel: "out", reserve: null, reserveLevel: null },
+          }),
         ],
         { usedPercent: 46, resetsAt: r4, machines: ["Studio"] },
       ),
     });
-    await waitForCount(".ai-tile", 6);
+    await waitForCount(".ai-tile", 7);
+    // At the right end of the row: the Today while it is above 0, else the Budget (a negative one too), else nothing.
+    expect((await lines()).map((t) => [t.key, t.stat, t.row])).toEqual([
+      ["claude:u1", { label: "Today", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u2", { label: "Today", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u3", { label: "Today", pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u4", { label: "Budget", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u5", null, ["ai-icon", "ai-name"]],
+      ["claude:u6", null, ["ai-icon", "ai-name"]],
+      ["antigravity", null, ["ai-icon", "ai-name", "ai-reset", "ai-pct"]],
+    ]);
+    // The lines of an opened account hold no Today and no Budget.
+    await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4", "claude:u5", "claude:u6");
     const tileSubs = (await lines()).map((t) => [t.key, t.subs.map((x) => ({ label: x.label, when: x.when, pct: x.pct, pctClasses: x.pctClasses }))]);
     expect(tileSubs).toEqual([
       [
@@ -1012,35 +1153,23 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         [
           { label: "Week", when: formatLocal(r1), pct: "12%", pctClasses: ["ai-pct"] },
           { label: "5hour", when: formatLocalTime(s1), pct: "30%", pctClasses: ["ai-pct"] },
-          { label: "Today", when: "", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] },
         ],
       ],
       [
         "claude:u2",
-        [
-          { label: "Week", when: formatLocal(r2), pct: "38%", pctClasses: ["ai-pct"] },
-          { label: "Today", when: "", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] },
-          { label: "Budget", when: "", pct: "16%", pctClasses: ["ai-pct", "ai-level-low"] },
-        ],
+        [{ label: "Week", when: formatLocal(r2), pct: "38%", pctClasses: ["ai-pct"] }],
       ],
       [
         "claude:u3",
-        [
-          { label: "Week", when: formatLocal(r3), pct: "55%", pctClasses: ["ai-pct"] },
-          { label: "Today", when: "", pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] },
-          { label: "Budget", when: "", pct: "5%", pctClasses: ["ai-pct", "ai-level-low"] },
-        ],
+        [{ label: "Week", when: formatLocal(r3), pct: "55%", pctClasses: ["ai-pct"] }],
       ],
       [
         "claude:u4",
-        [
-          { label: "Week", when: formatLocal(r3), pct: "100%", pctClasses: ["ai-pct", "hot"] },
-          { label: "Today", when: "", pct: "0%", pctClasses: ["ai-pct", "ai-level-out"] },
-          { label: "Budget", when: "", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] },
-        ],
+        [{ label: "Week", when: formatLocal(r3), pct: "100%", pctClasses: ["ai-pct", "hot"] }],
       ],
       // Without dayBudget the account has the Week only: no Today and no Budget.
       ["claude:u5", [{ label: "Week", when: formatLocal(r3), pct: "10%", pctClasses: ["ai-pct"] }]],
+      ["claude:u6", [{ label: "Week", when: formatLocal(r3), pct: "20%", pctClasses: ["ai-pct"] }]],
       ["antigravity", []],
     ]);
 

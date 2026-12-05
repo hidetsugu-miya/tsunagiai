@@ -114,6 +114,14 @@ const GROUP_START_ACK_TIMEOUT: Duration = GROUP_START_ACK;
 const GROUP_START_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `Hub::push` takes in all for a `project_group.start`.
 const GROUP_START_WAIT: Duration = Duration::from_secs(335);
+/// How long the daemon waits for the app's answer to a `mail.inbox` and a `mail.thread` (M-16, #2107): the app reads Gmail with up to `MAX_RETRIES` retries on a rate limit, each waiting at most 30 seconds (`Retry-After`), so the three requests and the two waits fit, with room to spare.
+const MAIL_ACK: Duration = Duration::from_secs(75);
+#[cfg(not(test))]
+const MAIL_ACK_TIMEOUT: Duration = MAIL_ACK;
+#[cfg(test)]
+const MAIL_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long `Hub::push` takes in all for a `mail.inbox` and a `mail.thread`.
+const MAIL_WAIT: Duration = Duration::from_secs(80);
 /// The pushes that wait for the connection at once.
 const PUSH_QUEUE: usize = 8;
 
@@ -615,7 +623,7 @@ struct PushWaits {
     whole: Duration,
 }
 
-/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and the pushes of the talk, the state and the folders of A-59 (#2051), which run Orca of the environment, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group. The daemon reads the method for this and nothing else of the request.
+/// The waits of `request`: `PUSH_ACK_TIMEOUT` and `PUSH_WAIT`, except for `db.query` (D-11, #1730), which may run a script/query, `mcp.auth_browser`, `teammate.start` (A-59, #1940), which starts a session, and the pushes of the talk, the state and the folders of A-59 (#2051), which run Orca of the environment, `teammate.stop` (A-59, #1996), which closes one, and `project_group.start` (A-59, #1941), which starts one in each project of a group, and `mail.inbox` and `mail.thread` (M-16, #2107), which the app answers with the retries of a rate limit. The daemon reads the method for this and nothing else of the request.
 fn waits(request: &PushRequest) -> PushWaits {
     if request.method == crate::database::query::QUERY_METHOD {
         PushWaits {
@@ -643,6 +651,13 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: GROUP_START_ACK_TIMEOUT,
             whole: GROUP_START_WAIT,
+        }
+    } else if request.method == crate::mail_push::INBOX_METHOD
+        || request.method == crate::mail_push::THREAD_METHOD
+    {
+        PushWaits {
+            ack: MAIL_ACK_TIMEOUT,
+            whole: MAIL_WAIT,
         }
     } else {
         PushWaits {
@@ -2442,6 +2457,17 @@ mod tests {
                     + crate::orca::WRITE_TIMEOUT
         );
         assert!(GROUP_START_WAIT > GROUP_START_ACK);
+        // `mail.inbox` and `mail.thread` wait for the app's reads of Gmail with the retries of a rate limit: `MAX_RETRIES` retries, each waiting at most 30 seconds.
+        for method in [
+            crate::mail_push::INBOX_METHOD,
+            crate::mail_push::THREAD_METHOD,
+        ] {
+            let mail = waits(&request(method));
+            assert!(mail.ack > other.ack && mail.whole > other.whole, "{method}");
+            assert!(mail.whole > mail.ack, "{method}");
+        }
+        assert!(MAIL_ACK > Duration::from_secs(30) * tsunagiai_core::api_error::MAX_RETRIES as u32);
+        assert!(MAIL_WAIT > MAIL_ACK);
     }
 
     #[tokio::test]

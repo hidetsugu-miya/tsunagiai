@@ -1,10 +1,10 @@
-// The load of the machines in the development screen's bottom dock (A-48, #1700, #1811): inside `#orca-dock > #orca-resources`, CPU and memory of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with them and their details.
+// The load of the machines in the development screen's footer (A-48, #1700, #1811, #2117): inside `#orca-footer > #orca-resources`, CPU and memory of this Mac and each saved environment on one line; pressed, opens the pane "リソース" from the right with them and their details.
 // Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read by the period does not start while the window is hidden, while neither the development screen nor the pane is on screen, or while the one before it is not back; one starts at once when the development screen comes on screen, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
-import { onOrcaShown, orcaShown, syncOrcaDock } from "./ai-usage-tiles.js";
+import { onOrcaShown, orcaShown } from "./ai-usage-tiles.js";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { ACTIVITY_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
+import { MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
 const RESOURCES_MS = 5_000;
@@ -51,23 +51,16 @@ function dockKeyOf(list: MachineResources[] | null): string {
   return JSON.stringify(list.map((m) => [m.name, m.error === null, m.cpuPercent, m.memoryPercent]));
 }
 
-function drawDock() {
+// With no machine the footer is hidden with its row of machines.
+function drawFooter() {
   const key = dockKeyOf(resources);
   if (key === dockKey) return;
   dockKey = key;
   const box = $("orca-resources");
-  if (!resources || resources.length === 0) {
-    box.hidden = true;
-    box.replaceChildren();
-    syncOrcaDock();
-    return;
-  }
-  box.hidden = false;
-  const head = tag("h2", "orca-dock-head");
-  head.innerHTML = ACTIVITY_SVG;
-  head.append("リソース");
-  box.replaceChildren(head, ...resources.map(machineRow));
-  syncOrcaDock();
+  const list = resources ?? [];
+  box.hidden = list.length === 0;
+  $("orca-footer").hidden = list.length === 0;
+  box.replaceChildren(...list.map(machineRow));
 }
 
 // A line of the pane: the key, the number, and under them the small text (the load and the cores, the bytes) when there is one.
@@ -96,7 +89,7 @@ function drawPane() {
 }
 
 const draw = () => {
-  drawDock();
+  drawFooter();
   drawPane();
 };
 
@@ -135,7 +128,7 @@ function toggle() {
 
 export function initMachineStats() {
   $("resource-pane-close").onclick = close;
-  // A press outside the pane (the dock's own rows excepted, which toggle it) closes it.
+  // A press outside the pane (the footer's own rows excepted, which toggle it) closes it.
   document.addEventListener("mousedown", (e) => {
     const target = e.target as Element;
     if (isOpen() && !$("resource-pane").contains(target) && !$("orca-resources").contains(target)) close();

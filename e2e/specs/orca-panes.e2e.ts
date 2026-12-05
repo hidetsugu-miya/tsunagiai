@@ -2219,6 +2219,26 @@ describe("orca: the label of a project (A-56)", () => {
     expect(shown.chipRight).toBeLessThanOrEqual(shown.buttonLeft);
   });
 
+  it("cuts the name and then the label when the list is narrow, so that the label, the chip and the button lie on none of one another and leave no row", async () => {
+    const place = "Studio-production-pc";
+    const long = { ...labelOf("studio-1", place), text: "あいうえおかきくけこさしすせそたちつてと" };
+    await openStopped(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: place, environments: [place], local: beside([], []) }), { project_labels: [long] }, 1);
+    await browser.execute(() => (document.querySelector<HTMLElement>("#orca-list")!.style.width = "260px"));
+    const box = () =>
+      browser.execute(() => {
+        const r = (s: string) => document.querySelector(`#orca-stopped-feed ${s}`)!.getBoundingClientRect();
+        return { rowRight: r(".orca-project").right, nameRight: r(".orca-project-name").right, labelLeft: r(".project-label").left, labelRight: r(".project-label").right, chipLeft: r(".orca-env").left, chipRight: r(".orca-env").right, buttonLeft: r(".orca-label-edit").left };
+      });
+    const hidden = await box();
+    expect(hidden.nameRight).toBeLessThanOrEqual(hidden.labelLeft);
+    expect(hidden.labelRight).toBeLessThanOrEqual(hidden.chipLeft);
+    expect(hidden.chipRight).toBeLessThanOrEqual(hidden.rowRight);
+    await openEdit("studio-1");
+    const shown = await box();
+    expect(shown.labelRight).toBeLessThanOrEqual(shown.chipLeft);
+    expect(shown.chipRight).toBeLessThanOrEqual(shown.buttonLeft);
+  });
+
   it("saves the text and the color with the project's place and key, draws the label and closes the popup", async () => {
     await openStopped();
     const set = await mock("project_label_set", [labelOf("example-app")]);
@@ -2321,6 +2341,43 @@ describe("orca: the label of a project (A-56)", () => {
       await sendStream(streamList([], [orcaWorktree("studio-2", "main")]));
       await waitForCount("#orca-stopped-feed .orca-project", 1);
       await waitForCount(POP, 0);
+    });
+
+    it("puts the focus on a project's new edit button when the list is drawn again", async () => {
+      await openStopped(orcaOverview([], trees(), studioOnly), {}, 2);
+      await waitForCalls("orca_stream_open");
+      // The E2E app has no window focus, so :focus-visible does not apply and the button would be hidden (and lose the focus) once the inline visibility is gone: keep the old button visible while it holds the focus, and record the calls of focus() of the page.
+      await browser.execute(() => {
+        const w = window as unknown as { __oldButton: HTMLElement; __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[]; __focus: HTMLElement["focus"] };
+        const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
+        button.style.visibility = "visible";
+        button.focus();
+        w.__oldButton = button;
+        w.__focusCalls = [];
+        w.__focus = HTMLElement.prototype.focus;
+        const original = w.__focus;
+        HTMLElement.prototype.focus = function (this: HTMLElement, ...args: Parameters<HTMLElement["focus"]>) {
+          w.__focusCalls.push({ project: this.dataset.labelProject ?? null, connected: this.isConnected, replaced: this !== w.__oldButton, inline: this.style.visibility });
+          return original.apply(this, args);
+        };
+      });
+      try {
+        await sendStream(streamList([], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "feat/x")]));
+        await browser.waitUntil(async () => (await textsOf("#orca-stopped-feed .orca-worktree-branch")).includes("feat/x"), { timeoutMsg: "the list was not drawn again" });
+        const result = await browser.execute(() => {
+          const w = window as unknown as { __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[] };
+          const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
+          return { calls: w.__focusCalls.filter((c) => c.project === "proj_studio-2" && c.connected && c.replaced), inline: button.style.visibility };
+        });
+        // The new button had the focus called, while it was shown, and was given back to the stylesheet after.
+        expect(result.calls).toEqual([{ project: "proj_studio-2", connected: true, replaced: true, inline: "visible" }]);
+        expect(result.inline).toBe("");
+      } finally {
+        await browser.execute(() => {
+          const w = window as unknown as { __focus: HTMLElement["focus"] };
+          HTMLElement.prototype.focus = w.__focus;
+        });
+      }
     });
 
     it("draws a label again when the labels change", async () => {
