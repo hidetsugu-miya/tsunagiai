@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.114.14
+
+リリースビルド短縮に向けて、Slack・Sentry（`tsunagiai-slack`）、メール・カレンダー（`tsunagiai-mail`）、Notion・Todoist（`tsunagiai-notion`・`tsunagiai-todoist`）、Database（`tsunagiai-database`）を Cargo ワークスペースの独立クレートへ切り出し、全体の約 45.5%（69,570 行）を未変更時キャッシュ対象にした（#2081、#2082、#2083、#2084）。あわせて、ワークスペース構成を守るルールと Claude Code・Antigravity 共通の編集後フック・CI 検査を追加した（#2092）。アプリの動作や画面の変更はない。
+
 ## v0.114.13
 
 A-59: 保存した環境のプロジェクトでチームメイトを起動するとき、待ち時間が実際の経路より短くて時間切れになり得る不具合を直した（#1958）。あわせて開発ツールのバグ 3 件（`use-worktree.sh` のロック配置と掃除、`release-only-diff.sh` の除外漏れ、`run-e2e.sh` の `(2m)` / `(500ms)` 集計漏れ）を修正した（#1988、#1982、#1983）。
