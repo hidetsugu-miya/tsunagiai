@@ -19,6 +19,12 @@ case "$abs" in
   "$root"/ts/*.ts|"$root"/src/index.html)
     [ -x "$root/.agents/tools/check-icons.sh" ] && { out=$("$root/.agents/tools/check-icons.sh" "$abs" 2>&1) || { echo "$out" >&2; exit 2; }; }
     ;;
+esac
+# index.html は薄いシェルに、画面は ts/views/ に保つ。シェルの行数・画面要素の直置き・ts/views の行数・id の重複・$("id") の参照先を、その checkout の check-html.sh で木全体について検査する（無ければ省く。#2133）。
+case "$abs" in
+  "$root"/ts/*.ts|"$root"/src/index.html|"$root"/src/popout.html)
+    [ -x "$root/.agents/tools/check-html.sh" ] && { out=$("$root/.agents/tools/check-html.sh" "$root" 2>&1) || { echo "$out" >&2; exit 2; }; }
+    ;;
   "$root"/e2e/*.ts|"$root"/wdio.conf.ts)
     # E2E の固定スリープ再導入・増加、waitforInterval 劣化、spec 肥大化を編集直後に止める（#1980）。
     [ -x "$root/.agents/tools/check-e2e-speed.sh" ] && { out=$(cd "$root" && "$root/.agents/tools/check-e2e-speed.sh" 2>&1) || { echo "$out" >&2; exit 2; }; }

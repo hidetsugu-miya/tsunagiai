@@ -45,6 +45,8 @@ gate "tsc (e2e)" mise exec -- npm run e2e:check
 gate "tsc (README の撮影用 spec)" mise exec -- npx tsc --noEmit -p .agents/skills/readme-product/shots/tsconfig.json
 # アイコンの形が ts/icons.ts の外に書かれていないか（編集のたびに post-edit.sh も同じ検査をする）。
 gate "アイコンの形の置き場所" .agents/tools/check-icons.sh
+# src/index.html を薄いシェルに、画面を ts/views/ に保つ（編集のたびに post-edit.sh も同じ検査をする。#2133）。
+gate "HTML シェルとビュー分割" .agents/tools/check-html.sh
 # E2E の固定スリープ増加や spec 肥大化・未登録 spec 集中を防ぐ（#1980）。
 gate "E2E の速度ガード" .agents/tools/check-e2e-speed.sh
 # Cargo ワークスペース構成の整合性（#2092）。
