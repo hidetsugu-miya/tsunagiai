@@ -422,16 +422,25 @@ const plusOff = () => busy || waiting() || !loaded;
 
 const isMember = (key: string, environment: string | null) => groupTab?.content.projects.some((p) => p.projectKey === key && p.environment === environment) ?? false;
 
-// Puts the project of `worktree` in the saved group of the window (A-16, `project_group_add_project`), as the Orca screen does for a launch outside its group: true when the project is a member or was added, false when the window holds no saved group (a single project's) or the add failed (its card is shown). The window learns the new member when the Orca screen gives it the tab again.
+// Puts the project of `worktree` in the group of the window (A-16, A-46), as the Orca screen does for a launch outside its group: true when the project is a member or was added, false when it could not be (its card is shown). A saved group takes it by `project_group_add_project`; a single project's window makes a group named after its project of the two (`project_group_create`, #2069). The window learns the new member, and a new group, when the Orca screen gives it the tab again.
 async function joinGroup(worktree: OrcaWorktree): Promise<boolean> {
   if (groupTab === null) return false;
   const environment = placeOf(worktree);
   if (isMember(worktree.projectKey, environment)) return true;
   const name = groupTab.content.groupName;
-  if (name === null) return false;
   const project: GroupProject = { environment, path: mainWorktreeOf({ environment, projectKey: worktree.projectKey })?.path ?? worktree.path };
   try {
-    await invoke("project_group_add_project", { name, project });
+    if (name !== null) {
+      await invoke("project_group_add_project", { name, project });
+      return true;
+    }
+    const current = groupTab.content.projects[0];
+    const path = current === undefined ? undefined : mainWorktreeOf(current)?.path;
+    if (current === undefined || path === undefined) {
+      host.fail("プロジェクトのパスが見つかりません");
+      return false;
+    }
+    await invoke("project_group_create", { name: projectNameOf(current), color: null, projects: [{ environment: current.environment, path }, project] });
     return true;
   } catch (e) {
     host.fail(e);

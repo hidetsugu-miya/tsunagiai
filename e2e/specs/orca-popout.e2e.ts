@@ -6,8 +6,8 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, orcaOverview, pickItem, pressPlus, SCRATCHPAD, TERMINAL, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, TERMINAL, typeIn, waitForText } from "../orca-support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1605,17 +1605,50 @@ describe("orca: the window of a tab (A-46)", () => {
         await expect($(PLUS)).toBeEnabled();
       });
 
-      it("leaves a single project's window as it is when another project is started, with no group to join and no wait", async () => {
-        await openWindow(groupOf(APP, null), base());
+      it("makes a group of a single project's window and the project started in, and selects the new tab once the window is the group's (#2069)", async () => {
+        await openWindow(groupOf(APP, null), base(timers({ orcaClock: 300 })));
         await expect($(PLUS)).toBeEnabled();
         const create = await mock("orca_terminal_create", { paneKey: null, handle: "term_api" });
+        const made = await mock("project_group_create", []);
         const add = await mock("project_group_add_project", []);
         await pressPlus(PLUS);
         await switchTo("example-api");
         await pickItem(TERMINAL);
         expect(await waitForCalls(create)).toEqual([{ path: "/work/example-api", environment: null }]);
-        await expect($(PLUS)).toBeEnabled();
+        expect(await waitForCalls(made)).toEqual([
+          {
+            name: "example-app",
+            color: null,
+            projects: [
+              { environment: null, path: "/work/example-app" },
+              { environment: null, path: "/work/example-api" },
+            ],
+          },
+        ]);
         expect(await callsOf(add)).toEqual([]);
+        await expect($(PLUS)).toBeDisabled();
+        await mock("orca_overview", orcaOverview([appRow()], worktrees(), { terminals: [orcaTerminal("example-api", "zsh", { handle: "term_api" })] }));
+        await mock("orca_panes", layout(APP_TAB, "orca:term_api"));
+        // The Orca screen gives the window the new group in place of the single project.
+        const members = [
+          { environment: null, projectKey: "proj_example-app" },
+          { environment: null, projectKey: "proj_example-api" },
+        ];
+        await sendPopoutTab({ ...groupOf(members), tab: "group:example-app", project: "group:example-app", title: "example-app", content: { kind: "group", groupId: "group:example-app", groupName: "example-app", projects: members, streamed: [] } });
+        await browser.waitUntil(() => panesSelected("orca:term_api"), { timeoutMsg: "the new tab was never selected" });
+        await expect($(PLUS)).toBeEnabled();
+      });
+
+      it("shows the failure and waits for no tab when the group of a single project's window cannot be made (#2069)", async () => {
+        await openWindow(groupOf(APP, null), base());
+        await expect($(PLUS)).toBeEnabled();
+        await mock("orca_terminal_create", { paneKey: null, handle: "term_api" });
+        await mock("project_group_create", rejects("グループ名「example-app」はすでに使われています"));
+        await pressPlus(PLUS);
+        await switchTo("example-api");
+        await pickItem(TERMINAL);
+        await expect($(CARD)).toHaveText("グループ名「example-app」はすでに使われています");
+        await expect($(PLUS)).toBeEnabled();
       });
 
       it("drops the wait for the tab after 30 seconds", async () => {
@@ -1644,6 +1677,49 @@ describe("orca: the window of a tab (A-46)", () => {
         await $('#popout-group .orca-tab[data-tab="orca:term_2"] .orca-tab-btn').click();
         await expect($(PLUS)).toBeEnabled();
       });
+    });
+
+    it("turns the window of a single project into the window of the group the project joined, and keeps the group out of the strip of the main window (#2069)", async () => {
+      await browser.switchToWindow("main");
+      await openOrca(orcaOverview(sample(), ["example-app", "example-api", "example-web"].map((repo) => orcaWorktree(repo, "main"))), { project_groups: [] });
+      await selectProject("example-web");
+      await selectProject("example-app");
+      await mock("orca_popout_open", "tab-1");
+      await $(".orca-gpane-popout").click();
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
+      const update = await mock("orca_popout_update", null);
+      await mock("project_groups", [
+        {
+          name: "example-app",
+          color: "blue",
+          projects: [
+            { environment: null, path: "/work/example-app" },
+            { environment: null, path: "/work/example-api" },
+          ],
+        },
+      ]);
+      await emitEvent("screen-bridge-changed", "project-groups");
+      const [sent] = (await waitForCalls(update)) as { was: string; tab: PopoutTab }[];
+      expect(sent.was).toBe("solo:/proj_example-app");
+      expect(sent.tab).toMatchObject({
+        tab: "group:example-app",
+        project: "group:example-app",
+        title: "example-app",
+        environment: null,
+        content: {
+          kind: "group",
+          groupId: "group:example-app",
+          groupName: "example-app",
+          projects: [
+            { environment: null, projectKey: "proj_example-app" },
+            { environment: null, projectKey: "proj_example-api" },
+          ],
+          streamed: [],
+        },
+      });
+      // The window keeps the group: it is not a tab of the strip, and the window is not updated again.
+      expect(await textsOf("#orca-ptabs .orca-ptab-title")).toEqual(["example-web"]);
+      expect(await callsOf(update)).toHaveLength(1);
     });
 
     it("rejects invalid group popout inputs in Rust", async () => {

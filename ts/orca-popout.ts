@@ -362,6 +362,8 @@ function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | unde
       windows.delete(id);
       windows.set(now.tab, now);
       invoke("orca_popout_update", { was: id, tab: now }).catch(host.failed);
+      // A window whose tab got another id (a single project's window that became a group's, #2069) has its new tab hidden from the strip by the redraw.
+      if (now.tab !== id) host.changed();
     }
   }
 }

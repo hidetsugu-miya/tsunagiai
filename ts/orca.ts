@@ -2681,6 +2681,12 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
       const ref = projects[0];
       const found = ref ? mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) : undefined;
       if (found === undefined) return null;
+      // The project of a single project's window joined a group (a start of another project in the window, A-46, #2069): the window becomes the window of that group, and it stays away from the main window's strip.
+      const joined = map.get(groupKey(ref.environment, ref.projectKey));
+      if (joined !== undefined) {
+        const id = groupTabIdOf(joined.name, ref.environment, ref.projectKey);
+        return lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, projects, streamed: entry.content.streamed } });
+      }
       status = found.status;
     }
     const first = nextProjects[0];
