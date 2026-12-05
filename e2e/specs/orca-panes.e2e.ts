@@ -3,7 +3,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { askScreen, callsOf, count, databaseRecords, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, databaseRecords, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, project, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -151,9 +151,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("opens an HTML file of this machine in the browser when its file: link is ⌘+clicked, and nothing without ⌘", async () => {
     await openMirrorWith(["$ open", osc8(FILE_URI, "pagelink")], "pagelink");
-    const relative = await mock("orca_link_relative", "tmp/page.html");
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const open = await mock("orca_open_url", null);
+    const [relative, browserOpen, open] = await mocks({ orca_link_relative: "tmp/page.html", orca_file_open_in_browser: null, orca_open_url: null });
     await clickOn("pagelink");
     await browser.pause(300);
     expect(await callsOf(relative)).toEqual([]);
@@ -215,11 +213,13 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("opens nothing for a file: link that Rust says is outside the worktree, and shows its message", async () => {
     await openStream(`$ cat\r\n${osc8("file:///etc/hosts", "hosts")}`, "hosts");
-    const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const remoteHtml = await mock("orca_remote_html_open", null);
-    const open = await mock("orca_open_url", null);
-    const zed = await mock("orca_link_open", null);
+    const [relative, browserOpen, remoteHtml, open, zed] = await mocks({
+      orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+      orca_file_open_in_browser: null,
+      orca_remote_html_open: null,
+      orca_open_url: null,
+      orca_link_open: null,
+    });
     await clickOn("hosts", { metaKey: true });
     expect(await waitForCalls(relative)).toEqual([{ uri: "file:///etc/hosts", path: WORKTREE }]);
     await expect($(CARD)).toHaveText("開けるのはワークツリーの中のファイルだけです");
@@ -234,10 +234,12 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
   it("opens an outside-worktree HTML file: link in a saved environment via orca_remote_html_open with decoded path", async () => {
     const uri = "file:///Users/me/Desktop/my%20report.html";
     await openStream(`$ handoff\r\n${osc8(uri, "reportlink")}`, "reportlink");
-    const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-    const remoteHtml = await mock("orca_remote_html_open", null);
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const zed = await mock("orca_link_open", null);
+    const [relative, remoteHtml, browserOpen, zed] = await mocks({
+      orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+      orca_remote_html_open: null,
+      orca_file_open_in_browser: null,
+      orca_link_open: null,
+    });
     await clickOn("reportlink", { metaKey: true });
     expect(await waitForCalls(remoteHtml)).toEqual([{ path: "/Users/me/Desktop/my report.html", environment: "Studio" }]);
     expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
@@ -249,10 +251,12 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
   it("opens a file: link outside the worktree on this machine with orca_link_open, and nothing else", async () => {
     const uri = "file:///Users/me/notes/proposal.html";
     await openMirrorWith(["$ open", osc8(uri, "outlink")], "outlink");
-    const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-    const zed = await mock("orca_link_open", null);
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const open = await mock("orca_open_url", null);
+    const [relative, zed, browserOpen, open] = await mocks({
+      orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+      orca_link_open: null,
+      orca_file_open_in_browser: null,
+      orca_open_url: null,
+    });
     await clickOn("outlink");
     await browser.pause(300);
     expect(await callsOf(zed)).toEqual([]);
@@ -277,9 +281,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
 
   it("does not call orca_link_open for a file of this machine when the link is inside the worktree", async () => {
     await openMirrorWith(["$ open", osc8(FILE_URI, "pagelink")], "pagelink");
-    await mock("orca_link_relative", "tmp/page.html");
-    await mock("orca_file_open_in_browser", null);
-    const zed = await mock("orca_link_open", null);
+    const [, , zed] = await mocks({ orca_link_relative: "tmp/page.html", orca_file_open_in_browser: null, orca_link_open: null });
     await clickOn("pagelink", { metaKey: true });
     await waitForCalls("orca_file_open_in_browser");
     expect(await callsOf(zed)).toEqual([]);
@@ -341,9 +343,7 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
       { kind: "inside", path: "tmp/page.html", html: true },
       { kind: "inside", path: "src/main.rs", html: false },
     ]);
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const open = await mock("orca_open_url", null);
-    const popout = await mock("orca_popout_open", "tab-1");
+    const [browserOpen, open, popout] = await mocks({ orca_file_open_in_browser: null, orca_open_url: null, orca_popout_open: "tab-1" });
     await clickPathOn("tmp/page.html");
     await clickPathOn("src/main.rs", { metaKey: true });
     await browser.pause(200);
@@ -1364,9 +1364,11 @@ describe("orca: a tab in a window of its own (A-46)", () => {
       await openMemo();
       await popOut(FILE);
       await awayIs([FILE]);
-      const focused = await mock("orca_popout_focus", null);
-      await mock("orca_scratchpad_create", { ...memo, existed: true });
-      const read = await mock("orca_file_read", fileText("a note\n"));
+      const [focused, , read] = await mocks({
+        orca_popout_focus: null,
+        orca_scratchpad_create: { ...memo, existed: true },
+        orca_file_read: fileText("a note\n"),
+      });
       await plus("example-app", SCRATCHPAD);
       await browser.keys("Enter");
       expect(await waitForCalls(focused)).toEqual([{ tab: FILE }]);
@@ -1387,13 +1389,17 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     });
 
     it("leaves its window as it is when the list is read again: a file is no row of the list", async () => {
-      await openMemo(timers({ orcaClock: 1000 }));
+      await openMemo(timers({ orcaClock: 250 }));
       await popOut(FILE);
       await awayIs([FILE]);
-      const updated = await mock("orca_popout_update", null);
-      const ended = await mock("orca_popout_end", null);
-      await mock("orca_overview", overview([orcaRow("example-app", "feat/a", "Read the page", { minutes: 2 }), ...sample().slice(1)]));
-      await browser.pause(1500);
+      const [updated, ended, read] = await mocks({
+        orca_popout_update: null,
+        orca_popout_end: null,
+        orca_overview: overview([orcaRow("example-app", "feat/a", "Read the page", { minutes: 2 }), ...sample().slice(1)]),
+      });
+      // The clock reads the list again, and the answer is drawn.
+      await waitForCalls(read);
+      await settle();
       expect(await callsOf(updated)).toEqual([]);
       expect(await callsOf(ended)).toEqual([]);
       expect(await away()).toEqual([FILE]);
@@ -1580,9 +1586,7 @@ describe("orca: scratchpad (A-29)", () => {
     await pickProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 1);
-    const list = await mock("orca_files_list", entries(".orca", "src"));
-    await mock("orca_scratchpad_create", MADE);
-    await mock("orca_file_read", fileText(""));
+    const [list] = await mocks({ orca_files_list: entries(".orca", "src"), orca_scratchpad_create: MADE, orca_file_read: fileText("") });
     await ask();
     await browser.keys("Enter");
     expect(await waitForCalls(list)).toEqual([{ path: "/work/example-app", dir: "", ignored: false, environment: null }]);
@@ -1693,9 +1697,11 @@ describe("orca: an operation goes to the place of its row", () => {
   it("puts a pasted image in the worktree of the row's environment, and with null when it is this machine's", async () => {
     await openOrca(mixed(), { orca_terminal_read: ["$"] });
     await waitForCalls("orca_stream_open");
-    const attach = await mock("orca_attach_file", { text: "/work/example/.orca/drops/shot.png ", bracketed: true });
-    await mock("orca_stream_input", null);
-    await mock("orca_terminal_input", null);
+    const [attach] = await mocks({
+      orca_attach_file: { text: "/work/example/.orca/drops/shot.png ", bracketed: true },
+      orca_stream_input: null,
+      orca_terminal_input: null,
+    });
     await selectProject("example-app");
     await waitForCalls("orca_stream_terminal");
     expect(await fire("paste", shown, [image()])).toBe(true);
@@ -1987,14 +1993,14 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     });
 
     it("draws each list from the stream of its place, and reads this machine's by the clock no more", async () => {
-      await openOrca(mixed(), { ...pairing, ...timers({ orcaClock: 1000 }) });
+      await openOrca(mixed(), { ...pairing, ...timers({ orcaClock: 250 }) });
       await sendStream(streamList(studioRows(), studioTrees()), await streamOf("Studio"));
       await sendStream(streamList([...macRows(), finished("mac-3")], [...macTrees(), orcaWorktree("mac-3", "main")], [], null), await streamOf(null));
       await waitForCount("#orca-feed .orca-active", 5);
       expect((await pickerChips()).filter(([, chip]) => chip === null).map(([name]) => name).sort()).toEqual(["mac-1", "mac-2", "mac-3"]);
       const destination = await mock("orca_destination", orcaOverview(macRows(), macTrees(), { known: false }));
       const overview = await mock("orca_overview", mixed());
-      await browser.pause(1200);
+      await browser.pause(300);
       expect(await callsOf(destination)).toEqual([]);
       expect(await callsOf(overview)).toEqual([]);
     });
@@ -2025,9 +2031,11 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
       await openBoth(timers({ orcaClock: 1000 }));
       await selectProject("mac-1");
       await waitForCalls("orca_stream_terminal");
-      const destination = await mock("orca_destination", orcaOverview([...macRows(), finished("mac-3")], [...macTrees(), orcaWorktree("mac-3", "main")], { known: false }));
-      const read = await mock("orca_terminal_read", ["$ pwd", "/work/mac-1"]);
-      const overview = await mock("orca_overview", mixed());
+      const [destination, read, overview] = await mocks({
+        orca_destination: orcaOverview([...macRows(), finished("mac-3")], [...macTrees(), orcaWorktree("mac-3", "main")], { known: false }),
+        orca_terminal_read: ["$ pwd", "/work/mac-1"],
+        orca_overview: mixed(),
+      });
       await sendStream({ kind: "status", live: false, message: "接続先につながっていません" }, await streamOf(null));
       await waitForCalls(destination);
       await waitForCount("#orca-feed .orca-active", 5);
@@ -3496,9 +3504,11 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("has the choice of the worktree in the row of a project with two or more, the first of Orca's list at first, and starts in the one chosen", async () => {
     await openOrca(withTwo(), INSTALLED);
-    const create = await mock("orca_terminal_create", noPane);
-    await mock("project_group_create", [group("example-app", "blue", "example-app", "example-web")]);
-    await mock("orca_selection_set");
+    const [create] = await mocks({
+      orca_terminal_create: noPane,
+      project_group_create: [group("example-app", "blue", "example-app", "example-web")],
+      orca_selection_set: null,
+    });
     await pickIn("example-app", "example-web");
     expect(await textsOf(`${rowOf("example-app")} .picker-worktree option`)).toEqual(["example-app ・ main", "example-app ・ feat/b"]);
     await expect($(`${rowOf("example-app")} .picker-worktree`)).toHaveValue("/work/example-app");
@@ -3519,11 +3529,13 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("starts what each row asks for one at a time, in the order of the rows and then of the kinds, and follows the last session started", async () => {
     await openOrca(withTwo(), INSTALLED);
-    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
-    await mock("orca_selection_set");
-    const start = await mock("orca_start", holds);
-    const create = await mock("orca_terminal_create", holds);
-    const agent = await mock("orca_agent_launch", holds);
+    const [, , start, create, agent] = await mocks({
+      project_group_create: [group("example-web", "blue", "example-web", "example-api")],
+      orca_selection_set: null,
+      orca_start: holds,
+      orca_terminal_create: holds,
+      orca_agent_launch: holds,
+    });
     await pickIn("example-web", "example-api");
     // The order the toggles are pressed in is not the order they start in.
     await kindOf("example-web", "terminal").click();
@@ -3547,11 +3559,13 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("starts nothing when no toggle is pressed", async () => {
     await openOrca(withTwo(), INSTALLED);
-    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
-    await mock("orca_selection_set");
-    const start = await mock("orca_start", noPane);
-    const create = await mock("orca_terminal_create", noPane);
-    const agent = await mock("orca_agent_launch", noPane);
+    const [, , start, create, agent] = await mocks({
+      project_group_create: [group("example-web", "blue", "example-web", "example-api")],
+      orca_selection_set: null,
+      orca_start: noPane,
+      orca_terminal_create: noPane,
+      orca_agent_launch: noPane,
+    });
     await pickIn("example-web", "example-api");
     await $(`${MODAL} .picker-open`).click();
     await expect($(MODAL)).not.toExist();
@@ -3561,10 +3575,12 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("shows the card of a start that failed and goes on with the rest", async () => {
     await openOrca(withTwo(), INSTALLED);
-    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
-    await mock("orca_selection_set");
-    const start = await mock("orca_start", rejects("Orca は応答しません"));
-    const create = await mock("orca_terminal_create", noPane);
+    const [, , start, create] = await mocks({
+      project_group_create: [group("example-web", "blue", "example-web", "example-api")],
+      orca_selection_set: null,
+      orca_start: rejects("Orca は応答しません"),
+      orca_terminal_create: noPane,
+    });
     await pickIn("example-web", "example-api");
     await kindOf("example-web", "claude").click();
     await kindOf("example-api", "terminal").click();
@@ -3578,11 +3594,13 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("asks for the name of the scratchpad file when its turn comes, and the next start waits for the name", async () => {
     await openOrca(withTwo(), INSTALLED);
-    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
-    await mock("orca_selection_set");
-    const create = await mock("orca_terminal_create", noPane);
-    const made = await mock("orca_scratchpad_create", MADE);
-    await mock("orca_file_read", EMPTY);
+    const [, , create, made] = await mocks({
+      project_group_create: [group("example-web", "blue", "example-web", "example-api")],
+      orca_selection_set: null,
+      orca_terminal_create: noPane,
+      orca_scratchpad_create: MADE,
+      orca_file_read: EMPTY,
+    });
     await pickIn("example-web", "example-api");
     await kindOf("example-web", "scratchpad").click();
     await kindOf("example-web", "terminal").click();
@@ -3603,10 +3621,12 @@ describe("orca: the groups of the projects (A-58)", () => {
 
   it("goes on with the next start when the name of the scratchpad file is not given", async () => {
     await openOrca(withTwo(), INSTALLED);
-    await mock("project_group_create", [group("example-web", "blue", "example-web", "example-api")]);
-    await mock("orca_selection_set");
-    const create = await mock("orca_terminal_create", noPane);
-    const made = await mock("orca_scratchpad_create", MADE);
+    const [, , create, made] = await mocks({
+      project_group_create: [group("example-web", "blue", "example-web", "example-api")],
+      orca_selection_set: null,
+      orca_terminal_create: noPane,
+      orca_scratchpad_create: MADE,
+    });
     await pickIn("example-web", "example-api");
     await kindOf("example-web", "scratchpad").click();
     await kindOf("example-api", "terminal").click();

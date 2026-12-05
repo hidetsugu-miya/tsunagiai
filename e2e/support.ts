@@ -97,9 +97,9 @@ declare global {
 let onceCount = 0;
 export const onceId = () => `once-${++onceCount}`;
 
-// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long).
+// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long), `toast` the 4 seconds that a toast stays (ts/toast.ts), `orcaWatch` the shortest time between two reads of the changes of a watched worktree (1 s, ts/orca-watch.ts), `orcaHandoff` the clock of the hand-over panes (1 s, ts/orca-handoff.ts).
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
-export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number }) => ({ e2e_timers: periods });
+export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number; toast?: number; orcaWatch?: number; orcaHandoff?: number }) => ({ e2e_timers: periods });
 
 // Waits two animation frames and a macrotask turn so pending mock invokes, microtasks, and layout observers settle without a fixed 200-300 ms sleep (#1985).
 export async function settle() {
@@ -155,6 +155,19 @@ export async function mock(command: string, value: unknown = null) {
     value,
   );
   return command;
+}
+
+// `mock` for several commands in one round trip: answers each command of `map` with its value and forgets its earlier calls, as `mock` does for one.
+// Returns the command names in the order of the keys, the handles that `callsOf` and `waitForCalls` take: `const [archive] = await mocks({ archive: true, trash: true })`.
+export async function mocks<K extends string>(map: Record<K, unknown>): Promise<K[]> {
+  await browser.execute((entries) => {
+    const w = window as unknown as { __e2e_mocks__: Record<string, unknown>; __e2e_calls__: Record<string, unknown[]> };
+    for (const [c, v] of entries) {
+      w.__e2e_mocks__[c] = v;
+      w.__e2e_calls__[c] = [];
+    }
+  }, Object.entries(map));
+  return Object.keys(map) as K[];
 }
 
 // A `mock` value that makes the command fail with `message` (e2e/fixtures.js).

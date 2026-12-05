@@ -2,7 +2,7 @@
 import type { MarkdownPatchResult } from "../../ts/bindings/MarkdownPatchResult";
 import type { OrcaDeleted } from "../../ts/bindings/OrcaDeleted";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
-import { callsOf, copiedTexts, count, fontSettings, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, rejects, release, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
+import { callsOf, copiedTexts, count, fontSettings, holds, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, rejects, release, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
 import { blurEditor, charBoxes, claudeTab, CONTENT, editorText, filesToggle, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, sample, selectedTab, selectProject, setCaret, setText, studio, tabOf, tabTitles, typeIn, waitForText, worktrees, dirOf, doublePress, fileChange as change, fileDirtyMarks as dirtyMarks, fileNames as names, filePaneLayout as layout, filePaneNode as pane, fileRoot as root, fileRootIgnored as rootIgnored, fileRow as row, fileSaved as saved, fileStateText as stateText, fileText as text, focusBack, HERE, openOrcaA as openA, openOrcaFiles as openFiles, openOrcaFileWith as openFileWith, historyFixtures, modeButton, openMarkdown, paneMode, parts, patched, rich, rightClickRow, rightClickTab, startMarkdown } from "../orca-support";
 
 describe("orca: files and editor (A-18)", () => {
@@ -333,9 +333,7 @@ describe("orca: files and editor (A-18)", () => {
     await browser.execute(() => {
       document.querySelector(".orca-edit-rich")!.scrollTop = 300;
     });
-    await mock("markdown_split", parts(next));
-    await mock("markdown_patch", patched(next));
-    await mock("orca_file_read", text(next, "sig-2", "markdown"));
+    await mocks({ markdown_split: parts(next), markdown_patch: patched(next), orca_file_read: text(next, "sig-2", "markdown") });
     await browser.waitUntil(async () => ((await diagramText()) ?? "").includes("再読"), { timeoutMsg: "the diagram was never drawn again" });
     expect(await diagramText()).not.toContain("開始");
     expect(await count(".orca-edit-rich .orca-diagram svg")).toBe(1);
@@ -509,7 +507,8 @@ describe("orca: files and editor (A-18)", () => {
     await typeRich("X");
     await expect(modeButton("ソース")).toHaveAttribute("aria-pressed", "true");
     await waitForText(body);
-    await browser.pause(800);
+    // The autosave wait of `openFiles` is 100 ms.
+    await browser.pause(300);
     expect(await callsOf(write)).toEqual([]);
   });
 
@@ -1871,18 +1870,18 @@ describe("orca: files and editor (A-18)", () => {
   });
 
   it("restarts the wait with each key, and saves the whole text once", async () => {
-    await openFiles({ editor_settings: { autosaveMs: 600 } });
+    await openFiles({ editor_settings: { autosaveMs: 400 } });
     await openA();
     const write = await mock("orca_file_write", saved("sig-2"));
     await type("1");
-    await browser.pause(300);
+    await browser.pause(200);
     await type("2");
-    await browser.pause(300);
+    await browser.pause(200);
     await type("3");
     expect(await callsOf(write)).toEqual([]);
     const calls = await waitForCalls(write);
     expect((calls[0] as { content: string }).content).toBe("fn main() {}\n123");
-    await browser.pause(800);
+    await browser.pause(500);
     expect(await callsOf(write)).toHaveLength(1);
   });
 
@@ -2127,9 +2126,11 @@ describe("orca: files and editor (A-18)", () => {
 
   it("makes the file the name is typed for on Enter, with the folder and the trimmed name, reads the folder again and opens the file in the editor", async () => {
     await askNameInSrc();
-    const create = await mock("orca_file_create", "src/new.rs");
-    const list = await mock("orca_files_list", dirOf("src", [["lib", true], ["main.rs", false], ["new.rs", false]]));
-    const read = await mock("orca_file_read", text("fn new() {}\n", "sig-n"));
+    const [create, list, read] = await mocks({
+      orca_file_create: "src/new.rs",
+      orca_files_list: dirOf("src", [["lib", true], ["main.rs", false], ["new.rs", false]]),
+      orca_file_read: text("fn new() {}\n", "sig-n"),
+    });
     await browser.keys(" new.rs ");
     await browser.keys("Enter");
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", dir: "src", name: "new.rs", folder: false, environment: null }]);
@@ -2144,9 +2145,11 @@ describe("orca: files and editor (A-18)", () => {
   it("makes a folder for the name typed after the new folder item, reads the folder again and opens nothing", async () => {
     await askNameInSrc("新規フォルダー");
     await expect($(".orca-file-input")).toHaveAttribute("aria-label", "新しいフォルダーの名前");
-    const create = await mock("orca_file_create", "src/gen");
-    const list = await mock("orca_files_list", dirOf("src", [["gen", true], ["lib", true], ["main.rs", false]]));
-    const read = await mock("orca_file_read", text("x"));
+    const [create, list, read] = await mocks({
+      orca_file_create: "src/gen",
+      orca_files_list: dirOf("src", [["gen", true], ["lib", true], ["main.rs", false]]),
+      orca_file_read: text("x"),
+    });
     await browser.keys("gen");
     await browser.keys("Enter");
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", dir: "src", name: "gen", folder: true, environment: null }]);
@@ -2178,9 +2181,7 @@ describe("orca: files and editor (A-18)", () => {
 
   it("makes the file when the field loses the keys after a name was typed, and cancels when it loses them with none typed", async () => {
     await askNameInSrc();
-    const create = await mock("orca_file_create", "src/b.rs");
-    await mock("orca_file_read", text("b"));
-    await mock("orca_files_list", dirOf("src", [["b.rs", false]]));
+    const [create] = await mocks({ orca_file_create: "src/b.rs", orca_file_read: text("b"), orca_files_list: dirOf("src", [["b.rs", false]]) });
     await browser.keys("b.rs");
     await blurField();
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", dir: "src", name: "b.rs", folder: false, environment: null }]);
@@ -2229,9 +2230,11 @@ describe("orca: files and editor (A-18)", () => {
     expect(await treeOrder()).toEqual(["[field]", "src", "target", "a.rs", "b.log"]);
     expect(await browser.execute(() => document.querySelector<HTMLElement>(".orca-file-new")!.style.getPropertyValue("--depth"))).toBe("0");
     expect(await fieldFocused()).toBe(true);
-    const create = await mock("orca_file_create", "top.txt");
-    const list = await mock("orca_files_list", dirOf("", [["src", true], ["top.txt", false]]));
-    await mock("orca_file_read", text("t"));
+    const [create, list] = await mocks({
+      orca_file_create: "top.txt",
+      orca_files_list: dirOf("", [["src", true], ["top.txt", false]]),
+      orca_file_read: text("t"),
+    });
     await browser.keys("top.txt");
     await browser.keys("Enter");
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", dir: "", name: "top.txt", folder: false, environment: null }]);
@@ -2313,9 +2316,11 @@ describe("orca: files and editor (A-18)", () => {
     await openA();
     await expect($(CONTENT)).toBeDisplayed();
     expect(await tabTitles()).toEqual(["Write the docs", "a.rs"]);
-    const del = await mock("orca_files_delete", answered([["a.rs", false]]));
-    const list = await mock("orca_files_list", dirOf("", [["src", true], ["target", true], ["b.log", false]]));
-    const write = await mock("orca_file_write", saved("sig-2"));
+    const [del, list, write] = await mocks({
+      orca_files_delete: answered([["a.rs", false]]),
+      orca_files_list: dirOf("", [["src", true], ["target", true], ["b.log", false]]),
+      orca_file_write: saved("sig-2"),
+    });
     await askDelete("a.rs");
     await pressDelete();
     expect(await waitForCalls(del)).toEqual([{ path: "/work/example-app", entries: [entry("a.rs")], environment: null }]);
@@ -2416,9 +2421,11 @@ describe("orca: files and editor (A-18)", () => {
   it("stages a file on 「ステージ」 with no question, and reads the files and their marks again (A-44)", async () => {
     await git();
     await waitForCount(".orca-file[data-change]", 4);
-    const stage = await mock("orca_files_stage", null);
-    const list = await mock("orca_files_list", root());
-    const marks = await mock("orca_files_changes", [change("src", "changed"), change("target", "new"), change("b.log", "new")]);
+    const [stage, list, marks] = await mocks({
+      orca_files_stage: null,
+      orca_files_list: root(),
+      orca_files_changes: [change("src", "changed"), change("target", "new"), change("b.log", "new")],
+    });
     expect(await rightClickRow("a.rs")).toBe(true);
     await pickItem("ステージ");
     await expect($(".menu")).not.toExist();
@@ -2434,10 +2441,12 @@ describe("orca: files and editor (A-18)", () => {
   it("unstages a folder on 「ステージ解除」 with its path, calls neither of the other two, and reads again (A-44)", async () => {
     await git();
     await waitForCount(".orca-file[data-change]", 4);
-    const unstage = await mock("orca_files_unstage", null);
-    const stage = await mock("orca_files_stage", null);
-    const revert = await mock("orca_files_revert", null);
-    const list = await mock("orca_files_list", root());
+    const [unstage, stage, revert, list] = await mocks({
+      orca_files_unstage: null,
+      orca_files_stage: null,
+      orca_files_revert: null,
+      orca_files_list: root(),
+    });
     expect(await rightClickRow("src")).toBe(true);
     await pickItem("ステージ解除");
     expect(await waitForCalls(unstage)).toEqual([rootArgs(["src"])]);
@@ -2505,9 +2514,11 @@ describe("orca: files and editor (A-18)", () => {
   it("puts back on 「元に戻す」 with the worktree and the path, then reads the files and their marks again: a new file that was put back is gone (A-44)", async () => {
     await git();
     await waitForCount(".orca-file[data-change]", 4);
-    const revert = await mock("orca_files_revert", null);
-    const list = await mock("orca_files_list", dirOf("", [["src", true], ["target", true], ["a.rs", false]]));
-    const marks = await mock("orca_files_changes", [change("src", "changed"), change("target", "new"), change("a.rs", "changed")]);
+    const [revert, list, marks] = await mocks({
+      orca_files_revert: null,
+      orca_files_list: dirOf("", [["src", true], ["target", true], ["a.rs", false]]),
+      orca_files_changes: [change("src", "changed"), change("target", "new"), change("a.rs", "changed")],
+    });
     expect(await rightClickRow("b.log")).toBe(true);
     await pickItem("変更を元に戻す");
     await pressedOnce("元に戻す");
@@ -3076,9 +3087,11 @@ describe("orca: files and editor (A-18)", () => {
   it("gives the tab of a moved file its new path and title, keeps its typing, and saves it to the new path only after the move", async () => {
     await openFiles();
     await openA();
-    const move = await mock("orca_file_move", holds);
-    const write = await mock("orca_file_write", saved("sig-2"));
-    await mock("orca_files_list", dirOf("", [["src", true], ["target", true], ["b.log", false], ["c.rs", false]]));
+    const [move, write] = await mocks({
+      orca_file_move: holds,
+      orca_file_write: saved("sig-2"),
+      orca_files_list: dirOf("", [["src", true], ["target", true], ["b.log", false], ["c.rs", false]]),
+    });
     await askMove("a.rs");
     await setField("c.rs");
     await browser.keys("Enter");

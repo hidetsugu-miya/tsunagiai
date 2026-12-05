@@ -1,7 +1,7 @@
 import type { HandoffSummary } from "../../ts/bindings/HandoffSummary";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { streamList as streamedList } from "../orca-support";
-import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, handoffSummary, heightOf, holds, huge, image, inbox, mock, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timelineMessage, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
+import { boot, callsOf, claudeReady, claudeSettings, composerLayout, count, fire, handoffSummary, heightOf, holds, huge, image, inbox, mock, mocks, note, onceId, orcaOverview, orcaRow, orcaWorktree, PNG, rejects, release, slackLoad, sendStream, slackThread, slackTs, streamList, textsOf, threadMessage, timeline, timers, timelineMessage, waitForCalls, waitForCard, waitForCount, CARDS, WARN_CARDS } from "../support";
 
 // A finished agent has one stop time that every read of it repeats, as Orca's `updatedAt` does (A-6: a stopped row with a newer time is a new notice).
 const DONE_AT = Date.now() - 18 * 60_000 - 5_000;
@@ -689,9 +689,11 @@ describe("orca handoff", () => {
 
   it("shows the message of a failed summary above the card, makes and starts nothing, keeps the text, and lets the owner press again", async () => {
     await openSlack();
-    const ask = await mock("claude_summarize_handoff", rejects("Claude が要約を返しませんでした"));
-    const create = await mock("orca_worktree_create", "/work/example-app-x");
-    const handoff = await mock("orca_handoff", started);
+    const [ask, create, handoff] = await mocks({
+      claude_summarize_handoff: rejects("Claude が要約を返しませんでした"),
+      orca_worktree_create: "/work/example-app-x",
+      orca_handoff: started,
+    });
     await openPane(SLACK);
     await chooseProject(SLACK, "example-app");
     await chooseNewWorktree(SLACK);
@@ -779,9 +781,11 @@ describe("orca handoff", () => {
 
   it("makes the worktree in the destination chosen, and starts there", async () => {
     await openSlack({ orca_overview: orcaOverview(sample(), worktrees(), { environments: ["Lab"] }) });
-    await mock("orca_destination", orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }));
-    const create = await mock("orca_worktree_create", "/lab/example-lab-b");
-    const handoff = await mock("orca_handoff", started);
+    const [, create, handoff] = await mocks({
+      orca_destination: orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }),
+      orca_worktree_create: "/lab/example-lab-b",
+      orca_handoff: started,
+    });
     await openPane(SLACK);
     await $(`${SLACK.pane} .ho-destination`).click();
     await $('//div[@role="menu"]//button[normalize-space(.)="Lab"]').click();
@@ -873,14 +877,15 @@ describe("orca handoff", () => {
   });
 
   it("hands over the whole text of the thread, and the card has no way to read it", async () => {
-    await openSlack();
+    await openSlack(timers({ orcaHandoff: 100 }));
     const handoff = await mock("orca_handoff", started);
     await openPane(SLACK);
     expect(await count(`${SLACK.pane} .ho-card`)).toBe(1);
     expect(await count(`${SLACK.pane} .ho-card-toggle, ${SLACK.pane} .ho-card-body`)).toBe(0);
     // A tick of the pane (every second) draws the card again with the same nodes.
     await browser.execute(() => ((document.querySelector("#st-orca .ho-card") as unknown as { __kept: boolean }).__kept = true));
-    await browser.pause(2200);
+    // The pane's clock is 100 ms here (`orcaHandoff`), so 250 ms holds at least one tick.
+    await browser.pause(250);
     expect(await browser.execute(() => (document.querySelector("#st-orca .ho-card") as unknown as { __kept?: boolean }).__kept)).toBe(true);
     await chooseProject(SLACK, "example-app");
     await write(SLACK, "読んで");
@@ -1087,9 +1092,11 @@ describe("orca handoff", () => {
 
   it("moves to the Orca screen and selects nothing when the session started in a saved environment that the screen does not list, even if this machine's list holds a row with the same pane key", async () => {
     await openSlack({ orca_overview: orcaOverview(sample(), worktrees(), { environments: ["Lab"] }) });
-    await mock("orca_destination", orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }));
-    await mock("orca_handoff", started);
-    await mock("orca_overview", orcaOverview([...sample(), newRow()], worktrees(), { environments: ["Lab"] }));
+    await mocks({
+      orca_destination: orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }),
+      orca_handoff: started,
+      orca_overview: orcaOverview([...sample(), newRow()], worktrees(), { environments: ["Lab"] }),
+    });
     await openPane(SLACK);
     await $(`${SLACK.pane} .ho-destination`).click();
     await $('//div[@role="menu"]//button[normalize-space(.)="Lab"]').click();
@@ -1432,9 +1439,11 @@ describe("orca handoff: attached files (A-10)", () => {
 
   it("puts an image in the worktree of the destination chosen in the pane, to that destination", async () => {
     await openSlack({ orca_overview: orcaOverview(sample(), worktrees(), { environments: ["Lab"] }) });
-    await mock("orca_destination", orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }));
-    const attach = await mock("orca_attach_file", attached("example-lab"));
-    const handoff = await mock("orca_handoff", started);
+    const [, attach, handoff] = await mocks({
+      orca_destination: orcaOverview([], [orcaWorktree("example-lab", "main")], { target: "Lab", environments: ["Lab"], known: false }),
+      orca_attach_file: attached("example-lab"),
+      orca_handoff: started,
+    });
     await openPane(SLACK);
     await $(`${SLACK.pane} .ho-destination`).click();
     await $('//div[@role="menu"]//button[normalize-space(.)="Lab"]').click();

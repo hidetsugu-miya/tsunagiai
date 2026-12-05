@@ -1,4 +1,4 @@
-import { account, boot, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, onceId, rejects, release, rowOf, sendPopout, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
+import { account, boot, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, mocks, onceId, rejects, release, rowOf, sendPopout, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
 import type { HeldThread } from "../../ts/bindings/HeldThread";
 import type { ThreadRefresh } from "../../ts/bindings/ThreadRefresh";
 
@@ -112,9 +112,7 @@ describe("thread", () => {
     const base = threadDetail("Already read", "", false);
     const [first] = base.messages;
     const html = { ...first, html: true, authenticated: true, body: `<p>Hi</p><img src="${url}">` };
-    await mock("thread", { ...base, messages: [html] });
-    await mock("image_sender_known", [first.from]);
-    const fetch = await mock("fetch_images", { [url]: shown });
+    const [, , fetch] = await mocks({ thread: { ...base, messages: [html] }, image_sender_known: [first.from], fetch_images: { [url]: shown } });
     await rowOf("read-threads", "Already read").$(".subject").click();
     await expect($("#thread-subject")).toHaveText("Already read");
     await threadLoaded();
@@ -179,10 +177,12 @@ describe("thread of an iCloud account", () => {
   });
 
   it("archives and trashes the open thread with the iCloud address", async () => {
-    await mock("thread", threadDetail("First unread", "Hello from Alice", true));
-    await mock("set_read", true);
-    const archive = await mock("archive", true);
-    const trash = await mock("trash", true);
+    const [, , archive, trash] = await mocks({
+      thread: threadDetail("First unread", "Hello from Alice", true),
+      set_read: true,
+      archive: true,
+      trash: true,
+    });
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
     await $("#archive").click();
@@ -461,9 +461,7 @@ describe("thread held from an earlier open", () => {
   });
 
   it("draws the held copy at once, with no note and the buttons enabled, and asks Gmail again", async () => {
-    await mock("thread_held", held("Hello from Alice"));
-    const refresh = await mock("thread_refresh", holds);
-    const open = await mock("thread", rejects("held, so not asked"));
+    const [, refresh, open] = await mocks({ thread_held: held("Hello from Alice"), thread_refresh: holds, thread: rejects("held, so not asked") });
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(refresh);
     await expect($("#messages .plain")).toHaveText("Hello from Alice");
@@ -475,9 +473,7 @@ describe("thread held from an earlier open", () => {
   });
 
   it("leaves the messages as they are when Gmail's answer is the same, and marks the thread read when the answer says it is unread", async () => {
-    await mock("thread_held", held("Hello from Alice"));
-    const refresh = await mock("thread_refresh", holds);
-    const setRead = await mock("set_read", true);
+    const [, refresh, setRead] = await mocks({ thread_held: held("Hello from Alice"), thread_refresh: holds, set_read: true });
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(refresh);
     await expect($("#messages .plain")).toHaveText("Hello from Alice");
@@ -547,9 +543,7 @@ describe("thread held from an earlier open", () => {
   });
 
   it("ignores the answer for a held thread that was archived while Gmail was asked", async () => {
-    await mock("thread_held", held("Hello from Alice"));
-    const refresh = await mock("thread_refresh", holds);
-    const archive = await mock("archive", true);
+    const [, refresh, archive] = await mocks({ thread_held: held("Hello from Alice"), thread_refresh: holds, archive: true });
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(refresh);
     await expect($("#messages .plain")).toHaveText("Hello from Alice");
@@ -1505,9 +1499,11 @@ describe("mail popout (M-15)", () => {
     await boot({ inbox: inbox(), orca_popout_main: holds });
     await waitForCount("#unread-threads li", 2);
     await waitForCalls("orca_popout_main");
-    const ended = await mock("orca_popout_end", null);
-    await mock("remove_account", null);
-    await mock("inbox", { accounts: [], threads: [], needsLogin: [], failed: {}, historyIds: {} });
+    const [ended] = await mocks({
+      orca_popout_end: null,
+      remove_account: null,
+      inbox: { accounts: [], threads: [], needsLogin: [], failed: {}, historyIds: {} },
+    });
     await $("#nav-settings").click();
     await $(`button[aria-label="${account} の接続を解除"]`).click();
     await $('[role="alertdialog"]').$("button=解除").click();

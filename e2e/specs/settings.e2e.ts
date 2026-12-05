@@ -1,7 +1,7 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
-import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -231,9 +231,7 @@ describe("settings: Todoist", () => {
   it("disconnects and stays 未接続 with a failure card when Todoist rejects the token", async () => {
     await openTodoistSettings({ todoist_connected: false, todoist_load: null });
     await waitForCalls("todoist_load");
-    const save = await mock("todoist_save_token", null);
-    const load = await mock("todoist_load", null);
-    const disconnect = await mock("todoist_disconnect", null);
+    const [save, load, disconnect] = await mocks({ todoist_save_token: null, todoist_load: null, todoist_disconnect: null });
     await $("#todoist-token-input").setValue("bad-token");
     await $("#todoist-add-button").click();
     expect(await waitForCalls(save)).toEqual([{ token: "bad-token" }]);
@@ -247,9 +245,7 @@ describe("settings: Todoist", () => {
   it("keeps the saved token and marks 接続済み with a failure card when todoist_load fails with a network error", async () => {
     await openTodoistSettings({ todoist_connected: false, todoist_load: null });
     await waitForCalls("todoist_load");
-    const save = await mock("todoist_save_token", null);
-    const load = await mock("todoist_load", rejects("ネットワークに接続できません"));
-    const disconnect = await mock("todoist_disconnect", null);
+    const [save, load, disconnect] = await mocks({ todoist_save_token: null, todoist_load: rejects("ネットワークに接続できません"), todoist_disconnect: null });
     await $("#todoist-token-input").setValue("good-token-offline");
     await $("#todoist-add-button").click();
     expect(await waitForCalls(save)).toEqual([{ token: "good-token-offline" }]);
@@ -1055,9 +1051,11 @@ describe("settings: Claude API key", () => {
   it("pastes the key again with 貼り直す: only the key is sent to be replaced (switch false), the method stays and the field closes", async () => {
     await withKey("subscription");
     await row(2).$(".text-btn").click();
-    const save = await mock("claude_key_save", { logoutError: null });
-    const method = await mock("claude_method_set", null);
-    await mock("claude_connection", connection("subscription", claudeReady, { state: "ready", workspaceId: "wrkspc_02" }));
+    const [save, method] = await mocks({
+      claude_key_save: { logoutError: null },
+      claude_method_set: null,
+      claude_connection: connection("subscription", claudeReady, { state: "ready", workspaceId: "wrkspc_02" }),
+    });
     await types(key);
     await $("#claude-key button").click();
     expect(await waitForCalls(save)).toEqual([{ key, switch: false }]);
@@ -1117,9 +1115,11 @@ describe("settings: Claude API key", () => {
 
   it("goes back to the subscription with claude_method_set, and keeps the key", async () => {
     await withKey("apiKey");
-    const set = await mock("claude_method_set", null);
-    await mock("claude_key_delete", null);
-    await mock("claude_connection", connection("subscription", claudeReady, keyReady));
+    const [set] = await mocks({
+      claude_method_set: null,
+      claude_key_delete: null,
+      claude_connection: connection("subscription", claudeReady, keyReady),
+    });
     await radio(1).click();
     expect(await waitForCalls(set)).toEqual([{ method: "subscription" }]);
     await expect(row(1).$('input[type="radio"]')).toBeSelected();
@@ -2094,6 +2094,28 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     expect((await fontOf("#calendar")).family).toContain("Menlo");
     expect(await rootVar("--ff-calendar")).toBe('"Menlo", var(--ff-base)');
     expect(await rootVar("--fs-calendar")).toBe("1.5");
+    // Only the choice is read at the start: the list of families and the selects wait for the Font tab.
+    expect(await callsOf("font_settings")).toEqual([null]);
+    expect(await callsOf("font_families")).toEqual([]);
+    expect(await count("#font-items select")).toBe(0);
+  });
+
+  it("reads the families once, when the Font tab is first shown, and not again when it is shown again", async () => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing });
+    await waitForCalls("font_settings");
+    await $("#nav-settings").click();
+    await openTab("claude");
+    expect(await callsOf("font_families")).toEqual([]);
+    expect(await count("#font-items select")).toBe(0);
+    await openTab("font");
+    expect(await waitForCalls("font_families")).toEqual([null]);
+    await browser.waitUntil(async () => (await options("font-mail-family")).length === 4, { timeoutMsg: "the families were never offered" });
+    expect(await count("#font-items select")).toBe(21);
+    await openTab("log");
+    await openTab("font");
+    await expect($("#settings-panel-font")).toBeDisplayed();
+    expect(await callsOf("font_families")).toEqual([null]);
+    expect(await callsOf("font_settings")).toEqual([null]);
   });
 
   it("draws a plain button of the screen with the family and size chosen too", async () => {
@@ -2930,9 +2952,7 @@ describe("settings: Slack channels kept off the list", () => {
     await $("#nav-settings").click();
     await openTab("slack");
     await waitForCount("#slack-hidden .item", 2);
-    const unhide = await mock("slack_unhide_channel", true);
-    await mock("slack_hidden_list", [hiddenChannel("C2", "random")]);
-    await mock("slack_timeline", timeline([]));
+    const [unhide] = await mocks({ slack_unhide_channel: true, slack_hidden_list: [hiddenChannel("C2", "random")], slack_timeline: timeline([]) });
     await $('button[aria-label="#general を一覧に戻す"]').click();
     expect(await waitForCalls(unhide)).toEqual([{ teamId: "T1", channel: "C0123ABCD" }]);
     // The Slack list is made again from Rust's cache, with no read of Slack.

@@ -1,4 +1,4 @@
-import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
 import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
@@ -1477,9 +1477,11 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     // A load that never answers: only the answer of todoist_picked_due can change the row.
-    await mock("todoist_load", holds);
-    const update = await mock("todoist_update", true);
-    const picked = await mock("todoist_picked_due", { due: { date: today, time: "18:00", string: `${today} 18:00`, recurring: false }, bucket: "today", dueAt: 1 });
+    const [, update, picked] = await mocks({
+      todoist_load: holds,
+      todoist_update: true,
+      todoist_picked_due: { due: { date: today, time: "18:00", string: `${today} 18:00`, recurring: false }, bucket: "today", dueAt: 1 },
+    });
     await $(ROWS).click();
     await expect($("#todo-detail .field:nth-child(2) .field-value")).toHaveText("09:00");
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -4688,9 +4690,7 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     await openTabs();
     await popOut("k1");
     await waitForCalls("orca_popout_open");
-    const updated = await mock("orca_popout_update", null);
-    const notice = await mock("orca_popout_todo_read", null);
-    const loaded = await mock("todoist_load", todoData());
+    const [updated, notice, loaded] = await mocks({ orca_popout_update: null, orca_popout_todo_read: null, todoist_load: todoData() });
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
     expect(await waitForCalls(loaded)).toHaveLength(1);
     expect(await waitForCalls(notice)).toHaveLength(1);

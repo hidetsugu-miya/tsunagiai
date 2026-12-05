@@ -146,12 +146,12 @@ describe("orca dock: the resources (A-48, #1811)", () => {
   });
 
   it("reads the load every period, one reading at a time", async () => {
-    await start(timers({ machineResources: 300 }));
+    await start(timers({ machineResources: 100 }));
     await waitForText("#orca-resources", "CPU 38%");
     const resources = await mock("machine_resources", holds);
     await waitForCalls(resources);
     // The reading that is not back is not followed by another.
-    await browser.pause(900);
+    await browser.pause(300);
     expect(await callsOf(resources)).toHaveLength(1);
     await release(resources, [machine("my-mac", { cpuPercent: 44 })]);
     await waitForText("#orca-resources", "CPU 44%");
@@ -159,11 +159,11 @@ describe("orca dock: the resources (A-48, #1811)", () => {
   });
 
   it("reads nothing while the window is hidden, and reads again when it is shown", async () => {
-    await start(timers({ machineResources: 300 }));
+    await start(timers({ machineResources: 100 }));
     await waitForText("#orca-resources", "CPU 38%");
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
     const resources = await mock("machine_resources", [machine("my-mac")]);
-    await browser.pause(1000);
+    await browser.pause(350);
     expect(await callsOf(resources)).toEqual([]);
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
     await waitForCalls(resources);

@@ -10,7 +10,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
-import { CARD, CARDS, callsOf, count, emitEvent, holds, mock, onceId, orcaRow, orcaWorktree, popoutTab, rejects, release, sendPopout, textsOf, timers, waitForCalls, waitForCard, waitForCount } from "../support";
+import { CARD, CARDS, callsOf, count, emitEvent, holds, mock, mocks, onceId, orcaRow, orcaWorktree, popoutTab, rejects, release, sendPopout, textsOf, timers, waitForCalls, waitForCard, waitForCount } from "../support";
 import { caretOffset, charBoxes, claimFocus, claudeTab, CONTENT, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, setCaret, showAgain, studio, tabOf, tabTitles, typeIn, waitForText, worktrees } from "../orca-support";
 
 // A-34: the definition tab under the pane of the editor, and the editor's Command and right button. Rust asks the language server, reads the name under the mouse and decides how each place is drawn (unit tests); here the screen is checked: what it asks of Rust for a press, how it splits the work pane, and how it draws the answers and opens them. The language server in the file pane is checked below too: its state and settings, and when it is started and stopped.
@@ -91,11 +91,13 @@ describe("orca: definition (A-34)", () => {
 
   // The three places, answered for the press on "Rails", and what their lines are read from: a file of the worktree of 12 lines, and the two gems of 30.
   async function answer(locations: LspLocation[] = [inside, gem, other], places: LspPlace[] = [insidePlace, gemPlace, otherPlace]) {
-    await mock("lsp_word", "Rails");
-    await mock("lsp_definition", locations);
-    await mock("lsp_places", places);
-    await mock("orca_file_read", text(rows(12)));
-    await mock("lsp_read_outside", { path: gem.path, text: rows(30), language: "ruby" });
+    await mocks({
+      lsp_word: "Rails",
+      lsp_definition: locations,
+      lsp_places: places,
+      orca_file_read: text(rows(12)),
+      lsp_read_outside: { path: gem.path, text: rows(30), language: "ruby" },
+    });
   }
   // Opens a.rb, answers, makes `orca_panes` answer the split with the definition tab below, and presses on "Rails" with the Command key.
   async function define(locations?: LspLocation[], places?: LspPlace[], shown = true) {
@@ -262,9 +264,7 @@ describe("orca: definition (A-34)", () => {
   it("puts the next definition in the same tab, wherever it is, and splits nothing again (A-34)", async () => {
     await define();
     await waitForCount(".orca-definition .orca-def", 3);
-    await mock("lsp_definition", [gem]);
-    await mock("lsp_places", [gemPlace]);
-    await mock("lsp_word", "logger");
+    await mocks({ lsp_definition: [gem], lsp_places: [gemPlace], lsp_word: "logger" });
     const before = (await moves()).length;
     await contextAt(source.indexOf(".logger") + 3);
     await waitForCount(".orca-definition .orca-def", 1);
@@ -352,9 +352,11 @@ describe("orca: definition (A-34)", () => {
     await define();
     await waitForCount(".orca-definition .orca-def", 3);
     const rails = rows(30);
-    const read = await mock("lsp_read_outside", { path: gem.path, text: rails, language: "ruby" });
-    const write = await mock("orca_file_write", { state: "saved", signature: "sig-2" });
-    await mock("orca_panes", below([claude, "file:1", "file:2"], "file:2", "p1"));
+    const [read, write] = await mocks({
+      lsp_read_outside: { path: gem.path, text: rails, language: "ruby" },
+      orca_file_write: { state: "saved", signature: "sig-2" },
+      orca_panes: below([claude, "file:1", "file:2"], "file:2", "p1"),
+    });
     await claimFocus();
     await press(1);
     expect(await waitForCalls(read)).toEqual([{ environment: null, project: "proj_example-app", worktree, server: "ruby", path: gem.path }]);
@@ -523,10 +525,7 @@ describe("orca: definition (A-34)", () => {
   // The file pane open on the language server, with what Rust reads for the worktree given.
   async function showServer(launch: LspLaunch | { __e2e_reject__: string } = composeLaunch(), settings = rubyOnly(), state = status("running"), lspSettings = 600000, detected: LspFound[] | { __e2e_reject__: string } = []) {
     await openFiles(true, lspSettings);
-    await mock("lsp_settings", settings);
-    await mock("lsp_launches", launchesOf(launch, settings.servers.length));
-    await mock("lsp_status", state);
-    await mock("lsp_detect", detected);
+    await mocks({ lsp_settings: settings, lsp_launches: launchesOf(launch, settings.servers.length), lsp_status: state, lsp_detect: detected });
     await mode("言語サーバー").click();
     await expect($("#orca-lsp")).toBeDisplayed();
     await waitForCalls("lsp_launches");
@@ -599,9 +598,7 @@ describe("orca: definition (A-34)", () => {
 
   it("reads nothing while the language server is not what the pane shows (A-34)", async () => {
     await openFiles();
-    const settings = await mock("lsp_settings", rubyOnly());
-    const launch = await mock("lsp_launches", [composeLaunch()]);
-    const detect = await mock("lsp_detect", []);
+    const [settings, launch, detect] = await mocks({ lsp_settings: rubyOnly(), lsp_launches: [composeLaunch()], lsp_detect: [] });
     await browser.pause(300);
     expect(await callsOf(settings)).toEqual([]);
     expect(await callsOf(launch)).toEqual([]);
@@ -973,9 +970,7 @@ describe("orca: definition (A-34)", () => {
     await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
-    await mock("lsp_settings", rubyOnly({ environment: "Studio", sshHost: "dev" }));
-    await mock("lsp_launches", [composeLaunch()]);
-    await mock("ssh_hosts", ["dev", "build"]);
+    await mocks({ lsp_settings: rubyOnly({ environment: "Studio", sshHost: "dev" }), lsp_launches: [composeLaunch()], ssh_hosts: ["dev", "build"] });
     await mode("言語サーバー").click();
     await expect($("#orca-lsp-ssh-row")).toBeDisplayed();
     expect(await textsOf("#orca-lsp-ssh option")).toEqual(["", "dev", "build"]);
@@ -1000,9 +995,7 @@ describe("orca: definition (A-34)", () => {
     await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);
-    await mock("lsp_settings", rubyOnly({ environment: "Studio", sshHost: "gone" }));
-    await mock("lsp_launches", [composeLaunch()]);
-    await mock("ssh_hosts", ["dev"]);
+    await mocks({ lsp_settings: rubyOnly({ environment: "Studio", sshHost: "gone" }), lsp_launches: [composeLaunch()], ssh_hosts: ["dev"] });
     await mode("言語サーバー").click();
     expect(await textsOf("#orca-lsp-ssh option")).toEqual(["", "dev", "gone"]);
     await expect($("#orca-lsp-ssh")).toHaveValue("gone");
@@ -1010,9 +1003,7 @@ describe("orca: definition (A-34)", () => {
 
   it("restarts the server with one command that replaces it, and keeps the state it answers (A-34)", async () => {
     await showServer();
-    const restart = await mock("lsp_restart", holds);
-    const stop = await mock("lsp_stop", null);
-    const start = await mock("lsp_start", status("indexing"));
+    const [restart, stop, start] = await mocks({ lsp_restart: holds, lsp_stop: null, lsp_start: status("indexing") });
     await pick("ruby", "再起動");
     expect(await waitForCalls(restart)).toEqual([worktreeArgs]);
     // The rows of the menu wait while the press is on its way.
@@ -1098,9 +1089,7 @@ describe("orca: definition (A-34)", () => {
 
   it("starts the server when a Ruby file of the worktree is opened and the server is not started (A-34)", async () => {
     await openFiles();
-    await mock("lsp_status", notStarted);
-    await mock("lsp_settings", rubyOnly());
-    const start = await mock("lsp_start", status("indexing"));
+    const [, , start] = await mocks({ lsp_status: notStarted, lsp_settings: rubyOnly(), lsp_start: status("indexing") });
     await openFileWith("a.rb", text(source));
     expect(await waitForCalls(start)).toEqual([worktreeArgs]);
     expect(await callsOf("lsp_status")).toEqual([{ environment: null, worktree, server: "ruby" }]);
@@ -1109,10 +1098,7 @@ describe("orca: definition (A-34)", () => {
 
   it("starts the server that takes the language of a file that is not Ruby (A-34)", async () => {
     await openFiles();
-    await mock("lsp_status", notStarted);
-    await mock("lsp_settings", two());
-    await mock("lsp_server_for", "typescript");
-    const start = await mock("lsp_start", status("indexing"));
+    const [, , , start] = await mocks({ lsp_status: notStarted, lsp_settings: two(), lsp_server_for: "typescript", lsp_start: status("indexing") });
     await openFileWith("notes.txt", text("const x = 1;\n", "typescript"));
     expect(await waitForCalls(start)).toEqual([tsArgs]);
     expect(await callsOf("lsp_status")).toEqual([{ environment: null, worktree, server: "typescript" }]);
@@ -1121,9 +1107,7 @@ describe("orca: definition (A-34)", () => {
 
   it("does not start it when 「自動で起動」 is off, or for a file that no server takes (A-34)", async () => {
     await openFiles();
-    await mock("lsp_status", notStarted);
-    const settings = await mock("lsp_settings", rubyOnly({ autoStart: false }));
-    const start = await mock("lsp_start", status("indexing"));
+    const [, settings, start] = await mocks({ lsp_status: notStarted, lsp_settings: rubyOnly({ autoStart: false }), lsp_start: status("indexing") });
     await openFileWith("a.rb", text(source));
     await waitForCalls(settings);
     await browser.pause(300);
@@ -1144,9 +1128,7 @@ describe("orca: definition (A-34)", () => {
   ] as const) {
     it(`starts nothing when the server is ${name} (A-34)`, async () => {
       await openFiles();
-      const asked = await mock("lsp_status", state);
-      const settings = await mock("lsp_settings", rubyOnly());
-      const start = await mock("lsp_start", status("indexing"));
+      const [asked, settings, start] = await mocks({ lsp_status: state, lsp_settings: rubyOnly(), lsp_start: status("indexing") });
       await openFileWith("a.rb", text(source));
       await waitForCalls(asked);
       await browser.pause(300);
@@ -1343,9 +1325,7 @@ describe("orca: definition (A-34)", () => {
 
   it("stops the server when the last tab of the worktree is closed (A-34)", async () => {
     await openWithoutSession();
-    await mock("lsp_status", notStarted);
-    const start = await mock("lsp_start", status("indexing"));
-    const stop = await mock("lsp_stop", null);
+    const [, start, stop] = await mocks({ lsp_status: notStarted, lsp_start: status("indexing"), lsp_stop: null });
     await openFileWith("a.rb", text(source));
     await waitForCalls(start);
     await browser.pause(300);
@@ -1357,9 +1337,7 @@ describe("orca: definition (A-34)", () => {
 
   it("keeps the server while another tab of the worktree is open (A-34)", async () => {
     await openFiles();
-    await mock("lsp_status", notStarted);
-    const start = await mock("lsp_start", status("indexing"));
-    const stop = await mock("lsp_stop", null);
+    const [, start, stop] = await mocks({ lsp_status: notStarted, lsp_start: status("indexing"), lsp_stop: null });
     await openFileWith("a.rb", text(source));
     await waitForCalls(start);
     await closeFileTab();
@@ -1370,9 +1348,7 @@ describe("orca: definition (A-34)", () => {
 
   it("stops the server when the worktree is gone from the list of Orca (A-34)", async () => {
     await openFiles();
-    await mock("lsp_status", notStarted);
-    const start = await mock("lsp_start", status("indexing"));
-    const stop = await mock("lsp_stop", null);
+    const [, start, stop] = await mocks({ lsp_status: notStarted, lsp_start: status("indexing"), lsp_stop: null });
     await openFileWith("a.rb", text(source));
     await waitForCalls(start);
     expect(await callsOf(stop)).toEqual([]);
@@ -1384,9 +1360,7 @@ describe("orca: definition (A-34)", () => {
 
   it("starts the server again when a Ruby file is opened after it was stopped (A-34)", async () => {
     await openWithoutSession();
-    await mock("lsp_status", notStarted);
-    const start = await mock("lsp_start", status("indexing"));
-    const stop = await mock("lsp_stop", null);
+    const [, start, stop] = await mocks({ lsp_status: notStarted, lsp_start: status("indexing"), lsp_stop: null });
     await openFileWith("a.rb", text(source));
     await waitForCalls(start);
     await closeFileTab();

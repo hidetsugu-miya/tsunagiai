@@ -1,6 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
-import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 // The ids of what the sidebar's bottom group shows, top to bottom.
 const bottomGroup = () =>
@@ -24,6 +24,7 @@ const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll
 describe("sidebar", () => {
   it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
+    await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
     await expect($("#sidebar-bottom #ai-usage")).not.toExist();
     await expect($("#orca-dock")).not.toBeDisplayed();
@@ -106,9 +107,7 @@ describe("sidebar", () => {
     await expect($("#update-go")).toHaveText("再起動");
     expect(await callsOf("restart_app")).toEqual([]);
     // From now on the backend says the app is replaced.
-    const check = await mock("check_update", { version: "9.9.9", installed: true });
-    const install = await mock("install_update", null);
-    const restart = await mock("restart_app", null);
+    const [check, install, restart] = await mocks({ check_update: { version: "9.9.9", installed: true }, install_update: null, restart_app: null });
     await $("#update-go").click();
     expect(await waitForCalls(restart)).toEqual([null]);
     await waitForCalls(check);
@@ -797,12 +796,12 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   });
 
   it("reads ai_usage_all one at a time, and reads nothing while the window is hidden", async () => {
-    await start(timers({ aiUsage: 300, machineResources: 600_000 }));
+    await start(timers({ aiUsage: 100, machineResources: 600_000 }));
     await waitForCount(".ai-tile", 4);
     const polled = await mock("ai_usage_all", holds);
     await waitForCalls(polled);
     // The reading that is not back is not followed by another.
-    await browser.pause(900);
+    await browser.pause(300);
     expect(await callsOf(polled)).toHaveLength(1);
     await release(polled, answer());
     await waitForCalls(polled, 2);
@@ -810,10 +809,33 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
 
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => true, configurable: true }));
     const hiddenMock = await mock("ai_usage_all", answer());
-    await browser.pause(1000);
+    await browser.pause(350);
     expect(await callsOf(hiddenMock)).toEqual([]);
     await browser.execute(() => Object.defineProperty(document, "hidden", { get: () => false, configurable: true }));
     await waitForCalls(hiddenMock);
+  });
+
+  it("reads neither machine_resources nor ai_usage_all while the development screen is not shown, and reads both at once when it is shown", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady, ai_usage_all: answer(), machine_resources: [], ...timers({ aiUsage: 100, machineResources: 100 }) });
+    // Three periods and more on the mail screen, counted in the page: the reads of the start are in the calls too, as nothing was mocked again.
+    const wait = (ms: number) => browser.execute((n) => new Promise<void>((done) => setTimeout(done, n)), ms);
+    await wait(400);
+    expect(await callsOf("ai_usage_all")).toEqual([]);
+    expect(await callsOf("machine_resources")).toEqual([]);
+    await $("#nav-orca").click();
+    await waitForCalls("ai_usage_all");
+    await waitForCalls("machine_resources");
+    // Another screen stops the periods again.
+    await $("#nav-mail").click();
+    await expect($("#orca")).not.toBeDisplayed();
+    const usage = await mock("ai_usage_all", answer());
+    const machines = await mock("machine_resources", []);
+    await wait(400);
+    expect(await callsOf(usage)).toEqual([]);
+    expect(await callsOf(machines)).toEqual([]);
+    await $("#nav-orca").click();
+    await waitForCalls(usage);
+    await waitForCalls(machines);
   });
 
   it("draws the 5-hour session row in the tile and popup only for Claude accounts with session, highlighting 80% and over", async () => {
