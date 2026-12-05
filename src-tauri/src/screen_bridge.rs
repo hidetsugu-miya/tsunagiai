@@ -69,10 +69,10 @@ const MAX_LINE: usize = 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a client waits for `db_query`: the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35), with room to spare.
 const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
-/// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send`, `teammate_check` and `teammate_status` (#1995, #2003, #2030; the close takes the check of the environment and two runs of the CLI, `READ_TIMEOUT` each): the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
-const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(100);
-/// How long a client waits for a `teammate_start` with a `branch` (#2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), about 135 seconds at the worst, with room to spare.
-const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(160);
+/// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send`, `teammate_check` and `teammate_status` (#1958, #1995, #2003, #2030): the lists of Orca (`READ_TIMEOUT`, 15 seconds, up to four times), `drop_prompt` (15 seconds) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
+const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
+/// How long a client waits for a `teammate_start` with a `branch` (#1958, #2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), with room to spare.
+const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
 /// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1477,8 +1477,8 @@ mod tests {
     #[test]
     fn only_a_db_query_and_a_teammate_start_wait_longer_than_the_other_calls() {
         assert_eq!(call_limit(&teammate("/w/a", "p", None)), TEAMMATE_TIMEOUT);
-        // The lists of Orca read twice at most and the launch fit.
-        assert!(TEAMMATE_TIMEOUT > crate::orca::READ_TIMEOUT * 2 + crate::orca::WRITE_TIMEOUT);
+        // The lists of Orca read up to four times, `drop_prompt`, and the launch fit (#1958).
+        assert!(TEAMMATE_TIMEOUT > crate::orca::READ_TIMEOUT * 5 + crate::orca::WRITE_TIMEOUT);
         assert!(TEAMMATE_TIMEOUT > CALL_TIMEOUT);
     }
 
@@ -1506,10 +1506,10 @@ mod tests {
         assert_eq!(call_limit(&with_branch(None)), TEAMMATE_TIMEOUT);
         let limit = call_limit(&with_branch(Some("feat/a")));
         assert_eq!(limit, TEAMMATE_BRANCH_TIMEOUT);
-        // The lists of Orca, the creation of the worktree and the launch fit, as they do for a start with no branch.
+        // The lists of Orca, `drop_prompt`, the creation of the worktree and the launch fit (#1958).
         assert!(
             limit
-                > crate::orca::READ_TIMEOUT
+                > crate::orca::READ_TIMEOUT * 5
                     + crate::orca::WRITE_TIMEOUT
                     + crate::orca::WRITE_TIMEOUT
         );

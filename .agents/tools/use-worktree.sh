@@ -54,10 +54,12 @@ sync_target_cache() {
   if pgrep -x cargo >/dev/null 2>&1 || pgrep -x rustc >/dev/null 2>&1; then
     return 0
   fi
-  lock_dir="$main/src-tauri/.target-sync.lock"
+  mkdir -p "$main/.claude" 2>/dev/null || return 0
+  lock_dir="$main/.claude/target-sync.lock"
   mkdir "$lock_dir" 2>/dev/null || return 0
-  tmp_target="$main/src-tauri/.target-sync.$$"
-  old_target="$main/src-tauri/.target-old.$$"
+  tmp_target="$main/.claude/target-sync.$$"
+  old_target="$main/.claude/target-old.$$"
+  trap 'rm -rf "$tmp_target" "$old_target"; rmdir "$lock_dir" 2>/dev/null || true' INT TERM EXIT
   rm -rf "$tmp_target" "$old_target"
   if cp -cpR "$top/src-tauri/target" "$tmp_target"; then
     rm -rf "$tmp_target"/*/incremental
@@ -77,7 +79,9 @@ sync_target_cache() {
     rm -rf "$tmp_target"
     echo "警告: main の src-tauri/target へのコピーに失敗しました" >&2
   fi
+  rm -rf "$tmp_target" "$old_target"
   rmdir "$lock_dir" 2>/dev/null || true
+  trap - INT TERM EXIT
 }
 
 git -C "$main" fetch origin main
