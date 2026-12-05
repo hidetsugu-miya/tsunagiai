@@ -79,6 +79,7 @@ pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Age
 pub struct Options {
     pub branch: Option<String>,
     pub base: Option<String>,
+    pub model: Option<String>,
     pub effort: Option<String>,
     pub add_dirs: Vec<String>,
     /// Set by `with_recorded_folder` and never by `check_extras` (#2072): the project is a folder that `teammate_folder` made, so the `add_dirs` of a start with no `branch` may go into it.
@@ -90,14 +91,17 @@ pub struct Extras {
     pub agent: Option<String>,
     pub branch: Option<String>,
     pub base: Option<String>,
+    pub model: Option<String>,
     pub effort: Option<String>,
     pub add_dirs: Vec<String>,
 }
 
 pub const ADD_DIRS_LIMIT: usize = 32;
 const ADD_DIR_LIMIT: usize = 4096;
-const ANTIGRAVITY_NO_EFFORT: &str =
-    "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
+const ANTIGRAVITY_NO_ADD_DIRS: &str =
+    "Antigravity のチームメイトには add_dirs を使えません（Claude のチームメイトにだけ使えます）";
+const ANTIGRAVITY_EFFORT_NEEDS_MODEL: &str =
+    "Antigravity のチームメイトで effort を指定するときは model も指定してください";
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
 /// The folders are written only into the worktree that the start itself makes, or into the folder that `teammate_folder` made, never into the project's own `.claude/settings.local.json` (#2031, #2072).
 pub const ADD_DIRS_NO_OWN_FOLDER: &str =
@@ -168,6 +172,7 @@ pub fn check_extras(
     } else if base.is_some() {
         return Err(BASE_NEEDS_BRANCH.to_owned());
     }
+    let model = extras.model.as_deref().map(orca::check_model).transpose()?;
     let effort = extras
         .effort
         .as_deref()
@@ -185,14 +190,20 @@ pub fn check_extras(
             add_dirs.push(dir);
         }
     }
-    if agent == Agent::Antigravity && (effort.is_some() || !add_dirs.is_empty()) {
-        return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
+    if agent == Agent::Antigravity {
+        if !add_dirs.is_empty() {
+            return Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned());
+        }
+        if effort.is_some() && model.is_none() {
+            return Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned());
+        }
     }
     Ok((
         agent,
         Options {
             branch: branch.map(str::to_owned),
             base: base.map(str::to_owned),
+            model: model.map(str::to_owned),
             effort: effort.map(str::to_owned),
             add_dirs,
             own_folder: false,
@@ -372,6 +383,8 @@ pub struct StartPush {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_dirs: Vec<String>,
@@ -387,6 +400,7 @@ impl StartPush {
             agent: None,
             branch: self.branch.clone(),
             base: self.base.clone(),
+            model: self.model.clone(),
             effort: self.effort.clone(),
             add_dirs: self.add_dirs.clone(),
         }
@@ -498,6 +512,7 @@ fn start_with(
         &checked.prompt,
         &checked.name,
         environment,
+        options.model.as_deref(),
         options.effort.as_deref(),
         orca::AddDirs {
             dirs: &options.add_dirs,
@@ -556,12 +571,21 @@ pub fn start_agent(
         return start_with(checked, environment, leader, options, None);
     }
     check_agent(Some(agent.id()), environment)?;
-    if options.effort.is_some() || !options.add_dirs.is_empty() {
-        return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
+    if !options.add_dirs.is_empty() {
+        return Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned());
+    }
+    if options.effort.is_some() && options.model.is_none() {
+        return Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned());
     }
     let (path, branch) = worktree_for(checked, options, None)?;
-    let launched = orca::launch_agent_teammate(&path, agent.id(), &checked.prompt)
-        .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
+    let launched = orca::launch_agent_teammate(
+        &path,
+        agent.id(),
+        &checked.prompt,
+        options.model.as_deref(),
+        options.effort.as_deref(),
+    )
+    .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
     teammate.path = Some(path);
     teammate.branch = branch;
@@ -3681,6 +3705,7 @@ mod tests {
             agent: Some("claude".into()),
             branch: Some(" feat/A-59 ".into()),
             base: Some("origin/main".into()),
+            model: Some("claude-opus-4-6".into()),
             effort: Some("xhigh".into()),
             add_dirs: vec!["/w/shared/".into(), "/w/lib".into(), "/w/shared".into()],
         };
@@ -3691,6 +3716,7 @@ mod tests {
                 Options {
                     branch: Some("feat/A-59".into()),
                     base: Some("origin/main".into()),
+                    model: Some("claude-opus-4-6".into()),
                     effort: Some("xhigh".into()),
                     add_dirs: vec!["/w/shared".into(), "/w/lib".into()],
                     own_folder: false,
@@ -3735,6 +3761,13 @@ mod tests {
         for bad in ["", "High", "ultra", "high; rm -rf /", "--help"] {
             let one = Extras {
                 effort: Some(bad.into()),
+                ..Extras::default()
+            };
+            assert!(check_extras(&one, None).is_err(), "{bad:?}");
+        }
+        for bad in ["", "-bad", "opus; id", "opus 4", "モデル"] {
+            let one = Extras {
+                model: Some(bad.into()),
                 ..Extras::default()
             };
             assert!(check_extras(&one, None).is_err(), "{bad:?}");
@@ -3993,6 +4026,10 @@ mod tests {
                 ..Extras::default()
             },
             Extras {
+                model: Some("claude-opus-4-6".into()),
+                ..Extras::default()
+            },
+            Extras {
                 effort: Some("low".into()),
                 ..Extras::default()
             },
@@ -4021,6 +4058,10 @@ mod tests {
                 ..Extras::default()
             },
             Extras {
+                model: Some("-bad".into()),
+                ..Extras::default()
+            },
+            Extras {
                 effort: Some("ultra".into()),
                 ..Extras::default()
             },
@@ -4036,24 +4077,56 @@ mod tests {
             check_extras(&extras(Some("antigravity"), Some("feat/a")), None).unwrap();
         assert_eq!(agent, Agent::Antigravity);
         assert_eq!(options.branch.as_deref(), Some("feat/a"));
-        for one in [
-            Extras {
+        // Antigravity accepts model alone, and model + effort together.
+        let (agent, options) = check_extras(
+            &Extras {
                 agent: Some("antigravity".into()),
-                effort: Some("low".into()),
+                model: Some("gemini-3.1-pro".into()),
                 ..Extras::default()
             },
-            Extras {
+            None,
+        )
+        .unwrap();
+        assert_eq!(agent, Agent::Antigravity);
+        assert_eq!(options.model.as_deref(), Some("gemini-3.1-pro"));
+        assert_eq!(options.effort, None);
+        let (agent, options) = check_extras(
+            &Extras {
                 agent: Some("antigravity".into()),
-                add_dirs: vec!["/d".into()],
+                model: Some("gemini-3.1-pro".into()),
+                effort: Some("high".into()),
                 ..Extras::default()
             },
-        ] {
-            assert_eq!(
-                check_extras(&one, None),
-                Err(ANTIGRAVITY_NO_EFFORT.to_owned())
-            );
-        }
-        let with_effort = Options {
+            None,
+        )
+        .unwrap();
+        assert_eq!(agent, Agent::Antigravity);
+        assert_eq!(options.model.as_deref(), Some("gemini-3.1-pro"));
+        assert_eq!(options.effort.as_deref(), Some("high"));
+        // Antigravity refuses effort without model, and refuses add_dirs.
+        assert_eq!(
+            check_extras(
+                &Extras {
+                    agent: Some("antigravity".into()),
+                    effort: Some("low".into()),
+                    ..Extras::default()
+                },
+                None
+            ),
+            Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned())
+        );
+        assert_eq!(
+            check_extras(
+                &Extras {
+                    agent: Some("antigravity".into()),
+                    add_dirs: vec!["/d".into()],
+                    ..Extras::default()
+                },
+                None
+            ),
+            Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned())
+        );
+        let with_effort_only = Options {
             effort: Some("low".into()),
             ..Options::default()
         };
@@ -4063,10 +4136,25 @@ mod tests {
                 Agent::Antigravity,
                 None,
                 None,
-                &with_effort
+                &with_effort_only
             )
             .map(|_| ()),
-            Err(ANTIGRAVITY_NO_EFFORT.to_owned())
+            Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned())
+        );
+        let with_add_dirs = Options {
+            add_dirs: vec!["/d".into()],
+            ..Options::default()
+        };
+        assert_eq!(
+            start_agent(
+                &checked("/w/a"),
+                Agent::Antigravity,
+                None,
+                None,
+                &with_add_dirs
+            )
+            .map(|_| ()),
+            Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned())
         );
     }
 
@@ -4983,13 +5071,14 @@ mod tests {
         let with = StartPush {
             branch: Some("feat/a".into()),
             base: Some("main".into()),
+            model: Some("claude-opus-4-6".into()),
             effort: Some("high".into()),
             add_dirs: vec!["/srv/data/".into(), "/srv/data".into()],
             ..push("/srv/a", "p", None)
         };
         assert_eq!(
             with.to_push().params,
-            json!({"project": "/srv/a", "prompt": "p", "branch": "feat/a", "base": "main", "effort": "high", "add_dirs": ["/srv/data/", "/srv/data"]})
+            json!({"project": "/srv/a", "prompt": "p", "branch": "feat/a", "base": "main", "model": "claude-opus-4-6", "effort": "high", "add_dirs": ["/srv/data/", "/srv/data"]})
         );
         assert_eq!(StartPush::of_push(&with.to_push()), Some(Ok(with.clone())));
         assert_eq!(
@@ -4999,6 +5088,7 @@ mod tests {
         let options = with.options(Some("pc-a")).unwrap();
         assert_eq!(options.branch.as_deref(), Some("feat/a"));
         assert_eq!(options.base.as_deref(), Some("main"));
+        assert_eq!(options.model.as_deref(), Some("claude-opus-4-6"));
         assert_eq!(options.effort.as_deref(), Some("high"));
         assert_eq!(options.add_dirs, ["/srv/data"]);
         assert_eq!(with.options(None).unwrap(), options);
@@ -5009,6 +5099,10 @@ mod tests {
         for bad in [
             StartPush {
                 branch: None,
+                ..with.clone()
+            },
+            StartPush {
+                model: Some("opus; id".into()),
                 ..with.clone()
             },
             StartPush {

@@ -1249,6 +1249,7 @@ pub fn check_ref<'a>(label: &str, value: Option<&'a str>) -> Result<Option<&'a s
 }
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const MODEL_LIMIT: usize = 128;
 
 /// Fixed words of `EFFORTS`, so that nothing else reaches the command line.
 pub fn check_effort(effort: &str) -> Result<&'static str, String> {
@@ -1257,6 +1258,25 @@ pub fn check_effort(effort: &str) -> Result<&'static str, String> {
         .find(|level| **level == effort)
         .copied()
         .ok_or_else(|| "effort は low、medium、high、xhigh、max のどれかにしてください".into())
+}
+
+/// Model name: 1 to `MODEL_LIMIT` ASCII characters (alphanumeric and `-`, `_`, `.`, `:`, `/`), not starting with `-`, so it can never be read as an option or carry shell syntax.
+pub fn check_model(model: &str) -> Result<&str, String> {
+    if model.starts_with('-') {
+        return Err("model は - で始められません".into());
+    }
+    let ok = !model.is_empty()
+        && model.len() <= MODEL_LIMIT
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'));
+    if ok {
+        Ok(model)
+    } else {
+        Err(format!(
+            "model は半角英数字と - _ . : / の 1 から {MODEL_LIMIT} 文字にしてください"
+        ))
+    }
 }
 
 /// The CLI answers `ok` for a send the terminal did not take (`result.send.accepted` false), which is a failure.
@@ -1384,14 +1404,16 @@ fn agents_args(environment: Option<&str>) -> Vec<String> {
 
 /// `--agent={id}` is one word, so an id is never read as an option; `--surface terminal` always runs the CLI, whatever Orca's setting "Chat | CLI" says.
 fn agent_launch_args(path: &str, agent: &str, environment: Option<&str>) -> Vec<String> {
-    agent_launch_args_with(path, agent, None, environment)
+    agent_launch_args_with(path, agent, None, None, None, environment)
 }
 
-/// `--prompt={prompt}` is one word, so a prompt that begins with `-` is never read as an option, and no shell reads it.
+/// `--prompt={prompt}`, `--model={model}` and `--effort={effort}` are one word each, so no value is ever read as another option, and no shell reads them.
 fn agent_launch_args_with(
     path: &str,
     agent: &str,
     prompt: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
     environment: Option<&str>,
 ) -> Vec<String> {
     let mut args = args_of(&["agent", "launch"]);
@@ -1403,6 +1425,8 @@ fn agent_launch_args_with(
         "terminal".into(),
     ]);
     args.extend(prompt.map(|prompt| format!("--prompt={prompt}")));
+    args.extend(model.map(|model| format!("--model={model}")));
+    args.extend(effort.map(|effort| format!("--effort={effort}")));
     args.push("--json".into());
     with_environment(args, environment)
 }
@@ -1485,32 +1509,39 @@ fn claude_command(
     plugin: Option<PluginAt<'_>>,
     prompt_file: Option<&str>,
     name: Option<&str>,
+    model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<String, String> {
     let file = prompt_file.map(command_word).transpose()?;
     let name = name.map(command_word).transpose()?;
-    // The effort (A-59, #2031) is one of `EFFORTS`, fixed words that need no quote, so it is written in the script as it is.
+    // The model (A-59, #2164) and effort (A-59, #2031) are checked against safe ASCII words that need no quote, so they are written in the script as they are.
+    let model = model
+        .map(check_model)
+        .transpose()?
+        .map(|name| format!(" --model {name}"))
+        .unwrap_or_default();
     let effort = effort
         .map(check_effort)
         .transpose()?
         .map(|level| format!(" --effort {level}"))
         .unwrap_or_default();
+    let flags = format!("{model}{effort}");
     // The name (A-59) is a word after the file, which the script reads as `$n`; `-n` gives it to `claude` before the `--` of the prompt.
     let (take2, take3, option, tail) = match &name {
         Some(name) => (
             " n=\"$2\";",
             " n=\"$3\";",
-            format!("{effort} -n \"$n\""),
+            format!("{flags} -n \"$n\""),
             format!(" {name}"),
         ),
-        None => ("", "", effort.clone(), String::new()),
+        None => ("", "", flags.clone(), String::new()),
     };
     match plugin {
         None => {
             let Some(file) = file else {
                 return Ok(match name {
-                    Some(name) => format!("claude{effort} -n {name}"),
-                    None => format!("claude{effort}"),
+                    Some(name) => format!("claude{flags} -n {name}"),
+                    None => format!("claude{flags}"),
                 });
             };
             let script = format!("f=\"$1\";{take2} {PROMPT_WORDS}; exec claude{option} \"$@\"");
@@ -1523,8 +1554,8 @@ fn claude_command(
             let dir = command_word(&dir.to_string_lossy())?;
             let Some(file) = file else {
                 return Ok(match name {
-                    Some(name) => format!("claude --plugin-dir {dir}{effort} -n {name}"),
-                    None => format!("claude --plugin-dir {dir}{effort}"),
+                    Some(name) => format!("claude --plugin-dir {dir}{flags} -n {name}"),
+                    None => format!("claude --plugin-dir {dir}{flags}"),
                 });
             };
             let script = format!(
@@ -1559,12 +1590,14 @@ fn claude_command(
 }
 
 /// A failure to write the plugin or the prompt file is the error of the launch, before any terminal is made. Call it in a thread of `blocking`.
+#[allow(clippy::too_many_arguments)]
 fn launch_command(
     path: &str,
     prompt: Option<&str>,
     environment: Option<&str>,
     kind: Option<PluginKind>,
     name: Option<&str>,
+    model: Option<&str>,
     effort: Option<&str>,
     listed: Option<&PlaceLists>,
 ) -> Result<String, String> {
@@ -1596,7 +1629,7 @@ fn launch_command(
             .as_deref()
             .map_or(PluginAt::OnServer(kind), PluginAt::Here)
     });
-    claude_command(plugin, prompt_file.as_deref(), name, effort)
+    claude_command(plugin, prompt_file.as_deref(), name, model, effort)
 }
 
 /// No `--focus`: the screen selects the tab once the list holds it.
@@ -2042,6 +2075,7 @@ fn launch(
     environment: Option<&str>,
     kind: Option<PluginKind>,
     name: Option<&str>,
+    model: Option<&str>,
     effort: Option<&str>,
     add_dirs: AddDirs,
     listed: Option<&PlaceLists>,
@@ -2072,7 +2106,7 @@ fn launch(
             }
         }
     }
-    let command = launch_command(path, prompt, environment, kind, name, effort, listed)?;
+    let command = launch_command(path, prompt, environment, kind, name, model, effort, listed)?;
     write(&launch_args(path, &command, environment)).map(|result| launched_of(&result))
 }
 
@@ -2089,17 +2123,20 @@ pub fn launch_lsp(
         Some(PluginKind::Lsp),
         None,
         None,
+        None,
         AddDirs::NONE,
         None,
     )
 }
 
 /// The caller (`teammate`) checked them. Call it in a thread of `blocking`.
+#[allow(clippy::too_many_arguments)]
 pub fn launch_teammate(
     path: &str,
     prompt: &str,
     name: &str,
     environment: Option<&str>,
+    model: Option<&str>,
     effort: Option<&str>,
     add_dirs: AddDirs,
     listed: Option<&PlaceLists>,
@@ -2110,6 +2147,7 @@ pub fn launch_teammate(
         environment,
         None,
         Some(name),
+        model,
         effort,
         add_dirs,
         listed,
@@ -2273,12 +2311,27 @@ pub fn remove_worktree(path: &str, environment: Option<&str>) -> Result<(), Stri
 }
 
 /// Orca must answer the terminal's handle, which the app records and which `teammate_send` takes later, so an answer with none is a failure. Run once. The caller (`teammate`) checked `prompt`. Call it in a thread of `blocking`.
-pub fn launch_agent_teammate(path: &str, agent: &str, prompt: &str) -> Result<OrcaStarted, String> {
+pub fn launch_agent_teammate(
+    path: &str,
+    agent: &str,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<OrcaStarted, String> {
     check_launch_agent(agent)?;
     check_text(prompt)?;
+    let model = model.map(check_model).transpose()?;
+    let effort = effort.map(check_effort).transpose()?;
     check_start(path, None)?;
-    let started = write(&agent_launch_args_with(path, agent, Some(prompt), None))
-        .map(|result| agent_started_of(&result))?;
+    let started = write(&agent_launch_args_with(
+        path,
+        agent,
+        Some(prompt),
+        model,
+        effort,
+        None,
+    ))
+    .map(|result| agent_started_of(&result))?;
     if started.handle.is_none() {
         return Err("Orca が起動したターミナルを答えませんでした".into());
     }
@@ -2765,6 +2818,7 @@ fn handoff(
         path,
         Some(&text),
         environment,
+        None,
         None,
         None,
         None,
@@ -3285,6 +3339,7 @@ pub async fn orca_start(path: String, environment: Option<String>) -> Result<Orc
             &path,
             None,
             environment.as_deref(),
+            None,
             None,
             None,
             None,
@@ -6570,12 +6625,15 @@ mod tests {
 
     #[test]
     fn claude_command_without_plugin_omits_plugin_dir_and_reads_prompt_file() {
-        assert_eq!(claude_command(None, None, None, None).unwrap(), "claude");
         assert_eq!(
-            claude_command(None, None, Some("it's"), None).unwrap(),
+            claude_command(None, None, None, None, None).unwrap(),
+            "claude"
+        );
+        assert_eq!(
+            claude_command(None, None, Some("it's"), None, None).unwrap(),
             r"claude -n 'it'\''s'"
         );
-        let with_file = claude_command(None, Some(FILE), None, None).unwrap();
+        let with_file = claude_command(None, Some(FILE), None, None, None).unwrap();
         let script = script_of(
             &with_file,
             "sh -c '",
@@ -6584,7 +6642,7 @@ mod tests {
         assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
         assert!(!script.contains("--plugin-dir"), "{script}");
         assert!(script.contains("exec claude \"$@\""), "{script}");
-        let with_name = claude_command(None, Some(FILE), Some("mate"), None).unwrap();
+        let with_name = claude_command(None, Some(FILE), Some("mate"), None, None).unwrap();
         let script = script_of(
             &with_name,
             "sh -c '",
@@ -6600,11 +6658,17 @@ mod tests {
     fn the_command_of_this_machine_holds_the_plugin_folder_and_the_prompt_file_and_never_the_prompt(
     ) {
         assert_eq!(
-            claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None).unwrap(),
+            claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None, None).unwrap(),
             "claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin'"
         );
-        let command =
-            claude_command(Some(PluginAt::Here(Path::new(DIR))), Some(FILE), None, None).unwrap();
+        let command = claude_command(
+            Some(PluginAt::Here(Path::new(DIR))),
+            Some(FILE),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let script = script_of(
             &command,
             "sh -c '",
@@ -6616,6 +6680,7 @@ mod tests {
         assert_eq!(
             claude_command(
                 Some(PluginAt::Here(Path::new("/c/it's/p"))),
+                None,
                 None,
                 None,
                 None
@@ -6630,22 +6695,30 @@ mod tests {
     {
         for bad in ["/c/a\\b", "/c/a\\'b", "/c/a\nb", "/c/a\tb", "/c/a\u{1b}b"] {
             assert!(
-                claude_command(None, Some(bad), None, None).is_err(),
+                claude_command(None, Some(bad), None, None, None).is_err(),
                 "{bad:?}"
             );
             assert!(
-                claude_command(Some(PluginAt::Here(Path::new(bad))), None, None, None).is_err(),
-                "{bad:?}"
-            );
-            assert!(
-                claude_command(Some(PluginAt::Here(Path::new(DIR))), Some(bad), None, None)
+                claude_command(Some(PluginAt::Here(Path::new(bad))), None, None, None, None)
                     .is_err(),
+                "{bad:?}"
+            );
+            assert!(
+                claude_command(
+                    Some(PluginAt::Here(Path::new(DIR))),
+                    Some(bad),
+                    None,
+                    None,
+                    None
+                )
+                .is_err(),
                 "{bad:?}"
             );
             assert!(
                 claude_command(
                     Some(PluginAt::OnServer(PluginKind::Lsp)),
                     Some(bad),
+                    None,
                     None,
                     None
                 )
@@ -6658,8 +6731,14 @@ mod tests {
     #[test]
     fn the_command_of_a_saved_environment_asks_its_own_program_for_the_lsp_plugin_and_has_no_quote_inside_its_script(
     ) {
-        let command =
-            claude_command(Some(PluginAt::OnServer(PluginKind::Lsp)), None, None, None).unwrap();
+        let command = claude_command(
+            Some(PluginAt::OnServer(PluginKind::Lsp)),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         let script = script_of(&command, "exec sh -c '", "' sh");
         assert!(!script.contains('\'') && !script.contains('\\'), "{script}");
         assert!(
@@ -6676,6 +6755,7 @@ mod tests {
         let with_file = claude_command(
             Some(PluginAt::OnServer(PluginKind::Lsp)),
             Some(FILE),
+            None,
             None,
             None,
         )
@@ -6802,7 +6882,7 @@ mod tests {
         for shell in shells() {
             let place = place("no-plugin", None, Some(NASTY));
             let file = place.file.display().to_string();
-            let command = claude_command(None, Some(&file), None, None).unwrap();
+            let command = claude_command(None, Some(&file), None, None, None).unwrap();
             assert_eq!(words_of(shell, &command, &place), ["--", NASTY], "{shell}");
             std::fs::write(&place.file, "--model x\nline 2\n").unwrap();
             assert_eq!(
@@ -6813,7 +6893,7 @@ mod tests {
             assert!(words_of(shell, &command, &place).is_empty(), "{shell}");
             std::fs::write(&place.file, "").unwrap();
             assert!(words_of(shell, &command, &place).is_empty(), "{shell}");
-            let plain = claude_command(None, None, None, None).unwrap();
+            let plain = claude_command(None, None, None, None, None).unwrap();
             assert!(words_of(shell, &plain, &place).is_empty(), "{shell}");
             assert!(!Path::new("/tmp/pwned").exists());
             std::fs::remove_dir_all(&place.root).unwrap();
@@ -6828,6 +6908,7 @@ mod tests {
             let command = claude_command(
                 Some(PluginAt::Here(Path::new(DIR))),
                 Some(&file),
+                None,
                 None,
                 None,
             )
@@ -6855,7 +6936,8 @@ mod tests {
                 "{shell}"
             );
             let plain =
-                claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None).unwrap();
+                claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None, None)
+                    .unwrap();
             assert_eq!(
                 words_of(shell, &plain, &place),
                 ["--plugin-dir", DIR],
@@ -6881,6 +6963,7 @@ mod tests {
                         Some(PluginAt::OnServer(PluginKind::Lsp)),
                         Some(&file),
                         None,
+                        None,
                         None
                     )
                     .unwrap(),
@@ -6892,8 +6975,14 @@ mod tests {
             assert_eq!(
                 words_of(
                     shell,
-                    &claude_command(Some(PluginAt::OnServer(PluginKind::Lsp)), None, None, None)
-                        .unwrap(),
+                    &claude_command(
+                        Some(PluginAt::OnServer(PluginKind::Lsp)),
+                        None,
+                        None,
+                        None,
+                        None
+                    )
+                    .unwrap(),
                     &place
                 ),
                 ["--plugin-dir", dir],
@@ -6913,12 +7002,14 @@ mod tests {
         for shell in shells() {
             let place = place("named", Some(prints), Some(NASTY));
             let file = place.file.display().to_string();
-            let plain = |file: Option<&str>| claude_command(None, file, Some(NAMED), None).unwrap();
+            let plain =
+                |file: Option<&str>| claude_command(None, file, Some(NAMED), None, None).unwrap();
             let here = |file: Option<&str>| {
                 claude_command(
                     Some(PluginAt::Here(Path::new(DIR))),
                     file,
                     Some(NAMED),
+                    None,
                     None,
                 )
                 .unwrap()
@@ -6928,6 +7019,7 @@ mod tests {
                     Some(PluginAt::OnServer(PluginKind::Lsp)),
                     file,
                     Some(NAMED),
+                    None,
                     None,
                 )
                 .unwrap()
@@ -6977,6 +7069,7 @@ mod tests {
             Some(FILE),
             Some("mate"),
             None,
+            None,
         )
         .unwrap();
         let script = script_of(
@@ -6991,6 +7084,7 @@ mod tests {
                 Some(PluginAt::Here(Path::new(DIR))),
                 None,
                 Some("it's"),
+                None,
                 None
             )
             .unwrap(),
@@ -7001,6 +7095,7 @@ mod tests {
             None,
             Some("mate"),
             None,
+            None,
         )
         .unwrap();
         let script = script_of(&remote, "exec sh -c '", "' sh '' 'mate'");
@@ -7009,12 +7104,18 @@ mod tests {
         assert_eq!(script.matches("-n \"$n\"").count(), 2, "{script}");
         for bad in ["a\\b", "a\nb"] {
             assert!(
-                claude_command(None, None, Some(bad), None).is_err(),
+                claude_command(None, None, Some(bad), None, None).is_err(),
                 "{bad:?}"
             );
             assert!(
-                claude_command(Some(PluginAt::Here(Path::new(DIR))), None, Some(bad), None)
-                    .is_err(),
+                claude_command(
+                    Some(PluginAt::Here(Path::new(DIR))),
+                    None,
+                    Some(bad),
+                    None,
+                    None
+                )
+                .is_err(),
                 "{bad:?}"
             );
         }
@@ -7033,6 +7134,7 @@ mod tests {
                         Some(PluginAt::OnServer(PluginKind::Lsp)),
                         Some(&file),
                         None,
+                        None,
                         None
                     )
                     .unwrap(),
@@ -7043,8 +7145,14 @@ mod tests {
             );
             assert!(words_of(
                 shell,
-                &claude_command(Some(PluginAt::OnServer(PluginKind::Lsp)), None, None, None)
-                    .unwrap(),
+                &claude_command(
+                    Some(PluginAt::OnServer(PluginKind::Lsp)),
+                    None,
+                    None,
+                    None,
+                    None
+                )
+                .unwrap(),
                 &missing
             )
             .is_empty());
@@ -7057,6 +7165,7 @@ mod tests {
                     &claude_command(
                         Some(PluginAt::OnServer(PluginKind::Lsp)),
                         Some(&file),
+                        None,
                         None,
                         None
                     )
@@ -7072,8 +7181,14 @@ mod tests {
             assert!(
                 words_of(
                     shell,
-                    &claude_command(Some(PluginAt::OnServer(PluginKind::Lsp)), None, None, None)
-                        .unwrap(),
+                    &claude_command(
+                        Some(PluginAt::OnServer(PluginKind::Lsp)),
+                        None,
+                        None,
+                        None,
+                        None
+                    )
+                    .unwrap(),
                     &serves
                 )
                 .is_empty(),
@@ -7208,7 +7323,14 @@ mod tests {
     #[test]
     fn an_agent_teammate_is_launched_with_its_prompt_as_one_word_before_the_json_flag() {
         assert_eq!(
-            agent_launch_args_with("/work/a", "antigravity", Some("do it\nnow"), None),
+            agent_launch_args_with(
+                "/work/a",
+                "antigravity",
+                Some("do it\nnow"),
+                None,
+                None,
+                None
+            ),
             [
                 "agent",
                 "launch",
@@ -7221,16 +7343,70 @@ mod tests {
                 "--json"
             ]
         );
-        let args = agent_launch_args_with("/work/a", "antigravity", Some("--help; $(x) 'y'"), None);
+        assert_eq!(
+            agent_launch_args_with(
+                "/work/a",
+                "antigravity",
+                Some("do it"),
+                Some("gemini-3.1-pro"),
+                None,
+                None,
+            ),
+            [
+                "agent",
+                "launch",
+                "--agent=antigravity",
+                "--worktree",
+                "path:/work/a",
+                "--surface",
+                "terminal",
+                "--prompt=do it",
+                "--model=gemini-3.1-pro",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            agent_launch_args_with(
+                "/work/a",
+                "antigravity",
+                Some("do it"),
+                Some("gemini-3.1-pro"),
+                Some("high"),
+                None,
+            ),
+            [
+                "agent",
+                "launch",
+                "--agent=antigravity",
+                "--worktree",
+                "path:/work/a",
+                "--surface",
+                "terminal",
+                "--prompt=do it",
+                "--model=gemini-3.1-pro",
+                "--effort=high",
+                "--json"
+            ]
+        );
+        let args = agent_launch_args_with(
+            "/work/a",
+            "antigravity",
+            Some("--help; $(x) 'y'"),
+            None,
+            None,
+            None,
+        );
         assert_eq!(args[7], "--prompt=--help; $(x) 'y'");
         assert_eq!(args.len(), 9);
         assert_eq!(
-            agent_launch_args_with("/work/a", "codex", None, Some("Studio")),
+            agent_launch_args_with("/work/a", "codex", None, None, None, Some("Studio")),
             agent_launch_args("/work/a", "codex", Some("Studio"))
         );
         assert!(!agent_launch_args("/work/a", "codex", None)
             .iter()
-            .any(|a| a.starts_with("--prompt")));
+            .any(|a| a.starts_with("--prompt")
+                || a.starts_with("--model")
+                || a.starts_with("--effort")));
     }
 
     #[test]
@@ -7347,15 +7523,20 @@ mod tests {
 
     #[test]
     fn an_agent_teammate_refuses_claude_a_bad_id_and_a_blank_prompt_before_it_asks_orca() {
-        for (agent, prompt) in [
-            ("claude", "p"),
-            ("", "p"),
-            ("-x", "p"),
-            ("antigravity", "  "),
+        for (agent, prompt, model, effort) in [
+            ("claude", "p", None, None),
+            ("", "p", None, None),
+            ("-x", "p", None, None),
+            ("antigravity", "  ", None, None),
+            ("antigravity", "p", Some(""), None),
+            ("antigravity", "p", Some("-bad"), None),
+            ("antigravity", "p", Some("bad; id"), None),
+            ("antigravity", "p", Some("gemini-3.1-pro"), Some("ultra")),
+            ("antigravity", "p", Some("gemini-3.1-pro"), Some("high; id")),
         ] {
             assert!(
-                launch_agent_teammate("/work/a", agent, prompt).is_err(),
-                "{agent:?} {prompt:?}"
+                launch_agent_teammate("/work/a", agent, prompt, model, effort).is_err(),
+                "{agent:?} {prompt:?} {model:?} {effort:?}"
             );
         }
     }
@@ -8328,58 +8509,116 @@ mod tests {
     }
 
     #[test]
+    fn the_model_of_a_launch_allows_only_safe_ascii_names_and_refuses_shell_syntax() {
+        for good in [
+            "opus",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "anthropic/claude-3.5_sonnet:latest",
+            "gemini-3.1-pro",
+            &"a".repeat(MODEL_LIMIT),
+        ] {
+            assert_eq!(check_model(good), Ok(good), "{good:?}");
+        }
+        let too_long = "a".repeat(MODEL_LIMIT + 1);
+        for bad in [
+            "",
+            " ",
+            &too_long,
+            "-opus",
+            "--help",
+            "opus ",
+            " opus",
+            "opus 4",
+            "opus\n4",
+            "opus\t4",
+            "opus\u{1b}4",
+            "opus;id",
+            "opus$HOME",
+            "'opus'",
+            "\"opus\"",
+            "opus\\4",
+            "モデル",
+        ] {
+            assert!(check_model(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn the_command_of_a_launch_gives_the_effort_to_claude_in_every_form() {
         const FILE: &str = "/w/.orca/drops/prompt-1.txt";
         const DIR: &str = "/c/lsp-plugin";
         assert_eq!(
-            claude_command(None, None, None, Some("high")).unwrap(),
+            claude_command(None, None, None, None, Some("high")).unwrap(),
             "claude --effort high"
         );
         assert_eq!(
-            claude_command(None, None, Some("mate"), Some("max")).unwrap(),
+            claude_command(None, None, None, Some("opus"), None).unwrap(),
+            "claude --model opus"
+        );
+        assert_eq!(
+            claude_command(None, None, None, Some("claude-opus-4-6"), Some("high")).unwrap(),
+            "claude --model claude-opus-4-6 --effort high"
+        );
+        assert_eq!(
+            claude_command(None, None, Some("mate"), None, Some("max")).unwrap(),
             "claude --effort max -n 'mate'"
+        );
+        assert_eq!(
+            claude_command(None, None, Some("mate"), Some("sonnet"), Some("max")).unwrap(),
+            "claude --model sonnet --effort max -n 'mate'"
         );
         assert_eq!(
             claude_command(
                 Some(PluginAt::Here(Path::new(DIR))),
                 None,
                 Some("mate"),
+                Some("opus"),
                 Some("low")
             )
             .unwrap(),
-            format!("claude --plugin-dir '{DIR}' --effort low -n 'mate'")
+            format!("claude --plugin-dir '{DIR}' --model opus --effort low -n 'mate'")
         );
-        let script = claude_command(None, Some(FILE), Some("mate"), Some("xhigh")).unwrap();
+        let script =
+            claude_command(None, Some(FILE), Some("mate"), Some("opus"), Some("xhigh")).unwrap();
         assert!(
-            script.contains("exec claude --effort xhigh -n \"$n\" \"$@\""),
+            script.contains("exec claude --model opus --effort xhigh -n \"$n\" \"$@\""),
             "{script}"
         );
         assert!(script.ends_with(&format!("sh '{FILE}' 'mate'")), "{script}");
-        let unnamed = claude_command(None, Some(FILE), None, Some("medium")).unwrap();
+        let unnamed = claude_command(None, Some(FILE), None, None, Some("medium")).unwrap();
         assert!(
             unnamed.contains("exec claude --effort medium \"$@\""),
             "{unnamed}"
+        );
+        let model_only = claude_command(None, Some(FILE), None, Some("sonnet"), None).unwrap();
+        assert!(
+            model_only.contains("exec claude --model sonnet \"$@\""),
+            "{model_only}"
         );
         let remote = claude_command(
             Some(PluginAt::OnServer(PluginKind::Lsp)),
             Some(FILE),
             Some("mate"),
+            Some("opus"),
             Some("high"),
         )
         .unwrap();
         assert!(
-            remote.contains("exec claude --plugin-dir \"$d\" --effort high -n \"$n\""),
+            remote.contains("exec claude --plugin-dir \"$d\" --model opus --effort high -n \"$n\""),
             "{remote}"
         );
         assert!(
-            remote.contains("exec claude --effort high -n \"$n\""),
+            remote.contains("exec claude --model opus --effort high -n \"$n\""),
             "{remote}"
         );
         assert_eq!(
-            claude_command(None, None, Some("mate"), None).unwrap(),
+            claude_command(None, None, Some("mate"), None, None).unwrap(),
             "claude -n 'mate'"
         );
-        assert!(claude_command(None, None, None, Some("high; id")).is_err());
+        assert!(claude_command(None, None, None, None, Some("high; id")).is_err());
+        assert!(claude_command(None, None, None, Some("opus; id"), None).is_err());
+        assert!(claude_command(None, None, None, Some("-bad"), None).is_err());
     }
 
     #[test]
