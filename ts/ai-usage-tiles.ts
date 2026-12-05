@@ -44,7 +44,7 @@ function formatTime(unixSecs: number): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-// Whether the development screen, the one place that draws the tiles and the machine rows (`#orca-dock`), is on screen.
+// Whether the development screen, the one place that draws the tiles (`#orca-dock`) and the machine rows (`#orca-footer`), is on screen.
 export const orcaShown = () => !$("orca").hidden;
 
 // Runs `run` each time the development screen comes on screen (`show("orca")` takes `hidden` off `#orca`, from whichever screen and by whichever way).
