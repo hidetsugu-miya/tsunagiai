@@ -23,7 +23,7 @@ const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll
 
 describe("sidebar", () => {
   it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await boot({ inbox: inbox(), claude_status: claudeReady, machine_resources: [] });
     await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
     await expect($("#sidebar-bottom #ai-usage")).not.toExist();
