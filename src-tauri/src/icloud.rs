@@ -4,8 +4,14 @@
 //! Reading the mail of an account is `read.rs` (the inbox as threads and one thread, with `message.rs` turning a mail into what the screen draws and `threading.rs` joining mails into threads);
 //! what else an iCloud account does with its mail comes with the later parts of M-13.
 
-use std::{fmt, path::Path, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    path::Path,
+    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::{Duration, Instant},
+};
 
+mod cache;
 mod message;
 mod modify;
 mod read;
@@ -13,6 +19,7 @@ mod send;
 mod sync;
 mod threading;
 
+use cache::{PasswordCache, Pool};
 pub use modify::{Change, Move};
 use rustls::{pki_types::ServerName, ClientConfig};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -41,6 +48,8 @@ const KEYRING_SERVICE: &str = "jp.mysis.tsunagiai.icloud";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(20);
 /// What one read of the mail may take after the login: the list reads up to 50 mails.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The NOOP that tells whether the kept session of the sync is still open.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// What the list says of an account whose kept password iCloud refuses: the Google card knows only Google accounts, so the words name the iCloud tab.
 pub const PASSWORD_REFUSED: &str =
     "App 用パスワードが無効です。設定の iCloud タブで入れ直してください";
@@ -108,13 +117,38 @@ where
     Ok(())
 }
 
-/// The TLS client of the app (rustls with `aws_lc_rs`), trusting what the OS trusts, as `reqwest` does.
-fn tls_config() -> Result<ClientConfig, rustls::Error> {
+/// A logged-in IMAP session over TLS.
+type Imap = async_imap::Session<TlsStream<TcpStream>>;
+
+/// The kept passwords, and the idle session of the sync of each account (#2009).
+static PASSWORDS: LazyLock<Mutex<PasswordCache>> = LazyLock::new(Mutex::default);
+static SESSIONS: LazyLock<Mutex<Pool<Imap>>> = LazyLock::new(Mutex::default);
+
+/// The guards are never held across an await, and a panic elsewhere leaves these plain maps whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Drops the kept password and the idle session of `address`: its password was entered again or refused, or the account was removed.
+fn forget_account(address: &str) {
+    lock(&PASSWORDS).forget(address);
+    lock(&SESSIONS).forget(address);
+}
+
+/// The TLS client of the app (rustls with `aws_lc_rs`), trusting what the OS trusts, as `reqwest` does. It is built once; a failure to build it is not kept.
+fn tls_config() -> Result<Arc<ClientConfig>, rustls::Error> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    if let Some(config) = CONFIG.get() {
+        return Ok(Arc::clone(config));
+    }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    Ok(ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_platform_verifier()?
-        .with_no_client_auth())
+    let built = Arc::new(
+        ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth(),
+    );
+    Ok(Arc::clone(CONFIG.get_or_init(|| built)))
 }
 
 async fn tls_stream() -> Result<TlsStream<TcpStream>, LoginError> {
@@ -123,7 +157,7 @@ async fn tls_stream() -> Result<TlsStream<TcpStream>, LoginError> {
         .await
         .map_err(|e| failed("に接続できません", e))?;
     let name = ServerName::try_from(HOST).map_err(|e| failed("に接続できません", e))?;
-    TlsConnector::from(Arc::new(config))
+    TlsConnector::from(config)
         .connect(name, tcp)
         .await
         .map_err(|e| failed("に接続できません", e))
@@ -152,23 +186,69 @@ async fn login(address: &str, password: &str) -> Result<(), LoginError> {
         })
 }
 
-/// A logged-in session with the kept password. `Ok(None)` means that password is not kept or iCloud refuses it: it must be entered again in the iCloud tab.
-async fn open(address: &str) -> Result<Option<async_imap::Session<TlsStream<TcpStream>>>, String> {
+/// The kept password of `address` and whether it came from memory, or `None` when none is kept. The keychain is read only when memory has none (or `use_memory` is false), and what it gives is kept in memory unless the account was forgotten meanwhile.
+async fn kept_password(address: &str, use_memory: bool) -> Result<Option<(String, bool)>, String> {
+    let ticket = {
+        let memory = lock(&PASSWORDS);
+        if let Some(password) = memory.get(address).filter(|_| use_memory) {
+            return Ok(Some((password, true)));
+        }
+        memory.ticket()
+    };
     let owned = address.to_owned();
     let Some(password) = blocking(move || keychain::read(KEYRING_SERVICE, &owned)).await? else {
         return Ok(None);
     };
-    match tokio::time::timeout(LOGIN_TIMEOUT, open_tls(address, &password)).await {
-        Ok(Ok(session)) => Ok(Some(session)),
-        Ok(Err(LoginError::Rejected)) => Ok(None),
-        Ok(Err(LoginError::Failed(message))) => Err(message),
-        Err(_) => Err("iCloud への接続がタイムアウトしました".into()),
+    lock(&PASSWORDS).store(address, password.clone(), ticket);
+    Ok(Some((password, false)))
+}
+
+/// A logged-in session with the kept password. `Ok(None)` means that password is not kept or iCloud refuses it: it must be entered again in the iCloud tab.
+/// A refusal of a password taken from memory is tried once more with the keychain's, which another process may have changed; a refusal of the keychain's own is final.
+async fn open(address: &str) -> Result<Option<Imap>, String> {
+    let mut use_memory = true;
+    loop {
+        let Some((password, from_memory)) = kept_password(address, use_memory).await? else {
+            return Ok(None);
+        };
+        match tokio::time::timeout(LOGIN_TIMEOUT, open_tls(address, &password)).await {
+            Ok(Ok(session)) => return Ok(Some(session)),
+            Ok(Err(LoginError::Rejected)) => {
+                forget_account(address);
+                if !from_memory {
+                    return Ok(None);
+                }
+                use_memory = false;
+            }
+            Ok(Err(LoginError::Failed(message))) => return Err(message),
+            Err(_) => return Err("iCloud への接続がタイムアウトしました".into()),
+        }
     }
 }
 
 /// Logs out of a session that has been read; what the server says to that no longer matters.
-async fn close(mut session: async_imap::Session<TlsStream<TcpStream>>) {
+async fn close(mut session: Imap) {
     let _ = tokio::time::timeout(Duration::from_secs(5), session.logout()).await;
+}
+
+/// The idle session of the sync of `address`, when one was kept and the server still answers; it is not trusted to be open otherwise and is dropped.
+async fn reuse(address: &str) -> Option<(Imap, Instant)> {
+    let (mut session, opened) = lock(&SESSIONS).take(address, Instant::now())?;
+    // What the server said while the session was idle is not for the next round.
+    while session.unsolicited_responses.try_recv().is_ok() {}
+    match tokio::time::timeout(PROBE_TIMEOUT, session.noop()).await {
+        Ok(Ok(())) => Some((session, opened)),
+        _ => None,
+    }
+}
+
+/// Keeps the session of a round that read well for the next round of the account, unless the account was forgotten since `ticket` was taken.
+async fn keep(address: &str, session: Imap, opened: Instant, ticket: u64) {
+    while session.unsolicited_responses.try_recv().is_ok() {}
+    let refused = lock(&SESSIONS).put(address, session, opened, Instant::now(), ticket);
+    if let Err(session) = refused {
+        close(session).await;
+    }
 }
 
 fn read_timeout() -> ApiError {
@@ -197,16 +277,25 @@ pub async fn inbox_threads(address: &str) -> Result<Option<(Vec<ThreadItem>, Str
 
 /// One round of the sync of `address` from `start`, the position that the last load or sync gave (see `sync.rs`).
 /// A password that iCloud refuses is `Sync::NeedsLogin`. A server that cannot be reached is a `throttled` failure, so that `SyncState` leaves the account alone for a while as it does after a rate limit.
+/// The logged-in session of a round that read well is kept for the next one (`cache.rs`: for 60 seconds idle and 10 minutes in all, one for each account), and the next round asks it with a NOOP first; one that does not answer is dropped and a new one is opened.
+/// A round that failed or timed out drops its session, because a cut-off command leaves the stream in the middle of an answer.
 pub async fn sync(address: &str, start: &str) -> Result<Sync, ApiError> {
-    let mut session = match open(address).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return Ok(Sync::NeedsLogin),
-        Err(message) => return Err(ApiError::throttled(message)),
+    let ticket = lock(&SESSIONS).ticket();
+    let (mut session, opened) = match reuse(address).await {
+        Some(held) => held,
+        None => match open(address).await {
+            Ok(Some(session)) => (session, Instant::now()),
+            Ok(None) => return Ok(Sync::NeedsLogin),
+            Err(message) => return Err(ApiError::throttled(message)),
+        },
     };
     let read = tokio::time::timeout(READ_TIMEOUT, sync::sync(&mut session, address, start)).await;
-    close(session).await;
     match read {
-        Ok(synced) => Ok(synced?),
+        Ok(Ok(synced)) => {
+            keep(address, session, opened, ticket).await;
+            Ok(synced)
+        }
+        Ok(Err(message)) => Err(ApiError::from(message)),
         Err(_) => Err(ApiError::throttled(read_timeout().to_string())),
     }
 }
@@ -367,7 +456,10 @@ pub async fn icloud_check(app: AppHandle, address: String) -> Result<IcloudCheck
     };
     Ok(match login(&address, &password).await {
         Ok(()) => IcloudCheck::Ok,
-        Err(LoginError::Rejected) => IcloudCheck::NeedsLogin,
+        Err(LoginError::Rejected) => {
+            forget_account(&address);
+            IcloudCheck::NeedsLogin
+        }
         Err(LoginError::Failed(message)) => IcloudCheck::Error {
             message: fail("icloud_check", &address, message),
         },
@@ -403,6 +495,8 @@ pub async fn icloud_add_account(
     blocking(move || keychain::write(KEYRING_SERVICE, &owned, &password))
         .await
         .map_err(|e| fail("icloud_add_account", &address, e))?;
+    // The password of this address was rewritten: the one in memory and the session that it logged in are the old ones.
+    forget_account(&address);
     register(&dir, &address).map_err(|e| fail("icloud_add_account", &address, e))
 }
 
@@ -421,6 +515,7 @@ pub async fn icloud_remove_account(
     blocking(move || keychain::delete(KEYRING_SERVICE, &owned))
         .await
         .map_err(|e| fail("icloud_remove_account", &address, e))?;
+    forget_account(&address);
     unregister(&dir, &address).map_err(|e| fail("icloud_remove_account", &address, e))
 }
 
@@ -547,6 +642,24 @@ mod tests {
         let err = login_over(stream, "me@icloud.com", "x").await.unwrap_err();
         assert!(matches!(err, LoginError::Failed(_)), "{err:?}");
         server.await.unwrap();
+    }
+
+    #[test]
+    fn the_tls_client_is_built_once_and_shared() {
+        let (first, second) = (tls_config().unwrap(), tls_config().unwrap());
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn forgetting_an_account_drops_its_password_and_no_other() {
+        // Addresses of this test only: the statics are shared with the other tests of the process.
+        let (mine, other) = ("forget-me@icloud.com", "keep-me@icloud.com");
+        let ticket = lock(&PASSWORDS).ticket();
+        assert!(lock(&PASSWORDS).store(mine, "pw".into(), ticket));
+        assert!(lock(&PASSWORDS).store(other, "pw".into(), ticket));
+        forget_account(mine);
+        assert_eq!(lock(&PASSWORDS).get(mine), None);
+        assert_eq!(lock(&PASSWORDS).get(other), Some("pw".to_owned()));
     }
 
     #[test]
