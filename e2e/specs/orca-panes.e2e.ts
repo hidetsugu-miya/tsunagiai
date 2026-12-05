@@ -3659,6 +3659,54 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
   });
 
+  // The cards of the work as the list draws them: a box (a group's, or a single tab's) with its cards (title, mark), or a heading or a card outside the boxes.
+  const workBoxes = () =>
+    browser.execute(() =>
+      [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-actives > *")].map((n) => {
+        const cards = [...n.querySelectorAll<HTMLElement>(".orca-active")].map((c) => [c.querySelector(".orca-active-title")!.textContent, c.querySelector(".orca-active-badge")?.textContent ?? null]);
+        if (n.classList.contains("orca-active-group")) return { group: n.querySelector(".orca-active-group-name")!.textContent, color: n.dataset.groupColor, cards };
+        if (n.classList.contains("orca-active-tab")) return { tab: n.querySelector(".orca-active-group-name")!.textContent, project: n.dataset.project, cards };
+        return { other: n.classList.contains("orca-active-solo-head") ? n.textContent : cards[0][0] };
+      }),
+    );
+  const withShells = (...shells: string[]) => orcaOverview(sample(), repos.map((repo) => orcaWorktree(repo, "main")), { terminals: shells.map((repo) => orcaTerminal(repo, "zsh")) });
+
+  it("puts the sessions and the shells of each tab of the upper row in a box, in the order of the tabs, a single tab's box apart from a group's", async () => {
+    await openOrca(withShells("example-app", "example-lib"), { project_groups: [group("feature-dev", "blue", "example-app")], orca_terminal_read: ["$ zsh"] });
+    await waitForCount("#orca-feed .orca-active", 5);
+    // Opened in this order: the group tab first, though the single tab's name comes first in the alphabet.
+    await open("example-app", "example-lib");
+    expect(await workBoxes()).toEqual([
+      { group: "feature-dev", color: "blue", cards: [["Write the docs", null], ["zsh", "ターミナル"]] },
+      { tab: "example-lib", project: "proj_example-lib", cards: [["Opened the pull request.", null], ["zsh", "ターミナル"]] },
+      { other: "グループなし" },
+      { other: "Fix the parser" },
+    ]);
+    // A shell's card in a single tab's box selects that tab.
+    await $('#orca-feed .orca-active-tab .orca-active[data-session="orca:term_example-lib_zsh"]').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-lib");
+  });
+
+  it("draws a shell with no agent as a card with the terminal mark, and leaves the sessions of a project with no tab under グループなし", async () => {
+    await openOrca(withShells("example-web"), { project_groups: [], orca_terminal_read: ["$ zsh"] });
+    await waitForCount("#orca-feed .orca-active", 4);
+    // No tab is open: the list is flat, with no heading and no box, and only the shell has the mark and the terminal icon.
+    expect(await count("#orca-feed .orca-active-tab, #orca-feed .orca-active-group, #orca-feed .orca-active-solo-head")).toBe(0);
+    expect(await textsOf("#orca-feed .orca-active-badge")).toEqual(["ターミナル"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
+    // A press selects its project and its tab, and the project's tab then has a box of its own, the others staying under グループなし.
+    await $('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]').click();
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]')).toHaveAttribute("aria-pressed", "true");
+    expect(await workBoxes()).toEqual([
+      { tab: "example-web", project: "proj_example-web", cards: [["zsh", "ターミナル"]] },
+      { other: "グループなし" },
+      { other: "Write the docs" },
+      { other: "Fix the parser" },
+      { other: "Opened the pull request." },
+    ]);
+  });
+
   it("draws the work as it was when no session is in a group, with no heading", async () => {
     await openOrca(all(), { project_groups: [group("elsewhere", "red", "example-web")] });
     await waitForCount("#orca-feed .orca-active", 3);

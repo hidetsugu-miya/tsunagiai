@@ -1291,7 +1291,8 @@ describe("orca: projects", () => {
 
   it("leaves out the projects that are not running, and draws under the active sessions a link with their number", async () => {
     await openOrca(withTerminals());
-    expect(await count("#orca-feed .orca-active")).toBe(3);
+    // The three agents' sessions and the shell of example-app (a terminal is in the list of the work too, A-8).
+    expect(await count("#orca-feed .orca-active")).toBe(4);
     expect(await stoppedListed()).toEqual(["起動していない 1 件"]);
     await expect(stoppedLink()).toHaveAttribute("aria-expanded", "false");
     await expect($("#orca-list .orca-project[data-key=\"proj_example-idle\"]")).not.toExist();
@@ -1337,7 +1338,7 @@ describe("orca: projects", () => {
     expect(open.stopped.bottom).toBeGreaterThan(openBottom - 12);
     expect(open.bar.top).toBeGreaterThanOrEqual(open.feed.bottom - 1);
     expect(open.region.top).toBeGreaterThanOrEqual(open.bar.bottom - 1);
-    expect(await count("#orca-feed .orca-active")).toBe(3);
+    expect(await count("#orca-feed .orca-active")).toBe(4);
     expect(await count("#orca-stopped-feed .orca-project")).toBe(1);
   });
 
