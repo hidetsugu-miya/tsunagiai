@@ -250,7 +250,6 @@ function drawModeButtons() {
       button.type = "button";
       button.dataset.mode = mode;
       button.setAttribute("aria-label", label);
-      button.setAttribute("aria-pressed", "false");
       button.innerHTML = svg;
       button.onclick = () => {
         if (isGroup && filesShown() && filesMode() === mode) closeRightPane(mode);
@@ -260,13 +259,9 @@ function drawModeButtons() {
     }
   }
   const open = filesShown();
-  const activeMode = open ? filesMode() : null;
   if (isGroup) {
     box.hidden = false;
     sep.hidden = false;
-    for (const button of box.querySelectorAll<HTMLButtonElement>(".orca-tab-mode")) {
-      button.setAttribute("aria-pressed", String(button.dataset.mode === activeMode));
-    }
   } else {
     box.hidden = open;
     sep.hidden = open;

@@ -1395,10 +1395,11 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-group .orca-pane-tools .orca-pane-title")).toHaveText("Build feature");
       expect(await count("#popout-group .orca-plus")).toBe(1);
       expect(await browser.execute(() => [...document.querySelectorAll("#popout-group .orca-pane-tools button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history", "files", "server"]);
-      // Clicking Todo tool in header opens #orca-files in Todo mode and marks button pressed.
+      // Clicking Todo tool in header opens #orca-files in Todo mode: the pressed state shows in the bar of the file pane only, and the buttons of the header have none.
       await $('#popout-modes button[data-mode="todo"]').click();
       await expect($("#orca-files")).toBeDisplayed();
-      await expect($('#popout-modes button[data-mode="todo"]')).toHaveAttribute("aria-pressed", "true");
+      await expect($("#orca-files-mode-todo")).toHaveAttribute("aria-pressed", "true");
+      expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].some((b) => b.hasAttribute("aria-pressed")))).toBe(false);
       // Clicking pin and restore calls the popout commands.
       const pin = await mock("orca_popout_pin", null);
       await $("#popout-pin").click();
