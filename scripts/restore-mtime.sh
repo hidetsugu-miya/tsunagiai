@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Restores the mtime of tracked files under src-tauri/crates/ to each file's last commit time.
-# actions/checkout sets every file's mtime to checkout time, which makes Cargo treat cached workspace crates as dirty.
+# Restores the mtime of tracked Rust sources and embedded assets under src-tauri/ to each file's last commit time.
+# actions/checkout sets every file's mtime to checkout time, which makes Cargo treat cached workspace crates and incremental artifacts as dirty.
 set -euo pipefail
 
 python3 - <<'EOF'
@@ -8,7 +8,16 @@ import os
 import subprocess
 
 files = subprocess.check_output(
-    ["git", "ls-files", "-z", "src-tauri/crates"],
+    [
+        "git",
+        "ls-files",
+        "-z",
+        "src-tauri/crates",
+        "src-tauri/src",
+        "src-tauri/lsp-plugin",
+        "src-tauri/skills",
+        "src-tauri/tauri.conf.json",
+    ],
 ).split(b"\0")
 
 for raw in files:

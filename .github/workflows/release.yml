@@ -118,13 +118,21 @@ jobs:
             rustup toolchain uninstall "$toolchain"
           done
       # Only restores the cache that rust-cache.yml made on main: a tag's own cache cannot be read by the next tag.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml') }}
+          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml', 'src-tauri/crates/**/*.json', 'src-tauri/lsp-plugin/**', 'src-tauri/skills/**', 'src-tauri/tauri.conf.json') }}
           prefix-key: v1-rust
           cache-workspace-crates: true
           save-if: false
+      - name: Restore incremental cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src-tauri/target/release/incremental
+          key: v1-rust-inc-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ needs.tag.outputs.sha }}
+          restore-keys: |
+            v1-rust-inc-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -134,12 +142,19 @@ jobs:
       # Info.plist, package_info() and the updater's comparison all take the version from this config.
       - name: Build and sign the app
         env:
+          CARGO_INCREMENTAL: 1
+          RUST_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --bundles app --config "{\"version\":\"${TAG#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+        run: |
+          extra_args=()
+          if [ "$RUST_CACHE_HIT" = "true" ]; then
+            extra_args+=(-- --offline)
+          fi
+          npx tauri build --bundles app --config "{\"version\":\"${TAG#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}" "${extra_args[@]}"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

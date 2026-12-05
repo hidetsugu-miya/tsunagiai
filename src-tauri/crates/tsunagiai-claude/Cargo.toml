@@ -1,0 +1,26 @@
+[package]
+name = "tsunagiai-claude"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "7"
+getrandom = "0.4"
+portable-pty = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form", "query", "multipart"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tsunagiai-core = { path = "../tsunagiai-core" }
+tsunagiai-mail = { path = "../tsunagiai-mail" }
+tsunagiai-orca-fs = { path = "../tsunagiai-orca-fs" }
+tsunagiai-slack = { path = "../tsunagiai-slack" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+ts-rs = "12"

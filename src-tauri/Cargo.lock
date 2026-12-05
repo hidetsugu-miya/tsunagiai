@@ -6111,15 +6111,40 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ts-rs",
+ "tsunagiai-claude",
  "tsunagiai-core",
  "tsunagiai-database",
  "tsunagiai-jira",
  "tsunagiai-mail",
+ "tsunagiai-mcp",
  "tsunagiai-notion",
+ "tsunagiai-orca",
+ "tsunagiai-orca-fs",
  "tsunagiai-slack",
  "tsunagiai-todoist",
  "url",
  "x25519-dalek",
+]
+
+[[package]]
+name = "tsunagiai-claude"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "getrandom 0.4.3",
+ "libc",
+ "portable-pty",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "tsunagiai-mail",
+ "tsunagiai-orca-fs",
+ "tsunagiai-slack",
 ]
 
 [[package]]
@@ -6209,6 +6234,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tsunagiai-mcp"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "rmcp",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tsunagiai-core",
+ "tsunagiai-database",
+ "tsunagiai-mail",
+ "tsunagiai-orca",
+ "tsunagiai-orca-fs",
+ "tsunagiai-todoist",
+]
+
+[[package]]
 name = "tsunagiai-notion"
 version = "0.0.0"
 dependencies = [
@@ -6222,6 +6266,73 @@ dependencies = [
  "ts-rs",
  "tsunagiai-core",
  "url",
+]
+
+[[package]]
+name = "tsunagiai-orca"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "crypto_secretbox",
+ "dirs",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hkdf",
+ "libc",
+ "portable-pty",
+ "reqwest",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "similar",
+ "tauri",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tokio",
+ "tokio-tungstenite",
+ "ts-rs",
+ "tsunagiai-claude",
+ "tsunagiai-core",
+ "tsunagiai-database",
+ "tsunagiai-jira",
+ "tsunagiai-mail",
+ "tsunagiai-orca-fs",
+ "tsunagiai-slack",
+ "url",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "tsunagiai-orca-fs"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "crypto_secretbox",
+ "dirs",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hkdf",
+ "image",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "rmcp",
+ "rusqlite",
+ "salsa20 0.11.0",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "similar",
+ "tauri",
+ "tokio",
+ "tokio-tungstenite",
+ "ts-rs",
+ "tsunagiai-core",
+ "url",
+ "x25519-dalek",
 ]
 
 [[package]]
