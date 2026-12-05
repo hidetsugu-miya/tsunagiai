@@ -5,7 +5,13 @@
 //! The token is used to set the status of the issue of a Sentry notification (S-30, #1448): `sentry_set_status` sends one of a fixed list of values to `PUT /organizations/{org}/issues/{issue_id}/`, and `has_token` tells the thread whether the buttons can be pressed.
 //! It also assigns the issue (S-30, #1449): `sentry_assignees` reads the teams and the members of the issue's project, and `sentry_assign` sends `user:{id}` or `team:{id}` as `assignedTo`.
 
-use std::{path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde::{Deserialize, Serialize};
@@ -245,12 +251,111 @@ fn assignees_of(teams: &Value, users: &Value) -> SentryAssignees {
     }
 }
 
-fn client() -> Result<reqwest::Client, String> {
+fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(TIMEOUT)
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// The one client of the app, built at the first call, so that its TLS setup and its connection pool outlive a call. A build that fails is not kept.
+#[cfg(not(test))]
+fn client() -> Result<reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(http) = CLIENT.get() {
+        return Ok(http.clone());
+    }
+    let built = build_client()?;
+    Ok(CLIENT.get_or_init(|| built).clone())
+}
+
+/// A client for each call in the tests, since each `#[tokio::test]` has a runtime of its own, which a pooled connection of another test would still point to.
+#[cfg(test)]
+fn client() -> Result<reqwest::Client, String> {
+    build_client()
+}
+
+/// The tokens that were read from the keychain, kept in memory for the commands of S-30 (the key is the workspace's `token_key`). `sentry_save`, `sentry_delete` and `forget_workspace` drop the token of their workspace, and an answer of 401 drops the one it was sent with (`with_token`). Never written to a file or logged.
+/// `generation` rises at each drop, so that a read of the keychain that began before a drop is not kept after it (`put`).
+struct Tokens {
+    by_team: BTreeMap<String, String>,
+    generation: u64,
+}
+
+impl Tokens {
+    const fn new() -> Self {
+        Self {
+            by_team: BTreeMap::new(),
+            generation: 0,
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn get(&self, team: &str) -> Option<String> {
+        self.by_team.get(team).cloned()
+    }
+
+    /// Keeps `token` unless something was dropped after `seen` (the generation before it was read).
+    fn put(&mut self, team: &str, token: String, seen: u64) -> bool {
+        if seen != self.generation {
+            return false;
+        }
+        self.by_team.insert(team.to_owned(), token);
+        true
+    }
+
+    fn forget(&mut self, team: &str) {
+        self.by_team.remove(team);
+        self.generation += 1;
+    }
+}
+
+static TOKENS: Mutex<Tokens> = Mutex::new(Tokens::new());
+
+fn locked(tokens: &Mutex<Tokens>) -> MutexGuard<'_, Tokens> {
+    tokens.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `op` with the token of the workspace `team`: the kept one, else the one `read` gives (the keychain), which is kept. When a call that used the kept token is answered 401 (`BAD_TOKEN`), the token is dropped, read again and `op` runs once more, since it may have been changed outside the app. A token that was just read is not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Sentry did nothing then).
+async fn with_token<T, R, RFut, O, OFut>(
+    tokens: &Mutex<Tokens>,
+    team: &str,
+    read: R,
+    op: O,
+) -> Result<T, String>
+where
+    R: Fn() -> RFut,
+    RFut: Future<Output = Result<Option<String>, String>>,
+    O: Fn(String) -> OFut,
+    OFut: Future<Output = Result<T, String>>,
+{
+    let (kept, mut seen) = {
+        let tokens = locked(tokens);
+        (tokens.get(team), tokens.generation())
+    };
+    if let Some(token) = kept {
+        match op(token).await {
+            Err(e) if e == BAD_TOKEN => locked(tokens).forget(team),
+            other => return other,
+        }
+        seen = locked(tokens).generation();
+    }
+    let token = read().await?.ok_or(NO_TOKEN)?;
+    locked(tokens).put(team, token.clone(), seen);
+    let result = op(token).await;
+    if matches!(&result, Err(e) if e == BAD_TOKEN) {
+        locked(tokens).forget(team);
+    }
+    result
+}
+
+/// Drops the token kept for a workspace, after its token was replaced or deleted.
+fn forget_token(team: &str) {
+    locked(&TOKENS).forget(team);
 }
 
 /// The `Authorization` header of a token, marked sensitive so that it is not written to a log.
@@ -379,7 +484,9 @@ async fn connections(dir: &Path) -> Result<Vec<SentryConnection>, String> {
 /// The caller holds the lock of `SlackState::files`.
 pub(crate) async fn forget_workspace(app: &AppHandle, team_id: &str) {
     let command = "sentry_forget";
-    if let Err(e) = delete_secret(team_id.to_owned()).await {
+    let deleted = delete_secret(team_id.to_owned()).await;
+    forget_token(team_id);
+    if let Err(e) = deleted {
         log_failure(command, team_id, e);
     }
     let Ok(dir) = config_dir(app) else {
@@ -412,14 +519,16 @@ pub async fn sentry_set_status(
     let body = status_body(&value)
         .filter(|_| sentry_id(&org) && sentry_id(&issue_id))
         .ok_or_else(|| log_failure(command, &team_id, BAD_STATUS))?;
-    let token = read_secret(team)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))?
-        .ok_or_else(|| log_failure(command, &team_id, NO_TOKEN))?;
     let http = client().map_err(|e| log_failure(command, &team_id, e))?;
-    put_issue(&http, API_URL, &token, &org, &issue_id, &body)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))
+    let (http, org, issue_id, body) = (&http, org.as_str(), issue_id.as_str(), &body);
+    with_token(
+        &TOKENS,
+        &team,
+        || read_secret(team.clone()),
+        |token| async move { put_issue(http, API_URL, &token, org, issue_id, body).await },
+    )
+    .await
+    .map_err(|e| log_failure(command, &team_id, e))
 }
 
 /// The teams and the members that the issue of a Sentry notification can be assigned to (S-30): those of the project that Sentry says the issue belongs to. `org` and `issue_id` are the ones in the address of the notification's title.
@@ -434,14 +543,16 @@ pub async fn sentry_assignees(
     if !(sentry_id(&org) && sentry_id(&issue_id)) {
         return Err(log_failure(command, &team_id, BAD_STATUS));
     }
-    let token = read_secret(team)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))?
-        .ok_or_else(|| log_failure(command, &team_id, NO_TOKEN))?;
     let http = client().map_err(|e| log_failure(command, &team_id, e))?;
-    read_assignees(&http, API_URL, &token, &org, &issue_id)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))
+    let (http, org, issue_id) = (&http, org.as_str(), issue_id.as_str());
+    with_token(
+        &TOKENS,
+        &team,
+        || read_secret(team.clone()),
+        |token| async move { read_assignees(http, API_URL, &token, org, issue_id).await },
+    )
+    .await
+    .map_err(|e| log_failure(command, &team_id, e))
 }
 
 /// Assigns the issue of a Sentry notification (S-30): `assignee` is `user:{id}` or `team:{id}` as `sentry_assignees` gave it.
@@ -460,18 +571,14 @@ pub async fn sentry_assign(
     if !assignee_value(&assignee) {
         return Err(log_failure(command, &team_id, BAD_ASSIGNEE));
     }
-    let token = read_secret(team)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))?
-        .ok_or_else(|| log_failure(command, &team_id, NO_TOKEN))?;
     let http = client().map_err(|e| log_failure(command, &team_id, e))?;
-    put_issue(
-        &http,
-        API_URL,
-        &token,
-        &org,
-        &issue_id,
-        &json!({ "assignedTo": assignee }),
+    let body = json!({ "assignedTo": assignee });
+    let (http, org, issue_id, body) = (&http, org.as_str(), issue_id.as_str(), &body);
+    with_token(
+        &TOKENS,
+        &team,
+        || read_secret(team.clone()),
+        |token| async move { put_issue(http, API_URL, &token, org, issue_id, body).await },
     )
     .await
     .map_err(|e| log_failure(command, &team_id, e))
@@ -521,9 +628,9 @@ pub async fn sentry_save(
     {
         return Err(NO_SUCH_WORKSPACE.into());
     }
-    write_secret(team.clone(), token)
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))?;
+    let written = write_secret(team.clone(), token).await;
+    forget_token(&team);
+    written.map_err(|e| log_failure(command, &team_id, e))?;
     let saved = {
         let dir = dir.clone();
         blocking(move || load(&dir).and_then(|t| save(&dir, with_team(t, &team)))).await
@@ -545,9 +652,9 @@ pub async fn sentry_delete(
     let team = token_key(&team_id).map_err(|e| log_failure(command, &team_id, e))?;
     let dir = config_dir(&app)?;
     let _files = state.files.lock().await;
-    delete_secret(team.clone())
-        .await
-        .map_err(|e| log_failure(command, &team_id, e))?;
+    let deleted = delete_secret(team.clone()).await;
+    forget_token(&team);
+    deleted.map_err(|e| log_failure(command, &team_id, e))?;
     let saved = {
         let dir = dir.clone();
         blocking(move || load(&dir).and_then(|t| save(&dir, without_team(t, &team)))).await
@@ -1046,5 +1153,123 @@ mod tests {
             read_assignees(&http, &base, "sntryu_abc", "acme", "1").await,
             Err(BAD_ANSWER.into())
         );
+    }
+
+    fn kept(tokens: &Mutex<Tokens>, team: &str) -> Option<String> {
+        locked(tokens).get(team)
+    }
+
+    #[test]
+    fn a_token_is_kept_until_it_is_forgotten_and_a_read_from_before_a_drop_is_not_kept() {
+        let mut tokens = Tokens::new();
+        let seen = tokens.generation();
+        assert!(tokens.put("T1", "a".into(), seen));
+        assert!(tokens.put("T2", "b".into(), seen));
+        tokens.forget("T1");
+        assert_eq!(tokens.get("T1"), None);
+        assert_eq!(tokens.get("T2").as_deref(), Some("b"));
+        assert!(!tokens.put("T1", "stale".into(), seen));
+        assert_eq!(tokens.get("T1"), None);
+        let now = tokens.generation();
+        assert!(tokens.put("T1", "fresh".into(), now));
+    }
+
+    #[tokio::test]
+    async fn the_keychain_is_read_once_and_the_next_calls_use_the_kept_token() {
+        let tokens = Mutex::new(Tokens::new());
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(Some("tok".to_owned())) }
+        };
+        for _ in 0..3 {
+            let seen = with_token(&tokens, "T1", &read, |token| async move { Ok(token) })
+                .await
+                .unwrap();
+            assert_eq!(seen, "tok");
+        }
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        locked(&tokens).forget("T1");
+        with_token(&tokens, "T1", &read, |token| async move { Ok(token) })
+            .await
+            .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_workspace_with_no_token_is_the_error_and_keeps_nothing() {
+        let tokens = Mutex::new(Tokens::new());
+        let err = with_token(
+            &tokens,
+            "T1",
+            || async { Ok(None) },
+            |token| async move { Ok(token) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, NO_TOKEN);
+        assert_eq!(kept(&tokens, "T1"), None);
+    }
+
+    #[tokio::test]
+    async fn a_kept_token_that_sentry_refuses_is_read_again_once_and_the_call_is_repeated() {
+        let (base, seen) = serve_each(vec![UNAUTHORIZED.into(), OK.into()]).await;
+        let http = client().unwrap();
+        let tokens = Mutex::new(Tokens::new());
+        locked(&tokens).put("T1", "old".into(), 0);
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(Some("new".to_owned())) }
+        };
+        let (http, base) = (&http, base.as_str());
+        with_token(&tokens, "T1", read, |token| async move {
+            check_token(http, base, &token).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let requests = seen.await.unwrap();
+        assert!(requests[0].to_lowercase().contains("bearer old"));
+        assert!(requests[1].to_lowercase().contains("bearer new"));
+        assert_eq!(kept(&tokens, "T1").as_deref(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn a_token_that_was_just_read_and_is_refused_is_not_tried_twice_and_is_not_kept() {
+        let (base, seen) = serve_each(vec![UNAUTHORIZED.into()]).await;
+        let http = client().unwrap();
+        let tokens = Mutex::new(Tokens::new());
+        let (http, base) = (&http, base.as_str());
+        let err = with_token(
+            &tokens,
+            "T1",
+            || async { Ok(Some("bad".to_owned())) },
+            |token| async move { check_token(http, base, &token).await },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, BAD_TOKEN);
+        assert_eq!(seen.await.unwrap().len(), 1);
+        assert_eq!(kept(&tokens, "T1"), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_a_401_keeps_the_token() {
+        let (base, _seen) = serve_each(vec![FORBIDDEN.into()]).await;
+        let http = client().unwrap();
+        let tokens = Mutex::new(Tokens::new());
+        locked(&tokens).put("T1", "tok".into(), 0);
+        let (http, base) = (&http, base.as_str());
+        let err = with_token(
+            &tokens,
+            "T1",
+            || async { Ok(Some("never".to_owned())) },
+            |token| async move { check_token(http, base, &token).await },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, NO_SCOPE);
+        assert_eq!(kept(&tokens, "T1").as_deref(), Some("tok"));
     }
 }

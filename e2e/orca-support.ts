@@ -100,27 +100,37 @@ export async function pickItem(label: string) {
 }
 
 // The button that opens or closes the file pane: the "ファイル" mode icon in the corner pane's strip while hidden, or the active mode icon in the pane's top row while shown.
-export const filesToggle = () =>
-  $(
-    '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]',
-  );
+const FILES_TOGGLE =
+  '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]';
+export const filesToggle = () => $(FILES_TOGGLE);
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
 
 // Selects a project by name: clicks its open tab in the upper row, else its row in the stopped list when open, else opens the upper-row `+` picker, types the name (the picker draws no row for an empty field), checks the row and presses 「開く」.
 export async function selectProject(name: string) {
   const openTab = $(`//*[@id="orca-ptabs"]//div[contains(@class,"orca-ptab")][.//span[@class="orca-ptab-title"][. = "${name}"]]//button[contains(@class,"orca-ptab-btn")]`);
-  const stopped = $(`//*[@id="orca-stopped-feed"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
   const pickerItem = $(`//div[contains(@class,"project-picker")]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
-  await browser.waitUntil(async () => !(await $("#orca-feed .pending").isExisting()));
-  if (await openTab.isExisting()) {
-    await openTab.click();
-    return;
-  }
-  if ((await stopped.isExisting()) && (await stopped.isDisplayed())) {
-    await stopped.click();
-    return;
-  }
+  // One round trip: wait out a pending read of the list, then press the open tab, else the shown row of the stopped list, in the page (their handlers are `onclick`, and a repeated run presses the same tab again).
+  let pressed = "pending";
+  await browser.waitUntil(async () => {
+    pressed = await browser.execute((title) => {
+      if (document.querySelector("#orca-feed .pending")) return "pending";
+      const named = (rows: Iterable<Element>, label: string) => [...rows].find((row) => [...row.querySelectorAll(label)].some((one) => one.textContent === title));
+      const tab = named(document.querySelectorAll('#orca-ptabs div[class*="orca-ptab"]'), ".orca-ptab-title")?.querySelector<HTMLElement>('button[class*="orca-ptab-btn"]');
+      if (tab) {
+        tab.click();
+        return "pressed";
+      }
+      const row = named(document.querySelectorAll('#orca-stopped-feed button[class*="orca-project"]'), ".orca-project-name") as HTMLElement | undefined;
+      if (row && row.getClientRects().length > 0 && row.checkVisibility({ checkVisibilityCSS: true })) {
+        row.click();
+        return "pressed";
+      }
+      return "none";
+    }, name);
+    return pressed !== "pending";
+  });
+  if (pressed === "pressed") return;
   await browser.waitUntil(async () => {
     if (await openTab.isExisting()) return true;
     if (!(await $(".project-picker").isExisting())) {
@@ -438,8 +448,21 @@ export const fileDirtyMarks = () => count(".orca-tab-dirty");
 export async function openOrcaFiles(fixtures: Record<string, unknown> = {}, value = orcaOverview(sample(), worktrees())) {
   await openOrca(value, { orca_terminal_read: ["$"], orca_files_list: fileRoot(), orca_files_ignored: fileRootIgnored, editor_settings: { autosaveMs: 100 }, ...fixtures });
   await selectProject("example-app");
-  await expect(selectedTab()).toBeDisplayed();
-  await filesToggle().click();
+  // One round trip: wait until the selected tab is drawn, then press the file pane's toggle once (the id keeps a repeated run from pressing it twice).
+  const once = onceId();
+  await browser.waitUntil(() =>
+    browser.execute(
+      (id, toggle) => {
+        const tab = document.querySelector<HTMLElement>('.orca-tabs [role="tab"][aria-selected="true"]');
+        const button = document.querySelector<HTMLElement>(toggle);
+        if (!tab || tab.getClientRects().length === 0 || !tab.checkVisibility({ checkVisibilityCSS: true }) || !button) return false;
+        if (window.__e2e_once__(id)) button.click();
+        return true;
+      },
+      once,
+      FILES_TOGGLE,
+    ),
+  );
   await expect($("#orca-files")).toBeDisplayed();
 }
 

@@ -28,6 +28,7 @@ expect(await waitForCalls(archive)).toEqual([{ account, id: "t1" }]);
 
 `boot(fixtures)` puts the values for the commands answered at startup into `e2e-fixtures` in `sessionStorage` and reloads the page.
 `mock(command, value)` changes that command's answer and clears its call record. A reload clears both, so call `mock` after `boot`.
+`mocks({ command: value, ... })` does the same for several commands in one round trip and returns the command names in the order of the keys; use it for three or more `mock` calls in a row.
 The app calls some commands while it starts, before a spec can `mock` them.
 
 ```ts
@@ -37,7 +38,7 @@ const trash = await mock("trash", true);
 
 ### Shorten a timer the spec waits for with `timers()`, and wait its period times 1.2
 
-A spec that must wait out an app timer (the Orca list's clock, the terminal mirror, the read of the connections of the database screen, the read of the language servers' settings) puts `timers({ orcaClock, orcaMirror, databaseProfiles, lspSettings })` in the fixtures of `boot`, in milliseconds, and waits the shortened period times 1.2.
+A spec that must wait out an app timer (the Orca list's clock, the terminal mirror, the read of the connections of the database screen, the read of the language servers' settings, a toast, the watch of an Orca worktree's changes, the clock of the hand-over panes) puts `timers({ orcaClock, orcaMirror, databaseProfiles, lspSettings, toast, orcaWatch, orcaHandoff })` in the fixtures of `boot`, in milliseconds, and waits the shortened period times 1.2.
 `fixtures.js` sets `window.__e2e_timers__` from it, which only the E2E build has, and `periodMs` (`ts/e2e-timers.ts`) reads it, so the periods of the app never change.
 
 ```ts

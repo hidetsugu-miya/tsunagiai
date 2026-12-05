@@ -1,4 +1,4 @@
-import { callsOf, CARD, CARDS, WARN_CARDS, count, holds, jiraBoard, jiraDetail, jiraIssue, jiraIssues, jiraIssueType, jiraProject, jiraSprint, logged, mock, onceId, rejects, release, textsOf, waitForCalls, waitForCard, waitForCount, waitForLog } from "../support";
+import { callsOf, CARD, CARDS, WARN_CARDS, count, holds, jiraBoard, jiraDetail, jiraIssue, jiraIssues, jiraIssueType, jiraProject, jiraSprint, logged, mock, mocks, onceId, rejects, release, textsOf, waitForCalls, waitForCard, waitForCount, waitForLog } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
 // J-2: the Jira part of the file pane (#870). Rust reads the boards, the sprints and the tickets (unit tests); here the screen is checked: what it asks of Rust, and how it draws the answers.
@@ -452,10 +452,12 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     await openJira(jiraFixtures({ jira_boards: [jiraBoard(3, "Team board", "simple")] }));
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
     const refusal = "Jira が 400 を返しました: The board does not support sprints";
-    await mock("jira_sprints", rejects(refusal));
-    await mock("jira_backlog", backlog);
-    await mock("jira_sprint_issues", issuesOf[12]);
-    await mock("jira_settings", { ...connected, boardId: 3 });
+    await mocks({
+      jira_sprints: rejects(refusal),
+      jira_backlog: backlog,
+      jira_sprint_issues: issuesOf[12],
+      jira_settings: { ...connected, boardId: 3 },
+    });
     await $("#orca-jira-reload").click();
     await waitForCard(refusal);
     expect(await count(CARDS)).toBe(1);
@@ -765,10 +767,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     expect(await count(CARDS)).toBe(1);
     expect(await count("#orca-jira-list .orca-jira-issue")).toBe(0);
     expect(await textsOf(`${CARDS} .error-card-action`)).toEqual(["再読み込み"]);
-    await mock("jira_boards", [board]);
-    await mock("jira_sprints", [sprint12]);
-    await mock("jira_sprint_issues", issuesOf[12]);
-    await mock("jira_backlog", backlog);
+    await mocks({ jira_boards: [board], jira_sprints: [sprint12], jira_sprint_issues: issuesOf[12], jira_backlog: backlog });
     await $(`${CARDS} .error-card-action`).click();
     await waitForCount("#orca-jira-list .orca-jira-issue", 3);
     await waitForCount(CARDS, 0);

@@ -1,7 +1,7 @@
 //! Sending a mail from an iCloud account (M-13, #1577): the message that `mail_send.rs` builds for Gmail, over SMTP to `smtp.mail.me.com:587` (STARTTLS) with the App-specific password, with `lettre`.
 //! A reply takes its `In-Reply-To` and `References` from the thread as `read.rs` reads it (the Message-ID of its newest mail).
 //! After the mail has gone, the sent folder is searched for it by its Message-ID, and the mail is appended only when it is not there: whether iCloud keeps what SMTP sends was not known, and either way one copy is left.
-//! The password is read from the keychain, passed only to the SMTP login, and never put in an error text.
+//! The password is read from the keychain (or from memory, `icloud.rs`), passed only to the SMTP login, and never put in an error text.
 
 use std::time::Duration;
 
@@ -17,15 +17,14 @@ use lettre::{
 };
 
 use super::{
-    blocking, close,
+    close, forget_account, kept_password,
     message::{Folder, Mail},
     open,
     read::{failed, quote, thread_mails_in, with_thread, Io, HEADERS},
-    read_timeout, threading, KEYRING_SERVICE, READ_TIMEOUT,
+    read_timeout, threading, READ_TIMEOUT,
 };
 use crate::{
     gmail::{log_failure, ApiError},
-    keychain,
     mail_send::{
         check, envelope_addresses, render_smtp, threading_headers, OutgoingMail, ReplyHeaders,
         SmtpHeaders,
@@ -217,8 +216,7 @@ async fn keep_copy_of(address: &str, message_id: &str, message: &[u8]) {
 /// Sends the mail from the iCloud account `address`. `Ok(None)` means the password must be entered again (it is not kept, or iCloud refuses it).
 pub async fn send(address: &str, mail: &OutgoingMail) -> Result<Option<bool>, ApiError> {
     let checked = check(address, mail, ATTACHMENTS_LIMIT)?;
-    let owned = address.to_owned();
-    let Some(password) = blocking(move || keychain::read(KEYRING_SERVICE, &owned)).await? else {
+    let Some((password, _)) = kept_password(address, true).await? else {
         return Ok(None);
     };
     let reply = match &mail.reply_thread_id {
@@ -237,7 +235,10 @@ pub async fn send(address: &str, mail: &OutgoingMail) -> Result<Option<bool>, Ap
     let client = icloud_transport(address, &password)?;
     match tokio::time::timeout(SEND_TIMEOUT, deliver(&client, &envelope, &message)).await {
         Err(_) => return Err("iCloud への送信がタイムアウトしました".into()),
-        Ok(Err(SmtpError::Rejected)) => return Ok(None),
+        Ok(Err(SmtpError::Rejected)) => {
+            forget_account(address);
+            return Ok(None);
+        }
         Ok(Err(SmtpError::Failed(message))) => return Err(message.into()),
         Ok(Ok(())) => {}
     }

@@ -12,7 +12,16 @@
 mod adf;
 mod markdown;
 
-use std::{path::Path, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::Duration,
+};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
@@ -588,12 +597,29 @@ fn detail_of(
 }
 
 /// The client of every call here. A redirect is not followed, so a credential never goes to another host.
-fn client() -> Result<reqwest::Client, String> {
+fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(TIMEOUT)
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// The one client of the app, built at the first call, so that its TLS setup and its connection pool outlive a call. A build that fails is not kept.
+#[cfg(not(test))]
+fn client() -> Result<reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(http) = CLIENT.get() {
+        return Ok(http.clone());
+    }
+    let built = build_client()?;
+    Ok(CLIENT.get_or_init(|| built).clone())
+}
+
+/// A client for each call in the tests, since each `#[tokio::test]` has a runtime of its own, which a pooled connection of another test would still point to.
+#[cfg(test)]
+fn client() -> Result<reqwest::Client, String> {
+    build_client()
 }
 
 /// The Cloud ID in the answer of `TENANT_INFO_PATH`: letters, digits and hyphens only, since it goes into a URL.
@@ -619,6 +645,19 @@ fn cloud_id_of(status: u16, body: &str) -> Result<String, String> {
     }
 }
 
+/// Asks the site its Cloud ID (`TENANT_INFO_PATH`), which needs no credential.
+async fn fetch_cloud_id(http: &reqwest::Client, site: &str) -> Result<String, String> {
+    let res = http
+        .get(format!("{site}{TENANT_INFO_PATH}"))
+        .header(ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = res.status().as_u16();
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    cloud_id_of(status, &body)
+}
+
 /// The URL that Jira's REST paths (`/rest/api/3/...`) are put after, for this credential: the one place that chooses it.
 /// With an email address (an API token of an account, Basic) it is the site's own origin.
 /// With none (a scoped token, Bearer) it is the gateway, `{gateway}/ex/jira/{cloudId}`, because Atlassian refuses a scoped token on the site's URL (401); the Cloud ID is asked of the site, which is sent no credential.
@@ -632,33 +671,38 @@ pub(crate) async fn api_base(
     if !email.is_empty() {
         return Ok(site.to_owned());
     }
-    let res = http
-        .get(format!("{site}{TENANT_INFO_PATH}"))
-        .header(ACCEPT, "application/json")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let status = res.status().as_u16();
-    let body = res.text().await.map_err(|e| e.to_string())?;
-    Ok(format!("{gateway}/ex/jira/{}", cloud_id_of(status, &body)?))
+    Ok(gateway_base(gateway, &fetch_cloud_id(http, site).await?))
 }
 
-/// What a call needs: the client, the base that `api_base` chose and the `Authorization` value.
+fn gateway_base(gateway: &str, cloud_id: &str) -> String {
+    format!("{gateway}/ex/jira/{cloud_id}")
+}
+
+/// What a call needs: the client, the base that `api_base` chose and the `Authorization` value. `unauthorized` is set by `send` when Jira answers 401, which `with_conn` reads to drop what it kept.
+#[derive(Clone)]
 struct Conn {
     http: reqwest::Client,
     base: String,
     authorization: String,
+    unauthorized: Arc<AtomicBool>,
 }
 
 /// `api_base` for the credential, with the client and the header made once.
 async fn connect(site: &str, email: &str, token: &str, gateway: &str) -> Result<Conn, String> {
     let http = client()?;
     let base = api_base(&http, site, email, gateway).await?;
-    Ok(Conn {
-        http,
-        base,
-        authorization: authorization(email, token),
-    })
+    Ok(Conn::new(http, base, email, token))
+}
+
+impl Conn {
+    fn new(http: reqwest::Client, base: String, email: &str, token: &str) -> Self {
+        Self {
+            http,
+            base,
+            authorization: authorization(email, token),
+            unauthorized: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 
 /// A call of `path` (with its query) after the base, with the credential: the status and the body. The one place that sends it. `body` is the JSON of a write (J-2, #872), none for a read.
@@ -682,6 +726,9 @@ async fn send(
     }
     let res = request.send().await.map_err(|e| e.to_string())?;
     let status = res.status().as_u16();
+    if status == 401 {
+        conn.unauthorized.store(true, Ordering::SeqCst);
+    }
     let text = res.text().await.map_err(|e| e.to_string())?;
     Ok((status, text))
 }
@@ -1442,18 +1489,198 @@ fn upserted(store: &mut Store, connection: Connection) {
     }
 }
 
-/// The connection that the saved settings of a project and the keychain give, for the commands that read the project's Jira.
-async fn project_conn(
+/// The site, the email address and the token of a project, as `saved_connection` checked them.
+#[derive(Clone, PartialEq)]
+struct Creds {
+    site: String,
+    email: String,
+    token: String,
+}
+
+/// What the commands that read a project's Jira keep between two calls (J-2): the credentials of each project (the key is `token_user`), which saves the read of the file and of the keychain, and the Cloud ID of each site, which saves the call of `TENANT_INFO_PATH`. A save, a delete and a copy drop the credentials of their project (`forget_creds`), and an answer of 401 drops the ones it was sent with (`with_conn`). A Cloud ID does not change for a site, so only a 401 drops it. Nothing of it is written to a file or logged.
+/// `generation` rises at each drop, so that a read of the file and the keychain that began before a drop is not kept after it (`put_creds`).
+struct Cache {
+    creds: BTreeMap<String, Creds>,
+    cloud_ids: BTreeMap<String, String>,
+    generation: u64,
+}
+
+impl Cache {
+    const fn new() -> Self {
+        Self {
+            creds: BTreeMap::new(),
+            cloud_ids: BTreeMap::new(),
+            generation: 0,
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn creds(&self, key: &str) -> Option<Creds> {
+        self.creds.get(key).cloned()
+    }
+
+    /// Keeps `creds` unless something was dropped after `seen` (the generation before they were read).
+    fn put_creds(&mut self, key: &str, creds: Creds, seen: u64) -> bool {
+        if seen != self.generation {
+            return false;
+        }
+        self.creds.insert(key.to_owned(), creds);
+        true
+    }
+
+    fn forget(&mut self, key: &str) {
+        self.creds.remove(key);
+        self.generation += 1;
+    }
+
+    fn cloud_id(&self, site: &str) -> Option<String> {
+        self.cloud_ids.get(site).cloned()
+    }
+
+    fn put_cloud_id(&mut self, site: &str, cloud_id: String) {
+        self.cloud_ids.insert(site.to_owned(), cloud_id);
+    }
+
+    fn forget_cloud_id(&mut self, site: &str) {
+        self.cloud_ids.remove(site);
+    }
+}
+
+static CACHE: Mutex<Cache> = Mutex::new(Cache::new());
+
+fn locked(cache: &Mutex<Cache>) -> MutexGuard<'_, Cache> {
+    cache.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Drops the credentials kept for a project (its `token_user`), after its connection was saved, deleted or copied to.
+fn forget_creds(key: &str) {
+    locked(&CACHE).forget(key);
+}
+
+/// `Conn` for the credentials, with the Cloud ID of a bearer one taken from the cache or else asked of the site (once for each site).
+async fn connect_cached(
+    cache: &Mutex<Cache>,
+    creds: &Creds,
+    gateway: &str,
+) -> Result<Conn, String> {
+    let http = client()?;
+    let base = if creds.email.is_empty() {
+        let known = locked(cache).cloud_id(&creds.site);
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let id = fetch_cloud_id(&http, &creds.site).await?;
+                locked(cache).put_cloud_id(&creds.site, id.clone());
+                id
+            }
+        };
+        gateway_base(gateway, &id)
+    } else {
+        creds.site.clone()
+    };
+    Ok(Conn::new(http, base, &creds.email, &creds.token))
+}
+
+/// One try of `op` with `creds`. When Jira answered 401 to a call of it, the credentials and the Cloud ID of the site are dropped from the cache, and the second value says so.
+async fn attempt<T, O, OFut>(
+    cache: &Mutex<Cache>,
+    key: &str,
+    gateway: &str,
+    creds: &Creds,
+    op: &O,
+) -> (Result<T, String>, bool)
+where
+    O: Fn(Conn) -> OFut,
+    OFut: Future<Output = Result<T, String>>,
+{
+    let conn = match connect_cached(cache, creds, gateway).await {
+        Ok(conn) => conn,
+        Err(e) => return (Err(e), false),
+    };
+    let unauthorized = conn.unauthorized.clone();
+    let result = op(conn).await;
+    let rejected = unauthorized.load(Ordering::SeqCst);
+    if rejected {
+        let mut cache = locked(cache);
+        cache.forget(key);
+        cache.forget_cloud_id(&creds.site);
+    }
+    (result, rejected)
+}
+
+/// Runs `op` with the connection of the project `key`. The credentials come from the cache, else from `load` (the file and the keychain), which keeps them. When a call that used cached credentials is answered 401 and fails, they are read again with `load` and `op` runs once more: the token may have been changed outside the app. Credentials that were just read are not tried twice. `op` may run twice, so it must be safe to repeat after a 401 (Jira did nothing then).
+async fn with_conn<T, L, LFut, O, OFut>(
+    cache: &Mutex<Cache>,
+    key: &str,
+    gateway: &str,
+    load: L,
+    op: O,
+) -> Result<T, String>
+where
+    L: Fn() -> LFut,
+    LFut: Future<Output = Result<Creds, String>>,
+    O: Fn(Conn) -> OFut,
+    OFut: Future<Output = Result<T, String>>,
+{
+    let (cached, seen) = {
+        let cache = locked(cache);
+        (cache.creds(key), cache.generation())
+    };
+    let from_cache = cached.is_some();
+    let creds = match cached {
+        Some(creds) => creds,
+        None => {
+            let creds = load().await?;
+            locked(cache).put_creds(key, creds.clone(), seen);
+            creds
+        }
+    };
+    let (result, rejected) = attempt(cache, key, gateway, &creds, &op).await;
+    if !(from_cache && rejected && result.is_err()) {
+        return result;
+    }
+    let seen = locked(cache).generation();
+    let fresh = load().await?;
+    locked(cache).put_creds(key, fresh.clone(), seen);
+    attempt(cache, key, gateway, &fresh, &op).await.0
+}
+
+/// The credentials that the saved settings of a project and the keychain give.
+async fn load_creds(
     app: &AppHandle,
     environment: Option<&str>,
     project: &str,
-) -> Result<Conn, String> {
-    check_place(environment, project)?;
+) -> Result<Creds, String> {
     let dir = config_dir(app)?;
     let (env, proj) = (environment.map(str::to_owned), project.to_owned());
     let saved = blocking(move || connection_at(&dir, env.as_deref(), &proj)).await?;
     let (site, email, token) = saved_connection(&saved, stored_token(environment, project).await?)?;
-    connect(&site, &email, &token, GATEWAY).await
+    Ok(Creds { site, email, token })
+}
+
+/// `with_conn` for the commands that read or write the Jira of a project.
+async fn with_project<T, O, OFut>(
+    app: &AppHandle,
+    environment: Option<&str>,
+    project: &str,
+    op: O,
+) -> Result<T, String>
+where
+    O: Fn(Conn) -> OFut,
+    OFut: Future<Output = Result<T, String>>,
+{
+    check_place(environment, project)?;
+    with_conn(
+        &CACHE,
+        &token_user(environment, project),
+        GATEWAY,
+        || load_creds(app, environment, project),
+        op,
+    )
+    .await
 }
 
 /// Removes the file of the legacy connection (the one before the projects); a file that is not there is fine.
@@ -1507,6 +1734,7 @@ pub async fn jira_save(
 ) -> Result<JiraSettings, String> {
     let command = "jira_save";
     check_place(environment.as_deref(), &project)?;
+    let cache_key = token_user(environment.as_deref(), &project);
     let (site, email, token) = checked_form(&site, &email, &token)?;
     let write = async {
         let dir = config_dir(&app)?;
@@ -1545,9 +1773,9 @@ pub async fn jira_save(
         })
         .await
     };
-    write
-        .await
-        .map_err(|e| log_failure(command, LOG_ACCOUNT, e))
+    let saved = write.await;
+    forget_creds(&cache_key);
+    saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
 /// Tries the credential of the form against the site: an empty `token` takes the one stored for the project. Saves nothing.
@@ -1583,6 +1811,7 @@ pub async fn jira_delete(
 ) -> Result<(), String> {
     let command = "jira_delete";
     check_place(environment.as_deref(), &project)?;
+    let cache_key = token_user(environment.as_deref(), &project);
     let delete = async {
         let dir = config_dir(&app)?;
         blocking(move || {
@@ -1600,9 +1829,9 @@ pub async fn jira_delete(
         })
         .await
     };
-    delete
-        .await
-        .map_err(|e| log_failure(command, LOG_ACCOUNT, e))
+    let saved = delete.await;
+    forget_creds(&cache_key);
+    saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
 /// The connections that keep a token, for the user to copy one to another project: where each is, its site and its email address. The token is not returned, and Jira is asked nothing.
@@ -1638,6 +1867,7 @@ pub async fn jira_copy(
         from_environment.as_deref(),
         &from_project,
     )?;
+    let cache_key = token_user(environment.as_deref(), &project);
     let write = async {
         let dir = config_dir(&app)?;
         blocking(move || {
@@ -1674,9 +1904,9 @@ pub async fn jira_copy(
         })
         .await
     };
-    write
-        .await
-        .map_err(|e| log_failure(command, LOG_ACCOUNT, e))
+    let saved = write.await;
+    forget_creds(&cache_key);
+    saved.map_err(|e| log_failure(command, LOG_ACCOUNT, e))
 }
 
 /// Saves the board that the project shows (`None`: none chosen). The project must have a saved connection.
@@ -1720,7 +1950,9 @@ pub async fn jira_boards(
     environment: Option<String>,
     project: String,
 ) -> Result<Vec<JiraBoard>, String> {
-    let read = async { boards(&project_conn(&app, environment.as_deref(), &project).await?).await };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        boards(&conn).await
+    });
     read.await
         .map_err(|e| log_failure("jira_boards", LOG_ACCOUNT, e))
 }
@@ -1733,13 +1965,9 @@ pub async fn jira_sprints(
     project: String,
     board_id: u64,
 ) -> Result<Vec<JiraSprint>, String> {
-    let read = async {
-        sprints(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            board_id,
-        )
-        .await
-    };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        sprints(&conn, board_id).await
+    });
     read.await
         .map_err(|e| log_failure("jira_sprints", LOG_ACCOUNT, e))
 }
@@ -1752,13 +1980,9 @@ pub async fn jira_sprint_issues(
     project: String,
     sprint_id: u64,
 ) -> Result<JiraIssues, String> {
-    let read = async {
-        sprint_issues(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            sprint_id,
-        )
-        .await
-    };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        sprint_issues(&conn, sprint_id).await
+    });
     read.await
         .map_err(|e| log_failure("jira_sprint_issues", LOG_ACCOUNT, e))
 }
@@ -1771,13 +1995,9 @@ pub async fn jira_backlog(
     project: String,
     board_id: u64,
 ) -> Result<JiraIssues, String> {
-    let read = async {
-        backlog(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            board_id,
-        )
-        .await
-    };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        backlog(&conn, board_id).await
+    });
     read.await
         .map_err(|e| log_failure("jira_backlog", LOG_ACCOUNT, e))
 }
@@ -1789,8 +2009,9 @@ pub async fn jira_myself(
     environment: Option<String>,
     project: String,
 ) -> Result<JiraUser, String> {
-    let read =
-        async { fetch_user(&project_conn(&app, environment.as_deref(), &project).await?).await };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        fetch_user(&conn).await
+    });
     read.await
         .map_err(|e| log_failure("jira_myself", LOG_ACCOUNT, e))
 }
@@ -1803,13 +2024,10 @@ pub async fn jira_issue(
     project: String,
     key: String,
 ) -> Result<JiraIssueDetail, String> {
-    let read = async {
-        issue_detail(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-        )
-        .await
-    };
+    let key = key.as_str();
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        issue_detail(&conn, key).await
+    });
     read.await
         .map_err(|e| log_failure("jira_issue", LOG_ACCOUNT, e))
 }
@@ -1822,13 +2040,10 @@ pub async fn jira_transitions(
     project: String,
     key: String,
 ) -> Result<Vec<JiraTransition>, String> {
-    let read = async {
-        transitions(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-        )
-        .await
-    };
+    let key = key.as_str();
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        transitions(&conn, key).await
+    });
     read.await
         .map_err(|e| log_failure("jira_transitions", LOG_ACCOUNT, e))
 }
@@ -1842,14 +2057,10 @@ pub async fn jira_transition(
     key: String,
     transition_id: String,
 ) -> Result<(), String> {
-    let write = async {
-        transition(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            &transition_id,
-        )
-        .await
-    };
+    let (key, transition_id) = (key.as_str(), transition_id.as_str());
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        transition(&conn, key, transition_id).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_transition", LOG_ACCOUNT, e))
@@ -1863,13 +2074,10 @@ pub async fn jira_assignable(
     project: String,
     key: String,
 ) -> Result<Vec<JiraPerson>, String> {
-    let read = async {
-        assignable(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-        )
-        .await
-    };
+    let key = key.as_str();
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        assignable(&conn, key).await
+    });
     read.await
         .map_err(|e| log_failure("jira_assignable", LOG_ACCOUNT, e))
 }
@@ -1883,14 +2091,10 @@ pub async fn jira_assign(
     key: String,
     account_id: Option<String>,
 ) -> Result<(), String> {
-    let write = async {
-        assign(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            account_id.as_deref(),
-        )
-        .await
-    };
+    let (key, account_id) = (key.as_str(), account_id.as_deref());
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        assign(&conn, key, account_id).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_assign", LOG_ACCOUNT, e))
@@ -1904,13 +2108,10 @@ pub async fn jira_priorities(
     project: String,
     key: String,
 ) -> Result<Vec<JiraPriority>, String> {
-    let read = async {
-        priorities(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-        )
-        .await
-    };
+    let key = key.as_str();
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        priorities(&conn, key).await
+    });
     read.await
         .map_err(|e| log_failure("jira_priorities", LOG_ACCOUNT, e))
 }
@@ -1924,14 +2125,10 @@ pub async fn jira_set_priority(
     key: String,
     priority_id: String,
 ) -> Result<(), String> {
-    let write = async {
-        set_priority(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            &priority_id,
-        )
-        .await
-    };
+    let (key, priority_id) = (key.as_str(), priority_id.as_str());
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        set_priority(&conn, key, priority_id).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_set_priority", LOG_ACCOUNT, e))
@@ -1946,14 +2143,10 @@ pub async fn jira_set_sprint(
     key: String,
     sprint_id: Option<u64>,
 ) -> Result<(), String> {
-    let write = async {
-        move_to_sprint(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            sprint_id,
-        )
-        .await
-    };
+    let key = key.as_str();
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        move_to_sprint(&conn, key, sprint_id).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_set_sprint", LOG_ACCOUNT, e))
@@ -1969,15 +2162,10 @@ pub async fn jira_set_description(
     base: String,
     markdown: String,
 ) -> Result<String, String> {
-    let write = async {
-        set_description(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            &base,
-            &markdown,
-        )
-        .await
-    };
+    let (key, base, markdown) = (key.as_str(), base.as_str(), markdown.as_str());
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        set_description(&conn, key, base, markdown).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_set_description", LOG_ACCOUNT, e))
@@ -1992,14 +2180,10 @@ pub async fn jira_add_comment(
     key: String,
     markdown: String,
 ) -> Result<JiraComment, String> {
-    let write = async {
-        add_comment(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &key,
-            &markdown,
-        )
-        .await
-    };
+    let (key, markdown) = (key.as_str(), markdown.as_str());
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        add_comment(&conn, key, markdown).await
+    });
     write
         .await
         .map_err(|e| log_failure("jira_add_comment", LOG_ACCOUNT, e))
@@ -2012,8 +2196,9 @@ pub async fn jira_projects(
     environment: Option<String>,
     project: String,
 ) -> Result<Vec<JiraProject>, String> {
-    let read =
-        async { projects(&project_conn(&app, environment.as_deref(), &project).await?).await };
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        projects(&conn).await
+    });
     read.await
         .map_err(|e| log_failure("jira_projects", LOG_ACCOUNT, e))
 }
@@ -2026,13 +2211,10 @@ pub async fn jira_issue_types(
     project: String,
     project_id: String,
 ) -> Result<Vec<JiraIssueType>, String> {
-    let read = async {
-        issue_types(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &project_id,
-        )
-        .await
-    };
+    let project_id = project_id.as_str();
+    let read = with_project(&app, environment.as_deref(), &project, |conn| async move {
+        issue_types(&conn, project_id).await
+    });
     read.await
         .map_err(|e| log_failure("jira_issue_types", LOG_ACCOUNT, e))
 }
@@ -2050,17 +2232,23 @@ pub async fn jira_create_issue(
     markdown: String,
     sprint_id: Option<u64>,
 ) -> Result<JiraCreated, String> {
-    let write = async {
+    let (project_id, issue_type_id, summary, markdown) = (
+        project_id.as_str(),
+        issue_type_id.as_str(),
+        summary.as_str(),
+        markdown.as_str(),
+    );
+    let write = with_project(&app, environment.as_deref(), &project, |conn| async move {
         create_issue(
-            &project_conn(&app, environment.as_deref(), &project).await?,
-            &project_id,
-            &issue_type_id,
-            &summary,
-            &markdown,
+            &conn,
+            project_id,
+            issue_type_id,
+            summary,
+            markdown,
             sprint_id,
         )
         .await
-    };
+    });
     let mut created = write
         .await
         .map_err(|e| log_failure("jira_create_issue", LOG_ACCOUNT, e))?;
@@ -2073,6 +2261,7 @@ pub async fn jira_create_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -4179,5 +4368,236 @@ mod tests {
             .iter()
             .all(|r| r.contains("authorization: bearer tok\r\n")));
         assert!(!lower(&tenant_seen.await.unwrap()).contains("authorization"));
+    }
+
+    const UNAUTHORIZED: &str =
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    fn creds_at(site: &str, email: &str, token: &str) -> Creds {
+        Creds {
+            site: site.into(),
+            email: email.into(),
+            token: token.into(),
+        }
+    }
+
+    fn creds(token: &str) -> Creds {
+        creds_at("https://example.atlassian.net", "me@example.com", token)
+    }
+
+    #[test]
+    fn the_cache_keeps_a_project_until_it_is_forgotten_and_forgets_only_that_one() {
+        let mut cache = Cache::new();
+        let seen = cache.generation();
+        assert!(cache.put_creds("a", creds("1"), seen));
+        assert!(cache.put_creds("b", creds("2"), seen));
+        assert!(cache.creds("a") == Some(creds("1")));
+        cache.forget("a");
+        assert!(cache.creds("a").is_none());
+        assert!(cache.creds("b") == Some(creds("2")));
+    }
+
+    #[test]
+    fn a_read_that_began_before_a_drop_is_not_kept_after_it() {
+        let mut cache = Cache::new();
+        let seen = cache.generation();
+        cache.forget("a");
+        assert!(!cache.put_creds("a", creds("old"), seen));
+        assert!(cache.creds("a").is_none());
+        let now = cache.generation();
+        assert!(cache.put_creds("a", creds("new"), now));
+        assert!(cache.creds("a") == Some(creds("new")));
+    }
+
+    #[test]
+    fn a_cloud_id_is_kept_for_its_site_until_it_is_dropped() {
+        let mut cache = Cache::new();
+        cache.put_cloud_id("https://a.atlassian.net", "id-a".into());
+        cache.forget("some project");
+        assert_eq!(
+            cache.cloud_id("https://a.atlassian.net").as_deref(),
+            Some("id-a")
+        );
+        assert_eq!(cache.cloud_id("https://b.atlassian.net"), None);
+        cache.forget_cloud_id("https://a.atlassian.net");
+        assert_eq!(cache.cloud_id("https://a.atlassian.net"), None);
+    }
+
+    #[tokio::test]
+    async fn a_project_is_read_once_and_the_next_calls_use_the_cache_until_it_is_dropped() {
+        let cache = Mutex::new(Cache::new());
+        let loads = AtomicUsize::new(0);
+        let load = || {
+            loads.fetch_add(1, Ordering::SeqCst);
+            async { Ok(creds("t")) }
+        };
+        let base_of = |conn: Conn| async move { Ok(conn.base) };
+        for _ in 0..3 {
+            let base = with_conn(&cache, "k", "http://gateway.invalid", &load, base_of)
+                .await
+                .unwrap();
+            assert_eq!(base, "https://example.atlassian.net");
+        }
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        locked(&cache).forget("k");
+        with_conn(&cache, "k", "http://gateway.invalid", &load, base_of)
+            .await
+            .unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_of_the_project_is_the_error_and_keeps_nothing() {
+        let cache = Mutex::new(Cache::new());
+        let err = with_conn(
+            &cache,
+            "k",
+            "http://gateway.invalid",
+            || async { Err::<Creds, String>(NOT_SAVED.into()) },
+            |conn: Conn| async move { Ok(conn.base) },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, NOT_SAVED);
+        assert!(locked(&cache).creds("k").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_cached_token_that_jira_refuses_is_read_again_once_and_the_call_is_repeated() {
+        let (site, seen) = serve_each(vec![UNAUTHORIZED.into(), ok_answer()]).await;
+        let cache = Mutex::new(Cache::new());
+        locked(&cache).put_creds("k", creds_at(&site, "me@example.com", "old"), 0);
+        let loads = AtomicUsize::new(0);
+        let load = || {
+            loads.fetch_add(1, Ordering::SeqCst);
+            let site = site.clone();
+            async move { Ok(creds_at(&site, "me@example.com", "new")) }
+        };
+        with_conn(
+            &cache,
+            "k",
+            "http://gateway.invalid",
+            load,
+            |conn: Conn| async move { fetch_user(&conn).await },
+        )
+        .await
+        .unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        let requests = seen.await.unwrap();
+        let header = |token: &str| {
+            lower(&format!(
+                "authorization: {}",
+                authorization("me@example.com", token)
+            ))
+        };
+        assert!(requests[0].contains(&header("old")));
+        assert!(requests[1].contains(&header("new")));
+        assert!(locked(&cache).creds("k") == Some(creds_at(&site, "me@example.com", "new")));
+    }
+
+    #[tokio::test]
+    async fn a_token_that_was_just_read_and_is_refused_is_not_tried_twice_and_is_not_kept() {
+        let (site, seen) = serve_each(vec![UNAUTHORIZED.into()]).await;
+        let cache = Mutex::new(Cache::new());
+        let loads = AtomicUsize::new(0);
+        let load = || {
+            loads.fetch_add(1, Ordering::SeqCst);
+            let site = site.clone();
+            async move { Ok(creds_at(&site, "me@example.com", "bad")) }
+        };
+        let err = with_conn(
+            &cache,
+            "k",
+            "http://gateway.invalid",
+            load,
+            |conn: Conn| async move { fetch_user(&conn).await },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, "Jira が認証を拒否しました（401）");
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(seen.await.unwrap().len(), 1);
+        assert!(locked(&cache).creds("k").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_a_401_keeps_the_cache() {
+        let (site, _seen) = serve_each(vec![NOT_FOUND.into()]).await;
+        let cache = Mutex::new(Cache::new());
+        locked(&cache).put_creds("k", creds_at(&site, "me@example.com", "tok"), 0);
+        let loads = AtomicUsize::new(0);
+        let load = || {
+            loads.fetch_add(1, Ordering::SeqCst);
+            async { Ok(creds("never")) }
+        };
+        with_conn(
+            &cache,
+            "k",
+            "http://gateway.invalid",
+            load,
+            |conn: Conn| async move { fetch_user(&conn).await },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(loads.load(Ordering::SeqCst), 0);
+        assert!(locked(&cache).creds("k") == Some(creds_at(&site, "me@example.com", "tok")));
+    }
+
+    #[tokio::test]
+    async fn the_cloud_id_of_a_site_is_asked_once_and_kept() {
+        let (site, seen) = serve_each(vec![tenant_answer()]).await;
+        let cache = Mutex::new(Cache::new());
+        let load = || {
+            let site = site.clone();
+            async move { Ok(creds_at(&site, "", "scoped")) }
+        };
+        for _ in 0..2 {
+            let base = with_conn(
+                &cache,
+                "k",
+                "http://gateway.invalid",
+                &load,
+                |conn: Conn| async move { Ok(conn.base) },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                base,
+                format!("http://gateway.invalid/ex/jira/{TENANT_ANSWER_ID}")
+            );
+        }
+        assert_eq!(seen.await.unwrap().len(), 1);
+        assert_eq!(
+            locked(&cache).cloud_id(&site).as_deref(),
+            Some(TENANT_ANSWER_ID)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_401_of_the_gateway_drops_the_cloud_id_with_the_token() {
+        let (gateway, gateway_seen) = serve_each(vec![UNAUTHORIZED.into(), ok_answer()]).await;
+        let (site, site_seen) = serve_each(vec![tenant_answer()]).await;
+        let cache = Mutex::new(Cache::new());
+        {
+            let mut cache = locked(&cache);
+            cache.put_creds("k", creds_at(&site, "", "old"), 0);
+            cache.put_cloud_id(&site, "stale-id".into());
+        }
+        let load = || {
+            let site = site.clone();
+            async move { Ok(creds_at(&site, "", "new")) }
+        };
+        with_conn(&cache, "k", &gateway, load, |conn: Conn| async move {
+            fetch_user(&conn).await
+        })
+        .await
+        .unwrap();
+        let requests = gateway_seen.await.unwrap();
+        assert!(requests[0].starts_with("get /ex/jira/stale-id/rest/api/3/myself"));
+        assert!(requests[1].starts_with(&format!(
+            "get /ex/jira/{}/rest/api/3/myself",
+            TENANT_ANSWER_ID.to_lowercase()
+        )));
+        assert_eq!(site_seen.await.unwrap().len(), 1);
     }
 }

@@ -1,4 +1,4 @@
-import { attachment, boot, callsOf, claudeReady, count, emitEvent, emojiCatalog, holds, inbox, logged, mock, onceId, para, permalinkOf, plain, pngUri, quote, reaction, rejects, release, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, socketStatus, span, textsOf, threadMessage, timeline, timelineMessage, timelineReply, unreadChannelsOf, unreadRepliesOf, waitForCalls, waitForCard, waitForCount, waitForText, watchedMessage, workspace, TOOLS, CARD, CARDS, WARN_CARDS } from "../support";
+import { attachment, boot, callsOf, claudeReady, count, emitEvent, emojiCatalog, holds, inbox, logged, mock, mocks, onceId, para, permalinkOf, plain, pngUri, quote, reaction, rejects, release, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, socketStatus, span, textsOf, threadMessage, timeline, timelineMessage, timelineReply, unreadChannelsOf, unreadRepliesOf, waitForCalls, waitForCard, waitForCount, waitForText, watchedMessage, workspace, TOOLS, CARD, CARDS, WARN_CARDS } from "../support";
 
 const iconUrl = "https://avatars.slack-edge.com/T1-U1/a_72.png";
 
@@ -525,7 +525,9 @@ describe("slack list", () => {
 
   it("does not read at startup without a workspace", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await browser.pause(1500);
+    // The startup read asks for the workspaces first and reads the messages only when there is one.
+    await waitForCalls("slack_load");
+    await settle();
     expect(await callsOf("slack_timeline")).toEqual([]);
     await expect($("#nav-slack .nav-count")).not.toBeDisplayed();
   });
@@ -912,9 +914,11 @@ describe("slack list", () => {
     const reply = timelineMessage(slackTs(1), "Alice Example", "dev", "a reply sent to the channel", { unread: true, threadTs: "1700000000.000001" });
     await openList(timeline([reply, ...unreadSample().slice(1)]));
     await waitForCount("#slack-feed .feed-row", 3);
-    const watch = await mock("slack_watch", holds);
-    const mark = await mock("slack_mark_read", true);
-    await mock("slack_timeline", timeline(unreadSample().slice(1), { watched: [watchedMessage("1700000000.000001", "Alice Example", "dev", "the thread's message")] }));
+    const [watch, mark] = await mocks({
+      slack_watch: holds,
+      slack_mark_read: true,
+      slack_timeline: timeline(unreadSample().slice(1), { watched: [watchedMessage("1700000000.000001", "Alice Example", "dev", "the thread's message")] }),
+    });
     // The group of #dev has "second" before the reply, which is newer.
     await $$('button[aria-label="ウォッチする"]')[1].click();
     expect(await waitForCalls(watch)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: "1700000000.000001" }]);
@@ -1230,9 +1234,11 @@ describe("slack list", () => {
     const first = () => parent;
     await openList(timeline([first(), ...many(19)], { refreshSecs: 1 }));
     await waitForCount("#slack-feed .feed-row", 20);
-    const seen = await mock("slack_thread_seen", true);
-    const mark = await mock("slack_mark_read", true);
-    const thread = await mock("slack_thread", slackThread([threadMessage(parentTs, "Alice Example", "Parent")]));
+    const [seen, mark, thread] = await mocks({
+      slack_thread_seen: true,
+      slack_mark_read: true,
+      slack_thread: slackThread([threadMessage(parentTs, "Alice Example", "Parent")]),
+    });
     await browser.execute(() => {
       document.getElementById("slack-feed")!.scrollTop = 40;
     });
@@ -1283,9 +1289,11 @@ describe("slack list", () => {
     await expect($("#nav-slack .nav-count")).toHaveText("5");
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 4);
-    const seen = await mock("slack_thread_seen", holds);
-    const mark = await mock("slack_mark_read", true);
-    await mock("slack_thread", slackThread([threadMessage(message.ts, "Alice Example", "Parent")]));
+    const [seen, mark] = await mocks({
+      slack_thread_seen: holds,
+      slack_mark_read: true,
+      slack_thread: slackThread([threadMessage(message.ts, "Alice Example", "Parent")]),
+    });
     expect(await hitAt("#slack-feed .feed-reply .feed-text")).toBe("BUTTON.feed-open");
     await pressAt("#slack-feed .feed-reply .feed-text");
     await expect($("#slack-thread")).toBeDisplayed();
@@ -1304,10 +1312,12 @@ describe("slack list", () => {
     await openList(timeline([withReplies({ unread: true })]));
     await waitForCount("#slack-feed .feed-row", 1);
     await expect($("#nav-slack .nav-count")).toHaveText("3");
-    const mark = await mock("slack_mark_read", holds);
-    const seen = await mock("slack_thread_seen", true);
-    await mock("slack_thread", slackThread([threadMessage(parentTs, "Alice Example", "Parent")]));
-    const fresh = await mock("slack_timeline", timeline([]));
+    const [mark, seen, , fresh] = await mocks({
+      slack_mark_read: holds,
+      slack_thread_seen: true,
+      slack_thread: slackThread([threadMessage(parentTs, "Alice Example", "Parent")]),
+      slack_timeline: timeline([]),
+    });
     await $("#slack-feed .feed-open").click();
     await expect($("#slack-thread")).toBeDisplayed();
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: parentTs }]);
@@ -1326,9 +1336,11 @@ describe("slack list", () => {
   it("keeps a row whose own message stays unread, without its replies, when the token cannot write the position", async () => {
     await openList(timeline([withReplies({ unread: true })], { missing: [{ teamId: workspace.teamId, team: workspace.team, scopes: ["channels:write"] }] }));
     await waitForCount("#slack-feed .feed-row", 1);
-    const seen = await mock("slack_thread_seen", false);
-    const mark = await mock("slack_mark_read", true);
-    await mock("slack_thread", slackThread([threadMessage(parentTs, "Alice Example", "Parent")]));
+    const [seen, mark] = await mocks({
+      slack_thread_seen: false,
+      slack_mark_read: true,
+      slack_thread: slackThread([threadMessage(parentTs, "Alice Example", "Parent")]),
+    });
     await $("#slack-feed .feed-open").click();
     await expect($("#slack-thread")).toBeDisplayed();
     await waitForCalls(seen);
@@ -1402,9 +1414,11 @@ describe("slack list", () => {
     await expect(badge()).toHaveText("3");
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 3);
-    const mark = await mock("slack_mark_read", holds);
-    const thread = await mock("slack_thread", slackThread([threadMessage(messages[0].ts, "Alice Example", "first")]));
-    const fresh = await mock("slack_timeline", timeline([messages[1]]));
+    const [mark, thread, fresh] = await mocks({
+      slack_mark_read: holds,
+      slack_thread: slackThread([threadMessage(messages[0].ts, "Alice Example", "first")]),
+      slack_timeline: timeline([messages[1]]),
+    });
     await (await readButton("dev")).click();
     expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: messages[0].ts }]);
     // Before Slack has answered: the channel's two rows have gone, the other channel's stays, and nothing is asked of the cache yet.
@@ -1454,10 +1468,12 @@ describe("slack list", () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline([message, unreadSample()[1]]), claude_status: claudeReady });
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 2);
-    const seen = await mock("slack_thread_seen", holds);
-    const mark = await mock("slack_mark_read", true);
-    const thread = await mock("slack_thread", slackThread([threadMessage(message.ts, "Alice Example", "Parent")]));
-    const fresh = await mock("slack_timeline", timeline([unreadSample()[1]]));
+    const [seen, mark, thread, fresh] = await mocks({
+      slack_thread_seen: holds,
+      slack_mark_read: true,
+      slack_thread: slackThread([threadMessage(message.ts, "Alice Example", "Parent")]),
+      slack_timeline: timeline([unreadSample()[1]]),
+    });
     await expect(badge()).toHaveText("3");
     await (await readButton("dev")).click();
     expect(await waitForCalls(seen)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: message.ts, latestTs: replyTwo }]);
@@ -1498,9 +1514,11 @@ describe("slack list", () => {
     const message = withReplies({ unread: true });
     await openList(timeline([message], { missing: lackingWrite }));
     await waitForCount("#slack-feed .feed-row", 1);
-    const seen = await mock("slack_thread_seen", true);
-    const mark = await mock("slack_mark_read", true);
-    await mock("slack_timeline", timeline([{ ...message, unreadReplies: null }], { missing: lackingWrite }));
+    const [seen, mark] = await mocks({
+      slack_thread_seen: true,
+      slack_mark_read: true,
+      slack_timeline: timeline([{ ...message, unreadReplies: null }], { missing: lackingWrite }),
+    });
     await (await readButton("dev")).click();
     await waitForCalls(seen);
     await waitForCalls("slack_timeline");
@@ -1527,9 +1545,7 @@ describe("slack list", () => {
     const message = withReplies();
     await openList(timeline([message]));
     await waitForCount("#slack-feed .feed-row", 1);
-    const seen = await mock("slack_thread_seen", rejects("失敗しました"));
-    const mark = await mock("slack_mark_read", true);
-    const fresh = await mock("slack_timeline", timeline([message]));
+    const [seen, mark, fresh] = await mocks({ slack_thread_seen: rejects("失敗しました"), slack_mark_read: true, slack_timeline: timeline([message]) });
     await (await readButton("dev")).click();
     await waitForCalls(seen);
     await expect($(CARD)).toHaveText(expect.stringContaining("既読にできませんでした"));
@@ -1809,9 +1825,11 @@ describe("slack list: the side menu (S-19)", () => {
   it("keeps the channel off the list on pressing the button: slack_hide_channel is called, the channel and its rows go at once, the notice offers to undo it, and the list is made again from Rust's cache", async () => {
     await openList(timeline(withHidden(), { side: sideSample() }));
     await waitForCount("#slack-feed .feed-row", 3);
-    const hide = await mock("slack_hide_channel", holds);
-    const mark = await mock("slack_mark_read", true);
-    await mock("slack_timeline", timeline([withHidden()[1]], { side: [sideWorkspace([sideChannel("G2", "ops", { private: true }), sideChannel("C3", "announce")]), sideWorkspace([sideChannel("C9", "random")], { teamId: "T2", team: "Lakeside" })] }));
+    const [hide, mark] = await mocks({
+      slack_hide_channel: holds,
+      slack_mark_read: true,
+      slack_timeline: timeline([withHidden()[1]], { side: [sideWorkspace([sideChannel("G2", "ops", { private: true }), sideChannel("C3", "announce")]), sideWorkspace([sideChannel("C9", "random")], { teamId: "T2", team: "Lakeside" })] }),
+    });
     await browser.execute(() => document.querySelector("#slack-side .slack-side-item")!.classList.add("keep"));
     await $('#slack-side button[aria-label="#dev を一覧に出さない"]').click();
     expect(await waitForCalls(hide)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD" }]);
@@ -1913,9 +1931,7 @@ describe("slack list: the history of a channel (S-20)", () => {
       const rows = unreadSample();
       await openList(timeline([...rows, message], { side: sideSample() }));
       await waitForCount("#slack-feed .feed-row", 4);
-      const history = await mock("slack_channel_history", historySample());
-      const mark = await mock("slack_mark_read", true);
-      const seen = await mock("slack_thread_seen", true);
+      const [history, mark, seen] = await mocks({ slack_channel_history: historySample(), slack_mark_read: true, slack_thread_seen: true });
       await pressChannel();
       // The newest unread message of dev is "first".
       expect(await waitForCalls(mark)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: rows[0].ts }]);
@@ -1929,9 +1945,7 @@ describe("slack list: the history of a channel (S-20)", () => {
       const message = withReplies();
       await openList(timeline([...unreadSample(), message], { side: sideSample(), missing: lackingWrite }));
       await waitForCount("#slack-feed .feed-row", 4);
-      const history = await mock("slack_channel_history", historySample());
-      const mark = await mock("slack_mark_read", true);
-      const seen = await mock("slack_thread_seen", true);
+      const [history, mark, seen] = await mocks({ slack_channel_history: historySample(), slack_mark_read: true, slack_thread_seen: true });
       await pressChannel();
       expect(await waitForCalls(seen)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: message.ts, latestTs: replyTwo }]);
       await waitForCalls(history);
@@ -1942,9 +1956,7 @@ describe("slack list: the history of a channel (S-20)", () => {
     it("calls nothing to read when the token cannot write the position and no thread has unread replies, and opens the history", async () => {
       await openList(timeline(unreadSample(), { side: sideSample(), missing: lackingWrite }));
       await waitForCount("#slack-feed .feed-row", 3);
-      const history = await mock("slack_channel_history", historySample());
-      const mark = await mock("slack_mark_read", true);
-      const seen = await mock("slack_thread_seen", true);
+      const [history, mark, seen] = await mocks({ slack_channel_history: historySample(), slack_mark_read: true, slack_thread_seen: true });
       await pressChannel();
       await waitForCalls(history);
       expect(await callsOf(mark)).toEqual([]);
@@ -1955,9 +1967,7 @@ describe("slack list: the history of a channel (S-20)", () => {
     it("calls nothing to read for a channel with nothing unread, and opens the history", async () => {
       await openList(timeline(unreadSample(), { side: sideSample() }));
       await waitForCount("#slack-feed .feed-row", 3);
-      const history = await mock("slack_channel_history", historySample());
-      const mark = await mock("slack_mark_read", true);
-      const seen = await mock("slack_thread_seen", true);
+      const [history, mark, seen] = await mocks({ slack_channel_history: historySample(), slack_mark_read: true, slack_thread_seen: true });
       await pressChannel("C3");
       expect(await waitForCalls(history)).toEqual([{ teamId: workspace.teamId, channel: "C3" }]);
       expect(await callsOf(mark)).toEqual([]);
@@ -2135,9 +2145,11 @@ describe("slack list: the history of a channel (S-20)", () => {
 
     it("adds a reaction with a press: slack_react gets the workspace, the channel, the row's ts, the name and add true, the count and the frame change in place, and the row's thread does not open", async () => {
       const history = await open();
-      const thread = await mock("slack_thread", slackThread([threadMessage(slackTs(20), "Alice Example", "first")]));
-      const react = await mock("slack_react", true);
-      const used = await mock("slack_emoji_used");
+      const [thread, react, used] = await mocks({
+        slack_thread: slackThread([threadMessage(slackTs(20), "Alice Example", "first")]),
+        slack_react: true,
+        slack_emoji_used: null,
+      });
       await $$("#sc-feed .reaction")[0].click();
       expect(await waitForCalls(react)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: firstTs, name: "tada", add: true }]);
       await browser.waitUntil(async () => (await chips())[0][1] === "4");

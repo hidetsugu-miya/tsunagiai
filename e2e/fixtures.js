@@ -15,7 +15,7 @@
 // which would stop the app's sync, Todo refresh and its requestAnimationFrame work. Make the page behave as in a shown window.
 Object.defineProperty(document, "hidden", { get: () => false, configurable: true });
 Object.defineProperty(document, "visibilityState", { get: () => "visible" });
-window.requestAnimationFrame = (callback) => setTimeout(() => callback(performance.now()), 16);
+window.requestAnimationFrame = (callback) => setTimeout(() => callback(performance.now()), 0);
 
 // The system's appearance, which a spec cannot change: the app's `matchMedia("(prefers-color-scheme: dark)")` answers the real one until `setDark` in e2e/support.ts sets it, and then tells the listeners.
 const darkQuery = new EventTarget();

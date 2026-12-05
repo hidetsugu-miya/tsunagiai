@@ -10,7 +10,7 @@ import type { OrcaGitWorktree } from "../../ts/bindings/OrcaGitWorktree";
 import type { OrcaLocalBranch } from "../../ts/bindings/OrcaLocalBranch";
 import type { OrcaRemoteBranch } from "../../ts/bindings/OrcaRemoteBranch";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
-import { type GivenFile, callsOf, copiedTexts, count, huge, note, databaseCell, databaseColumn, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, mock, onceId, orcaRow, orcaTerminal, orcaWorktree, popoutTab, rejects, release, sendFiles, sendPopout, sendStream, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
+import { type GivenFile, callsOf, copiedTexts, count, huge, note, databaseCell, databaseColumn, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, popoutTab, rejects, release, sendFiles, sendPopout, sendStream, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD, isoDate, setClock } from "../support";
 import { caretOffset, claudeTab, CONTENT, filesToggle, onThisMachine, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, setCaret, showAgain, streamList, studio, tabOf, tabTitles, typeIn, waitForText, worktrees, dirOf, doublePress, fileChange as change, fileDirtyMarks as dirtyMarks, fileNames as names, fileRoot as root, fileRootIgnored as rootIgnored, fileRow as row, fileSaved as saved, fileStateText as stateText, fileText as text, focusBack, openOrcaA as openA, openOrcaFiles as openFiles, openOrcaFileWith as openFileWith, modeButton, openMarkdown, parts, patched, rich, rightClickRow, rightClickTab } from "../orca-support";
 
 describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27, A-31, A-42, A-43, A-47, A-52)", () => {
@@ -889,7 +889,9 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     expect(await callsOf("orca_git_worktrees")).toEqual([{ repo: "proj_example-app", environment: null }]);
     await browser.keys("Escape");
     await expect($(".orca-dest-pop")).not.toExist();
-    await browser.pause(1200);
+    // The page's clock goes 3 seconds on (it keeps whole seconds, so at least 2), past the 1 second that the read is kept.
+    const later = new Date(Date.now() + 3000);
+    await setClock(`${isoDate(later)}T${later.toTimeString().slice(0, 8)}`);
     await branchButton().click();
     await waitForCount(".orca-dest-pop .orca-branch-row", 7);
     expect(await waitForCalls("orca_git_worktrees", 2)).toHaveLength(2);
@@ -2126,9 +2128,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     const tree = await mock("orca_files_list", dirOf("", [["only-on-disk.rs", false]]));
     // The rich view follows the disk with no file pane.
     const next = "# 後\n\n本文\n";
-    await mock("markdown_split", parts(next));
-    await mock("markdown_patch", patched(next));
-    const read = await mock("orca_file_read", text(next, "sig-2", "markdown"));
+    const [, , read] = await mocks({ markdown_split: parts(next), markdown_patch: patched(next), orca_file_read: text(next, "sig-2", "markdown") });
     await browser.waitUntil(async () => (await rich("h1")).join() === "後", { timeoutMsg: "the rich view never followed the disk" });
     expect((await callsOf(read))[0]).toEqual({ path: "/work/example-app", relative: "a.rs", environment: null });
     // The source follows it too.
@@ -2378,7 +2378,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     });
 
     it("reads of the tree only the folders that hold a path that changed or lie above it, not those in an ignored folder, and the changes of one second together (A-18)", async () => {
-      await openStreamed();
+      await openStreamed(timers({ orcaWatch: 500 }));
       await waitForCalls("orca_stream_files");
       await sendFiles({ kind: "ready" });
       await settle();
@@ -2394,12 +2394,12 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
       const folders = async () => (await callsOf(list)).map((call) => (call as { dir: string }).dir).sort();
       // A change in an ignored folder reads nothing, the folders above it either.
       await changed(`${WORK}/target/x.o`);
-      await browser.pause(1300);
+      await browser.pause(600);
       expect(await callsOf(list)).toEqual([]);
       // A change in a folder that was never read reads the nearest folders above it that were read: here the root.
       await changed(`${WORK}/other/deep.rs`);
       await waitForCalls(list);
-      await browser.pause(1300);
+      await browser.pause(600);
       expect(await folders()).toEqual([""]);
       // A change in a folder that was read reads that folder and the folders above it.
       await mock("orca_files_list", entries);
@@ -2409,7 +2409,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
       // The changes that come in the next second wait and are read together, each folder once.
       await changed(`${WORK}/x.rs`);
       await changed(`${WORK}/src/y.rs`, `${WORK}/src/z.rs`);
-      await browser.pause(250);
+      await browser.pause(150);
       expect(await folders()).toEqual(["", "src"]);
       await waitForCalls(list, 4);
       await browser.pause(300);
@@ -2417,7 +2417,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     });
 
     it("reads the root for a file that changed in an open folder or in a folder never read, so that the row of the folder gets its mark (A-18, A-39)", async () => {
-      await openStreamed();
+      await openStreamed(timers({ orcaWatch: 100 }));
       await waitForCalls("orca_stream_files");
       await sendFiles({ kind: "ready" });
       await settle();
@@ -2433,7 +2433,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
       // The folder src is open and read: a file in it changes, and src and the root are read, so the mark of src is asked again and goes.
       await mock("orca_files_list", dirOf("src", [["lib.rs", false]]));
       await row("src").click();
-      await browser.pause(1300);
+      await waitForCount("#orca-files-tree .orca-file", 5);
       const again = await mock("orca_files_list", holds);
       await mock("orca_files_changes", []);
       await changed(`${WORK}/src/lib.rs`);
@@ -2526,9 +2526,7 @@ describe("orca: drop on the file pane (A-47)", () => {
     await mock("orca_files_list", dirOf("src", srcEntries));
     await row("src").click();
     await waitForCount(rows, 5);
-    await mock("orca_drop_taken", []);
-    await mock("orca_drop_file", "src/notes.txt");
-    await mock("orca_drop_dir", null);
+    await mocks({ orca_drop_taken: [], orca_drop_file: "src/notes.txt", orca_drop_dir: null });
   }
 
   // A folder of a drop: its name, and what it holds (files and folders), which the page reads through `createReader`, two entries to a batch.
@@ -2608,9 +2606,7 @@ describe("orca: drop on the file pane (A-47)", () => {
     await drop("src/main.rs");
     expect((await waitForCalls("orca_drop_file"))[0]).toMatchObject({ dir: "src" });
     await idle();
-    await mock("orca_files_list", dirOf("", rootEntries));
-    await mock("orca_drop_taken", []);
-    await mock("orca_drop_file", "notes.txt");
+    await mocks({ orca_files_list: dirOf("", rootEntries), orca_drop_taken: [], orca_drop_file: "notes.txt" });
     await drop("empty");
     expect((await waitForCalls("orca_drop_file"))[0]).toMatchObject({ path: HERE, dir: "", name: "notes.txt" });
     expect(await callsOf("orca_drop_taken")).toEqual([{ path: HERE, dir: "", names: ["notes.txt"], environment: null }]);

@@ -4,7 +4,9 @@ import { boot, callsOf, count, inbox, isoDate, meetUrl, mock, rfc, textsOf, time
 
 // C-8: the notice of an event before it starts. Which events are told of is Rust's (`calendar_notices`, checked by cargo test); the spec mocks its answer and checks what the screen asks and draws.
 
-const TICK = 500;
+const TICK = 150;
+// The week is read once in this many ticks (READ_TICKS in ts/calendar-notice.ts).
+const READ = TICK * 5;
 const COUNT = "#nav-calendar .nav-count";
 const NOTICE = "#error-cards .event-card";
 
@@ -228,14 +230,14 @@ describe("calendar: notice of an event before it starts", () => {
     await start([]);
     await waitForCalls("calendar_week");
     const today = isoDate(new Date());
-    // Long enough after the read at the start that, without the calendar's own week, the next read would be due in 2.3 seconds' time.
+    // Long enough after the read at the start that, without the calendar's own week, the next read would be due 200 ms after the clock below.
     await browser.pause(300);
     const at = Date.now();
     await freezeNow(at);
     await $("#nav-calendar").click();
     await waitForText("#cal-body .cal-name", "Team sync");
     expect(await readsOf(today)).toHaveLength(2);
-    await freezeNow(at + 2300);
+    await freezeNow(at + READ - 200);
     await tick();
     await tick();
     expect(await readsOf(today)).toHaveLength(2);

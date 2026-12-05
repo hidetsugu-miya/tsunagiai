@@ -18,6 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Instant;
 
+use crate::formation_remote::{connect_with_inputs_within, ConnectInputs};
 use chrono::{
     DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime,
     TimeZone, Timelike, Utc,
@@ -1820,14 +1821,16 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
 #[tauri::command]
 pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let config = crate::auth::config_dir(&app).ok();
-    let (local_name, local_usage, envs) = tokio::task::spawn_blocking(move || {
+    let (local_name, local_usage, envs, inputs) = tokio::task::spawn_blocking(move || {
         let local_name = crate::machine_stats::local_machine_name();
         let local_usage = read_ai_usage().unwrap_or_default();
         let envs = config
             .as_deref()
             .map(pinned_environments_in)
             .unwrap_or_default();
-        (local_name, local_usage, envs)
+        // The secret key and the addresses are read once here and shared by every environment.
+        let inputs = ConnectInputs::read(envs.iter().map(|(env, _)| env.as_str()));
+        (local_name, local_usage, envs, inputs)
     })
     .await
     .unwrap_or_else(|_| {
@@ -1835,8 +1838,10 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
             crate::machine_stats::local_machine_name(),
             AiUsage::default(),
             Vec::new(),
+            ConnectInputs::unread(),
         )
     });
+    let inputs = &inputs;
     let local = MachineAiUsage {
         environment: None,
         name: local_name,
@@ -1846,8 +1851,7 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let remotes = join_all(envs.into_iter().map(|(env, pin)| async move {
         let usage = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
             let mut client =
-                crate::formation_remote::connect_with_pin_within(&pin, &env, REMOTE_READ_TIMEOUT)
-                    .await?;
+                connect_with_inputs_within(inputs, &pin, &env, REMOTE_READ_TIMEOUT).await?;
             client.ai_usage_read().await
         })
         .await
@@ -1881,14 +1885,15 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
 #[tauri::command]
 pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdTarget> {
     let config = crate::auth::config_dir(&app).ok();
-    let (local_name, local_status, envs) = tokio::task::spawn_blocking(move || {
+    let (local_name, local_status, envs, inputs) = tokio::task::spawn_blocking(move || {
         let local_name = crate::machine_stats::local_machine_name();
         let local_status = launchd_status();
         let envs = config
             .as_deref()
             .map(pinned_environments_in)
             .unwrap_or_default();
-        (local_name, local_status, envs)
+        let inputs = ConnectInputs::read(envs.iter().map(|(env, _)| env.as_str()));
+        (local_name, local_status, envs, inputs)
     })
     .await
     .unwrap_or_else(|e| {
@@ -1896,8 +1901,10 @@ pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdT
             crate::machine_stats::local_machine_name(),
             Err(e.to_string()),
             Vec::new(),
+            ConnectInputs::unread(),
         )
     });
+    let inputs = &inputs;
     let local = match local_status {
         Ok(enabled) => AiUsageLaunchdTarget {
             environment: None,
@@ -1916,8 +1923,7 @@ pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdT
     let remotes = join_all(envs.into_iter().map(|(env, pin)| async move {
         let result = tokio::time::timeout(REMOTE_READ_TIMEOUT, async {
             let mut client =
-                crate::formation_remote::connect_with_pin_within(&pin, &env, REMOTE_READ_TIMEOUT)
-                    .await?;
+                connect_with_inputs_within(inputs, &pin, &env, REMOTE_READ_TIMEOUT).await?;
             client.ai_usage_launchd_status().await
         })
         .await

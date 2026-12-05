@@ -817,7 +817,9 @@ describe("orca", () => {
   });
 
   it("follows the session it started: keeps the selection, waits for its row, starts no second one meanwhile, then selects its tab and shows its terminal", async () => {
-    await openOrca();
+    // The 4 seconds of a toast are 300 ms here, so the wait for a timer that must not hide the note is short.
+    const TOAST = 300;
+    await openOrca(undefined, timers({ toast: TOAST }));
     const start = await mock("orca_start", reply);
     // The read after the launch does not hold the session yet.
     await mock("orca_overview", orcaOverview(sample(), worktrees()));
@@ -827,7 +829,7 @@ describe("orca", () => {
     await expect($(".toast .spin")).toBeDisplayed();
     await expect($(".orca-plus")).toBeDisabled();
     // The note is at the bottom right and no timer hides it: it is still there after the 4 seconds of a toast.
-    await browser.pause(4500);
+    await browser.pause(TOAST * 1.2);
     await expect($(".toast")).toBeDisplayed();
     // The project stays selected while the session is waited for.
     await expect(projectTab("example-api")).toHaveAttribute("aria-selected", "true");

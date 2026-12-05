@@ -42,7 +42,7 @@ The caller may launch you again with an empty range (base and HEAD are the same 
 
 ## Output format
 
-Write the text of each field in Japanese. Keep the labels as shown. When the reply goes back through Antigravity's `send_message` (its log cuts a long argument, and `review-pass.py` stops on a cut reply), keep the whole reply within 450 characters: each field one short sentence, no finding dropped (blocking first), no sentence outside the format. A reply in Claude Code has no such limit, so the grounds are not cut.
+Write the text of each field in Japanese. Keep the labels as shown. When the reply goes back through Antigravity's `send_message` (its log cuts a long argument, and `review-pass.py` stops on a cut reply), keep each message within 450 characters: each field one short sentence, blocking first, no sentence outside the format. When the findings do not fit, never drop one: split them over several `send_message` calls, whole blocks only, each with the range line (`review-pass.py` reads the messages of one HEAD as one reply and ignores one with no range line). A reply in Claude Code has no such limit, so the grounds are not cut.
 Resolve the range of the launch prompt with `git rev-parse` and write it on a line of its own, once, even when there is no finding: the two 40-digit SHAs and nothing else on the line. A reply whose line is missing, doubled, or not exactly that (short SHAs, text after the SHAs) stops the review.
 Write one block per finding, with its heading (write a `問題:` line only inside a block). When there is no new finding, write 「指摘なし」, and never write it beside a heading.
 Sort every Medium and Low as `local`, whatever it says: the repository is public, so a security finding is never filed as an issue.

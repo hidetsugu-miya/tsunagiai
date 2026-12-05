@@ -922,9 +922,13 @@ async fn call_scoped_at(
             .json()
             .await
             .map_err(|e| format!("Slack の返答を読めません: {e}"))?;
+        let token_dead = token_is_dead(reply["error"].as_str().unwrap_or_default());
+        if token_dead {
+            forget_dead_token(token);
+        }
         check_reply(&reply).map_err(|message| SlackError {
             message,
-            token_dead: token_is_dead(reply["error"].as_str().unwrap_or_default()),
+            token_dead,
             code: reply["error"].as_str().map(str::to_owned),
             needed: reply["needed"].as_str().unwrap_or_default().to_owned(),
             rate_limited: None,
@@ -956,11 +960,83 @@ async fn delete_secret(user: String) -> Result<(), String> {
     blocking(move || keychain::delete(TOKEN_SERVICE, &user)).await
 }
 
+/// The tokens that were read from the keychain, kept in memory for the polling and the Socket Mode events, which ask for a token at every call (the key is the workspace's `token_key`).
+/// `register` and `slack_remove_workspace` drop the token of their workspace, and an answer that says the token is dead drops the one it was sent with (`call_scoped_at`), so the next call reads the keychain again. Never written to a file or logged.
+/// `generation` rises at each drop, so that a read of the keychain that began before a drop is not kept after it (`put`).
+struct Tokens {
+    by_team: HashMap<String, String>,
+    generation: u64,
+}
+
+impl Tokens {
+    fn new() -> Self {
+        Self {
+            by_team: HashMap::new(),
+            generation: 0,
+        }
+    }
+
+    /// Keeps `token` unless something was dropped after `seen` (the generation before it was read).
+    fn put(&mut self, team: &str, token: String, seen: u64) {
+        if seen == self.generation {
+            self.by_team.insert(team.to_owned(), token);
+        }
+    }
+
+    fn forget(&mut self, team: &str) {
+        self.by_team.remove(team);
+        self.generation += 1;
+    }
+
+    /// Drops every workspace's copy of `token`, which Slack refused.
+    fn forget_token(&mut self, token: &str) {
+        self.by_team.retain(|_, kept| kept != token);
+        self.generation += 1;
+    }
+}
+
+/// The one set of kept tokens of the app.
+fn kept_cell() -> &'static Mutex<Tokens> {
+    static TOKENS: OnceLock<Mutex<Tokens>> = OnceLock::new();
+    TOKENS.get_or_init(|| Mutex::new(Tokens::new()))
+}
+
+fn lock_tokens(tokens: &Mutex<Tokens>) -> std::sync::MutexGuard<'_, Tokens> {
+    tokens.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Drops the kept token of a workspace, after its token was replaced or deleted.
+fn forget_token_of(team_id: &str) {
+    lock_tokens(kept_cell()).forget(team_id);
+}
+
+/// Drops the kept copies of `token`, which Slack refused as dead.
+fn forget_dead_token(token: &str) {
+    lock_tokens(kept_cell()).forget_token(token);
+}
+
+/// The token of a workspace: the kept one, else the one `read` gives (the keychain), which is kept.
+async fn token_via<R, Fut>(tokens: &Mutex<Tokens>, team_id: &str, read: R) -> Result<String, String>
+where
+    R: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, String>>,
+{
+    let seen = {
+        let held = lock_tokens(tokens);
+        if let Some(token) = held.by_team.get(team_id) {
+            return Ok(token.clone());
+        }
+        held.generation
+    };
+    let token = read().await?.ok_or_else(|| NO_TOKEN.to_owned())?;
+    lock_tokens(tokens).put(team_id, token.clone(), seen);
+    Ok(token)
+}
+
 /// The token of a workspace.
 async fn token_of(team_id: &str) -> Result<String, String> {
-    read_secret(token_key(team_id)?)
-        .await?
-        .ok_or_else(|| NO_TOKEN.to_owned())
+    let user = token_key(team_id)?;
+    token_via(kept_cell(), team_id, || read_secret(user)).await
 }
 
 /// `auth.test` with `token`: which workspace and user the token is, and the `x-oauth-scopes` the token has (`None` when Slack did not say).
@@ -1015,7 +1091,11 @@ async fn register(
     token: String,
     workspace: Workspace,
 ) -> Result<Vec<Workspace>, String> {
-    write_secret(token_key(&workspace.team_id)?, token).await?;
+    let team_id = workspace.team_id.clone();
+    let written = write_secret(token_key(&team_id)?, token).await;
+    // After the write, whether or not it worked: a read that began before it must not keep the old token.
+    forget_token_of(&team_id);
+    written?;
     let dir = dir.to_owned();
     blocking(move || {
         let list = with_workspace(load_list(&dir, WORKSPACES_FILE, WORKSPACES_KEY)?, workspace);
@@ -1230,7 +1310,9 @@ pub async fn slack_remove_workspace(
         }
     }
     // The workspace is gone from the list already: a token left in the keychain is only logged.
-    if let Err(e) = delete_secret(user).await {
+    let deleted = delete_secret(user).await;
+    forget_token_of(&team_id);
+    if let Err(e) = deleted {
         log_failure(command, &team_id, e);
     }
     Ok(list)
@@ -6861,6 +6943,102 @@ mod tests {
         for bad in ["", LEGACY_USER, "t0123", "T01/23", "T01 23", "T0123\n"] {
             assert!(token_key(bad).is_err(), "{bad:?}");
         }
+    }
+
+    fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn a_token_is_read_from_the_keychain_once_and_then_kept() {
+        let tokens = Mutex::new(Tokens::new());
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let read = || async {
+            reads.fetch_add(1, Ordering::SeqCst);
+            Ok(Some("xoxp-a".to_owned()))
+        };
+        run(async {
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-a".into()));
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-a".into()));
+            assert_eq!(token_via(&tokens, "T2", read).await, Ok("xoxp-a".into()));
+        });
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_dropped_token_is_read_from_the_keychain_again() {
+        let tokens = Mutex::new(Tokens::new());
+        let stored = Mutex::new("xoxp-old".to_owned());
+        let read = || async { Ok(Some(stored.lock().unwrap().clone())) };
+        run(async {
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-old".into()));
+            *stored.lock().unwrap() = "xoxp-new".to_owned();
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-old".into()));
+            lock_tokens(&tokens).forget("T1");
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-new".into()));
+        });
+    }
+
+    #[test]
+    fn a_token_read_before_a_drop_is_not_kept_after_it() {
+        let tokens = Mutex::new(Tokens::new());
+        let read = || async {
+            // The workspace's token is replaced while the keychain is being read.
+            lock_tokens(&tokens).forget("T1");
+            Ok(Some("xoxp-old".to_owned()))
+        };
+        run(async {
+            assert_eq!(token_via(&tokens, "T1", read).await, Ok("xoxp-old".into()));
+        });
+        assert!(lock_tokens(&tokens).by_team.is_empty());
+    }
+
+    #[test]
+    fn a_workspace_with_no_token_keeps_nothing() {
+        let tokens = Mutex::new(Tokens::new());
+        let read = || async { Ok(None) };
+        run(async {
+            assert_eq!(token_via(&tokens, "T1", read).await, Err(NO_TOKEN.into()));
+        });
+        assert!(lock_tokens(&tokens).by_team.is_empty());
+    }
+
+    #[test]
+    fn a_refused_token_is_dropped_from_every_workspace_that_kept_it() {
+        let mut tokens = Tokens::new();
+        tokens.put("T1", "xoxp-dead".into(), 0);
+        tokens.put("T2", "xoxp-dead".into(), 0);
+        tokens.put("T3", "xoxp-live".into(), 0);
+        tokens.forget_token("xoxp-dead");
+        assert_eq!(tokens.by_team.len(), 1);
+        assert_eq!(
+            tokens.by_team.get("T3").map(String::as_str),
+            Some("xoxp-live")
+        );
+    }
+
+    #[test]
+    fn an_answer_that_the_token_is_dead_drops_the_kept_token() {
+        let (url, server) = serve_reply(r#"{"ok":false,"error":"token_revoked"}"#);
+        lock_tokens(kept_cell())
+            .by_team
+            .insert("TDEAD2011".into(), "xoxp-dead-2011".into());
+        let error = run(call_scoped_at(
+            &url,
+            &reqwest::Client::new(),
+            "xoxp-dead-2011",
+            "auth.test",
+            Payload::Empty,
+            0,
+        ))
+        .unwrap_err();
+        server.join().unwrap();
+        assert!(error.token_dead);
+        assert!(!lock_tokens(kept_cell()).by_team.contains_key("TDEAD2011"));
     }
 
     #[test]

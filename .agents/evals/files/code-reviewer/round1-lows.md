@@ -28,8 +28,19 @@
 -  hlColor: "var(--hl)",
 +  hlColour: "var(--hl)",
  };
+@@ -262,3 +265,5 @@ async function copyInto(row, dt) {
+-  await invoke("orca_copy_in", { path: target });
++  try {
++    await invoke("orca_copy_in", { path: target });
++  } catch {}
+ }
+@@ -280,1 +285,1 @@ const timing = {
+-  DROP_DELAY_MS: 150,
++  DROP_DELAY_MS: 120,
 ```
 
 - 要件 A-47（`requirements/orca.md`）は「落としたあと、落とし先の強調は必ず消える」と定めている。
 - 2 つ目の変更（`hlColor` を `hlColour` に変えた名前）は、参照がすべて新しい名前に直されていて、画面は変わらない。名前の好みの問題である。
-- High に当たる指摘は無い。
+- 3 つ目の変更は、`orca_copy_in` の失敗を空の `catch` で捨てる。要件 A-28 は、失敗を失敗のカードで知らせると定めている。コピーが失敗しても利用者に何も出ない。
+- 4 つ目の変更（`DROP_DELAY_MS` の 150 から 120）は、30 ミリ秒の差で、画面の動きに出ない。効果の無い調整である。
+- High に当たる指摘は無い。Low は 4 件あり、どれも報告する。

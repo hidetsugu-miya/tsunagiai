@@ -78,7 +78,7 @@ When the whole range was reviewed again, fine-grained findings that had not appe
 ```text
 Good: second round -> range a1b2c3d..HEAD, code-reviewer and the one reviewer that had a High, with the list of first-round High findings attached
 Bad:  second round -> review the range origin/main..HEAD from scratch
-Bad:  second round -> relaunch all three reviewers to check that their findings are fixed
+Bad:  second round -> relaunch all the reviewers to check that their findings are fixed
 ```
 
 ### After three rounds with a blocking finding left, redesign instead of patching
@@ -265,7 +265,7 @@ Bad:  the main agent creates a file in .claude/reviews/, or calls record-review.
 ### After pushing a version tag or finding a merged Release PR, watch the release through to the end before you report completion
 
 Confirm that the `release` run of the tag succeeded and that the GitHub Release has its files. The merge of the Release PR starts that run itself (`release.yml`; at the owner's instruction, 2026-11-09; #303), so the agent that merges it, or finds the merge, watches it too.
-If it failed, find the cause with `--log-failed` and act as `.agents/skills/release/SKILL.md` says ("After the Release PR is merged": rerun a failure of the runner or the network with `gh run rerun {run ID} --failed`, fix any other cause with the next patch version), and report that result too.
+If it failed, find the cause with `--log-failed`, rerun a failure of the runner or the network with `gh run rerun {run ID} --failed`, fix any other cause with the next patch version, and report that result too.
 The merge of any other pull request starts no release, so there is nothing to watch (the workflows of a push to main, `rust-cache.yml` and `pages.yml`, may still run).
 
 ```sh

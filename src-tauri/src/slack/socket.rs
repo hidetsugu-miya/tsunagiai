@@ -1041,7 +1041,17 @@ pub async fn start_all(app: AppHandle) {
             return;
         }
     };
-    if !crate::side_menu::screen_on(&dir, crate::side_menu::MenuScreen::Slack) {
+    let slack_on = {
+        let dir = dir.clone();
+        blocking(move || {
+            Ok(crate::side_menu::screen_on(
+                &dir,
+                crate::side_menu::MenuScreen::Slack,
+            ))
+        })
+        .await
+    };
+    if !slack_on.unwrap_or(false) {
         return;
     }
     let workspaces = match load_workspaces(&dir).await {

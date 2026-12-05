@@ -971,9 +971,14 @@ async fn account_threads(
 pub async fn load_inbox(dir: &Path, auth: &Auth, command: &str) -> Result<Inbox, String> {
     // The threads of an iCloud account (M-13) are in the list, and it has a history ID (its sync position), but it is not in `accounts` or `needs_login`: those are the Google accounts, and the screen draws the Google card and the calendar from them.
     // What an iCloud account could not load is in `failed`, which the list shows whatever the account.
-    let listed = accounts::load_accounts(dir)
-        .map_err(|e| log_failure(command, "-", e))?
-        .unwrap_or_default();
+    let listed = {
+        let dir = dir.to_owned();
+        tokio::task::spawn_blocking(move || accounts::load_accounts(&dir))
+            .await
+            .map_err(|e| log_failure(command, "-", e.to_string()))?
+            .map_err(|e| log_failure(command, "-", e))?
+            .unwrap_or_default()
+    };
     let accounts: Vec<String> = listed
         .iter()
         .filter(|a| a.kind == accounts::AccountKind::Gmail)
@@ -1335,7 +1340,14 @@ pub async fn sync(
         return Ok(Sync::Unchanged);
     }
     let dir = config_dir(&app).map_err(|e| log_failure("sync", &account, e))?;
-    let synced = match mail::backend_of(&dir, &account) {
+    let backend = {
+        let (dir, account) = (dir.clone(), account.clone());
+        tokio::task::spawn_blocking(move || mail::backend_of(&dir, &account))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r)
+    };
+    let synced = match backend {
         Ok(Backend::Gmail) => sync_account(&dir, &auth, &account, &start_history_id).await,
         Ok(Backend::Icloud) => icloud::sync(&account, &start_history_id).await,
         Err(e) => Err(e.into()),
@@ -1521,8 +1533,14 @@ pub async fn thread_images(
     images: Vec<PendingImage>,
 ) -> Result<HashMap<String, HashMap<String, Arc<str>>>, String> {
     let dir = config_dir(&app).map_err(|e| log_failure("thread_images", &account, e))?;
-    let backend =
-        mail::backend_of(&dir, &account).map_err(|e| log_failure("thread_images", &account, e))?;
+    let backend = {
+        let (dir, owned) = (dir.clone(), account.clone());
+        tokio::task::spawn_blocking(move || mail::backend_of(&dir, &owned))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r)
+            .map_err(|e| log_failure("thread_images", &account, e))?
+    };
     let images = pending.confirm(Instant::now(), &account, &id, &images);
     let fetched = match backend {
         Backend::Gmail => fetch_missing(&dir, &auth, &cache, &account, images).await,

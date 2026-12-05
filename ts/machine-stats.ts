@@ -1,6 +1,6 @@
 // The load of the machines in the development screen's bottom dock (A-48, #1700, #1811): inside `#orca-dock > #orca-resources`, CPU and memory of this Mac and each saved environment; pressed, opens the pane "リソース" from the right with them and their details.
-// Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read does not start while the window is hidden or while the one before it is not back, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
-import { syncOrcaDock } from "./ai-usage-tiles.js";
+// Rust reads Orca (`machine_resources` every 5 seconds); this module only reads `machine_resources` and draws, as text. A read by the period does not start while the window is hidden, while neither the development screen nor the pane is on screen, or while the one before it is not back; one starts at once when the development screen comes on screen, and the machines drawn are always the last answer, so a saved environment that left the list is not drawn or read again.
+import { onOrcaShown, orcaShown, syncOrcaDock } from "./ai-usage-tiles.js";
 import type { MachineResources } from "./bindings/MachineResources";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -140,6 +140,9 @@ export function initMachineStats() {
     const target = e.target as Element;
     if (isOpen() && !$("resource-pane").contains(target) && !$("orca-resources").contains(target)) close();
   });
-  readResources();
-  setInterval(readResources, periodMs("machineResources", RESOURCES_MS));
+  onOrcaShown(readResources);
+  setInterval(() => {
+    // The pane can stay open on another screen; it is drawn from the same answer.
+    if (orcaShown() || isOpen()) readResources();
+  }, periodMs("machineResources", RESOURCES_MS));
 }

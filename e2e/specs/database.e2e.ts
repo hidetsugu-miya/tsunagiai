@@ -1,6 +1,6 @@
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { orcaOverview as placedOverview, streamList as placedStream, studio } from "../orca-support";
-import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseNull, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, inbox, mock, onceId, orcaOverview, orcaTerminal, orcaWorktree, rejects, release, sendClaudeCode, sendStream, sendTerm, stubClipboard, textsOf, timers, waitForCalls, waitForCount, CARD, CARDS, waitForCard, waitForLog } from "../support";
+import { boot, callsOf, copiedTexts, count, databaseCell, databaseColumn, databaseNull, databaseProfile, databaseRecords, databaseSchema, databaseSchemaTable, databaseSqlResult, databaseSqlRun, databaseSqlStatement, databaseStructure, databaseTable, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaTerminal, orcaWorktree, rejects, release, sendClaudeCode, sendStream, sendTerm, stubClipboard, textsOf, timers, waitForCalls, waitForCount, CARD, CARDS, waitForCard, waitForLog } from "../support";
 
 const direct = databaseProfile("p1", "Example direct");
 // The read of the list at an interval (#866) put so far off that a spec that counts the reads of the list meets none of it.
@@ -601,6 +601,8 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
 describe("database: the list is read while the screen is shown", () => {
   const fast = timers({ databaseProfiles: 250 });
+  // A spec that sees that nothing is read waits 3.6 periods of this.
+  const quick = timers({ databaseProfiles: 100 });
   const added = databaseProfile("p3", "Example added by Claude Code");
 
   it("draws a connection that was saved elsewhere with no edit pane open, with the same command as every read of the list", async () => {
@@ -644,22 +646,22 @@ describe("database: the list is read while the screen is shown", () => {
   });
 
   it("is one read at a time, with the edit pane's own read and the screen's together", async () => {
-    await openDatabase([direct, tunnel], fast);
+    await openDatabase([direct, tunnel], quick);
     await pickFromMenu("p1", 1);
     const read = await mock("database_profiles", holds);
     await waitForCalls(read);
-    await browser.pause(900);
+    await browser.pause(360);
     expect(await callsOf(read)).toHaveLength(1);
     await release(read, [direct, tunnel, added]);
     await waitForCount("#database-side-feed .database-item", 3);
   });
 
   it("stops reading when the screen is left, and reads again when it is shown", async () => {
-    await openDatabase([direct, tunnel], fast);
+    await openDatabase([direct, tunnel], quick);
     await $("#nav-mail").click();
     await browser.pause(600);
     const read = await mock("database_profiles", [direct, tunnel]);
-    await browser.pause(900);
+    await browser.pause(360);
     expect(await callsOf(read)).toEqual([]);
     await $("#nav-database").click();
     await waitForCalls(read);
@@ -1077,9 +1079,7 @@ describe("database: tree", () => {
   it("closes the card of the error of a read of tables with its ×, keeps the connection open, and reads again on the next press", async () => {
     await openTree();
     const message = "MySQL がエラーを返しました (1142): SELECT command denied";
-    const read = await mock("database_tables", rejects(message));
-    const disconnect = await mock("database_disconnect", null);
-    await mock("database_connections", ["p1"]);
+    const [read, disconnect] = await mocks({ database_tables: rejects(message), database_disconnect: null, database_connections: ["p1"] });
     await row("p1/d/shop").click();
     await waitForCalls(read);
     await waitForCard(message);
@@ -4061,9 +4061,7 @@ describe("database: tree", () => {
 
   it("closes the tree of a connection that is deleted", async () => {
     await openTree();
-    await mock("database_profile_delete", null);
-    await mock("database_connections", []);
-    await mock("database_profiles", [tunnel]);
+    await mocks({ database_profile_delete: null, database_connections: [], database_profiles: [tunnel] });
     await pickFromMenu("p1", 3);
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCount("#database-side-feed .database-item", 1);
@@ -4269,9 +4267,7 @@ describe("database: terminal pane, terminals", () => {
     await pick(apiPath);
     await waitForCalls(create);
     await waitScreen("pagelink");
-    const relative = await mock("orca_link_relative", "tmp/page.html");
-    const browserOpen = await mock("orca_file_open_in_browser", null);
-    const open = await mock("orca_open_url", null);
+    const [relative, browserOpen, open] = await mocks({ orca_link_relative: "tmp/page.html", orca_file_open_in_browser: null, orca_open_url: null });
     const at = await browser.execute((text) => {
       const walker = document.createTreeWalker(document.querySelector(".database-terminal-term .xterm-rows")!, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {

@@ -1,5 +1,5 @@
 // The card of the fonts in the Font tab of the settings screen (A-20): the family and the size of each place of the screens, and of the editor of Orca.
-// Rust holds the choice (`font-settings.json`), brings every value into its range and knows the families on this Mac; this module draws the selects, and applies the choice at once:
+// Rust holds the choice (`font-settings.json`), brings every value into its range and knows the families on this Mac; this module draws the selects (when the Font tab is first shown, #2014), and applies the choice at once:
 // a CSS variable for each place of an HTML screen (`--ff-*` the family, `--fs-*` the size as a multiple of the text size 14 px; `src/style.css` reads them), the editor's variables, and the terminals (`ts/orca-terminal.ts`).
 import type { FontArea } from "./bindings/FontArea";
 import type { FontPick } from "./bindings/FontPick";
@@ -38,9 +38,11 @@ const APP_FALLBACK = "-apple-system, sans-serif";
 const OWN = "own";
 const FAMILY = "family:";
 
-// The choice and the families on this Mac; null and empty until read.
+// The choice and the families on this Mac; null and empty until read. The families are read once, when the Font tab is first shown: only its selects use them.
 let settings: FontSettings | null = null;
 let families: string[] = [];
+// The Font tab has been shown: the selects are drawn from now on.
+let shown = false;
 // A save is on its way: the selects wait.
 let saving = false;
 
@@ -164,20 +166,29 @@ export function initFontSettings() {
         "書体の名前は、この Mac が持つ一覧だけを使います。外の書体は読み込みません",
       ),
     );
-  // The choice is applied as soon as it is read, so the screens have it before the settings are opened.
+  // The choice is applied as soon as it is read, so the screens have it before the settings are opened. The selects are drawn once the Font tab is shown.
   invoke("font_settings").then(
     (read) => {
       settings = read;
       apply(read);
-      render();
+      if (shown) render();
     },
     (e) => logError("font-settings", e),
   );
-  invoke("font_families").then(
-    (read) => {
-      families = read;
-      render();
-    },
-    (e) => logError("font-settings", e),
-  );
+  // The first time the panel is shown (the settings screen's tabs only toggle its `hidden`): read the families on this Mac, and draw the selects.
+  const panel = $("settings-panel-font");
+  const watch = new MutationObserver(() => {
+    if (panel.hidden || shown) return;
+    shown = true;
+    watch.disconnect();
+    render();
+    invoke("font_families").then(
+      (read) => {
+        families = read;
+        render();
+      },
+      (e) => logError("font-settings", e),
+    );
+  });
+  watch.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
 }

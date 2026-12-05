@@ -1,9 +1,11 @@
-import { askScreen, boot, calendarChoices, callsOf, emitEvent, inbox, isoDate, mock, today, waitForCalls, waitForCount, waitForText, weekOfToday } from "../support";
+import { askScreen, boot, calendarChoices, callsOf, emitEvent, inbox, isoDate, mock, settle, today, waitForCalls, waitForCount, waitForText, weekOfToday } from "../support";
 
 // The Claude pane of the calendar screen (C-6): the terminal of Claude Code (A-36) at the right of the week.
 const pane = "#cal-claude";
 const term = "#cal-claude-term";
 const star = "#cal-bar-claude";
+// The week is read again 300 ms after a change (CHOICE_FETCH_MS in ts/calendar.ts): a wait to see that nothing was read is that time and a half.
+const CHOICE_WAIT = 450;
 // A press with the pointer actions. The driver's element click calls `el.focus()` on the element itself, which would take the focus back from the terminal that the press opened.
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
 
@@ -333,7 +335,8 @@ describe("calendar Claude pane: a change of Claude Code", () => {
     await browser.waitUntil(async () => (await callsOf("calendar_week")).length > 0, { timeoutMsg: "the week was not read again" });
     await waitForCount("#cal-body .cal-event", changed.timed.length);
     // The weeks before and after were dropped, and are not fetched ahead: only the shown week was read.
-    await browser.pause(800);
+    // The weeks around are fetched in the same turn that draws the shown one, so nothing is left to wait for.
+    await settle();
     expect(await callsOf("calendar_week")).toHaveLength(1);
     expect((await callsOf("calendar_choices")).length).toBe(choices);
   });
@@ -360,11 +363,11 @@ describe("calendar Claude pane: a change of Claude Code", () => {
     await waitForText("#cal-side-feed", "Work");
     const weeks = (await callsOf("calendar_week")).length;
     await emitEvent("screen-bridge-changed", "other");
-    await browser.pause(800);
+    await browser.pause(CHOICE_WAIT);
     expect((await callsOf("calendar_week")).length).toBe(weeks);
     await $("#nav-mail").click();
     await emitEvent("screen-bridge-changed", "calendar");
-    await browser.pause(800);
+    await browser.pause(CHOICE_WAIT);
     expect((await callsOf("calendar_week")).length).toBe(weeks);
     await $("#nav-calendar").click();
     await browser.waitUntil(async () => (await callsOf("calendar_week")).length > weeks, { timeoutMsg: "the week was not read when the screen was shown" });

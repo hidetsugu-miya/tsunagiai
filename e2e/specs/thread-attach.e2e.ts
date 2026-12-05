@@ -1,4 +1,4 @@
-import { account, boot, callsOf, fire, holds, icloudAccount, icloudInbox, image, inbox, mock, note, PNG, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARD, CARDS } from "../support";
+import { account, boot, callsOf, fire, holds, icloudAccount, icloudInbox, image, inbox, mock, mocks, note, PNG, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARD, CARDS } from "../support";
 import type { PickedAttachment } from "../../ts/bindings/PickedAttachment";
 
 // M-12 (#491): the files of a reply and of a new mail: the clip beside "送信" (the open dialog, which Rust opens), a file dropped on the field or pasted in it, the chips under the text (name, size, ×) and the files that go with `send_mail`.
@@ -140,9 +140,7 @@ describe("mail: attaching files", () => {
 
     it("sends the files with the mail, in the order they were attached, then lets them go", async () => {
       await openReply();
-      const send = await mock("send_mail", true);
-      await mock("thread", twoMessages());
-      await mock("mail_attach_pick", [pdf]);
+      const [send] = await mocks({ send_mail: true, thread: twoMessages(), mail_attach_pick: [pdf] });
       await $("#mail-reply-attach-open").click();
       await waitForChips(strip, 1);
       await mock("mail_attach_check", null);

@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { charBoxes, CONTENT, orcaOverview, typeIn, waitForText } from "../orca-support";
-import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, fire, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -303,10 +303,12 @@ describe("orca: the window of a tab (A-46)", () => {
       const uri = `file://${WORKTREE}/tmp/page.html`;
       await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "pagelink")] });
       await browser.waitUntil(async () => (await screenText()).includes("pagelink"), { timeoutMsg: "the screen never showed" });
-      const relative = await mock("orca_link_relative", "tmp/page.html");
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const popoutOpen = await mock("orca_popout_open_file", null);
-      const openUrl = await mock("orca_open_url", null);
+      const [relative, browserOpen, popoutOpen, openUrl] = await mocks({
+        orca_link_relative: "tmp/page.html",
+        orca_file_open_in_browser: null,
+        orca_popout_open_file: null,
+        orca_open_url: null,
+      });
       await clickOn("pagelink", { metaKey: true });
       expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: null }]);
       expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
@@ -318,10 +320,12 @@ describe("orca: the window of a tab (A-46)", () => {
       const uri = `file://${WORKTREE}/src/main.rs`;
       await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "mainlink")] });
       await browser.waitUntil(async () => (await screenText()).includes("mainlink"), { timeoutMsg: "the screen never showed" });
-      await mock("orca_link_relative", "src/main.rs");
-      const popoutOpen = await mock("orca_popout_open_file", null);
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const openUrl = await mock("orca_open_url", null);
+      const [, popoutOpen, browserOpen, openUrl] = await mocks({
+        orca_link_relative: "src/main.rs",
+        orca_popout_open_file: null,
+        orca_file_open_in_browser: null,
+        orca_open_url: null,
+      });
       await clickOn("mainlink", { metaKey: true });
       expect(await waitForCalls(popoutOpen)).toEqual([{ path: WORKTREE, relative: "src/main.rs" }]);
       expect(await callsOf(browserOpen)).toEqual([]);
@@ -332,11 +336,13 @@ describe("orca: the window of a tab (A-46)", () => {
       const uri = "file:///Users/me/notes/proposal.html";
       await openWindow(shell, { orca_terminal_read: ["$ open", osc8(uri, "outlink")] });
       await browser.waitUntil(async () => (await screenText()).includes("outlink"), { timeoutMsg: "the screen never showed" });
-      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-      const linkOpen = await mock("orca_link_open", null);
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const popoutOpen = await mock("orca_popout_open_file", null);
-      const openUrl = await mock("orca_open_url", null);
+      const [relative, linkOpen, browserOpen, popoutOpen, openUrl] = await mocks({
+        orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+        orca_link_open: null,
+        orca_file_open_in_browser: null,
+        orca_popout_open_file: null,
+        orca_open_url: null,
+      });
       await clickOn("outlink", { metaKey: true });
       expect(await waitForCalls(linkOpen)).toEqual([{ uri }]);
       expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
@@ -353,12 +359,14 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.pause(300);
       await sendTerm({ kind: "snapshot", data: `$ cat\r\n${osc8(uri, "hosts")}`, cols: 80, rows: 24 });
       await browser.waitUntil(async () => (await screenText()).includes("hosts"), { timeoutMsg: "the screen never showed" });
-      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-      const linkOpen = await mock("orca_link_open", null);
-      const remoteHtml = await mock("orca_remote_html_open", null);
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const popoutOpen = await mock("orca_popout_open_file", null);
-      const openUrl = await mock("orca_open_url", null);
+      const [relative, linkOpen, remoteHtml, browserOpen, popoutOpen, openUrl] = await mocks({
+        orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+        orca_link_open: null,
+        orca_remote_html_open: null,
+        orca_file_open_in_browser: null,
+        orca_popout_open_file: null,
+        orca_open_url: null,
+      });
       await clickOn("hosts", { metaKey: true });
       expect(await waitForCalls(relative)).toEqual([{ uri, path: WORKTREE }]);
       await expect($(CARD)).toHaveText("開けるのはワークツリーの中のファイルだけです");
@@ -377,11 +385,13 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.pause(300);
       await sendTerm({ kind: "snapshot", data: `$ handoff\r\n${osc8(uri, "reportlink")}`, cols: 80, rows: 24 });
       await browser.waitUntil(async () => (await screenText()).includes("reportlink"), { timeoutMsg: "the screen never showed" });
-      const relative = await mock("orca_link_relative", rejects("開けるのはワークツリーの中のファイルだけです"));
-      const remoteHtml = await mock("orca_remote_html_open", null);
-      const linkOpen = await mock("orca_link_open", null);
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const popoutOpen = await mock("orca_popout_open_file", null);
+      const [relative, remoteHtml, linkOpen, browserOpen, popoutOpen] = await mocks({
+        orca_link_relative: rejects("開けるのはワークツリーの中のファイルだけです"),
+        orca_remote_html_open: null,
+        orca_link_open: null,
+        orca_file_open_in_browser: null,
+        orca_popout_open_file: null,
+      });
       await clickOn("reportlink", { metaKey: true });
       expect(await waitForCalls(remoteHtml)).toEqual([{ path: "/Users/me/Desktop/report.html", environment: "Studio" }]);
       expect(await callsOf(relative)).toEqual([{ uri, path: WORKTREE }]);
@@ -402,9 +412,11 @@ describe("orca: the window of a tab (A-46)", () => {
         { kind: "outside", path: "/Users/me/Desktop/report.html", html: true },
         { kind: "inside", path: "src/main.rs", html: false },
       ]);
-      const browserOpen = await mock("orca_file_open_in_browser", null);
-      const remoteHtml = await mock("orca_remote_html_open", null);
-      const popoutOpen = await mock("orca_popout_open_file", null);
+      const [browserOpen, remoteHtml, popoutOpen] = await mocks({
+        orca_file_open_in_browser: null,
+        orca_remote_html_open: null,
+        orca_popout_open_file: null,
+      });
       await clickPathOn("src/main.rs", { metaKey: true });
       await browser.pause(200);
       expect(await callsOf(browserOpen)).toEqual([]);
@@ -560,7 +572,7 @@ describe("orca: the window of a tab (A-46)", () => {
     });
 
     it("does not read the disk again by the clock while the window is hidden, and reads it once when it is seen again", async () => {
-      await openFileWindow(memo, timers({ orcaClock: 500 }));
+      await openFileWindow(memo, timers({ orcaClock: 100 }));
       const hide = (hidden: boolean) =>
         browser.execute((h) => {
           Object.defineProperty(document, "hidden", { get: () => h, configurable: true });
@@ -568,7 +580,7 @@ describe("orca: the window of a tab (A-46)", () => {
         }, hidden);
       await hide(true);
       await mock("orca_file_read", { ...text("a note, changed\n"), signature: "sig-2" });
-      await browser.pause(1200);
+      await browser.pause(300);
       expect(await callsOf("orca_file_read")).toEqual([]);
       await hide(false);
       await waitForText("a note, changed\n");
