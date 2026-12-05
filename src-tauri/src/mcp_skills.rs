@@ -311,6 +311,7 @@ mod tests {
             "teammate_stop",
             "teammate_send",
             "teammate_check",
+            "teammate_status",
             "SIGTERM",
             "project_group_start",
             "already_running",

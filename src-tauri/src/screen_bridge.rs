@@ -1,7 +1,7 @@
 //! A-36 (#731): how the tools of `tsunagiai-mcp` read and write the fields a screen of the app holds (the text typed and not yet saved or sent), and how the app is told that something changed.
 //!
 //! The app opens one Unix domain socket, `screen-bridge.sock`, in its config folder (mode 0600, a stale file of an earlier start removed first). A client connects for one call: it sends one line of JSON (a `Request`) and reads one line (a `ScreenAnswer`).
-//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`.
+//! `read` and `write` name a target (a screen's set of fields, registered in `ts/screen-bridge.ts` and listed in `RULES.targets`): the app passes them to the screen as the event `screen-bridge-ask` and waits for the screen to answer through the command `screen_bridge_answer` (the value the screen holds now). `changed` tells the screens that something changed (the event `screen-bridge-changed`), and waits for nobody. `db_query` (D-11, #1729) asks no screen: Rust answers it with `database::query::run`, and its client waits longer (`DB_QUERY_TIMEOUT`). `teammate_start` (A-59, #1939) asks no screen either: Rust checks it and starts Claude in a project (`teammate::start_here`), and its client waits `TEAMMATE_TIMEOUT`. `teammate_stop` (A-59, #1995) asks no screen: Rust closes a teammate that the app started (`teammate::stop_here`), and its client waits `TEAMMATE_TIMEOUT` too. `teammate_send` and `teammate_check` (A-59, #2003) ask no screen: Rust sends a message to an Antigravity teammate that the app started (`teammate::send_here`) and reads the messages that wait for the calling terminal (`teammate::check_here`), and their client waits `TEAMMATE_TIMEOUT`. `teammate_status` (A-59, #2030) asks no screen either: Rust reads the state and the screen of a teammate that the app started (`teammate::status_here`), and its client waits `TEAMMATE_TIMEOUT` too.
 //! Every request is checked here (`check`: the name of the target, of each field, and the length of each text) before the screen is asked, and the client checks it too before it connects.
 
 use std::{
@@ -69,7 +69,7 @@ const MAX_LINE: usize = 1024 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a client waits for `db_query`: the longest run of the app (`database::query::RUN_LIMIT`: the script of a connection that is not open, 120 seconds, its login, 15, the connection of the query, 15, and the statement, 35), with room to spare.
 const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
-/// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send` and `teammate_check` (#1995, #2003; the close takes the check of the environment and two runs of the CLI, `READ_TIMEOUT` each): the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
+/// How long a client waits for `teammate_start`, `teammate_stop`, `teammate_send`, `teammate_check` and `teammate_status` (#1995, #2003, #2030; the close takes the check of the environment and two runs of the CLI, `READ_TIMEOUT` each): the lists of Orca (`READ_TIMEOUT`, 15 seconds, twice at most) and the launch (`WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(100);
 /// The field of the answer to `db_query` that holds the JSON of the rows.
 pub const RESULT_FIELD: &str = "result";
@@ -133,6 +133,8 @@ pub enum Request {
     },
     /// Reads the messages that wait for the calling session's terminal `caller_terminal` (A-59, #2003): no screen is asked, Rust reads them (`teammate::check_here`); the answer's one field `result` is the JSON of the messages.
     TeammateCheck { caller_terminal: String },
+    /// Reads the state of the teammate `terminal` that the app started on this Mac and the end of its screen (A-59, #2030): no screen is asked, Rust reads it (`teammate::status_here`); the answer's one field `result` is the JSON of `teammate::Status`.
+    TeammateStatus { terminal: String },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -253,7 +255,9 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::ProjectGroupStart { group, prompt, .. } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
         }
-        Request::TeammateStop { terminal } => crate::orca_preview::check_terminal(terminal),
+        Request::TeammateStop { terminal } | Request::TeammateStatus { terminal } => {
+            crate::orca_preview::check_terminal(terminal)
+        }
         Request::TeammateSend {
             terminal,
             subject,
@@ -408,7 +412,8 @@ pub async fn handle(
         | Request::ProjectGroupStart { .. }
         | Request::TeammateStop { .. }
         | Request::TeammateSend { .. }
-        | Request::TeammateCheck { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        | Request::TeammateCheck { .. }
+        | Request::TeammateStatus { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -448,6 +453,18 @@ pub fn messages_answer(result: Result<Vec<crate::teammate::Message>, String>) ->
     }
 }
 
+/// The answer to `teammate_status`: the JSON of the status as the field `result`, or the reason.
+pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenAnswer {
+    match result {
+        Ok(status) => ScreenAnswer {
+            ok: true,
+            fields: Some(crate::teammate::status_to_fields(&status)),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
 /// The answer to `project_group_start`: what was started, what already ran and what failed, as the field `result`, or the reason.
 pub fn group_start_answer(result: Result<crate::teammate::GroupStart, String>) -> ScreenAnswer {
     match result {
@@ -468,7 +485,8 @@ fn call_limit(request: &Request) -> Duration {
         Request::TeammateStart { .. }
         | Request::TeammateStop { .. }
         | Request::TeammateSend { .. }
-        | Request::TeammateCheck { .. } => TEAMMATE_TIMEOUT,
+        | Request::TeammateCheck { .. }
+        | Request::TeammateStatus { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
 }
@@ -766,6 +784,9 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     return messages_answer(
                         crate::teammate::check_here(caller_terminal.clone()).await,
                     );
+                }
+                if let Request::TeammateStatus { terminal } = &request {
+                    return status_answer(crate::teammate::status_here(terminal.clone()).await);
                 }
                 if let Request::OpenAuthUrl { url } = &request {
                     use tauri_plugin_opener::OpenerExt;
@@ -1506,6 +1527,53 @@ mod tests {
                 .into_result()
                 .unwrap_err(),
             "Orca が動いていません"
+        );
+    }
+
+    fn status(terminal: &str) -> Request {
+        Request::TeammateStatus {
+            terminal: terminal.into(),
+        }
+    }
+
+    #[test]
+    fn a_teammate_status_is_one_json_object_with_the_terminal_and_is_checked_first() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_status","terminal":"term_a"}"#;
+        assert_eq!(parse(line).unwrap(), status("term_a"));
+        assert_eq!(serde_json::to_string(&status("term_a")).unwrap(), line);
+        for bad in [
+            r#"{"op":"teammate_status"}"#,
+            r#"{"op":"teammate_status","terminal":"term_a","caller_terminal":"term_me"}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&status("term_a"), &LISTED).is_ok());
+        for bad in ["", "term_", "a", "term_a b"] {
+            assert!(check(&status(bad), &LISTED).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_teammate_status_waits_as_long_as_a_start_asks_no_screen_and_answers_the_status() {
+        assert_eq!(call_limit(&status("term_a")), TEAMMATE_TIMEOUT);
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, status("term_a")).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+        let status = crate::teammate::Status {
+            state: "working".into(),
+            state_started_at: 7,
+            text: "BEGIN x\nhi\nEND x".into(),
+        };
+        let fields = status_answer(Ok(status.clone())).into_result().unwrap();
+        assert_eq!(crate::teammate::status_of_fields(&fields), Ok(status));
+        assert_eq!(
+            status_answer(Err("このチームメイトは、Orca の一覧にありません".to_owned()))
+                .into_result()
+                .unwrap_err(),
+            "このチームメイトは、Orca の一覧にありません"
         );
     }
 

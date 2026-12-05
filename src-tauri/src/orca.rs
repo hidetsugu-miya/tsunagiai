@@ -2192,6 +2192,38 @@ pub(crate) fn orchestration_check(terminal: &str) -> Result<Value, String> {
     call(&orchestration_check_args(terminal), READ_TIMEOUT).map_err(message_of)
 }
 
+/// What `orca worktree ps` says of the agent of a terminal (A-59, #2030): its `state` (as Orca names it) and when that state began (epoch milliseconds, 0 when unknown). Orca's list has no item for what the agent waits for, so none is given.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct AgentState {
+    pub state: String,
+    pub started_at: i64,
+}
+
+/// The agent of the terminal `handle` (its `address`) in `ps` (the `result` of `orca worktree ps`): a live one of this Mac's worktrees, `None` when the list has none (the terminal is closed, or Orca has not listed its agent yet). A state is the first line of its text (`plain_line`), empty when it is not text.
+pub(crate) fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
+    ps["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| host_of(w) == LOCAL_HOST)
+        .flat_map(|w| w["agents"].as_array().into_iter().flatten())
+        .find(|a| a["hasLivePty"] == true && a["address"] == handle)
+        .map(|a| AgentState {
+            state: text_of(a, "state").map(plain_line).unwrap_or_default(),
+            started_at: ms_of(a, "stateStartedAt"),
+        })
+}
+
+/// The state of the agent of the terminal `handle` of this Mac, and the lines on its screen (A-59, #2030): `orca worktree ps` first, and the screen (`terminal.read` with `screen: true`, what `orca terminal read --screen` asks) only when the list has a live agent there. `None` when it has none. Call it in a thread of `blocking`.
+pub(crate) fn teammate_screen(handle: &str) -> Result<Option<(AgentState, Vec<String>)>, String> {
+    check_handle(handle)?;
+    let ps = call(&ps_args(None), READ_TIMEOUT).map_err(message_of)?;
+    let Some(state) = agent_state_of(&ps, handle) else {
+        return Ok(None);
+    };
+    Ok(Some((state, read_lines(handle, None)?)))
+}
+
 /// The paths of the worktrees where a Claude session runs (a row of `rows_of` whose agent is `claude`), with no `/` at their end: the sessions of A-59 `project_group_start` finds to leave alone.
 fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
     rows.iter()
@@ -7069,6 +7101,44 @@ mod tests {
             orchestration_check_args("term_me"),
             ["orchestration", "check", "--terminal", "term_me", "--json"]
         );
+    }
+
+    #[test]
+    fn the_state_of_a_terminals_agent_is_the_live_one_at_its_address_on_this_mac() {
+        let ps = json!({"worktrees": [
+            {"path": "/w/a", "agents": [
+                {"address": "term_a", "hasLivePty": true, "state": "working", "stateStartedAt": 1_700},
+                {"address": "term_b", "hasLivePty": false, "state": "done", "stateStartedAt": 5},
+            ]},
+            {"path": "/w/b", "agents": [
+                {"address": "term_c", "hasLivePty": true, "state": "waiting\nx"},
+                {"paneKey": "no-address", "hasLivePty": true, "state": "working"},
+            ]},
+            {"path": "/w/ssh", "hostId": "ssh-1", "agents": [
+                {"address": "term_d", "hasLivePty": true, "state": "working"},
+            ]},
+        ]});
+        assert_eq!(
+            agent_state_of(&ps, "term_a"),
+            Some(AgentState {
+                state: "working".into(),
+                started_at: 1_700
+            })
+        );
+        // A state is the first line of its text, and a time that is absent is 0.
+        assert_eq!(
+            agent_state_of(&ps, "term_c"),
+            Some(AgentState {
+                state: "waiting".into(),
+                started_at: 0
+            })
+        );
+        // A closed agent (no live pty), an SSH host's agent, an unknown handle and an empty list give none.
+        for handle in ["term_b", "term_d", "term_zzz", ""] {
+            assert_eq!(agent_state_of(&ps, handle), None, "{handle:?}");
+        }
+        assert_eq!(agent_state_of(&json!({}), "term_a"), None);
+        assert!(teammate_screen("not-a-handle").is_err());
     }
 
     #[test]
