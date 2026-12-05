@@ -23,6 +23,10 @@ case "$abs" in
     # E2E の固定スリープ再導入・増加、waitforInterval 劣化、spec 肥大化を編集直後に止める（#1980）。
     [ -x "$root/.agents/tools/check-e2e-speed.sh" ] && { out=$(cd "$root" && "$root/.agents/tools/check-e2e-speed.sh" 2>&1) || { echo "$out" >&2; exit 2; }; }
     ;;
+  "$root"/src-tauri/Cargo.toml|"$root"/src-tauri/crates/*|"$root"/src-tauri/src/*.rs)
+    # Cargo ワークスペース構成（members 登録・version=0.0.0・lib.rs への command 直置き禁止・切り出し済みファイル再作成禁止）を編集直後に検査する（#2092）。
+    [ -x "$root/.agents/tools/check-workspace.sh" ] && { out=$("$root/.agents/tools/check-workspace.sh" "$root" 2>&1) || { echo "$out" >&2; exit 2; }; }
+    ;;
 esac
 case "$abs" in
   "$root"/src-tauri/*.rs)

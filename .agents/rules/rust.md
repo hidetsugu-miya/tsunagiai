@@ -29,6 +29,17 @@ mise exec -- cargo clippy --workspace --all-targets --all-features -- -D warning
 mise exec -- cargo test --workspace --all-features
 ```
 
+## Cargo workspace layout
+
+### Keep service crates under `src-tauri/crates/` so unchanged crates stay cached
+
+`src-tauri/Cargo.toml` is a Cargo workspace whose member crates (`crates/tsunagiai-core`, `crates/tsunagiai-database`, `crates/tsunagiai-jira`, `crates/tsunagiai-mail`, `crates/tsunagiai-notion`, `crates/tsunagiai-slack`, `crates/tsunagiai-todoist`) are cached across GitHub Actions releases (`rust-cache.yml` / `release.yml`, #2079, #2092).
+- Edit extracted services in `src-tauri/crates/tsunagiai-*`, never by recreating their files under `src-tauri/src/`.
+- Put a new independent service in `src-tauri/crates/tsunagiai-{name}`, register it in `[workspace] members` of `src-tauri/Cargo.toml`, and keep its `version = "0.0.0"`.
+- Put `#[tauri::command]` functions in a submodule (e.g., `src/{service}.rs`), never directly in a member crate's `src/lib.rs` (Tauri v2's macro expansion collides with `E0255`).
+- Keep `tsunagiai-core` to minimal shared types and utilities; never add service-specific logic there.
+- `.agents/tools/check-workspace.sh` enforces these rules on every edit (via `.agents/hooks/post-edit.sh` in both Claude Code and Antigravity) and in `run-ci.sh`.
+
 ## Where Tauri commands live
 
 ### Write a new command in the service module, and register it in `lib.rs` and `ipc.ts`

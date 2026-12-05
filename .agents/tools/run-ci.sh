@@ -47,6 +47,8 @@ gate "tsc (README の撮影用 spec)" mise exec -- npx tsc --noEmit -p .agents/s
 gate "アイコンの形の置き場所" .agents/tools/check-icons.sh
 # E2E の固定スリープ増加や spec 肥大化・未登録 spec 集中を防ぐ（#1980）。
 gate "E2E の速度ガード" .agents/tools/check-e2e-speed.sh
+# Cargo ワークスペース構成の整合性（#2092）。
+gate "ワークスペース構成の整合性" .agents/tools/check-workspace.sh
 gate "Biome lint" mise exec -- npm run lint
 gate "cargo fmt --check" bash -c 'cd src-tauri && mise exec -- cargo fmt --all -- --check'
 # e2e:build や手元の cargo test と同じ差分ビルドを使い、2 回目以降や e2e:build 直後の再コンパイルを抑える（incremental/ は clean-target.sh と use-worktree.sh が掃除する。#1984）。
