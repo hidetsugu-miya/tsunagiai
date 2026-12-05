@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.3
+
+A-48: 開発の画面の「AI 使用量」で、Antigravity にも Claude と同じ Today と Budget を出し、Antigravity CLI の 5 時間制限を 5hour として出すようにした。Antigravity の行も開閉でき、開くと Week と 5hour を出す。ポップアップにも 5hour、Today、Budget を出す（#2154、#2155）。
+
 ## v0.115.2
 
 A-59: 保存した環境に立ち上げたチームメイトが PC から `teammate_send` でリーダーに返事を送るとき、別の Orca の端末に送ってしまう不具合を直した（#2054）。`teammate_check` の答えが大きすぎて、処理済みのメッセージが失われる不具合を直した（#2025）。`project_group_start` は、Orca の一覧を場所ごとに一度だけ読み、違う場所のプロジェクトを並べて立ち上げるようにした（#1956）。
