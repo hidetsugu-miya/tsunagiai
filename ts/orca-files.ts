@@ -34,6 +34,7 @@ export interface FilesProjectOption {
   id: string;
   name: string;
   context: FilesContext;
+  opened: Set<string>;
 }
 
 export const projectOptionId = (target: string | null, project: string) => `${target ?? ""}\0${project}`;
@@ -85,6 +86,7 @@ const DRAG_OPEN_MS = 600;
 // Whether the tree is being replaced: the loss of the field that goes with it is not a blur of the owner.
 let redrawing = false;
 let defaultContext: FilesContext | null = null;
+let defaultOpened = new Set<string>();
 let groupOptions: FilesProjectOption[] = [];
 const modeOverride: Record<ProjectMode, string | null> = { files: null, history: null, server: null };
 let openFile: (relative: string, here?: FilesContext) => void = () => {};
@@ -273,10 +275,20 @@ function applyFileContext(next: FilesContext | null) {
   return { same, moved };
 }
 
+function openedOfFilesMode(): Set<string> {
+  const overrideId = modeOverride.files;
+  if (overrideId !== null) {
+    const found = groupOptions.find((opt) => opt.id === overrideId);
+    if (found) return found.opened;
+  }
+  return defaultOpened;
+}
+
 function selectModeProject(m: ProjectMode, id: string) {
   const defId = defaultContext === null ? null : projectOptionId(defaultContext.target, defaultContext.project);
   modeOverride[m] = id === defId ? null : id;
   if (m === "files") {
+    opened = openedOfFilesMode();
     const next = contextOfMode("files");
     applyFileContext(next);
     syncModes();
@@ -1372,7 +1384,8 @@ export function syncFiles(next: FilesContext | null, open: Set<string>, options:
       }
     }
   }
-  opened = open;
+  defaultOpened = open;
+  opened = openedOfFilesMode();
   const effectiveFiles = contextOfMode("files");
   const { moved } = applyFileContext(effectiveFiles);
   syncModes();

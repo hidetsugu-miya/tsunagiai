@@ -1253,17 +1253,27 @@ function syncJira(items: WorkPane[] = visibleWorkPanes()) {
 
 const gitWorktrees = new Map<string, { project: string; target: string | null; path: string; label: string; gitBranch: string }>();
 const gitKey = (target: string | null, path: string) => `${target ?? ""}\n${path}`;
-let pickedWorktree: { project: string; tab: string; target: string | null; path: string; label: string } | null = null;
+const pickedWorktrees = new Map<string, { tab: string; path: string; label: string }>();
+
+function pickedWorktreeOf(environment: string | null, project: string, currentTab: string) {
+  const id = projectOptionId(environment, project);
+  const picked = pickedWorktrees.get(id);
+  if (picked === undefined) return null;
+  if (picked.tab !== currentTab) {
+    pickedWorktrees.delete(id);
+    return null;
+  }
+  return picked;
+}
 
 function filesWorktree(tabs: Tab[]): { path: string; label: string; environment: string | null; project: string } | null {
   const active = activeProject(tabs);
-  if (pickedWorktree !== null) {
-    if (active !== null && pickedWorktree.project === active.key && pickedWorktree.target === active.environment && pickedWorktree.tab === (selectedTab() ?? "")) {
-      return { path: pickedWorktree.path, label: pickedWorktree.label, environment: pickedWorktree.target, project: pickedWorktree.project };
-    }
-    pickedWorktree = null;
+  const currentTab = selectedTab() ?? "";
+  if (active !== null) {
+    const picked = pickedWorktreeOf(active.environment, active.key, currentTab);
+    if (picked !== null) return { path: picked.path, label: picked.label, environment: active.environment, project: active.key };
   }
-  const tab = tabOfId(tabs, selectedTab() ?? "");
+  const tab = tabOfId(tabs, currentTab);
   if (tab !== undefined && tab.path !== "") return { path: tab.path, label: tab.where, environment: tab.environment, project: tab.projectKey };
   if (tab !== undefined || active === null) return null;
   const main = mix.worktrees.find((w) => w.projectKey === active.key && placeOf(w) === active.environment && w.isMain);
@@ -1282,14 +1292,26 @@ function branchOfWorktree(target: string | null, path: string, label: string): s
 function filesGroupOptions(activeCtx: FilesContext | null): FilesProjectOption[] {
   const members = activeGroupProjects();
   if (members.length < 2) return [];
+  const currentTab = selectedTab() ?? "";
   const options: FilesProjectOption[] = [];
   for (const m of members) {
     const id = projectOptionId(m.environment, m.key);
     const proj = mix.projects.find((p) => p.key === m.key && placeOf(p) === m.environment);
     const baseName = proj?.name ?? m.key;
     const name = m.environment !== null ? `${baseName} (${m.environment})` : baseName;
+    const picked = pickedWorktreeOf(m.environment, m.key, currentTab);
+    if (picked !== null) {
+      const branch = branchOfWorktree(m.environment, picked.path, picked.label);
+      options.push({
+        id,
+        name,
+        context: { target: m.environment, path: picked.path, label: picked.label, project: m.key, branch },
+        opened: openedIn(m.environment, m.key, picked.path),
+      });
+      continue;
+    }
     if (activeCtx !== null && activeCtx.target === m.environment && activeCtx.project === m.key) {
-      options.push({ id, name, context: activeCtx });
+      options.push({ id, name, context: activeCtx, opened: openedIn(m.environment, m.key, activeCtx.path) });
       continue;
     }
     const wt =
@@ -1301,6 +1323,7 @@ function filesGroupOptions(activeCtx: FilesContext | null): FilesProjectOption[]
       id,
       name,
       context: { target: m.environment, path: wt.path, label, project: m.key, branch: branchOfWorktree(m.environment, wt.path, label) },
+      opened: openedIn(m.environment, m.key, wt.path),
     });
   }
   return options;
@@ -1897,7 +1920,7 @@ function saveSelection(selection: OrcaSelection | null) {
   void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
 }
 
-function persistSelection() {
+function persistSelectionNow() {
   const customRail = !isDefaultRail();
   if (projectKey === null && openProjects.length === 0 && !customRail) {
     saveSelection(null);
@@ -1911,6 +1934,22 @@ function persistSelection() {
     openProjects,
     ...(customRail ? { railTop: rail.top, railBottom: rail.bottom } : {}),
   });
+}
+
+function persistSelection() {
+  if (!railApplied) {
+    void readSavedSelection().then((saved) => {
+      if (!railApplied) {
+        railApplied = true;
+        if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+          setRailLayout(saved.railTop, saved.railBottom);
+        }
+      }
+      persistSelectionNow();
+    });
+    return;
+  }
+  persistSelectionNow();
 }
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
@@ -3158,7 +3197,7 @@ export function initOrca() {
       const name = mix.projects.find((p) => p.key === here.project && placeOf(p) === here.target)?.name ?? "";
       const label = listed !== undefined ? worktreeLabel(listed) : worktreeLabel({ repo: name, branch: worktree.name });
       if (listed === undefined) gitWorktrees.set(gitKey(here.target, worktree.path), { project: here.project, target: here.target, path: worktree.path, label, gitBranch: worktree.gitBranch });
-      pickedWorktree = { project: here.project, tab: selectedTab() ?? "", target: here.target, path: worktree.path, label };
+      pickedWorktrees.set(projectOptionId(here.target, here.project), { tab: selectedTab() ?? "", path: worktree.path, label });
       draw();
     },
     read: (here, read) => {

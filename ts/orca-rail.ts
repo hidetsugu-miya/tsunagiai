@@ -28,7 +28,7 @@ const ITEMS: Record<FilesMode, { label: string; svg: string }> = {
 
 export const DEFAULT_RAIL_TOP: FilesMode[] = ["files", "history", "server", "database", "jira", "todo"];
 
-const isMode = (value: string): value is FilesMode => value in ITEMS;
+const isMode = (value: string): value is FilesMode => Object.hasOwn(ITEMS, value);
 
 let top: FilesMode[] = [...DEFAULT_RAIL_TOP];
 let bottom: FilesMode[] = [];

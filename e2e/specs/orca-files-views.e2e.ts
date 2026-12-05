@@ -2466,7 +2466,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     // Switch bottom history to example-api while top files stays on example-app.
     const apiHist = await mock("orca_git_history", page(2, 1, false));
     await pickProj("#orca-files-bottom-title .orca-files-proj", "\0proj_example-api");
-    expect(await waitForCalls(apiHist)).toContainEqual({ path: "/work/example-api", cursor: null, environment: null });
+    expect(await waitForCalls(apiHist)).toContainEqual({ path: "/work/example-api", skip: 0, limit: 50, historyToken: null, environment: null });
     await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
     await expect($("#orca-files-bottom-title .orca-files-proj")).toHaveValue("\0proj_example-api");
 
