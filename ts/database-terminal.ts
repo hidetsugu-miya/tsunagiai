@@ -11,7 +11,8 @@ import { periodMs } from "./e2e-timers.js";
 import { showFailure } from "./error-card.js";
 import { CLOSE_SVG, PLUS_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { heldOrca, noticeOf, openWorktreeDialog, readDestination, refreshOrca, streamsEnvironment, worktreeLabel } from "./orca.js";
+import { heldOrca, noticeOf, readDestination, refreshOrca, streamsEnvironment, worktreeLabel } from "./orca.js";
+import { openWorktreeDialog } from "./orca-start-menu.js";
 import { hideTerminals, isShowing, type Placement, releaseTerminal, showTerminals } from "./orca-terminal.js";
 import { initSplit } from "./split.js";
 

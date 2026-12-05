@@ -1,7 +1,7 @@
 // The Orca screen (A-6, A-8, A-12, A-16, A-17, A-18, A-27, A-57, A-58): two panes, and the file pane on the right (orca-files.ts, with the history of A-27 in orca-history.ts) when it is shown. The list pane shows the working sessions grouped by project group (A-8, A-58), newest change first, with stopped projects collapsed at the bottom;
 // the right side has a row of tabs of the open groups / projects over the work pane and the file pane (A-57, A-58, orca-project-tabs.ts; the `+` opens the project picker), and the work pane has the sessions of the selected group/project as tabs, and each tab is a terminal (orca-terminal.ts). The work pane is split into panes (A-17), each with its tabs and its terminal; Rust holds how it is split for each project or group (orca-panes.ts), and the selected tab is the one shown in the pane that has the focus.
 // A file opened from the file pane is a tab of the strip too, with its editor (orca-editor.ts) in the pane where a terminal would be, and so is the difference of a file from HEAD (A-24, orca-diff.ts), from the menu of the file's row, or of a file of a commit (A-27), from the history, and the definition of a name of the editor (A-34, orca-definition.ts), one tab for a project, that opens in a pane under the pane of the editor, and so are a table and the SQL of a database from the database part of the file pane (A-43, orca-database-tabs.ts).
-// The plus right after the tabs of a pane's strip starts Claude or another AI CLI of the place (A-16), or opens a terminal, in a worktree of the selected project, and the new tab is selected once it is listed. Nothing about a session is kept here.
+// The plus right after the tabs of a pane's strip starts Claude or another AI CLI of the place (A-16, its menu is `orca-start-menu.ts`), or opens a terminal, in a worktree of the selected project, and the new tab is selected once it is listed. Nothing about a session is kept here.
 // A saved environment streams the list (`orca_stream_open`: Orca sends each change, and Rust reads the worktrees again every 10 seconds and after a switch of the branch) and nothing here reads it by the clock. This machine's Orca streams it too once the owner has paired the app with it (the card 「このマシンの Orca」 of the settings, `ts/orca-pairing-settings.ts`, which calls `pairingChanged`), also while a saved environment is the target: each place has its stream (A-33);
 // without a pairing, or while its stream cannot connect, this machine's list is read every 10 seconds while the screen is shown and every 60 seconds otherwise, one read at a time, and its terminals are mirrors,
 // and no more once the `orca` command was found missing (showing the screen reads again). Only the first read, the screen being shown, a change of the target and a read after a failure ask for the environments.
@@ -11,7 +11,6 @@
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { GroupProject } from "./bindings/GroupProject";
-import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
@@ -33,15 +32,16 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, EDIT_SVG, POPOUT_SVG, ROWS_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, EDIT_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
-import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
+import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { confirmCloseDraft } from "./hint.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
+import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
@@ -155,15 +155,7 @@ const closing = new Set<string>();
 let busy = false;
 // The launch or the terminal that was answered: what it started, its pane key and handle (null when Orca's reply gave none), the target and when to stop waiting for its tab. The tab is selected as soon as the list holds it, and no other start is made till then.
 let started: { kind: StartKind; paneKey: string | null; handle: string | null; target: string | null; until: number } | null = null;
-type StartKind = "claude" | "terminal" | "agent";
 const START_WAIT_MS = 30_000;
-// The AI CLIs that each place can start (A-16), by place (null: this machine, else the name of a saved environment): the list, or null when it could not be read. Held only for the places of the screen's lists, and read when the screen is shown (a list read less than a minute ago is trusted), not by the clock.
-const agentLists = new Map<string | null, OrcaAgent[] | null>();
-// When each list of `agentLists` was read, and how long a list that was read is trusted when the screen is shown again.
-const agentReadAt = new Map<string | null, number>();
-const AGENTS_TRUST_MS = 60_000;
-// The reads on their way, by place: the plus waits for the one of its place when that place was never read, and a read that is not in this map any more (its place left the lists, or a newer read took its turn) is dropped when it ends.
-const agentReads = new Map<string | null, Promise<void>>();
 // The streams of the lists, by place: the name of the saved environment that is the target, and null for this machine's Orca (once it is paired, whatever the target is). A place with none has its list read by the clock.
 // `channel` is the stream's own: an event of another channel is not taken. `down`: it could not connect or lost its connection, so its list is read by the clock and its terminals are mirrors until it sends a list again (a saved environment's is never down: it says so as a failed read). `ready`: `orca_stream_open` has resolved and registered the stream in Rust, so terminals and file watches can subscribe on it.
 interface Stream {
@@ -187,7 +179,7 @@ const shown = () => listShown();
 // The project the list marks as selected.
 const pickedProject = () => projectKey;
 
-export const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
+export { worktreeLabel };
 
 // The name that the list shows for the project `key` of `environment` (null: this machine), or undefined when the list holds none (the Jira part of the file pane names the projects that hold a connection, J-1).
 export const listedProjectName = (environment: string | null, key: string) => mix.projects.find((p) => p.key === key && placeOf(p) === environment)?.name;
@@ -1991,43 +1983,6 @@ export function showOrca() {
   load("full", true);
 }
 
-// The dialog of the worktrees, narrowed by a filter on `{repo} ・ {branch}`, under the plus of the work pane and under the chip of the side pane of A-9. A pick closes it.
-export function openWorktreeDialog(anchor: Element, worktrees: OrcaWorktree[], chosen: string | null, pick: (worktree: OrcaWorktree) => void) {
-  const pop = tag("div", "menu orca-dest-pop");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "起動先の worktree");
-  const filter = tag("input");
-  filter.setAttribute("aria-label", "worktree を絞り込む");
-  filter.placeholder = "worktree を絞り込む";
-  filter.autocomplete = "off";
-  const rows = tag("div", "orca-dest-list");
-  const drawRows = () => {
-    const q = filter.value.trim().toLowerCase();
-    const hits = worktrees.filter((w) => worktreeLabel(w).toLowerCase().includes(q));
-    rows.replaceChildren(
-      ...(hits.length
-        ? hits.map((w) => {
-            const b = tag("button");
-            b.type = "button";
-            b.dataset.path = w.path;
-            b.setAttribute("aria-current", String(w.path === chosen));
-            b.append(tag("b", "", w.repo), tag("span", "", w.branch));
-            b.onclick = () => {
-              closeMenu();
-              pick(w);
-            };
-            return b;
-          })
-        : [tag("p", "empty", "該当する worktree がありません")]),
-    );
-  };
-  filter.oninput = drawRows;
-  drawRows();
-  pop.append(filter, rows);
-  showMenu(anchor, pop);
-  filter.focus();
-}
-
 // ---- selecting and closing ----
 
 function saveSelection(selection: OrcaSelection | null) {
@@ -2413,13 +2368,6 @@ function freeGroupName(name: string) {
   let free = name;
   for (let n = 2; used.has(free); n++) free = `${name} ${n}`;
   return free;
-}
-
-// The AI CLIs a place can start (A-16): the list read for it, which is waited for when its read is on its way or was never made; none when it failed.
-async function agentsOfPlace(place: string | null): Promise<OrcaAgent[]> {
-  if (!agentLists.has(place) && !agentReads.has(place)) readAgentsOf(place);
-  await agentReads.get(place);
-  return agentLists.get(place) ?? [];
 }
 
 // Opens what the modal of the plus picked: one project as its own tab, two or more as the members of a new group named `groupName`, in one group tab, which is selected on the first project. Then what each project picked is to start is started (`launchPicked`).
@@ -2992,104 +2940,6 @@ async function closeWindowTab(project: string, id: string) {
   return tab === undefined || closeTab(tab);
 }
 
-// Reads the AI CLIs of the places of the lists (A-16): this machine, and the target when it is a saved environment that is listed. A place that left the lists is forgotten and its read is dropped; nothing is read while another screen is shown, or the command is missing.
-// A place that was read (well or not) is read again only by `force` (the screen being shown), never by the clock, and then only when its list could not be read or was read a minute ago or more.
-function readAgents(force: boolean) {
-  const want = view === null || view.state === "missing" ? [] : [null, ...(view.target !== null && view.environments.includes(view.target) ? [view.target] : [])];
-  for (const place of [...agentLists.keys(), ...agentReads.keys()]) {
-    if (want.includes(place)) continue;
-    agentLists.delete(place);
-    agentReadAt.delete(place);
-    agentReads.delete(place);
-  }
-  if (!listShown()) return;
-  const stale = (place: string | null) => agentLists.get(place) === null || Date.now() - agentReadAt.get(place)! >= AGENTS_TRUST_MS;
-  for (const place of want) if (!agentReads.has(place) && (!agentLists.has(place) || (force && stale(place)))) readAgentsOf(place);
-}
-
-function readAgentsOf(place: string | null) {
-  const take = (agents: OrcaAgent[] | null, error?: unknown) => {
-    // Dropped: the place left the lists, or a newer read of it took its turn.
-    if (agentReads.get(place) !== read) return;
-    agentReads.delete(place);
-    // The screen was left meanwhile: nothing is kept or shown.
-    if (!listShown()) return;
-    agentLists.set(place, agents);
-    agentReadAt.set(place, Date.now());
-    // A place whose read of the list failed says so on its card already.
-    if (agents === null) readFailed(place) ? logError("orca", error) : showFailure("orca", error);
-  };
-  const read: Promise<void> = invoke("orca_agents_installed", { environment: place }).then(
-    (agents) => take(agents),
-    (e) => take(null, e),
-  );
-  agentReads.set(place, read);
-}
-
-// The plus (A-16, A-29): at the top a project switcher row (`.orca-start-project`) that defaults to the active tab's project (or the group's representative project), then a separator, then the row of the icons of "ターミナルを開く" and "スクラッチパッド" above a line and the rows of the AI CLIs that the target project's place can start ("Claude を起動" first, when it is listed).
-// A place whose list was never read is waited for first.
-async function openStartMenu(anchor: Element, chosen?: { key: string; environment: string | null }) {
-  if (view === null || projectKey === null) return;
-  const from = projectKey;
-  const target = chosen ?? activeProject(activeTabs());
-  if (target === null) return;
-  const place = target.environment;
-  if (!agentLists.has(place) && !agentReads.has(place)) {
-    readAgents(false);
-    if (!agentLists.has(place) && !agentReads.has(place)) readAgentsOf(place);
-  }
-  await agentReads.get(place);
-  if (view === null || projectKey !== from || !listShown()) return;
-  const list = agentLists.get(place);
-  if (list === undefined) return;
-  const targetName = mix.projects.find((p) => p.key === target.key && placeOf(p) === place)?.name ?? target.key;
-  const header = tag("button", "orca-start-project");
-  header.type = "button";
-  header.setAttribute("role", "menuitem");
-  header.dataset.project = target.key;
-  header.append(tag("span", "orca-start-project-name", targetName));
-  if (place !== null) {
-    const env = tag("span", "orca-env", place);
-    env.title = place;
-    header.append(env);
-  }
-  const chevron = tag("span", "orca-start-project-chevron");
-  chevron.setAttribute("aria-hidden", "true");
-  chevron.innerHTML = CHEVRON_SVG;
-  header.append(chevron);
-  header.onclick = () => {
-    const rows = projectRows();
-    const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)].map((p) => ({
-      key: p.key,
-      name: p.name,
-      environment: placeOf(p),
-      group: groupOfProject(placeOf(p), p.key),
-      label: labelNode(placeOf(p), p.key),
-    }));
-    openProjectPicker(anchor, projects, ([picked]) => void openStartMenu(anchor, { key: picked.key, environment: picked.environment }));
-  };
-  const row = (label: string, icon: string, pick: (worktree: OrcaWorktree) => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick: () => void chooseWorktree(anchor, target.key, place, pick) });
-  const rows: MenuItem[] = [
-    ...(list?.some((a) => a.id === "claude") ? [row("Claude を起動", withClass(CLAUDE_SVG, "orca-start-claude"), (w) => start("claude", w))] : []),
-    ...(list ?? []).filter((a) => a.id !== "claude").map((a) => row(`${a.name} を起動`, AGENT_SVG, (w) => start("agent", w, a.id))),
-  ];
-  openMenu(anchor, rows, {
-    header,
-    icons: [
-      { label: "ターミナルを開く", icon: TERMINAL_SVG, pick: () => void chooseWorktree(anchor, target.key, place, (w) => start("terminal", w)) },
-      { label: "スクラッチパッド", icon: SCRATCHPAD_SVG, pick: () => void chooseWorktree(anchor, target.key, place, (w) => void askScratchpad(anchor, w.path, placeOf(w), target.key)) },
-    ],
-  });
-}
-
-// A project with one worktree acts in it at once; with none or more than one, the dialog of the worktrees narrowed to the project's asks (a project with none says so there).
-function chooseWorktree(anchor: Element, key: string, environment: string | null, act: (worktree: OrcaWorktree) => void) {
-  if (view === null) return;
-  const mine = mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment);
-  if (mine.length === 1) act(mine[0]);
-  else openWorktreeDialog(anchor, mine, null, act);
-}
-
 // Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo. With `keepOtherGroup`, a target that is already in another group stays there (A-59: the AI's start never regroups the owner's projects).
 async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string, keepOtherGroup = false) {
   if (targetKey !== null && fromKey === targetKey && fromEnv === targetEnv) return;
@@ -3298,6 +3148,25 @@ function toggleList() {
 }
 
 export function initOrca() {
+  initStartMenu({
+    places: () => (view === null || view.state === "missing" ? [] : [null, ...(view.target !== null && view.environments.includes(view.target) ? [view.target] : [])]),
+    listShown,
+    selected: () => (view === null ? null : projectKey),
+    active: () => activeProject(activeTabs()),
+    projectName: (key, environment) => mix.projects.find((p) => p.key === key && placeOf(p) === environment)?.name ?? key,
+    projects: () =>
+      [...projectRows().filter((p) => !isNotRunning(p)), ...projectRows().filter(isNotRunning)].map((p) => ({
+        key: p.key,
+        name: p.name,
+        environment: placeOf(p),
+        group: groupOfProject(placeOf(p), p.key),
+        label: labelNode(placeOf(p), p.key),
+      })),
+    worktrees: (key, environment) => (view === null ? null : mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment)),
+    start: (kind, worktree, agent) => void start(kind, worktree, agent),
+    scratchpad: (anchor, w, targetKey) => void askScratchpad(anchor, w.path, placeOf(w), targetKey),
+    readFailed: (place, error) => (readFailed(place) ? logError("orca", error) : showFailure("orca", error)),
+  });
   initOrcaTerminal(
     (e) => showFailure("orca", e),
     (source, uri) => void openTerminalLink(source, uri).catch((e) => showFailure("orca", e)),
