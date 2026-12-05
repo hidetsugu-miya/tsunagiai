@@ -1,7 +1,9 @@
 ---
 paths:
   - "src-tauri/src/**/*.rs"
+  - "src-tauri/crates/**/*.rs"
   - "src-tauri/Cargo.toml"
+  - "src-tauri/crates/**/Cargo.toml"
 ---
 
 # Rust backend rules
@@ -13,7 +15,7 @@ paths:
 Rust is managed by mise, and cargo is not on the PATH.
 
 ```sh
-cd src-tauri && mise exec -- cargo test --all-features
+cd src-tauri && mise exec -- cargo test --workspace --all-features
 ```
 
 ### Pass fmt, clippy and test before you commit
@@ -22,9 +24,9 @@ cd src-tauri && mise exec -- cargo test --all-features
 `cargo test` writes the ts-rs types to `ts/bindings/`, so when a type changes, commit the generated files with it.
 
 ```sh
-mise exec -- cargo fmt --check
-mise exec -- cargo clippy --all-targets --all-features -- -D warnings
-mise exec -- cargo test --all-features
+mise exec -- cargo fmt --all -- --check
+mise exec -- cargo clippy --workspace --all-targets --all-features -- -D warnings
+mise exec -- cargo test --workspace --all-features
 ```
 
 ## Where Tauri commands live

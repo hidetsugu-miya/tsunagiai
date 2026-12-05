@@ -10,10 +10,12 @@ on:
     paths:
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
+      - src-tauri/crates/**
       - rust-toolchain.toml
       - .cargo/config.toml
       - .github/workflows/rust-cache.yml
       - .github/workflows/release.yml
+      - scripts/restore-mtime.sh
   schedule:
     - cron: "17 18 * * 1,4"
   workflow_dispatch:
@@ -33,6 +35,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Restore mtime of workspace crates
+        run: scripts/restore-mtime.sh
       # The same toolchain, toolchain clean-up and cache settings as the release job, so that the cache key is the same.
       - uses: dtolnay/rust-toolchain@9522411a9bce8484da960823fc2f46e52f981f71 # 1.100.0
       # rust-cache hashes `rustc -vV` of every installed toolchain, so a toolchain that the runner image brings (and updates) would split the key.
@@ -49,8 +55,9 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: release
+          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml') }}
           prefix-key: v1-rust
+          cache-workspace-crates: true
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
