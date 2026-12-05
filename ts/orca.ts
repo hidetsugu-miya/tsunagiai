@@ -48,7 +48,7 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesMode, filesShown, initOrcaFiles, moveRailMode, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
@@ -1273,6 +1273,39 @@ function filesWorktree(tabs: Tab[]): { path: string; label: string; environment:
   return main === undefined ? null : { path: main.path, label: worktreeLabel(main), environment: placeOf(main), project: active.key };
 }
 
+function branchOfWorktree(target: string | null, path: string, label: string): string | null {
+  const listed = mix.worktrees.find((w) => w.path === path && placeOf(w) === target);
+  const git = listed !== undefined ? undefined : gitWorktrees.get(gitKey(target, path));
+  return listed !== undefined ? (listed.gitBranch !== "" && label === worktreeLabel(listed) ? listed.gitBranch : null) : git !== undefined && git.gitBranch !== "" && label === git.label ? git.gitBranch : null;
+}
+
+function filesGroupOptions(activeCtx: FilesContext | null): FilesProjectOption[] {
+  const members = activeGroupProjects();
+  if (members.length < 2) return [];
+  const options: FilesProjectOption[] = [];
+  for (const m of members) {
+    const id = projectOptionId(m.environment, m.key);
+    const proj = mix.projects.find((p) => p.key === m.key && placeOf(p) === m.environment);
+    const baseName = proj?.name ?? m.key;
+    const name = m.environment !== null ? `${baseName} (${m.environment})` : baseName;
+    if (activeCtx !== null && activeCtx.target === m.environment && activeCtx.project === m.key) {
+      options.push({ id, name, context: activeCtx });
+      continue;
+    }
+    const wt =
+      mix.worktrees.find((w) => w.projectKey === m.key && placeOf(w) === m.environment && w.isMain) ??
+      mix.worktrees.find((w) => w.projectKey === m.key && placeOf(w) === m.environment);
+    if (wt === undefined) continue;
+    const label = worktreeLabel(wt);
+    options.push({
+      id,
+      name,
+      context: { target: m.environment, path: wt.path, label, project: m.key, branch: branchOfWorktree(m.environment, wt.path, label) },
+    });
+  }
+  return options;
+}
+
 function drawFiles(tabs: Tab[]) {
   const active = activeProject(tabs);
   syncOrcaDatabasePlace(active === null ? null : { environment: active.environment, project: active.key });
@@ -1280,14 +1313,13 @@ function drawFiles(tabs: Tab[]) {
   const target = worktree?.environment ?? null;
   const project = worktree?.project ?? active?.key ?? "";
   // It is the git branch, not Orca's name of the worktree.
-  const listed = worktree === null ? undefined : mix.worktrees.find((w) => w.path === worktree.path && placeOf(w) === target);
-  const git = worktree === null || listed !== undefined ? undefined : gitWorktrees.get(gitKey(target, worktree.path));
-  const branch = listed !== undefined ? (listed.gitBranch !== "" && worktree?.label === worktreeLabel(listed) ? listed.gitBranch : null) : git !== undefined && git.gitBranch !== "" && worktree?.label === git.label ? git.gitBranch : null;
-  syncFiles(worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch }, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path));
+  const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
+  const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
+  syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
 }
 
-function openFile(relative: string) {
-  const worktree = projectKey === null ? null : filesWorktree(activeTabs());
+function openFile(relative: string, here?: FilesContext) {
+  const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
   if (worktree === null || view === null) return;
   started = null;
   const id = openEditorFile(worktree.environment, worktree.project, worktree.path, relative);
@@ -1440,8 +1472,8 @@ function openNewJiraTicket(boardId: number, sprintId: number | null) {
   draw();
 }
 
-function openDiff(relative: string, commit: DiffCommit | null = null) {
-  const worktree = projectKey === null ? null : filesWorktree(activeTabs());
+function openDiff(relative: string, commit: DiffCommit | null = null, here?: FilesContext) {
+  const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
   if (worktree === null || view === null) return;
   started = null;
   const id = openDiffTab(worktree.environment, worktree.project, worktree.path, relative, commit);
@@ -3110,7 +3142,7 @@ export function initOrca() {
     active: () => currentScreen() === "orca",
     projectName: listedProjectName,
   });
-  initOrcaFiles({ open: (relative) => openFile(relative), diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
+  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {

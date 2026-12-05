@@ -2416,17 +2416,68 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await waitForCount(".orca-tabs .orca-tab", 2);
     await filesToggle().click();
     await expect($("#orca-files")).toBeDisplayed();
-    await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
+    await expect($("#orca-files-title .orca-branch-btn")).toHaveText("feat/a");
     expect(await waitForCalls("orca_files_list")).toContainEqual({ path: "/work/example-app", dir: "", environment: null, ignored: false });
     const apiList = await mock("orca_files_list", dirOf("", [["api.rs", false]]));
     await tabOf(claudeTab("example-api")).$(".orca-tab-btn").click();
-    await expect($("#orca-files-title")).toHaveText("example-api ・ main");
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-api");
+    await expect($("#orca-files-title .orca-branch-btn")).toHaveText("main");
     expect(await waitForCalls(apiList)).toEqual([{ path: "/work/example-api", dir: "", environment: null, ignored: false }]);
     const favs = await mock("database_favorites", []);
     await $("#orca-rail-mode-database").click();
     expect(await waitForCalls(favs)).toEqual([{ environment: null, project: "proj_example-api" }]);
     await tabOf(claudeTab("example-app")).$(".orca-tab-btn").click();
     expect(await waitForCalls(favs, 2)).toContainEqual({ environment: null, project: "proj_example-app" });
+  });
+
+  it("lets files, history and language server independently select any project in a multi-project group (A-18, #2170)", async () => {
+    const pickProj = (selector: string, value: string) =>
+      browser.execute(
+        (q, v) => {
+          const el = document.querySelector<HTMLSelectElement>(q)!;
+          el.value = v;
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+        selector,
+        value,
+      );
+    const groups = [{ name: "feature-dev", color: "blue", projects: [{ environment: null, path: "/work/example-app" }, { environment: null, path: "/work/example-api" }] }];
+    await openOrca(orcaOverview(sample(), worktrees()), {
+      orca_terminal_read: ["$"],
+      project_groups: groups,
+      orca_files_list: dirOf("", [["app.rs", false]]),
+      orca_files_ignored: [],
+      ...historyFixtures(),
+      lsp_settings: { servers: [], sshHosts: {} },
+      lsp_detect: [],
+      lsp_launches: [],
+      lsp_status: [],
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "database", "jira", "todo"], railBottom: ["history"] },
+    });
+    await browser.waitUntil(async () => (await count("#orca-rail-bottom .orca-rail-btn")) === 1);
+    await paneMode("ファイル").click();
+    await paneMode("履歴").click();
+    await expect($("#orca-files-top")).toBeDisplayed();
+    await expect($("#orca-files-bottom")).toBeDisplayed();
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
+    await expect($("#orca-files-bottom-title .orca-files-proj")).toHaveValue("\0proj_example-app");
+
+    // Switch bottom history to example-api while top files stays on example-app.
+    const apiHist = await mock("orca_git_history", page(2, 1, false));
+    await pickProj("#orca-files-bottom-title .orca-files-proj", "\0proj_example-api");
+    expect(await waitForCalls(apiHist)).toContainEqual({ path: "/work/example-api", cursor: null, environment: null });
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
+    await expect($("#orca-files-bottom-title .orca-files-proj")).toHaveValue("\0proj_example-api");
+
+    // Switch top to language server and pick example-api.
+    const lspDetect = await mock("lsp_detect", []);
+    await paneMode("言語サーバー").click();
+    await expect($("#orca-server")).toBeDisplayed();
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-app");
+    await pickProj("#orca-files-title .orca-files-proj", "\0proj_example-api");
+    expect(await waitForCalls(lspDetect)).toContainEqual({ path: "/work/example-api", environment: null });
+    await expect($("#orca-files-title .orca-files-proj")).toHaveValue("\0proj_example-api");
   });
 });
 

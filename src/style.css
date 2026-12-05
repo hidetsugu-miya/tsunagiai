@@ -1337,6 +1337,9 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-files-title, .orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
 #orca-files-title > span, .orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.orca-files-proj { flex: 0 2 auto; min-width: 0; max-width: 65%; height: calc(22px * var(--fs)); box-sizing: border-box; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
+.orca-files-proj:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.orca-files-sep { flex: none; }
 /* A-25: the button cuts its own text with an ellipsis and is never replaced by one. */
 .orca-branch-btn { flex: 0 1 auto; min-width: 6ch; max-width: 100%; box-sizing: border-box; margin: 0 0 0 -4px; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
 .orca-branch-btn:hover, .orca-branch-btn[aria-expanded="true"], .orca-branch-btn:focus-visible { background: var(--soft); outline: none; }

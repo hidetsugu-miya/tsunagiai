@@ -28,6 +28,16 @@ export interface FilesContext {
   branch: string | null;
 }
 
+export type ProjectMode = "files" | "history" | "server";
+
+export interface FilesProjectOption {
+  id: string;
+  name: string;
+  context: FilesContext;
+}
+
+export const projectOptionId = (target: string | null, project: string) => `${target ?? ""}\0${project}`;
+
 interface Listing {
   dir: OrcaDir | null;
   error: string | null;
@@ -74,8 +84,12 @@ const DRAG_PX = 5;
 const DRAG_OPEN_MS = 600;
 // Whether the tree is being replaced: the loss of the field that goes with it is not a blur of the owner.
 let redrawing = false;
-let openFile: (relative: string) => void = () => {};
-let openDiff: (relative: string) => void = () => {};
+let defaultContext: FilesContext | null = null;
+let groupOptions: FilesProjectOption[] = [];
+const modeOverride: Record<ProjectMode, string | null> = { files: null, history: null, server: null };
+let openFile: (relative: string, here?: FilesContext) => void = () => {};
+let openDiff: (relative: string, here?: FilesContext) => void = () => {};
+let openCommitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void = () => {};
 let branchSwitched: (here: FilesContext, branch: string) => void = () => {};
 let worktreePicked: (here: FilesContext, worktree: OrcaGitWorktree) => void = () => {};
 let worktreesRead: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void = () => {};
@@ -213,16 +227,66 @@ function syncModes() {
     }
     onModesChange(shown ? new Set([part]) : new Set());
   }
-  syncHistory(context === null ? null : { target: context.target, path: context.path }, isModeOpen("history"));
-  syncLsp(context === null ? null : { target: context.target, project: context.project, path: context.path }, isModeOpen("server"));
+  const historyCtx = contextOfMode("history");
+  const serverCtx = contextOfMode("server");
+  syncHistory(historyCtx === null ? null : { target: historyCtx.target, path: historyCtx.path }, isModeOpen("history"));
+  syncLsp(serverCtx === null ? null : { target: serverCtx.target, project: serverCtx.project, path: serverCtx.path }, isModeOpen("server"));
   syncDatabase(isModeOpen("database"));
-  syncJira(isModeOpen("jira"), context === null ? null : { environment: context.target, project: context.project });
+  syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
   syncTodo(isModeOpen("todo"));
   drawDrop();
   if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
 }
 
 const shownPart = () => mode;
+
+function contextOfMode(m: ProjectMode): FilesContext | null {
+  const overrideId = modeOverride[m];
+  if (overrideId !== null) {
+    const found = groupOptions.find((opt) => opt.id === overrideId);
+    if (found) return found.context;
+  }
+  return defaultContext;
+}
+
+function applyFileContext(next: FilesContext | null) {
+  const same = next?.path === context?.path && next?.target === context?.target && next?.project === context?.project;
+  const moved = same && next != null && context != null && next.branch !== null && context.branch !== null && next.branch !== context.branch;
+  if (!same) {
+    switchedTo = null;
+    treeAgain = false;
+    generation++;
+    dropping = null;
+    asking?.skip();
+    listings.clear();
+    expanded.clear();
+    changes.clear();
+    asked.clear();
+    creating = null;
+    renaming = null;
+    selected.clear();
+    anchor = null;
+    version++;
+    closeBranchDialog();
+  }
+  context = next;
+  return { same, moved };
+}
+
+function selectModeProject(m: ProjectMode, id: string) {
+  const defId = defaultContext === null ? null : projectOptionId(defaultContext.target, defaultContext.project);
+  modeOverride[m] = id === defId ? null : id;
+  if (m === "files") {
+    const next = contextOfMode("files");
+    applyFileContext(next);
+    syncModes();
+    draw();
+    modeChanged();
+    return;
+  }
+  syncModes();
+  drawTitle();
+}
 
 function chooseMode(next: FilesMode) {
   if (mode === next) return;
@@ -527,7 +591,7 @@ async function submitCreate() {
     }
     await readDir(field.dir);
     draw();
-    if (!field.folder && mine === generation) openFile(relative);
+    if (!field.folder && mine === generation) openFile(relative, context ?? undefined);
   } catch (e) {
     if (mine !== generation) return;
     if (creating === field) creating = null;
@@ -1086,7 +1150,7 @@ function openRowMenu(anchor: Element, relative: string, isDirectory: boolean) {
   const [path, from] = [copy("パスのコピー", `${here.path.replace(/\/+$/, "")}/${relative}`, "パスをコピーしました"), copy("相対パスをコピー", relative, "相対パスをコピーしました")];
   const git = gitItems(here, anchor, relative, isDirectory);
   if (isDirectory) openMenu(anchor, [...createItems(relative), { ...path, divider: true }, from, ...git, rename, del]);
-  else openMenu(anchor, [path, from, ...(here.target === null ? [] : [menuItem("ダウンロード", DOWNLOAD_SVG, () => void download(here, relative))]), menuItem("差分を表示", DIFF_SVG, () => openDiff(relative)), ...(/\.html?$/i.test(relative) ? [menuItem("ブラウザで開く", OPEN_SVG, () => void openInBrowser(here, relative))] : []), ...git, rename, del]);
+  else openMenu(anchor, [path, from, ...(here.target === null ? [] : [menuItem("ダウンロード", DOWNLOAD_SVG, () => void download(here, relative))]), menuItem("差分を表示", DIFF_SVG, () => openDiff(relative, here)), ...(/\.html?$/i.test(relative) ? [menuItem("ブラウザで開く", OPEN_SVG, () => void openInBrowser(here, relative))] : []), ...git, rename, del]);
 }
 
 function openRootMenu(e: MouseEvent) {
@@ -1131,9 +1195,9 @@ function row(entry: OrcaFileEntry, depth: number) {
   } else {
     button.dataset.open = String(opened.has(entry.path));
     button.append(mark, entry.icon === null ? icon(FILE_SVG) : kindIcon(entry.icon));
-    button.ondblclick = () => openFile(entry.path);
+    button.ondblclick = () => openFile(entry.path, context ?? undefined);
     button.onkeydown = (e) => {
-      if (e.key === "Enter") openFile(entry.path);
+      if (e.key === "Enter") openFile(entry.path, context ?? undefined);
     };
   }
   button.append(name);
@@ -1191,16 +1255,17 @@ function rows(dir: string, depth: number): HTMLElement[] {
   return nodes;
 }
 
-function openBranches(anchor: Element) {
-  const here = context;
+function openBranches(anchor: Element, slotMode: ProjectMode = "files") {
+  const here = contextOfMode(slotMode);
   if (here === null || here.branch === null) return;
   openBranchDialog(
     anchor,
     { target: here.target, path: here.path, repo: here.project, branch: here.branch },
     (branch) => {
       switchedTo = branch;
-      void reload();
-      reloadHistory();
+      if (context !== null && context.target === here.target && context.path === here.path) void reload();
+      const hist = contextOfMode("history");
+      if (hist !== null && hist.target === here.target && hist.path === here.path) reloadHistory();
       branchSwitched(here, branch);
     },
     (worktree) => worktreePicked(here, worktree),
@@ -1208,27 +1273,66 @@ function openBranches(anchor: Element) {
   );
 }
 
-function renderTitleInto(title: HTMLElement) {
-  if (context === null || context.branch === null) {
-    title.replaceChildren(tag("span", "", context?.label ?? ""));
+function renderTitleInto(title: HTMLElement, slotMode: ProjectMode) {
+  const here = contextOfMode(slotMode);
+  if (groupOptions.length >= 2 && here !== null) {
+    const select = tag("select", "orca-files-proj");
+    select.setAttribute("aria-label", "プロジェクト");
+    const currentId = projectOptionId(here.target, here.project);
+    for (const opt of groupOptions) {
+      const option = document.createElement("option");
+      option.value = opt.id;
+      option.textContent = opt.name;
+      select.append(option);
+    }
+    select.value = currentId;
+    select.onchange = () => selectModeProject(slotMode, select.value);
+    if (here.branch === null) {
+      title.replaceChildren(select);
+      return;
+    }
+    const button = tag("button", "orca-branch-btn", here.branch);
+    button.type = "button";
+    button.onclick = () => openBranches(button, slotMode);
+    title.replaceChildren(select, tag("span", "orca-files-sep", " ・ "), button);
     return;
   }
-  const button = tag("button", "orca-branch-btn", context.branch);
+  if (here === null || here.branch === null) {
+    title.replaceChildren(tag("span", "", here?.label ?? ""));
+    return;
+  }
+  const button = tag("button", "orca-branch-btn", here.branch);
   button.type = "button";
-  button.onclick = () => openBranches(button);
+  button.onclick = () => openBranches(button, slotMode);
   const separator = " ・ ";
-  const named = context.label.endsWith(separator + context.branch);
-  const name = tag("span", "", named ? context.label.slice(0, context.label.length - context.branch.length) : `${context.label}${separator}`);
+  const named = here.label.endsWith(separator + here.branch);
+  const name = tag("span", "", named ? here.label.slice(0, here.label.length - here.branch.length) : `${here.label}${separator}`);
   title.replaceChildren(name, button);
 }
 
 function drawTitle() {
-  const key = JSON.stringify([context?.label, context?.branch]);
+  const topM: ProjectMode = hasSlots() && isProjectMode(topMode) ? topMode : isProjectMode(mode) ? mode : "files";
+  const botM: ProjectMode | null = hasSlots() && isProjectMode(bottomMode) ? bottomMode : null;
+  const topCtx = contextOfMode(topM);
+  const botCtx = botM === null ? null : contextOfMode(botM);
+  const key = JSON.stringify([
+    topM,
+    topCtx?.label,
+    topCtx?.branch,
+    topCtx?.project,
+    topCtx?.target,
+    botM,
+    botCtx?.label,
+    botCtx?.branch,
+    botCtx?.project,
+    botCtx?.target,
+    groupOptions.map((o) => [o.id, o.name]),
+  ]);
   if (key === drawnTitle) return;
   drawnTitle = key;
-  renderTitleInto($("orca-files-title"));
+  renderTitleInto($("orca-files-title"), topM);
   const bottomTitle = document.getElementById("orca-files-bottom-title");
-  if (bottomTitle) renderTitleInto(bottomTitle);
+  if (bottomTitle && botM !== null) renderTitleInto(bottomTitle, botM);
 }
 
 function draw() {
@@ -1252,32 +1356,30 @@ function draw() {
   if (typing) focusField(false, typing);
 }
 
-export function syncFiles(next: FilesContext | null, open: Set<string>) {
-  opened = open;
-  const same = next?.path === context?.path && next?.target === context?.target && next?.project === context?.project;
-  const moved = same && next != null && context != null && next.branch !== null && context.branch !== null && next.branch !== context.branch;
-  if (!same) {
-    switchedTo = null;
-    treeAgain = false;
-    generation++;
-    dropping = null;
-    asking?.skip();
-    listings.clear();
-    expanded.clear();
-    changes.clear();
-    asked.clear();
-    creating = null;
-    renaming = null;
-    selected.clear();
-    anchor = null;
-    version++;
-    closeBranchDialog();
+export function syncFiles(next: FilesContext | null, open: Set<string>, options: FilesProjectOption[] = []) {
+  const prevDefault = defaultContext === null ? null : projectOptionId(defaultContext.target, defaultContext.project);
+  const nextDefault = next === null ? null : projectOptionId(next.target, next.project);
+  defaultContext = next;
+  groupOptions = options;
+  if (prevDefault !== nextDefault) {
+    modeOverride.files = null;
+    modeOverride.history = null;
+    modeOverride.server = null;
+  } else {
+    for (const m of ["files", "history", "server"] as const) {
+      if (modeOverride[m] !== null && !groupOptions.some((o) => o.id === modeOverride[m])) {
+        modeOverride[m] = null;
+      }
+    }
   }
-  context = next;
+  opened = open;
+  const effectiveFiles = contextOfMode("files");
+  const { moved } = applyFileContext(effectiveFiles);
   syncModes();
   draw();
+  drawTitle();
   if (!moved) return;
-  const own = next?.branch === switchedTo;
+  const own = effectiveFiles?.branch === switchedTo;
   switchedTo = null;
   if (own || !shown) return;
   if (![...listings.values()].some((l) => l.busy)) void reload(true);
@@ -1285,9 +1387,10 @@ export function syncFiles(next: FilesContext | null, open: Set<string>) {
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
+export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
   openFile = on.open;
   openDiff = on.diff;
+  openCommitDiff = on.commitDiff;
   branchSwitched = on.switched;
   worktreePicked = on.picked;
   worktreesRead = on.read;
@@ -1301,7 +1404,7 @@ export function initOrcaFiles(on: { open: (relative: string) => void; diff: (rel
   refreshJira = on.refreshJira ?? (() => {});
   syncTodo = on.syncTodo ?? (() => {});
   onModesChange = on.onModesChange ?? (() => {});
-  initHistory({ open: on.commitDiff });
+  initHistory({ open: (relative, commit) => openCommitDiff(relative, commit, contextOfMode("history") ?? undefined) });
   $("orca-files-tree").oncontextmenu = openRootMenu;
   $("orca-files-tree").onkeydown = deleteKey;
   listenForDrops($("orca-files-tree"), DROP_FILES, {
