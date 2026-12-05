@@ -6113,6 +6113,7 @@ dependencies = [
  "ts-rs",
  "tsunagiai-core",
  "tsunagiai-jira",
+ "tsunagiai-mail",
  "tsunagiai-slack",
  "url",
  "x25519-dalek",
@@ -6153,6 +6154,33 @@ dependencies = [
  "serde_json",
  "tauri",
  "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "url",
+]
+
+[[package]]
+name = "tsunagiai-mail"
+version = "0.0.0"
+dependencies = [
+ "async-imap",
+ "base64 0.23.1",
+ "chrono",
+ "encoding_rs",
+ "futures-util",
+ "getrandom 0.4.3",
+ "lettre",
+ "mail-parser",
+ "pulldown-cmark",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-dialog",
+ "tokio",
+ "tokio-rustls",
  "ts-rs",
  "tsunagiai-core",
  "url",

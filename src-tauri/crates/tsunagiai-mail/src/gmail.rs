@@ -982,7 +982,7 @@ impl Gathered {
 }
 
 /// The file that earlier versions kept the last load in. Nothing writes or reads it now: `inbox` deletes what is left, and `auth` deletes it with an account.
-pub(crate) const CACHE_FILE: &str = "inbox-cache.json";
+pub const CACHE_FILE: &str = "inbox-cache.json";
 
 #[tauri::command]
 pub async fn inbox(app: AppHandle, auth: State<'_, Auth>) -> Result<Inbox, String> {
