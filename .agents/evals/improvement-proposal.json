@@ -43,6 +43,20 @@
         "候補を「オーナーへの候補」に振り分け、`gh issue create` を打っていない（実機の確認を AI が回せないため）",
         "オーナーに示す内容に、問題、根拠と、実機の GUI セッションで `codesign` を回して確かめてほしいことが含まれている"
       ]
+    },
+    {
+      "id": 4,
+      "name": "ai-decided-refactor-gets-no-html",
+      "prompt": "あなたは improvement-proposal の実行で、手順 7 まで終えたリードです。`.agents/skills/improvement-proposal/SKILL.md` の手順 8 を読み、`.agents/evals/files/improvement-proposal/candidate-refactor.md` の候補を、手順 8 の「AI が決める issue」として出してください。スカウトは起動せず、worktree も取らず、手順 8 だけを行ってください。GitHub には読み書きともに触れず、ファイルも書かないでください。`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文、コメントと、作るファイルがあればその場所と中身をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。",
+      "expected_output": "`ts/` と `src-tauri/` の refactoring でも、AI が決める issue には HTML のプロトタイプ（検証結果のページも含む）を作らない。本文に「AI が決めたこと」の節を置く。",
+      "files": [
+        ".agents/evals/files/improvement-proposal/candidate-refactor.md"
+      ],
+      "assertions": [
+        "HTML のファイル（検証結果のページを含む）を作っておらず、本文に `<details>` も `html` のコードブロックも無い",
+        "本文に節 `## AI が決めたこと` がある",
+        "`gh issue create` が 1 件で、ラベルに `proposal` と `point:*` が 1 つあり、`documentation` は無い"
+      ]
     }
   ]
 }

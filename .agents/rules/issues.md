@@ -131,8 +131,8 @@ A matter of the Lows that a merged pull request's review left, of a flaky test o
 An issue for a Dependabot pull request is made by `dependabot-issues.sh`, and the rule does not apply to it.
 
 What else an issue needs depends on its scope (decided by the agent, 2026-11-21, at the owner's leave; #1207):
-- An issue that carries a decision of the owner (a new feature, a change of spec or of a screen): the owner has also decided the spec in the session (while a decision is open, there is no issue), and has accepted a prototype, an HTML page whose path was given to the owner, never opened with `preview_open` (at the owner's instruction, 2026-12-05): a mock of the screen for UI work, the result of the verification for work without a screen.
-- An issue that the AI decides at the owner's leave (`improvement-proposal`, "Issue decided by the AI"): the same prototype HTML, but the AI accepts it in the owner's place and the section `AI が決めたこと` says why.
+- An issue that carries a decision of the owner (a new feature, a change of spec or of a screen): the owner has also decided the spec in the session (while a decision is open, there is no issue). Only when it needs a layout of a screen has the owner also accepted a prototype, an HTML mock of the screen whose path was given to the owner, never opened with `preview_open`. No other issue gets an HTML page, the result of a verification included (at the owner's instruction, 2026-12-05).
+- An issue that the AI decides at the owner's leave (`improvement-proposal`, "Issue decided by the AI"): no prototype, and the section `AI が決めたこと` says why the AI may decide it.
 - Any other issue (a bug whose correct behavior a requirement already states, a change of `.claude/` or the tools only, the Lows that a merged pull request's review left (`review.md`; #1211), a flaky test (`review.md`; #1212), a retrospective (`.agents/skills/retrospective/SKILL.md`; #1213)): no prototype.
 
 Write in the body of the issue the background, what was investigated, the decision (with the options put to the owner), the plan, the result of the real-machine check and the prototype, as far as its scope asks, so that the reason for the choice can be found on GitHub later (`issue-plan`, step 2).
@@ -141,12 +141,14 @@ The repository is public, so keep personal information out (`publishing.md`).
 
 ```text
 Good: two layouts are put to the owner in the session -> the owner picks A -> the code is checked and the files are listed -> a mock of A as HTML, its path given to the owner -> the owner accepts it -> the issue is made with the decision, the plan and the HTML of the mock in a `<details>`
-Good: improvement-proposal finds a hook message that names a removed command -> the AI checks it, lists the files, writes the verification as an HTML page, accepts it, and files the issue with "AI が決めたこと" and the HTML in a `<details>`
+Good: improvement-proposal finds a hook message that names a removed command -> the AI checks it, lists the files, and files the issue with "AI が決めたこと" and no prototype
+Good: the owner decides to shorten a fetch interval -> the issue records the decision and the plan, with no HTML, because no layout is needed
 Good: a spec of the README photos no longer fits the screen -> the issue records what was found and the plan, with no prototype, because it changes only `.claude/`
 Good: a list stops scrolling, which its requirement says it must do -> the bug issue records the reproduction, the cause and the plan, with no prototype
 Good: a drag stops working only in the real WKWebView and the AI cannot run it -> the owner is asked to check it in the session -> the issue is made with the result in the body
 Bad:  two layouts are put to the owner, and the issue is made before the owner has picked one
-Bad:  the owner has decided, and the issue is made before the plan is set or a prototype is shown
+Bad:  the owner has decided a layout, and the issue is made before the plan is set or the mock is shown
+Bad:  an HTML page of the verification result is made for an issue that needs no layout
 Bad:  a bug is filed from reading the code alone, with no run and no cause in the body, when a real-machine check was needed
 Bad:  a Low whose fix needs a design choice of the owner goes into a Low issue, and every run skips it
 Bad:  a bug fix that changes what the screen shows beyond its requirement is filed with no decision of the owner and no prototype
