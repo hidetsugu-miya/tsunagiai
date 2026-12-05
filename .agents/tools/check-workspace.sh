@@ -58,18 +58,29 @@ for crate in sorted(actual_crates):
         )
     lib_rs = os.path.join(crates_dir, crate, "src", "lib.rs")
     if os.path.isfile(lib_rs):
-        text = open(lib_rs, encoding="utf-8").read()
-        if re.search(r"#\s*\[\s*tauri::command\b", text):
+        lines = open(lib_rs, encoding="utf-8").read().splitlines()
+        code = "\n".join(l for l in lines if not l.lstrip().startswith("//"))
+        if re.search(r"#\s*\[\s*tauri::command\b", code):
             errors.append(
                 f"src-tauri/crates/{crate}/src/lib.rs に #[tauri::command] を直接置けません（サブモジュールに置いてください）"
             )
 
 extracted_files = [
     "accounts.rs",
+    "ai_usage.rs",
     "app_log.rs",
     "calendar.rs",
+    "claude.rs",
+    "claude_auth.rs",
+    "claude_code.rs",
     "database.rs",
     "disk_cache.rs",
+    "fonts.rs",
+    "formation.rs",
+    "formation_assets.rs",
+    "formation_image.rs",
+    "formation_remote.rs",
+    "formation_server.rs",
     "gmail.rs",
     "icloud.rs",
     "identity.rs",
@@ -77,18 +88,46 @@ extracted_files = [
     "images.rs",
     "jira.rs",
     "keychain.rs",
+    "lsp.rs",
+    "lsp_plugin.rs",
+    "machine_stats.rs",
     "mail.rs",
     "mail_address.rs",
     "mail_attach.rs",
     "mail_send.rs",
     "markdown_patch.rs",
+    "mcp_auth.rs",
+    "mcp_skills.rs",
     "notion.rs",
+    "orca.rs",
+    "orca_attach.rs",
+    "orca_browse.rs",
+    "orca_diff.rs",
+    "orca_e2ee.rs",
+    "orca_files.rs",
+    "orca_handoff.rs",
+    "orca_icon.rs",
+    "orca_language.rs",
+    "orca_link.rs",
+    "orca_pairing.rs",
+    "orca_panes.rs",
+    "orca_popout.rs",
+    "orca_preview.rs",
+    "orca_selection.rs",
+    "orca_stream.rs",
+    "orca_theme.rs",
+    "orca_titles.rs",
+    "project_groups.rs",
+    "project_labels.rs",
+    "screen_bridge.rs",
     "sentry.rs",
     "slack.rs",
     "slack_blocks.rs",
     "slack_emoji.rs",
     "slack_markdown.rs",
     "slack_mrkdwn.rs",
+    "ssh.rs",
+    "teammate.rs",
 ]
 for name in extracted_files:
     if os.path.exists(os.path.join(src_dir, name)):
