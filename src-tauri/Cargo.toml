@@ -4,7 +4,9 @@ members = [
     "crates/tsunagiai-core",
     "crates/tsunagiai-jira",
     "crates/tsunagiai-mail",
+    "crates/tsunagiai-notion",
     "crates/tsunagiai-slack",
+    "crates/tsunagiai-todoist",
 ]
 resolver = "2"
 
@@ -67,7 +69,9 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 tsunagiai-core = { path = "crates/tsunagiai-core" }
 tsunagiai-jira = { path = "crates/tsunagiai-jira" }
 tsunagiai-mail = { path = "crates/tsunagiai-mail" }
+tsunagiai-notion = { path = "crates/tsunagiai-notion" }
 tsunagiai-slack = { path = "crates/tsunagiai-slack" }
+tsunagiai-todoist = { path = "crates/tsunagiai-todoist" }
 url = "2"
 x25519-dalek = "3"
 

@@ -25,7 +25,7 @@ pub mod machine_stats;
 pub use tsunagiai_core::markdown_patch;
 pub mod mcp_auth;
 pub mod mcp_skills;
-pub mod notion;
+pub use tsunagiai_notion::notion;
 pub mod orca;
 pub mod orca_attach;
 pub mod orca_browse;

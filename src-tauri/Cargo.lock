@@ -6114,7 +6114,9 @@ dependencies = [
  "tsunagiai-core",
  "tsunagiai-jira",
  "tsunagiai-mail",
+ "tsunagiai-notion",
  "tsunagiai-slack",
+ "tsunagiai-todoist",
  "url",
  "x25519-dalek",
 ]
@@ -6187,6 +6189,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tsunagiai-notion"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-opener",
+ "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "url",
+]
+
+[[package]]
 name = "tsunagiai-slack"
 version = "0.0.0"
 dependencies = [
@@ -6202,6 +6220,24 @@ dependencies = [
  "tokio-tungstenite",
  "ts-rs",
  "tsunagiai-core",
+ "url",
+]
+
+[[package]]
+name = "tsunagiai-todoist"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "getrandom 0.4.3",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin-opener",
+ "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "tsunagiai-slack",
  "url",
 ]
 
