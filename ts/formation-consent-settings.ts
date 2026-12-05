@@ -1,4 +1,5 @@
 // The card of the PCs in the Orca tab of the settings screen (A-33, #893): the saved environments that the owner agreed to put `tsunagiai-mcp` on (`formation_consents`), each with the button that takes the consent back (`formation_consent_revoke`).
+// The switch of a row 「メールを読ませる」 (M-16) lets the PC read mail through the app (`formation_mail_set`); it is off until the owner turns it on.
 // The button at the head of the card (#1926) is the one way to give a consent: it lists the saved environments that have none, and the pick opens the dialog of `ensureConsent`.
 // A failure of the revocation, or of the read of the environments, shows its words where the other settings show a failure.
 import type { FormationConsent } from "./bindings/FormationConsent";
@@ -13,12 +14,44 @@ import { logError, showFailure } from "./error-card.js";
 // The consents as last read, and the PCs whose revocation is on its way (it stops the server there, which takes a while).
 let consents: FormationConsent[] = [];
 const revoking = new Set<string>();
+// The PCs whose mail switch is being saved.
+const mailSaving = new Set<string>();
 // Only the latest read may draw.
 let readSeq = 0;
 // The read of the saved environments, or the dialog of a consent, is on its way: the add button is off meanwhile.
 let adding = false;
 
+// Turns the mail switch of a PC: the switch moves at once and goes back when the save fails.
+async function toggleMail(c: FormationConsent) {
+  const environment = c.environment;
+  if (mailSaving.has(environment)) return;
+  const prev = c.mail;
+  mailSaving.add(environment);
+  c.mail = !prev;
+  draw();
+  try {
+    consents = await invoke("formation_mail_set", { environment, enabled: !prev });
+  } catch (e) {
+    const now = consents.find((x) => x.environment === environment);
+    if (now) now.mail = prev;
+    showFailure("formation-consent-settings", e);
+  }
+  mailSaving.delete(environment);
+  draw();
+  $("formation-consent-items")
+    .querySelector<HTMLButtonElement>(`button.switch[data-formation-mail="${CSS.escape(environment)}"]`)
+    ?.focus();
+}
+
 function row(c: FormationConsent) {
+  const mail = tag("button", "switch");
+  mail.type = "button";
+  mail.setAttribute("role", "switch");
+  mail.setAttribute("aria-checked", String(c.mail));
+  mail.setAttribute("aria-label", `${c.environment} にメールを読ませる`);
+  mail.dataset.formationMail = c.environment;
+  mail.disabled = mailSaving.has(c.environment);
+  mail.onclick = () => void toggleMail(c);
   const revoke = tag("button", "text-btn", "取り消す");
   revoke.type = "button";
   revoke.setAttribute("aria-label", `${c.environment} の同意を取り消す`);
@@ -35,7 +68,7 @@ function row(c: FormationConsent) {
     revoking.delete(c.environment);
     draw();
   };
-  return itemRow({ name: c.environment, meta: `tsunagiai-mcp ${c.version}`, status: ["ok", "置き済み"], actions: [revoke] });
+  return itemRow({ name: c.environment, meta: `tsunagiai-mcp ${c.version}`, status: ["ok", "置き済み"], actions: [tag("span", "formation-mail-label", "メールを読ませる"), mail, revoke] });
 }
 
 function draw() {
@@ -107,6 +140,7 @@ export function initConsentCard() {
           ["保存した環境の PC に同意を取ったうえで、その PC のつなぎAIの設定フォルダの ", code("remote/"), " に、このアプリと同じ版の ", code("tsunagiai-mcp"), " を置いて、サーバーとして動かします"],
           ["「追加」は、保存した環境のうち、まだ同意していない PC を選びます。選ぶと、サーバーを置いてよいかを確かめる画面が開き、同意するとその PC に置きます"],
           ["「取り消す」は、その PC のサーバーを止めて、置いたプログラムを消し、同意をなくします"],
+          ["「メールを読ませる」は、その PC のサーバーに、このアプリでメールを読むことを許すスイッチです。初めはオフです"],
           ["Orca から環境が消えているときは、その PC には何もせず、同意だけをなくします"],
         ],
         "プログラムは GitHub Release から取り、つなぎAIと同じ署名のものだけを置きます",

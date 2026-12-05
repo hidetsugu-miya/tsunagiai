@@ -3,4 +3,8 @@
 /**
  * The PC of a saved environment that the owner agreed to put `tsunagiai-mcp` on: it has a pinned key (`place` pins it), and that pin is the consent. The version is the one the server was placed or started with.
  */
-export type FormationConsent = { environment: string, version: string, };
+export type FormationConsent = { environment: string, version: string, 
+/**
+ * The PC may read mail through the app (M-16).
+ */
+mail: boolean, };

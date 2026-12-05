@@ -2,7 +2,7 @@ pub(crate) use tsunagiai_claude::claude_code;
 pub(crate) use tsunagiai_core::{accounts, app_log, auth, identity, images, keychain, side_menu};
 pub(crate) use tsunagiai_database::database;
 pub(crate) use tsunagiai_jira as jira;
-pub(crate) use tsunagiai_mail::gmail;
+pub(crate) use tsunagiai_mail::{gmail, mail_push};
 #[cfg(test)]
 pub(crate) use tsunagiai_orca_fs::orca_e2ee;
 pub(crate) use tsunagiai_orca_fs::{

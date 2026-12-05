@@ -1656,6 +1656,52 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
     await waitForLog("formation-remote.json を読めません");
   });
 
+  // M-16: the switch 「メールを読ませる」 of each PC.
+  const mailSwitch = (environment: string) => $(`#formation-consent-items button.switch[data-formation-mail="${environment}"]`);
+
+  it("draws the mail switch of each PC as it is saved, off by default, named for the PC", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box"), { ...formationConsent("mac-studio"), mail: true }] });
+    await browser.waitUntil(async () => (await names()).length === 2);
+    expect(await textsOf("#formation-consent-items .formation-mail-label")).toEqual(["メールを読ませる", "メールを読ませる"]);
+    await expect(mailSwitch("box")).toHaveAttribute("role", "switch");
+    await expect(mailSwitch("box")).toHaveAttribute("aria-label", "box にメールを読ませる");
+    await expect(mailSwitch("box")).toHaveAttribute("aria-checked", "false");
+    await expect(mailSwitch("mac-studio")).toHaveAttribute("aria-checked", "true");
+    expect(await callsOf("formation_mail_set")).toEqual([]);
+  });
+
+  it("saves the mail switch with the environment and the new value, keeps it off while saving, and draws the list that comes back", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box"), formationConsent("mac-studio")] });
+    await browser.waitUntil(async () => (await names()).length === 2);
+    const set = await mock("formation_mail_set", holds);
+    await mailSwitch("mac-studio").click();
+    expect(await waitForCalls(set)).toEqual([{ environment: "mac-studio", enabled: true }]);
+    await expect(mailSwitch("mac-studio")).toBeDisabled();
+    await expect(mailSwitch("mac-studio")).toHaveAttribute("aria-checked", "true");
+    await expect(mailSwitch("box")).toHaveAttribute("aria-checked", "false");
+    await release(set, [formationConsent("box"), { ...formationConsent("mac-studio"), mail: true }]);
+    await expect(mailSwitch("mac-studio")).toBeEnabled();
+    await expect(mailSwitch("mac-studio")).toHaveAttribute("aria-checked", "true");
+    await expect(mailSwitch("box")).toHaveAttribute("aria-checked", "false");
+    await expect($(CARDS)).not.toExist();
+    const off = await mock("formation_mail_set", [formationConsent("box"), formationConsent("mac-studio")]);
+    await mailSwitch("mac-studio").click();
+    expect(await waitForCalls(off)).toEqual([{ environment: "mac-studio", enabled: false }]);
+    await expect(mailSwitch("mac-studio")).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows the words of a failed save of the mail switch on a card, and puts the switch back", async () => {
+    await openOrcaTab({ formation_consents: [formationConsent("box")] });
+    await browser.waitUntil(async () => (await names()).length === 1);
+    const reason = "メールの許可を保存できません";
+    const set = await mock("formation_mail_set", rejects(reason));
+    await mailSwitch("box").click();
+    expect(await waitForCalls(set)).toEqual([{ environment: "box", enabled: true }]);
+    await expect($(CARD)).toHaveText(expect.stringContaining(reason));
+    await expect(mailSwitch("box")).toBeEnabled();
+    await expect(mailSwitch("box")).toHaveAttribute("aria-checked", "false");
+  });
+
   // #1926: the button at the head of the card gives a consent to a saved environment that has none.
   const addButton = () => $("#formation-consent-add");
   const menuNames = () => textsOf('.menu button[role="menuitem"]');

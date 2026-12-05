@@ -33,7 +33,7 @@ use crate::{
         Client, PushHandler, PushRequest, STOPPED_LINE,
     },
     identity::IDENTIFIER,
-    keychain, lsp_plugin, orca, orca_link, orca_preview,
+    keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview,
 };
 
 /// The keychain service of the app's secret key, and the user of its item.
@@ -90,6 +90,9 @@ pub fn app_secret() -> Result<[u8; 32], String> {
 pub struct Pin {
     pub key: String,
     pub version: String,
+    /// The owner lets this PC read mail through the app (`list_inbox` and `get_thread` of its `tsunagiai-mcp`, M-16). Off until the owner turns it on, and a placement keeps what was set (`set_pin`).
+    #[serde(default)]
+    pub mail: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -139,13 +142,41 @@ fn change_pins(
     Ok(changed)
 }
 
-/// Pins `pin` for `environment`, in the place of the one pinned before.
-pub fn set_pin(config: &Path, environment: &str, pin: Pin) -> Result<(), String> {
+/// Pins `pin` for `environment`, in the place of the one pinned before, and answers the pin as it is kept. What the owner set for the PC (`mail`) stays as it was: a placement or a start of the server is not a change of it, and only `forget_pin` (a revocation) and `set_mail` change it.
+pub fn set_pin(config: &Path, environment: &str, pin: Pin) -> Result<Pin, String> {
+    let mut kept = None;
     change_pins(config, |all| {
+        let mail = all.get(environment).is_some_and(|before| before.mail);
+        let pin = Pin { mail, ..pin };
+        kept = Some(pin.clone());
         all.insert(environment.to_owned(), pin);
         true
-    })
-    .map(|_| ())
+    })?;
+    kept.ok_or_else(|| "pin was not written".to_owned())
+}
+
+/// Turns the permission of the PC of `environment` to read mail through the app on or off (M-16). An environment with no consent is refused: the permission lives in the pin that the consent made.
+pub fn set_mail(config: &Path, environment: &str, enabled: bool) -> Result<(), String> {
+    let mut found = false;
+    change_pins(config, |all| match all.get_mut(environment) {
+        Some(pin) => {
+            found = true;
+            let changed = pin.mail != enabled;
+            pin.mail = enabled;
+            changed
+        }
+        None => false,
+    })?;
+    if found {
+        Ok(())
+    } else {
+        Err(format!("環境「{environment}」には同意がありません"))
+    }
+}
+
+/// Whether the owner let the PC of `environment` read mail through the app (M-16). The push handler reads it at every push, so a switch turned off or a consent taken back stops the next one.
+pub fn mail_allowed(config: &Path, environment: &str) -> Result<bool, String> {
+    Ok(pins(config)?.get(environment).is_some_and(|pin| pin.mail))
 }
 
 /// Takes the pin of `environment` away; whether there was one.
@@ -452,9 +483,15 @@ fn pin_served(
                     "{what}: サーバーの版（{got}）が、置いた版と違います"
                 ));
             }
-            let pin = Pin { key, version: got };
-            set_pin(config, environment, pin.clone())?;
-            Ok(pin)
+            set_pin(
+                config,
+                environment,
+                Pin {
+                    key,
+                    version: got,
+                    mail: false,
+                },
+            )
         }
     }
 }
@@ -542,6 +579,8 @@ pub fn start(config: &Path, environment: &str) -> Result<Pin, String> {
 pub struct FormationConsent {
     pub environment: String,
     pub version: String,
+    /// The PC may read mail through the app (M-16).
+    pub mail: bool,
 }
 
 /// The consents given, in order of the environment's name.
@@ -551,6 +590,7 @@ pub fn consents(config: &Path) -> Result<Vec<FormationConsent>, String> {
         .map(|(environment, pin)| FormationConsent {
             environment,
             version: pin.version,
+            mail: pin.mail,
         })
         .collect())
 }
@@ -667,12 +707,28 @@ pub async fn formation_consent(
         Ok::<_, String>(FormationConsent {
             environment,
             version: pin.version,
+            mail: pin.mail,
         })
     })
     .await??;
     // The PC is agreed to now: its connection of pushes is opened at once (a failure is tried again by the clock).
     let _ = sync_pushes(&app, &kept_config, &kept_version).await;
     Ok(consent)
+}
+
+/// Turns on or off the permission of the PC of `environment` to read mail through the app (M-16, #2103) and answers the consents as they are now. An environment with no consent is refused.
+#[tauri::command]
+pub async fn formation_mail_set(
+    app: tauri::AppHandle,
+    environment: String,
+    enabled: bool,
+) -> Result<Vec<FormationConsent>, String> {
+    let config = config_dir(&app)?;
+    orca::blocking(move || {
+        set_mail(&config, &environment, enabled)?;
+        consents(&config)
+    })
+    .await?
 }
 
 /// Takes the consent of `environment` back (`revoke_with`) and answers the consents that are left.
@@ -1165,7 +1221,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to start a teammate (`teammate.start`, A-59, #1940) is checked again and started in a project of that environment (`teammate::answer_push`; the environment is the connection's, never a value of the request) and answered with the teammate, a request to close a teammate (`teammate.stop`, A-59, #1996) closes it only when the app started it in that environment (`teammate::answer_stop_push`; it gives no value back), a request to talk with or read a teammate and to make or remove a folder (`teammate.send`, `teammate.check`, `teammate.status`, `teammate.folder` and `teammate.folder_remove`, A-59, #2051) is answered through the CLI of Orca of that environment and only for the teammates and folders the app started in it (`teammate::answer_send_push` and its kin; the environment is the connection's, never a value of the request), a request to start the teammates of a group (`project_group.start`, A-59, #1941) is started in the projects of that environment in the group where no Claude session runs (`teammate::answer_group_push`) and answered with what was started, what already ran and what failed, a request of the groups is done for that PC (`project_groups::answer_push`), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
+/// What the app does with a push of `environment`: a request of the connections of the database screen (`db.profiles`) or a read only query on one (`db.query`, D-11, #1730) is answered as `db_profiles` and `db_query` are on this Mac (the hidden columns of the connection hide what they hide, and no push reads or writes them), a request to start a teammate (`teammate.start`, A-59, #1940) is checked again and started in a project of that environment (`teammate::answer_push`; the environment is the connection's, never a value of the request) and answered with the teammate, a request to close a teammate (`teammate.stop`, A-59, #1996) closes it only when the app started it in that environment (`teammate::answer_stop_push`; it gives no value back), a request to talk with or read a teammate and to make or remove a folder (`teammate.send`, `teammate.check`, `teammate.status`, `teammate.folder` and `teammate.folder_remove`, A-59, #2051) is answered through the CLI of Orca of that environment and only for the teammates and folders the app started in it (`teammate::answer_send_push` and its kin; the environment is the connection's, never a value of the request), a request to start the teammates of a group (`project_group.start`, A-59, #1941) is started in the projects of that environment in the group where no Claude session runs (`teammate::answer_group_push`) and answered with what was started, what already ran and what failed, a request of the groups is done for that PC (`project_groups::answer_push`), a request to read mail (`mail.inbox` and `mail.thread`, M-16, #2103) is answered as `list_inbox` and `get_thread` are on this Mac, only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`), a request of the language servers is done with the settings of that environment and answered with the settings as saved (`lsp_answer`), the request to open a preview is given to the screen of the development screen (`preview-open`), which answers it (with no value: `preview.open` gives none back), and every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1233,6 +1289,12 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                     .await
                     .map(Some);
             }
+            if let Some(parsed) = mail_push::MailPush::of(&request) {
+                let auth = tauri::Manager::state::<crate::auth::Auth>(&app);
+                return mail_answer(&config, &environment, parsed, &auth)
+                    .await
+                    .map(Some);
+            }
             if lsp_plugin::LspPush::of(&request).is_some() {
                 return orca::blocking(move || {
                     lsp_answer(&config, &environment, &request, || {
@@ -1249,6 +1311,23 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(|()| None)
         })
     })
+}
+
+/// The reason a PC that the owner did not let read mail is refused: the switch is off, or the consent is gone.
+const MAIL_NOT_ALLOWED: &str = "この PC にはメールの読み取りが許可されていません";
+
+/// What the app answers a push of the mail (`mail.inbox` and `mail.thread`, M-16, #2103) that came through the connection of `environment`: the switch of that environment is read first, at this push (`mail_allowed`), and a PC that is not let gets nothing, not even the reason a request could not be read. Then it answers as `list_inbox` and `get_thread` of `tsunagiai-mcp` do on this Mac (`MailPush::answer`). The environment is the connection's, never a value of the request.
+async fn mail_answer(
+    config: &Path,
+    environment: &str,
+    parsed: Result<mail_push::MailPush, String>,
+    auth: &crate::auth::Auth,
+) -> Result<Value, String> {
+    let (owned, name) = (config.to_owned(), environment.to_owned());
+    if !orca::blocking(move || mail_allowed(&owned, &name)).await?? {
+        return Err(MAIL_NOT_ALLOWED.to_owned());
+    }
+    parsed?.answer(config, auth).await
 }
 
 /// The saved environments that the app keeps a connection of pushes to: those the owner agreed to (they have a pinned key), among the saved ones that Orca lists now.
@@ -1461,6 +1540,7 @@ mod tests {
         let pin = |seed: u8, version: &str| Pin {
             key: key_text(seed),
             version: version.to_owned(),
+            mail: false,
         };
         set_pin(&config, "mac-studio", pin(1, "0.83.0")).unwrap();
         set_pin(&config, "mac-mini", pin(2, "0.83.0")).unwrap();
@@ -1500,6 +1580,7 @@ mod tests {
         let pin = Pin {
             key: key_text(1),
             version: "1.0.0".into(),
+            mail: false,
         };
         assert!(set_pin(&config, "x", pin).is_err());
         assert_eq!(
@@ -2041,6 +2122,106 @@ mod tests {
         assert_eq!(calls.len(), 1);
     }
 
+    // ---- the permission to read mail (M-16, #2103) ----
+
+    fn mail_pin(seed: u8) -> Pin {
+        Pin {
+            key: key_text(seed),
+            version: "1.2.3".to_owned(),
+            mail: false,
+        }
+    }
+
+    #[test]
+    fn a_pin_of_an_old_file_has_no_permission_to_read_mail() {
+        let old = r#"{"environments":{"a":{"key":"k","version":"1.0.0"}}}"#;
+        assert!(!parse_pins(old).unwrap()["a"].mail);
+        let on = r#"{"environments":{"a":{"key":"k","version":"1.0.0","mail":true}}}"#;
+        assert!(parse_pins(on).unwrap()["a"].mail);
+    }
+
+    #[test]
+    fn the_permission_is_set_per_environment_and_a_placement_keeps_it() {
+        let config = temp_dir("mail-set");
+        assert!(set_mail(&config, "pc-a", true)
+            .unwrap_err()
+            .contains("同意がありません"));
+        assert!(!mail_allowed(&config, "pc-a").unwrap());
+        set_pin(&config, "pc-a", mail_pin(1)).unwrap();
+        set_pin(&config, "pc-b", mail_pin(2)).unwrap();
+        set_mail(&config, "pc-a", true).unwrap();
+        assert!(mail_allowed(&config, "pc-a").unwrap());
+        assert!(!mail_allowed(&config, "pc-b").unwrap());
+        // A placement or a start pins a new key and version, and the owner's switch stays.
+        let kept = set_pin(
+            &config,
+            "pc-a",
+            Pin {
+                version: "1.2.4".into(),
+                ..mail_pin(3)
+            },
+        )
+        .unwrap();
+        assert!(kept.mail);
+        assert_eq!(kept.version, "1.2.4");
+        assert!(mail_allowed(&config, "pc-a").unwrap());
+        assert_eq!(
+            consents(&config)
+                .unwrap()
+                .iter()
+                .map(|c| c.mail)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+        set_mail(&config, "pc-a", false).unwrap();
+        assert!(!mail_allowed(&config, "pc-a").unwrap());
+        // A revocation takes the pin and the switch with it: a new consent starts off.
+        set_mail(&config, "pc-a", true).unwrap();
+        forget_pin(&config, "pc-a").unwrap();
+        assert!(!mail_allowed(&config, "pc-a").unwrap());
+        set_pin(&config, "pc-a", mail_pin(4)).unwrap();
+        assert!(!mail_allowed(&config, "pc-a").unwrap());
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_push_of_mail_is_answered_only_for_an_environment_that_is_let() {
+        let config = temp_dir("mail-answer");
+        let auth = crate::auth::Auth::new();
+        let inbox = || mail_push::MailPush::of(&mail_push::inbox_push()).unwrap();
+        // No consent, a consent with the switch off, and another environment's switch: refused, and nothing is read.
+        assert_eq!(
+            mail_answer(&config, "pc-a", inbox(), &auth).await,
+            Err(MAIL_NOT_ALLOWED.to_owned())
+        );
+        set_pin(&config, "pc-a", mail_pin(1)).unwrap();
+        set_pin(&config, "pc-b", mail_pin(2)).unwrap();
+        set_mail(&config, "pc-b", true).unwrap();
+        assert_eq!(
+            mail_answer(&config, "pc-a", inbox(), &auth).await,
+            Err(MAIL_NOT_ALLOWED.to_owned())
+        );
+        // A PC that is not let is told nothing of why a request could not be read.
+        assert_eq!(
+            mail_answer(&config, "pc-a", Err("依頼を読めませんでした".into()), &auth).await,
+            Err(MAIL_NOT_ALLOWED.to_owned())
+        );
+        // A PC that is let gets the inbox, and a request that cannot be read is refused with its reason.
+        let value = mail_answer(&config, "pc-b", inbox(), &auth).await.unwrap();
+        assert!(value.get("historyIds").is_none());
+        assert_eq!(
+            mail_answer(&config, "pc-b", Err("依頼を読めませんでした".into()), &auth).await,
+            Err("依頼を読めませんでした".to_owned())
+        );
+        // Turned off, the next push is refused.
+        set_mail(&config, "pc-b", false).unwrap();
+        assert_eq!(
+            mail_answer(&config, "pc-b", inbox(), &auth).await,
+            Err(MAIL_NOT_ALLOWED.to_owned())
+        );
+        std::fs::remove_dir_all(&config).unwrap();
+    }
+
     // ---- the consent of the owner (#893) ----
 
     #[test]
@@ -2050,6 +2231,7 @@ mod tests {
         let pin = |seed: u8, version: &str| Pin {
             key: key_text(seed),
             version: version.to_owned(),
+            mail: false,
         };
         set_pin(&config, "mac-studio", pin(1, "0.83.0")).unwrap();
         set_pin(&config, "box", pin(2, "0.84.0")).unwrap();
@@ -2058,11 +2240,13 @@ mod tests {
             [
                 FormationConsent {
                     environment: "box".into(),
-                    version: "0.84.0".into()
+                    version: "0.84.0".into(),
+                    mail: false,
                 },
                 FormationConsent {
                     environment: "mac-studio".into(),
-                    version: "0.83.0".into()
+                    version: "0.83.0".into(),
+                    mail: false,
                 }
             ]
         );
@@ -2135,6 +2319,7 @@ mod tests {
                 Pin {
                     key: key_text(1),
                     version: "0.83.0".into(),
+                    mail: false,
                 },
             )
             .unwrap();
@@ -2270,7 +2455,8 @@ mod tests {
             pin,
             Pin {
                 key: key_text(7),
-                version: "1.2.3".into()
+                version: "1.2.3".into(),
+                mail: false,
             }
         );
         assert_eq!(pins(&config).unwrap()["mac-studio"], pin);
@@ -2351,6 +2537,7 @@ mod tests {
             Pin {
                 key: key_text(1),
                 version: "1.2.2".into(),
+                mail: false,
             },
         )
         .unwrap();
@@ -2364,7 +2551,8 @@ mod tests {
             pin,
             Pin {
                 key: key_text(9),
-                version: "1.2.3".into()
+                version: "1.2.3".into(),
+                mail: false,
             }
         );
         assert_eq!(pins(&config).unwrap()["mac-studio"], pin);
@@ -2477,6 +2665,7 @@ mod tests {
                 Pin {
                     key: STANDARD.encode(public_of(key_of)),
                     version: version.into(),
+                    mail: false,
                 },
             )
             .unwrap();
@@ -2577,6 +2766,7 @@ mod tests {
             Pin {
                 key: key_text(1),
                 version: "1.2.3".into(),
+                mail: false,
             },
         )
         .unwrap();
@@ -2719,8 +2909,10 @@ mod tests {
                     Pin {
                         key: server_public.clone(),
                         version: "1.2.3".into(),
+                        mail: false,
                     },
                 )
+                .map(|_| ())
             })
         };
         let mut client = pcs.connect(&act).await.unwrap();
@@ -3036,6 +3228,7 @@ mod tests {
         let pin = |seed: u8| Pin {
             key: key_text(seed),
             version: "1.2.3".to_owned(),
+            mail: false,
         };
         let pins = BTreeMap::from([("pc-a".to_owned(), pin(1)), ("gone".to_owned(), pin(2))]);
         let saved = ["pc-a", "pc-b"].map(str::to_owned);

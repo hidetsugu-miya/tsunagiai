@@ -7,7 +7,8 @@ pub use tsunagiai_core::{accounts, app_log, identity, images, markdown_patch};
 pub use tsunagiai_database::database;
 pub use tsunagiai_jira as jira;
 pub use tsunagiai_mail::{
-    calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_send,
+    calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_push,
+    mail_send,
 };
 pub use tsunagiai_notion::notion;
 pub use tsunagiai_orca::{
@@ -649,6 +650,7 @@ pub fn run() {
             formation_remote::formation_consents,
             formation_remote::formation_consent,
             formation_remote::formation_consent_revoke,
+            formation_remote::formation_mail_set,
             set_badge
         ])
         .build(tauri::generate_context!())

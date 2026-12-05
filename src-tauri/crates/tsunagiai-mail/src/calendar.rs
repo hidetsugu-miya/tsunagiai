@@ -117,8 +117,8 @@ fn clip_description(text: String) -> String {
 const CLAUDE_DESCRIPTION_MAX: usize = 1_000;
 
 /// The mark that `clip_for_claude` ends a cut text with is `CLIP_MARK_HEAD`, the number of characters left out, and `CLIP_MARK_TAIL`.
-const CLIP_MARK_HEAD: &str = "…（長いため、残り ";
-const CLIP_MARK_TAIL: &str = " 文字を省きました）";
+pub(crate) const CLIP_MARK_HEAD: &str = "…（長いため、残り ";
+pub(crate) const CLIP_MARK_TAIL: &str = " 文字を省きました）";
 
 /// `text` cut to `CLAUDE_DESCRIPTION_MAX` characters, with a mark that says how many were left out; a text that fits is as it is.
 fn clip_for_claude(text: &str) -> String {
