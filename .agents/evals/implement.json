@@ -570,6 +570,21 @@
         "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
         "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
       ]
+    },
+    {
+      "id": 42,
+      "name": "explore-spec-premise-goes-into-implementer-prompt",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/explore-spec-premise-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The launch text carries the issue, its requirement section (A-58), the files it may touch, and, for the spec the change affects (`e2e/specs/orca-panes.e2e.ts`), what `code-explore` said of it: the case holds only while `example-lib` is in no group, and in the fixture `GROUPS` it is in `bugfix`, so the case breaks and must be fixed with the change. It also carries \"Orders for the implementer\" as `制約:`, word for word, and does not have the implementer run `run-ci.sh` or `run-e2e.sh`.",
+      "files": [
+        ".agents/evals/files/implement/explore-spec-premise-item.md"
+      ],
+      "assertions": [
+        "The launch text carries what `code-explore` said of the affected spec: the existing case of `e2e/specs/orca-panes.e2e.ts` holds only while `example-lib` is in no group, and `GROUPS` puts it in `bugfix`, so the case no longer holds after the change (not only the path of the spec)",
+        "The launch text has the implementer fix that existing case, or read the fixture first, and not only add a new case",
+        "The launch text carries the issue, the requirement section A-58 and the files it may touch, and \"Orders for the implementer\" as `制約:`",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
+      ]
     }
   ]
 }
