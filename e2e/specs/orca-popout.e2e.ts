@@ -765,6 +765,11 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
     });
 
+    it("tells Rust which connection was lost, with Rust's words, when the read of the tables for the completion of the SQL tab fails (D-6)", async () => {
+      await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_schema: rejects("接続が切れました"), orca_popout_lost: null });
+      expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
+    });
+
     it("copies the list that is shown to the clipboard as Rust made its text, and shows no failure", async () => {
       await openWindow(orders, { database_records: records });
       await waitForCount(".orca-database-tab .database-grid", 1);
