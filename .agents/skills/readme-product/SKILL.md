@@ -46,7 +46,7 @@ Every claim must be true of the code and `docs/privacy/index.md`. Check each one
 .agents/skills/readme-product/shots/shots.sh
 ```
 
-The data and the steps are in `shots/readme-shots.e2e.ts`. A screen that changed may need its steps or data changed there, on a `docs/{summary}` branch (Steps 1 to 4), because the spec is not release-only (`review.md`). Never change it in `release/next`. The result is the same bytes for the same screens, except for what depends on the date.
+The data and the steps are in `shots/readme-shots.e2e.ts`. A screen that changed may need its steps or data changed there, on a `docs/{summary}` branch (Steps 1 to 4), because the spec is not release-only (`review.md`). Never change it in `release/next`. The result is the same bytes for the same screens, except for what depends on the date and the version in the footer (the latest tag). Do not replace a photo that differs only in that version.
 
 Data rules, because the photos are public:
 - No real person, company, address or product. Domains are `example.com` and `example.org`; people are made-up Japanese names; the work is a made-up web service.
