@@ -15,6 +15,7 @@ import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
+import { closeLabelEdit } from "./project-labels.js";
 import { showOrca, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
@@ -85,6 +86,8 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   // The same for the Claude pane of the Todo prompt screen, which "戻る" and the sidebar leave through here.
   hidePromptClaude();
   if (name !== "orca") {
+    // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
+    closeLabelEdit();
     // The language server's settings are read by the clock only while the Orca screen is shown (A-34).
     pauseLsp();
     watchFiles();

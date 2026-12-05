@@ -2290,6 +2290,18 @@ describe("orca: the label of a project (A-56)", () => {
     expect(await callsOf(set)).toEqual([]);
   });
 
+  it("closes when another screen is shown with the keys, which sends no press, and writes nothing", async () => {
+    await openStopped();
+    const set = await mock("project_label_set", []);
+    await openEdit("example-app");
+    // The keys move to the sidebar's button and Enter presses it: no pointerdown reaches the page.
+    await browser.execute(() => document.getElementById("nav-todo")!.focus());
+    await browser.keys("Enter");
+    await expect($("#todo")).toBeDisplayed();
+    await waitForCount(POP, 0);
+    expect(await callsOf(set)).toEqual([]);
+  });
+
   describe("under a list that is drawn again", () => {
     const studioOnly = { target: "Studio", environments: ["Studio"], local: beside([], []) };
     const trees = () => [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "main")];
