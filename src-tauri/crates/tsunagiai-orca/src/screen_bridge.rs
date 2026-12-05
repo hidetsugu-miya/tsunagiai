@@ -100,7 +100,8 @@ pub enum Request {
         /// Only with `branch`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
-        /// Claude only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
         /// Claude only.
@@ -249,12 +250,13 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             agent,
             branch,
             base,
+            model,
             effort,
             add_dirs,
             ..
         } => {
             crate::teammate::check(project, prompt, name.as_deref())?;
-            let extras = teammate_extras(agent, branch, base, effort, add_dirs);
+            let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
             crate::teammate::check_extras(&extras, environment.as_deref()).map(|_| ())
         }
         Request::ProjectGroupStart { group, prompt, .. } => {
@@ -448,6 +450,7 @@ fn teammate_extras(
     agent: &Option<String>,
     branch: &Option<String>,
     base: &Option<String>,
+    model: &Option<String>,
     effort: &Option<String>,
     add_dirs: &Option<Vec<String>>,
 ) -> crate::teammate::Extras {
@@ -455,6 +458,7 @@ fn teammate_extras(
         agent: agent.clone(),
         branch: branch.clone(),
         base: base.clone(),
+        model: model.clone(),
         effort: effort.clone(),
         add_dirs: add_dirs.clone().unwrap_or_default(),
     }
@@ -763,11 +767,12 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     agent,
                     branch,
                     base,
+                    model,
                     effort,
                     add_dirs,
                 } = &request
                 {
-                    let extras = teammate_extras(agent, branch, base, effort, add_dirs);
+                    let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
                     return teammate_answer(
                         crate::teammate::start_here(
                             &app,
@@ -1291,6 +1296,7 @@ mod tests {
             agent: None,
             branch: None,
             base: None,
+            model: None,
             effort: None,
             add_dirs: None,
         }
@@ -1306,6 +1312,7 @@ mod tests {
             agent: None,
             branch: None,
             base: None,
+            model: None,
             effort: None,
             add_dirs: None,
         }
@@ -1346,6 +1353,7 @@ mod tests {
             agent: None,
             branch: None,
             base: None,
+            model: None,
             effort: None,
             add_dirs: None,
         };
@@ -1377,6 +1385,7 @@ mod tests {
             agent: Some(agent.into()),
             branch: None,
             base: None,
+            model: None,
             effort: None,
             add_dirs: None,
         };
@@ -2148,10 +2157,11 @@ mod tests {
             agent: agent.map(str::to_owned),
             branch: Some("feat/a".into()),
             base: Some("origin/main".into()),
+            model: Some("claude-opus-4-6".into()),
             effort: Some("high".into()),
             add_dirs: Some(vec!["/d/one".into(), "/d/two".into()]),
         };
-        let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"branch":"feat/a","base":"origin/main","effort":"high","add_dirs":["/d/one","/d/two"]}"#;
+        let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"branch":"feat/a","base":"origin/main","model":"claude-opus-4-6","effort":"high","add_dirs":["/d/one","/d/two"]}"#;
         assert_eq!(
             serde_json::from_str::<Request>(json).unwrap(),
             with(None, None)
@@ -2161,6 +2171,26 @@ mod tests {
         assert_eq!(check(&with(Some("pc"), None), &RULES), Ok(()));
         assert!(check(&with(None, Some("antigravity")), &RULES).is_err());
         assert!(check(&with(Some("pc"), Some("antigravity")), &RULES).is_err());
+        // Antigravity accepts model alone and model + effort, and refuses effort without model.
+        let agy_model_effort = Request::TeammateStart {
+            project: "/w/a".into(),
+            prompt: "p".into(),
+            name: None,
+            environment: None,
+            caller_terminal: None,
+            agent: Some("antigravity".into()),
+            branch: None,
+            base: None,
+            model: Some("gemini-3.1-pro".into()),
+            effort: Some("high".into()),
+            add_dirs: None,
+        };
+        assert_eq!(check(&agy_model_effort, &RULES), Ok(()));
+        let mut agy_effort_only = agy_model_effort;
+        if let Request::TeammateStart { model, .. } = &mut agy_effort_only {
+            *model = None;
+        }
+        assert!(check(&agy_effort_only, &RULES).is_err());
         let refused = |change: fn(&mut Request)| {
             let mut request = with(None, None);
             change(&mut request);
@@ -2169,6 +2199,11 @@ mod tests {
         assert!(refused(|r| {
             if let Request::TeammateStart { branch, .. } = r {
                 *branch = Some("-x".into());
+            }
+        }));
+        assert!(refused(|r| {
+            if let Request::TeammateStart { model, .. } = r {
+                *model = Some("-bad".into());
             }
         }));
         assert!(refused(|r| {
