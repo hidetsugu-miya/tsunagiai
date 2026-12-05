@@ -3090,11 +3090,12 @@ function chooseWorktree(anchor: Element, key: string, environment: string | null
   else openWorktreeDialog(anchor, mine, null, act);
 }
 
-// Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo.
-async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string) {
+// Adds `target` to `from`'s group: appends to a persisted group or creates a persistent group named after `from` when solo. With `keepOtherGroup`, a target that is already in another group stays there (A-59: the AI's start never regroups the owner's projects).
+async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string, keepOtherGroup = false) {
   if (targetKey !== null && fromKey === targetKey && fromEnv === targetEnv) return;
   const fromGroup = groupOfProject(fromEnv, fromKey);
   const targetGroup = targetKey !== null ? groupOfProject(targetEnv, targetKey) : null;
+  if (keepOtherGroup && targetGroup !== null && targetGroup.name !== fromGroup?.name) return;
   const targetPath = targetGroup?.path ?? (targetKey !== null ? projectPathOf(targetEnv, targetKey) : null) ?? fallbackPath;
   if (fromGroup !== null) {
     if (targetGroup?.name === fromGroup.name) return;
@@ -3132,7 +3133,7 @@ async function handleTeammateStarted(payload: TeammateStarted) {
   if (targetKey === fromKey && targetEnv === fromEnv) return;
   if (targetKey === null && fromEnv === targetEnv && (caller.path.replace(/\/+$/, "") || "/") === cleanPath) return;
   try {
-    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path);
+    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path, true);
   } catch (e) {
     showFailure("orca", e);
     return;
