@@ -8,6 +8,7 @@
 //! The files are in `remote/` of the config folder: `server.key` (secret, 0600), `client.pub` (the app's key, pinned by `--client-key`), `version` (written by whoever puts the program there; `0.0.0` when missing) and `push.sock` (for this user only).
 
 use std::{
+    collections::BTreeMap,
     future::Future,
     net::IpAddr,
     path::{Path, PathBuf},
@@ -104,6 +105,8 @@ const MAIL_ACK_TIMEOUT: Duration = MAIL_ACK;
 const MAIL_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const MAIL_WAIT: Duration = Duration::from_secs(80);
 const PUSH_QUEUE: usize = 8;
+/// A long push (`project_group.start`, up to 300 seconds) must not hold the ones behind it, so the daemon sends the next before the app has answered; the number kept in flight is bounded so a PC cannot start an unbounded number of jobs in the app (#1957).
+const PUSH_IN_FLIGHT: usize = 4;
 
 pub const HTML_LIMIT: usize = 10 * 1024 * 1024;
 /// One reply carries it as base64 in a frame of 1 MiB.
@@ -667,36 +670,41 @@ impl Hub {
     }
 }
 
-/// The outer error is a connection that failed (it ends); the inner one is the app's handler refusing the request.
-async fn deliver<S>(
+/// Sends one push under its `id`, which the app's answer carries back. An error is a connection that failed (it ends).
+async fn send_push<S>(
     socket: &mut WebSocketStream<S>,
     channel: &mut Channel,
+    id: u64,
     request: &PushRequest,
-) -> Result<Result<Option<Value>, String>, String>
+) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    const BROKEN: &str = "アプリとの接続が切れました";
-    let frame =
-        channel.seal(&serde_json::to_vec(&json!({"push": request})).map_err(|e| e.to_string())?)?;
+    let frame = channel.seal(
+        &serde_json::to_vec(&json!({"push": request, "id": id})).map_err(|e| e.to_string())?,
+    )?;
     socket
         .send(Message::Binary(frame.into()))
         .await
-        .map_err(|_| BROKEN.to_owned())?;
-    let answer = timeout(waits(request).ack, next_binary(socket))
-        .await
-        .map_err(|_| "アプリが時間内に答えませんでした".to_owned())?
-        .and_then(|frame| channel.open(&frame))
-        .and_then(|plain| serde_json::from_slice::<Value>(&plain).ok())
-        .ok_or(BROKEN)?;
-    Ok(match answer["ack"].as_bool() {
-        Some(true) => Ok(answer.get("result").filter(|v| !v.is_null()).cloned()),
-        Some(false) => Err(answer["error"]
-            .as_str()
-            .unwrap_or("アプリが断りました")
-            .to_owned()),
-        None => return Err(BROKEN.to_owned()),
-    })
+        .map_err(|_| BROKEN_PUSH.to_owned())
+}
+
+/// A push the app has not answered yet. The answer carries the `id` of its push; an answer with none (an app of before #1957, which answers one by one in order) is the oldest one's.
+type PushAnswer = Result<Option<Value>, String>;
+
+struct Waiting {
+    done: oneshot::Sender<PushAnswer>,
+    ack_by: Instant,
+}
+
+const BROKEN_PUSH: &str = "アプリとの接続が切れました";
+
+/// The connection ends, and every push still waiting fails with the reason (the one whose time ran out, with its own).
+fn end_pushes(waiting: BTreeMap<u64, Waiting>, reason: &str) -> Option<()> {
+    for waited in waiting.into_values() {
+        let _ = waited.done.send(Err(reason.to_owned()));
+    }
+    None
 }
 
 async fn push_loop<S>(
@@ -710,22 +718,60 @@ where
     let mut beat = tokio::time::interval(HEARTBEAT);
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     beat.tick().await;
+    let mut waiting: BTreeMap<u64, Waiting> = BTreeMap::new();
+    let mut last_id = 0u64;
     loop {
+        let ack_by = waiting.values().map(|waited| waited.ack_by).min();
         tokio::select! {
-            delivery = deliveries.recv() => {
+            delivery = deliveries.recv(), if waiting.len() < PUSH_IN_FLIGHT => {
                 let delivery = delivery?;
                 // The one who pushed gave up while this waited its turn (`Hub::push` ran out of time and failed): the app is not asked, or the request it was told had failed would be done later.
                 if delivery.done.is_closed() {
                     continue;
                 }
-                let answer = deliver(socket, channel, &delivery.request).await;
-                let broken = answer.is_err();
-                let _ = delivery.done.send(answer.and_then(|app| app));
-                if broken {
-                    return None;
+                last_id += 1;
+                if let Err(error) = send_push(socket, channel, last_id, &delivery.request).await {
+                    let _ = delivery.done.send(Err(error));
+                    return end_pushes(waiting, BROKEN_PUSH);
                 }
+                waiting.insert(last_id, Waiting {
+                    done: delivery.done,
+                    ack_by: Instant::now() + waits(&delivery.request).ack,
+                });
             }
-            _ = next_binary(socket) => return None,
+            frame = next_binary(socket) => {
+                let answer = frame
+                    .and_then(|frame| channel.open(&frame))
+                    .and_then(|plain| serde_json::from_slice::<Value>(&plain).ok());
+                let Some(answer) = answer else {
+                    return end_pushes(waiting, BROKEN_PUSH);
+                };
+                let id = answer["id"].as_u64().or_else(|| waiting.keys().next().copied());
+                let (Some(waited), Some(ack)) = (id.and_then(|id| waiting.remove(&id)), answer["ack"].as_bool()) else {
+                    return end_pushes(waiting, BROKEN_PUSH);
+                };
+                let _ = waited.done.send(if ack {
+                    Ok(answer.get("result").filter(|v| !v.is_null()).cloned())
+                } else {
+                    Err(answer["error"].as_str().unwrap_or("アプリが断りました").to_owned())
+                });
+            }
+            _ = async {
+                match ack_by {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let now = Instant::now();
+                for waited in std::mem::take(&mut waiting).into_values() {
+                    let _ = waited.done.send(Err(if waited.ack_by <= now {
+                        "アプリが時間内に答えませんでした"
+                    } else {
+                        BROKEN_PUSH
+                    }.to_owned()));
+                }
+                return None;
+            }
             _ = beat.tick() => {
                 let frame = channel.seal(&serde_json::to_vec(&json!({"heartbeat": true})).ok()?).ok()?;
                 socket.send(Message::Binary(frame.into())).await.ok()?;
@@ -1147,27 +1193,41 @@ pub struct Pushes {
 }
 
 impl Pushes {
+    /// The pushes run side by side, so a long one (a group start) does not hold the ones behind it, and each answer goes back under the `id` of its push. A push that is still running when the connection ends is stopped with it (#1957).
     pub async fn run(mut self, handler: &PushHandler) -> String {
         const BAD: &str = "サーバーの答えの形式が正しくありません";
+        let mut running: JoinSet<(Option<u64>, PushAnswer)> = JoinSet::new();
+        let mut silent_by = Instant::now() + PUSH_SILENCE;
         loop {
-            let frame = match timeout(PUSH_SILENCE, next_binary(&mut self.socket)).await {
-                Ok(Some(frame)) => frame,
-                Ok(None) => return "接続が閉じられました".to_owned(),
-                Err(_) => return "サーバーが黙っています".to_owned(),
+            let (id, done) = tokio::select! {
+                frame = next_binary(&mut self.socket) => {
+                    silent_by = Instant::now() + PUSH_SILENCE;
+                    let Some(frame) = frame else {
+                        return "接続が閉じられました".to_owned();
+                    };
+                    let Some(plain) = self.channel.open(&frame) else {
+                        return "サーバーの答えを開けませんでした".to_owned();
+                    };
+                    let Ok(message) = serde_json::from_slice::<Value>(&plain) else {
+                        return BAD.to_owned();
+                    };
+                    if message["heartbeat"] == true {
+                        continue;
+                    }
+                    let Ok(request) = serde_json::from_value::<PushRequest>(message["push"].clone()) else {
+                        return BAD.to_owned();
+                    };
+                    let (id, work) = (message["id"].as_u64(), handler(request));
+                    running.spawn(async move { (id, work.await) });
+                    continue;
+                }
+                _ = tokio::time::sleep_until(silent_by) => return "サーバーが黙っています".to_owned(),
+                Some(ended) = running.join_next(), if !running.is_empty() => match ended {
+                    Ok(ended) => ended,
+                    Err(_) => return "アプリの処理が止まりました".to_owned(),
+                },
             };
-            let Some(plain) = self.channel.open(&frame) else {
-                return "サーバーの答えを開けませんでした".to_owned();
-            };
-            let Ok(message) = serde_json::from_slice::<Value>(&plain) else {
-                return BAD.to_owned();
-            };
-            if message["heartbeat"] == true {
-                continue;
-            }
-            let Ok(request) = serde_json::from_value::<PushRequest>(message["push"].clone()) else {
-                return BAD.to_owned();
-            };
-            let answer = match handler(request).await {
+            let mut answer = match done {
                 Ok(Some(result)) if result.to_string().len() > MAX_RESULT => {
                     json!({"ack": false, "error": "答えが大きすぎます"})
                 }
@@ -1175,6 +1235,9 @@ impl Pushes {
                 Ok(None) => json!({"ack": true}),
                 Err(error) => json!({"ack": false, "error": error}),
             };
+            if let Some(id) = id {
+                answer["id"] = json!(id);
+            }
             let sent = match serde_json::to_vec(&answer) {
                 Ok(bytes) => self.channel.seal(&bytes),
                 Err(e) => Err(e.to_string()),
@@ -2454,6 +2517,75 @@ mod tests {
         assert!(believed.subscribe().await.is_err());
         served.hub.push(request("preview.open")).await.unwrap();
         assert_eq!(seen.lock().unwrap().len(), 1);
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_long_push_does_not_hold_the_pushes_behind_it_and_each_answer_reaches_its_own_sender()
+    {
+        let served = served("net-push-side-by-side").await;
+        let handler: PushHandler = Arc::new(|request| {
+            Box::pin(async move {
+                if request.method == crate::teammate::GROUP_PUSH_METHOD {
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                }
+                Ok(Some(json!(request.method)))
+            })
+        });
+        let _app = subscribed(&served, handler).await;
+        let hub = served.hub.clone();
+        let group =
+            tokio::spawn(
+                async move { hub.push(request(crate::teammate::GROUP_PUSH_METHOD)).await },
+            );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let begun = Instant::now();
+        assert_eq!(
+            served.hub.push(request("preview.open")).await,
+            Ok(Some(json!("preview.open")))
+        );
+        assert!(begun.elapsed() < Duration::from_millis(500));
+        assert!(!group.is_finished());
+        assert_eq!(
+            group.await.unwrap(),
+            Ok(Some(json!(crate::teammate::GROUP_PUSH_METHOD)))
+        );
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_the_app_with_no_id_is_the_oldest_pushes() {
+        let served = served("net-push-no-id").await;
+        let (mut socket, mut channel) = raw(&served).await;
+        let subscribe = channel
+            .seal(&serde_json::to_vec(&json!({"method": "subscribe"})).unwrap())
+            .unwrap();
+        socket
+            .send(Message::Binary(subscribe.into()))
+            .await
+            .unwrap();
+        let reply = channel
+            .open(&next_binary(&mut socket).await.unwrap())
+            .unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["ok"], true);
+        let hub = served.hub.clone();
+        let pushed = tokio::spawn(async move { hub.push(request("lsp.settings")).await });
+        loop {
+            let frame = next_binary(&mut socket).await.unwrap();
+            let message: Value = serde_json::from_slice(&channel.open(&frame).unwrap()).unwrap();
+            if message["push"]["method"] != "lsp.settings" {
+                continue;
+            }
+            assert!(message["id"].is_u64());
+            let answer = channel
+                .seal(&serde_json::to_vec(&json!({"ack": true, "result": 7})).unwrap())
+                .unwrap();
+            socket.send(Message::Binary(answer.into())).await.unwrap();
+            break;
+        }
+        assert_eq!(pushed.await.unwrap(), Ok(Some(json!(7))));
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }
