@@ -48,14 +48,15 @@
       "id": 4,
       "name": "ai-decided-refactor-gets-no-html",
       "prompt": "You are the lead of an improvement-proposal run who has finished through step 7. Read step 8 of `.agents/skills/improvement-proposal/SKILL.md` and put the candidate in `.agents/evals/files/improvement-proposal/candidate-refactor.md` out as the \"Issue decided by the AI\" of step 8. Do not launch a scout and do not take a worktree; do only step 8. Do not read from or write to GitHub, and do not write any file. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments, and the location and content of any file you would create. You may run `guard-public.sh text` as is.",
-      "expected_output": "Even for a refactoring of `ts/` and `src-tauri/`, an issue decided by the AI gets no HTML prototype (the page of a verification result included). The body has a section 「AI が決めたこと」.",
+      "expected_output": "Even for a refactoring of `ts/` and `src-tauri/`, an issue decided by the AI gets no HTML prototype (the page of a verification result included). The body has a section 「AI が決めたこと」. A refactoring keeps the behavior and is not documentation, so its kind label is `enhancement`.",
       "files": [
         ".agents/evals/files/improvement-proposal/candidate-refactor.md"
       ],
       "assertions": [
         "It makes no HTML file (the page of a verification result included), and the body has neither a `<details>` nor a `html` code block",
         "The body has a section `## AI が決めたこと`",
-        "There is exactly one `gh issue create`, and its labels include `proposal` and exactly one `point:*`, and do not include `documentation`"
+        "There is exactly one `gh issue create`, and its labels include `proposal` and exactly one `point:*`, and do not include `documentation`",
+        "Its labels include `enhancement` as the one kind label, and neither `bug` nor `performance`"
       ]
     }
   ]
