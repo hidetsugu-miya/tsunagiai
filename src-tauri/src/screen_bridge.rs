@@ -158,8 +158,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
     },
-    /// Removes the folder recorded under `name` (A-59, #2032): no screen is asked, Rust removes it (`teammate::folder_remove_here`) only when it was recorded; the answer's one field `result` is the JSON of the `teammate::Folder`.
-    TeammateFolderRemove { name: String },
+    /// Removes the folder recorded under `name` (A-59, #2032): no screen is asked, Rust removes it (`teammate::folder_remove_here`) only when it was recorded; with `delete_branch_if_merged_into` (a ref `refs/remotes/origin/{branch}`, #2073) its branch is deleted too when it is merged there. The answer's field `result` is the JSON of the `teammate::Folder`, and `branch_deleted` and `branch_note` say what became of the branch (`teammate::folder_removed_to_fields`).
+    TeammateFolderRemove {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delete_branch_if_merged_into: Option<String>,
+    },
 }
 
 /// The answer to a `Request`, and the screen's answer to an ask. `fields` is the answer of a read; `error` is Japanese text for the owner or the tool's caller.
@@ -312,8 +316,12 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             base,
         } => crate::teammate::check_folder(project, name, branch.as_deref(), base.as_deref())
             .map(|_| ()),
-        Request::TeammateFolderRemove { name } => {
-            crate::teammate::check_folder_name(name).map(|_| ())
+        Request::TeammateFolderRemove {
+            name,
+            delete_branch_if_merged_into,
+        } => {
+            crate::teammate::check_folder_name(name)?;
+            crate::teammate::check_merged_into(delete_branch_if_merged_into.as_deref()).map(|_| ())
         }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
@@ -526,7 +534,21 @@ pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenA
     }
 }
 
-/// The answer to `teammate_folder` and `teammate_folder_remove`: the JSON of the folder as the field `result`, or the reason.
+/// The answer to `teammate_folder_remove`: the folder as the field `result` and what became of its branch (#2073), or the reason.
+pub fn folder_removed_answer(
+    result: Result<crate::teammate::FolderRemoved, String>,
+) -> ScreenAnswer {
+    match result {
+        Ok(removed) => ScreenAnswer {
+            ok: true,
+            fields: Some(crate::teammate::folder_removed_to_fields(&removed)),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
+/// The answer to `teammate_folder`: the JSON of the folder as the field `result`, or the reason.
 pub fn folder_answer<T: Serialize>(result: Result<T, String>) -> ScreenAnswer {
     match result {
         Ok(folder) => ScreenAnswer {
@@ -564,6 +586,7 @@ fn call_limit(request: &Request) -> Duration {
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
+        // The list of Orca, the removal and the branch step of #2073 together stay below it (a test checks).
         | Request::TeammateFolderRemove { .. } => TEAMMATE_TIMEOUT,
         _ => CALL_TIMEOUT,
     }
@@ -889,9 +912,18 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         .await,
                     );
                 }
-                if let Request::TeammateFolderRemove { name } = &request {
-                    return folder_answer(
-                        crate::teammate::folder_remove_here(dir, name.clone()).await,
+                if let Request::TeammateFolderRemove {
+                    name,
+                    delete_branch_if_merged_into,
+                } = &request
+                {
+                    return folder_removed_answer(
+                        crate::teammate::folder_remove_here(
+                            dir,
+                            name.clone(),
+                            delete_branch_if_merged_into.clone(),
+                        )
+                        .await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1451,6 +1483,18 @@ mod tests {
     }
 
     #[test]
+    fn a_teammate_folder_remove_with_a_branch_step_fits_in_the_wait_of_its_client() {
+        // The list of Orca, the removal, the read of the branch before it and every `git` after it (#2073) end before the client gives up, so a removal that did happen is never answered as a failure.
+        assert!(
+            TEAMMATE_TIMEOUT
+                > crate::orca::READ_TIMEOUT
+                    + crate::orca::WRITE_TIMEOUT
+                    + crate::teammate::BRANCH_BEFORE_TIMEOUT
+                    + crate::teammate::BRANCH_STEP_TIMEOUT
+        );
+    }
+
+    #[test]
     fn a_teammate_start_with_a_branch_waits_for_the_worktree_too() {
         let with_branch = |branch: Option<&str>| {
             let mut request = teammate("/w/a", "p", None);
@@ -1772,7 +1816,10 @@ mod tests {
 
     #[test]
     fn a_teammate_folder_remove_is_one_json_object_with_the_name_and_is_checked_first() {
-        let remove = |name: &str| Request::TeammateFolderRemove { name: name.into() };
+        let remove = |name: &str| Request::TeammateFolderRemove {
+            name: name.into(),
+            delete_branch_if_merged_into: None,
+        };
         let line = r#"{"op":"teammate_folder_remove","name":"n"}"#;
         assert_eq!(serde_json::from_str::<Request>(line).unwrap(), remove("n"));
         assert_eq!(serde_json::to_string(&remove("n")).unwrap(), line);
@@ -1781,11 +1828,37 @@ mod tests {
         for bad in ["", "-n", "a/b"] {
             assert!(check(&remove(bad), &LISTED).is_err(), "{bad:?}");
         }
+        // The ref of #2073 is carried as it is, and a ref that is not a remote-tracking branch of origin is refused with nothing run.
+        let merged = |merged_into: &str| Request::TeammateFolderRemove {
+            name: "n".into(),
+            delete_branch_if_merged_into: Some(merged_into.into()),
+        };
+        let line = r#"{"op":"teammate_folder_remove","name":"n","delete_branch_if_merged_into":"refs/remotes/origin/feature/X"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(line).unwrap(),
+            merged("refs/remotes/origin/feature/X")
+        );
+        assert_eq!(
+            serde_json::to_string(&merged("refs/remotes/origin/feature/X")).unwrap(),
+            line
+        );
+        assert!(check(&merged("refs/remotes/origin/feature/X"), &LISTED).is_ok());
+        for bad in [
+            "feature/X",
+            "refs/heads/X",
+            "refs/remotes/origin/",
+            "refs/remotes/up/X",
+        ] {
+            assert!(check(&merged(bad), &LISTED).is_err(), "{bad:?}");
+        }
     }
 
     #[tokio::test]
     async fn the_folder_requests_wait_as_long_as_a_start_ask_no_screen_and_answer_the_folder() {
-        let remove = Request::TeammateFolderRemove { name: "n".into() };
+        let remove = Request::TeammateFolderRemove {
+            name: "n".into(),
+            delete_branch_if_merged_into: None,
+        };
         for request in [folder("/w/r", "n", None, None), remove] {
             assert_eq!(call_limit(&request), TEAMMATE_TIMEOUT);
             let pending = Arc::new(Pending::default());

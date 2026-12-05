@@ -742,6 +742,32 @@ pub async fn project_group_remove_project(
     Ok(groups)
 }
 
+/// Dissolves the group `name` in every place (this Mac and the saved environments), as `tsunagiai-mcp`'s `project_group_remove` does with no project, and answers the groups left. A group that is not there is refused.
+fn delete_group(dir: &Path, name: &str) -> Result<Vec<ProjectGroup>, String> {
+    run(
+        dir,
+        Caller::This { environment: None },
+        &GroupOp::Remove {
+            group: name.to_owned(),
+            project: None,
+        },
+    )
+}
+
+/// Dissolves a group, notifying the screens.
+#[tauri::command]
+pub async fn project_group_delete(
+    app: AppHandle,
+    name: String,
+) -> Result<Vec<ProjectGroup>, String> {
+    let dir = config_dir(&app)?;
+    let groups = tokio::task::spawn_blocking(move || delete_group(&dir, &name))
+        .await
+        .map_err(|e| e.to_string())??;
+    crate::screen_bridge::notify_changed(&app, CHANGED);
+    Ok(groups)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -797,6 +823,41 @@ mod tests {
 
     fn list(dir: &Path, caller: Caller) -> Vec<ProjectGroup> {
         run(dir, caller, &GroupOp::List).unwrap()
+    }
+
+    #[test]
+    fn deleting_a_group_dissolves_it_in_every_place_and_keeps_the_others() {
+        let dir = temp_dir("delete-group");
+        run(&dir, HERE, &set("g", &["/w/a"], Some("red"))).unwrap();
+        run(
+            &dir,
+            Caller::This {
+                environment: Some("pc"),
+            },
+            &add("g", "/srv/b"),
+        )
+        .unwrap();
+        run(&dir, HERE, &set("other", &["/w/z"], None)).unwrap();
+        let left = delete_group(&dir, " g ").unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "other");
+        assert_eq!(left[0].projects, vec![project(None, "/w/z")]);
+        assert_eq!(list(&dir, HERE), left);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_missing_group_is_refused_and_the_file_is_unchanged() {
+        let dir = temp_dir("delete-missing-group");
+        run(&dir, HERE, &set("g", &["/w/a"], None)).unwrap();
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        assert_eq!(
+            delete_group(&dir, "none").unwrap_err(),
+            "グループ「none」はありません"
+        );
+        assert!(delete_group(&dir, "  ").is_err());
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

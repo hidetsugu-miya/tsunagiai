@@ -3348,6 +3348,8 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-ptabs .orca-ptab", 1);
     expect(await ptabNamesOf()).toEqual(["stack"]);
     const saved = await mock("orca_selection_set");
+    // The group stays in the file when its dissolving is refused, so the closed tab's mark is what keeps mac-1 from coming back.
+    await mock("project_group_delete", rejects("project-groups.json を書けません"));
     await $('.orca-ptab[data-group="stack"] .orca-ptab-close').click();
     await waitForCount("#orca-ptabs .orca-ptab", 0);
     // The list of this machine is read now.
@@ -3363,6 +3365,46 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($(".project-picker")).toBeDisplayed();
     await $(".project-picker input").setValue("-");
     expect(await textsOf(".project-picker .orca-project-name")).toEqual(expect.arrayContaining(["studio-1", "mac-1"]));
+  });
+
+  it("dissolves the group when its tab is closed with the close button (A-58)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-api", "example-web", "example-lib");
+    const del = await mock("project_group_delete", [group("bugfix", "purple", "example-lib")]);
+    await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-close').click();
+    expect(await waitForCalls(del, 1)).toEqual([{ name: "feature-dev" }]);
+    await browser.waitUntil(async () => (await ptabNamesOf()).join() === "example-web,bugfix");
+    expect(await count(CARDS)).toBe(0);
+  });
+
+  it("dissolves the group when its tab is closed from the right-click menu (A-58)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-api", "example-lib");
+    const del = await mock("project_group_delete", [group("feature-dev", "blue", "example-app", "example-api")]);
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("閉じる");
+    expect(await waitForCalls(del, 1)).toEqual([{ name: "bugfix" }]);
+    await browser.waitUntil(async () => (await ptabNamesOf()).join() === "feature-dev");
+  });
+
+  it("dissolves no group when a tab of no group is closed (A-58)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-web");
+    const del = await mock("project_group_delete", GROUPS);
+    await $('.orca-ptab[data-project="proj_example-web"] .orca-ptab-close').click();
+    await browser.waitUntil(async () => (await ptabNamesOf()).join() === "feature-dev");
+    await settle();
+    expect(await callsOf(del)).toEqual([]);
+  });
+
+  it("shows a failure card and keeps the tab closed when dissolving the group fails (A-58, A-28)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    const del = await mock("project_group_delete", rejects("project-groups.json を書けません"));
+    await $('.orca-ptab[data-group="bugfix"] .orca-ptab-close').click();
+    await waitForCalls(del, 1);
+    await waitForCard("project-groups.json を書けません");
+    expect(await ptabNamesOf()).toEqual(["feature-dev"]);
   });
 
   it("edits a persisted group tab's name and color via double-click and right-click popup", async () => {

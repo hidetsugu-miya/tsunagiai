@@ -723,6 +723,7 @@ export interface Commands {
   project_group_create: { args: { name: string; color: string | null; projects: GroupProject[] }; result: ProjectGroup[] };
   project_group_add_project: { args: { name: string; project: GroupProject }; result: ProjectGroup[] };
   project_group_remove_project: { args: { name: string; project: GroupProject }; result: ProjectGroup[] };
+  project_group_delete: { args: { name: string }; result: ProjectGroup[] };
 }
 
 // The commands that take JSON arguments; `todoist_upload` takes raw bytes (`invokeRaw`).

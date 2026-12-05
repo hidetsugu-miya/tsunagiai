@@ -1,5 +1,6 @@
 // Group popout window view (A-46, A-57, A-58, #1974): renders a popped-out group tab's work-pane tree inside `#popout-group` using `createPaneTree` and `orca-panes.ts`, with session/document tabs, `+` launcher, Row 3 `.orca-pane-tools` (history/files/server), and terminals/editors/documents.
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
+import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
@@ -11,7 +12,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, tag } from "./dom.js";
-import { CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
+import { CLOSE_SVG, COLUMNS_SVG, ROWS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
@@ -22,6 +23,8 @@ import type { FilesContext, FilesMode } from "./orca-files.js";
 import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import { openScratchpad } from "./orca-scratchpad.js";
+import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { hideTerminals, type Placement, showTerminals } from "./orca-terminal.js";
 import { closeTodoTab, openTodoTab, showTodoTabs, todoTabsOf, todoTitleOf } from "./orca-todo.js";
@@ -64,7 +67,23 @@ let projects: OrcaProject[] = [];
 let terminals: OrcaTerminal[] = [];
 let loadSeq = 0;
 let loading = false;
+// The first read of the lists ended well: the plus and its menu need the worktrees.
+let loaded = false;
+// A launch or the made scratchpad file on its way, or its answer.
 let busy = false;
+// Counts the tabs that were selected, so that a start whose reply comes after another selection leaves the selection as it is.
+let selectSeq = 0;
+// The tab that a start made, followed (A-16, A-46): the plus is off while a launch is waited for, and the tab is selected as soon as the list holds it.
+interface Follow {
+  until: number;
+  locks: boolean;
+  matches: (t: WorkTab) => boolean;
+}
+let follow: Follow | null = null;
+// How long the tab of a start is waited for (as the Orca screen waits, A-6).
+const START_WAIT_MS = 30_000;
+// The places whose AI CLI list could not be read since the window was shown, so that the card of a failure is shown once for each.
+const failedPlaces = new Set<string | null>();
 const seen = new Map<string, number>();
 
 function ensureTree(): PaneTreeInstance {
@@ -72,7 +91,7 @@ function ensureTree(): PaneTreeInstance {
   tree = createPaneTree($("popout-group-panes"), {
     plus: (anchor, pane) => {
       focusPane(pane);
-      openStartMenu(anchor);
+      void openStartMenu(anchor);
     },
     paneTool: (pane, mode) => {
       focusPane(pane);
@@ -338,6 +357,8 @@ function focusPane(pane: string) {
 
 function selectTab(id: string) {
   if (groupTab === null) return;
+  selectSeq++;
+  follow = null;
   applyLocal(groupTab.environment, groupTab.project, { kind: "select", tab: id });
   runPaneOp({ kind: "select", tab: id });
   draw();
@@ -395,32 +416,142 @@ function openTabMenu(anchor: Element, tabId: string, pane: string) {
   ]);
 }
 
-function openStartMenu(anchor: Element) {
-  if (groupTab === null || busy) return;
-  const ref = activeRef();
-  if (ref === null) return;
-  const wt = mainWorktreeOf(ref);
-  const path = wt?.path ?? groupTab.files?.path ?? null;
-  if (path === null) return;
-  const item = (label: string, icon: string, pick: () => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick });
-  const start = async (cmd: "orca_start" | "orca_terminal_create") => {
-    busy = true;
-    draw();
-    try {
-      await invoke(cmd, { path, environment: ref.environment });
-      await loadGroup();
-    } catch (e) {
-      host.fail(e);
-    } finally {
-      busy = false;
-      draw();
+// The plus is off before the first read of the lists, while a start is on its way and while its tab is waited for (A-16).
+const waiting = () => follow?.locks === true;
+const plusOff = () => busy || waiting() || !loaded;
+
+const isMember = (key: string, environment: string | null) => groupTab?.content.projects.some((p) => p.projectKey === key && p.environment === environment) ?? false;
+
+// Puts the project of `worktree` in the group of the window (A-16, A-46), as the Orca screen does for a launch outside its group: true when the project is a member or was added, false when it could not be (its card is shown). A saved group takes it by `project_group_add_project`; a single project's window makes a group named after its project of the two (`project_group_create`, #2069). The window learns the new member, and a new group, when the Orca screen gives it the tab again.
+async function joinGroup(worktree: OrcaWorktree): Promise<boolean> {
+  if (groupTab === null) return false;
+  const environment = placeOf(worktree);
+  if (isMember(worktree.projectKey, environment)) return true;
+  const name = groupTab.content.groupName;
+  const project: GroupProject = { environment, path: mainWorktreeOf({ environment, projectKey: worktree.projectKey })?.path ?? worktree.path };
+  try {
+    if (name !== null) {
+      await invoke("project_group_add_project", { name, project });
+      return true;
     }
-  };
-  openMenu(anchor, [
-    item("Claude を起動", CLAUDE_SVG, () => void start("orca_start")),
-    item("ターミナルを開く", TERMINAL_SVG, () => void start("orca_terminal_create")),
-  ]);
+    const current = groupTab.content.projects[0];
+    const path = current === undefined ? undefined : mainWorktreeOf(current)?.path;
+    if (current === undefined || path === undefined) {
+      host.fail("プロジェクトのパスが見つかりません");
+      return false;
+    }
+    await invoke("project_group_create", { name: projectNameOf(current), color: null, projects: [{ environment: current.environment, path }, project] });
+    return true;
+  } catch (e) {
+    host.fail(e);
+    return false;
+  }
 }
+
+function setFollow(next: Follow) {
+  follow = next;
+  // The plus must not stay off when no read comes (the window is hidden): the wait ends by the clock too.
+  window.setTimeout(
+    () => {
+      if (follow !== next) return;
+      follow = null;
+      draw();
+    },
+    Math.max(0, next.until - Date.now()),
+  );
+}
+
+// Selects the tab that a start made as soon as the list holds it; a wait that is over (also with no read) is dropped.
+function claimFollow() {
+  const wait = follow;
+  if (wait === null) return;
+  if (Date.now() > wait.until) {
+    follow = null;
+    draw();
+    return;
+  }
+  const found = workTabs().find(wait.matches);
+  if (found === undefined) return;
+  follow = null;
+  selectTab(found.id);
+}
+
+// The tab of a start (A-16): a Claude session is a row of its pane key or its handle, a terminal a plain terminal of its handle, and another AI CLI either.
+function startMatch(kind: StartKind, started: { paneKey: string | null; handle: string | null }, projectKey: string, environment: string | null) {
+  return (t: WorkTab) => {
+    if (t.projectKey !== projectKey || t.environment !== environment || isDocument(t)) return false;
+    const byPane = started.paneKey !== null && t.id === `claude:${started.paneKey}`;
+    const byHandle = started.handle !== null && t.handle === started.handle;
+    if (kind === "claude") return t.kind === "claude" && (byPane || byHandle);
+    if (kind === "terminal") return t.kind === "plain" && byHandle;
+    return byPane || byHandle;
+  };
+}
+
+// Starts Claude, another AI CLI (`agent`) or a plain terminal in the worktree, once (A-16); a failure shows its card. The project is joined to the window's saved group when it is outside it, the lists are read again, and the new tab is followed: once the list holds it, it is selected (for at most 30 seconds, with the plus off), unless another tab was selected meanwhile.
+async function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
+  if (groupTab === null || busy || waiting()) return;
+  const seq = selectSeq;
+  const { path } = worktree;
+  const environment = placeOf(worktree);
+  busy = true;
+  follow = null;
+  draw();
+  try {
+    const started = await (kind === "agent" ? invoke("orca_agent_launch", { path, agent: agent!, environment }) : invoke(kind === "claude" ? "orca_start" : "orca_terminal_create", { path, environment }));
+    const shown = await joinGroup(worktree);
+    if (shown && seq === selectSeq && (started.paneKey !== null || started.handle !== null)) {
+      setFollow({ until: Date.now() + START_WAIT_MS, locks: true, matches: startMatch(kind, started, worktree.projectKey, environment) });
+    }
+    await loadGroup();
+  } catch (e) {
+    host.fail(e);
+  } finally {
+    busy = false;
+    draw();
+  }
+}
+
+// Asks for the name of the scratchpad file of the worktree (A-29) and opens the file made as a tab of the target project, joining the saved group first when the project is outside it. A file of a project that the window cannot show is made and not opened.
+function askScratchpad(anchor: Element, worktree: OrcaWorktree, targetKey: string) {
+  const environment = placeOf(worktree);
+  openScratchpad(anchor, { path: worktree.path, environment }, (file) => {
+    void (async () => {
+      const shown = await joinGroup(worktree);
+      if (!shown || groupTab === null) return;
+      const id = openGroupFileAt(worktree.path, file, { environment, project: targetKey });
+      if (id !== null && !isMember(targetKey, environment)) setFollow({ until: Date.now() + START_WAIT_MS, locks: false, matches: (t) => t.id === id });
+    })();
+  });
+}
+
+const startMenuHost: StartMenuHost = {
+  places: () => (groupTab === null ? [] : [...new Set(groupTab.content.projects.map((p) => p.environment))]),
+  listShown: () => groupTab !== null,
+  selected: () => (groupTab !== null && loaded ? groupTab.tab : null),
+  active: () => {
+    const ref = activeRef();
+    return ref === null ? null : { key: ref.projectKey, environment: ref.environment };
+  },
+  projectName: (key, environment) => projectNameOf({ projectKey: key, environment }),
+  projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: null, label: null })),
+  worktrees: (key, environment) => (loaded ? worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment) : null),
+  start: (kind, worktree, agent) => void start(kind, worktree, agent),
+  scratchpad: (anchor, worktree, targetKey) => askScratchpad(anchor, worktree, targetKey),
+  readFailed: (place, error) => {
+    if (failedPlaces.has(place)) return;
+    failedPlaces.add(place);
+    host.fail(error);
+  },
+};
+initStartMenu(startMenuHost);
+
+// The window is seen again: the lists of the AI CLIs are read again when they are a minute old or could not be read (A-16).
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || groupTab === null) return;
+  failedPlaces.clear();
+  readAgents(true);
+});
 
 function tabIcon(t: WorkTab) {
   if (t.kind === "file") return t.outside ? lockIcon() : fileIcon();
@@ -494,7 +625,7 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): Tre
     empty: sel === undefined ? (loading ? "読み込み中" : "セッションがありません") : null,
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
     editor: sel !== undefined && isDocument(sel),
-    plusDisabled: busy,
+    plusDisabled: plusOff(),
     listOpen: true,
   };
   return { kind: "pane", pane };
@@ -520,7 +651,7 @@ function draw() {
           empty: tabs.length === 0 ? (loading ? "読み込み中" : "セッションがありません") : null,
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
           editor: tabs[0] !== undefined && isDocument(tabs[0]),
-          plusDisabled: busy,
+          plusDisabled: plusOff(),
           listOpen: true,
         },
       };
@@ -610,12 +741,14 @@ async function loadGroup() {
     worktrees = next.worktrees;
     projects = next.projects;
     terminals = next.terminals;
+    loaded = true;
   } catch (e) {
     if (seq === loadSeq) host.fail(e);
   } finally {
     if (seq === loadSeq) {
       loading = false;
       draw();
+      claimFollow();
     }
   }
 }
@@ -626,7 +759,12 @@ export function showGroup(tab: PopoutTab & { content: { kind: "group" } }, callb
   host = callbacks;
   ensureTree();
   draw();
-  if (changed) void loadGroup();
+  claimFollow();
+  if (changed) {
+    failedPlaces.clear();
+    readAgents(true);
+    void loadGroup();
+  }
 }
 
 export function refreshGroup() {
@@ -680,10 +818,15 @@ export function groupOpenFiles(): Set<string> {
 }
 
 export function openGroupFile(path: string, relative: string) {
-  const place = groupActivePlace();
-  if (place === null) return;
+  openGroupFileAt(path, relative, groupActivePlace());
+}
+
+// Opens a file of `place` (the active tab's project, or the target project of the plus) and selects it; the id of the tab, null with no place.
+function openGroupFileAt(path: string, relative: string, place: { environment: string | null; project: string } | null): string | null {
+  if (place === null) return null;
   const id = openFile(place.environment, place.project, path, relative, null);
   selectTab(id);
+  return id;
 }
 
 export function openGroupDiff(path: string, relative: string, commit: DiffCommit | null) {
@@ -760,6 +903,7 @@ export function discardGroupFiles(target: string | null, project: string, path: 
 
 export async function cleanupGroup(): Promise<boolean> {
   if (groupTab === null) return true;
+  follow = null;
   for (const ref of groupTab.content.projects) {
     for (const f of [...filesOf(ref.environment, ref.projectKey)]) {
       if (!((await saveFile(f.id)) && (await closeFile(f.id)))) return false;

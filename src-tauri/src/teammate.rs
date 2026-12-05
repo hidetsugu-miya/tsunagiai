@@ -98,6 +98,8 @@ pub struct Options {
     pub base: Option<String>,
     pub effort: Option<String>,
     pub add_dirs: Vec<String>,
+    /// Set by `with_recorded_folder` and never by `check_extras` (#2072): the project is a folder that `teammate_folder` made, so the `add_dirs` of a start with no `branch` may go into it.
+    pub own_folder: bool,
 }
 
 /// The values of a request of `teammate_start` beyond the project, the prompt and the name, as the caller gave them: not checked yet (`check_extras`).
@@ -117,9 +119,9 @@ const ADD_DIR_LIMIT: usize = 4096;
 const ANTIGRAVITY_NO_EFFORT: &str =
     "Antigravity のチームメイトには effort と add_dirs を使えません（Claude のチームメイトにだけ使えます）";
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
-/// Why `add_dirs` without a `branch` is refused (#2031): the folders are written only into the worktree that the start itself makes, never into the project's own `.claude/settings.local.json`.
-pub(crate) const ADD_DIRS_NEED_BRANCH: &str =
-    "add_dirs は branch と一緒に渡してください（立ち上げで作る worktree にだけ書きます）。何も立ち上げていません";
+/// Why `add_dirs` is refused for a start with no `branch` in a project that `teammate_folder` did not make (#2031, #2072): the folders are written only into the worktree that the start itself makes, or into the folder that `teammate_folder` made, never into the project's own `.claude/settings.local.json`.
+pub(crate) const ADD_DIRS_NO_OWN_FOLDER: &str =
+    "add_dirs は branch と一緒に渡すか、teammate_folder で作ったフォルダを project にして渡してください（立ち上げで作る worktree と、teammate_folder で作ったフォルダにだけ書きます）。何も立ち上げていません";
 
 /// Whether `dir` (no `/` at its end) has the shape of a home folder: `/Users/{name}`, `/home/{name}`, `/root` or `/var/root`. The app does not know the home folder of a saved environment's PC, so it refuses these shapes everywhere (#2051).
 fn is_home_shaped(dir: &str) -> bool {
@@ -132,8 +134,23 @@ fn is_home_shaped(dir: &str) -> bool {
     })
 }
 
-/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/`, the home folder itself (`home`: the home folder of the machine the check runs for, when it is known) and a path of the shape of a home folder (`is_home_shaped`) are refused, because they let the teammate use everything under them.
-fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
+/// Whether `dir` is the config folder of the app `config`, a folder inside it or a folder that holds it (`~/Library` and the like): the teammate would reach `teammates.json` and the other files the app keeps there (#2070), and could add the handle of the owner's terminal to the list that decides who may talk to it. The two are also compared with the links resolved, when both exist.
+fn touches_config(dir: &Path, config: &Path) -> bool {
+    let overlap = |a: &Path, b: &Path| a.starts_with(b) || b.starts_with(a);
+    overlap(dir, config)
+        || matches!(
+            (dir.canonicalize(), config.canonicalize()),
+            (Ok(dir), Ok(config)) if overlap(&dir, &config)
+        )
+}
+
+/// The config folder of the app on this machine (`identity::config_dir` without the move of the old folder), the one a check for this machine refuses in `add_dirs`.
+fn app_config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join(crate::identity::IDENTIFIER))
+}
+
+/// A folder of `add_dirs`: an absolute path of at most `ADD_DIR_LIMIT` characters with no control character and no `.` or `..` part; the `/` at its end is cut. `/`, the home folder itself (`home`: the home folder of the machine the check runs for, when it is known), a path of the shape of a home folder (`is_home_shaped`) and the config folder of the app, a folder in it or one that holds it (`config`: that machine's, when it is known, `touches_config`) are refused, because they let the teammate use everything under them.
+fn check_add_dir(dir: &str, home: Option<&Path>, config: Option<&Path>) -> Result<String, String> {
     let bad = dir.chars().count() > ADD_DIR_LIMIT
         || dir.chars().any(char::is_control)
         || dir.split('/').any(|part| part == "." || part == "..");
@@ -149,10 +166,16 @@ fn check_add_dir(dir: &str, home: Option<&Path>) -> Result<String, String> {
     if cut.is_empty() || is_home || is_home_shaped(cut) {
         return Err("add_dirs に / とホームフォルダそのものは指定できません".to_owned());
     }
+    if config.is_some_and(|config| touches_config(Path::new(cut), config)) {
+        return Err(
+            "add_dirs につなぎAIの設定フォルダとその中、それを含むフォルダは指定できません"
+                .to_owned(),
+        );
+    }
     Ok(cut.to_owned())
 }
 
-/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder, and only with a `branch` (they are written only into the worktree that the start makes). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder of this Mac is refused only for a project of this Mac (the PC of an environment has its own, which the shape check of `add_dirs` stands for).
+/// The AI and the options of a request (#2031, #2051): the AI as `check_agent` checks it; `branch` and `base` as the worktree of Orca takes them (`orca::check_ref`, and the name of the worktree made from the branch must pass `orca::check_worktree_name`); `base` only with a `branch`; `effort` one of `orca::EFFORTS`; `add_dirs` at most `ADD_DIRS_LIMIT` absolute paths, without repeats, neither `/` nor the home folder nor the app's config folder, a folder in it or one that holds it (that they go only into a worktree that the start makes or a folder that `teammate_folder` made is checked by `with_recorded_folder` and `start_with`, which know the record, #2072). They are for a project of this Mac and of a saved environment alike (#2051); `effort` and `add_dirs` are for Claude only, and the home folder and the config folder of this Mac are refused only for a project of this Mac (the PC of an environment has its own: the tool of that PC checks them first, and the app, which does not know them, keeps to the shape check of `add_dirs`).
 pub fn check_extras(
     extras: &Extras,
     environment: Option<&str>,
@@ -174,18 +197,16 @@ pub fn check_extras(
         return Err(format!("add_dirs は {ADD_DIRS_LIMIT} 個までです"));
     }
     let home = environment.is_none().then(dirs::home_dir).flatten();
+    let config = environment.is_none().then(app_config_dir).flatten();
     let mut add_dirs: Vec<String> = Vec::new();
     for dir in &extras.add_dirs {
-        let dir = check_add_dir(dir, home.as_deref())?;
+        let dir = check_add_dir(dir, home.as_deref(), config.as_deref())?;
         if !add_dirs.contains(&dir) {
             add_dirs.push(dir);
         }
     }
     if agent == Agent::Antigravity && (effort.is_some() || !add_dirs.is_empty()) {
         return Err(ANTIGRAVITY_NO_EFFORT.to_owned());
-    }
-    if branch.is_none() && !add_dirs.is_empty() {
-        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
     }
     Ok((
         agent,
@@ -194,8 +215,30 @@ pub fn check_extras(
             base: base.map(str::to_owned),
             effort: effort.map(str::to_owned),
             add_dirs,
+            own_folder: false,
         },
     ))
+}
+
+/// `options` of a start in the project `project` of `environment` (this Mac when `None`), with `own_folder` set when the `add_dirs` of a start with no `branch` may go into the project (#2072): the project is the `path` of a folder that `teammate_folder` made in that same place (`teammate-folders.json` of `dir`; each place has its own rows, so a folder of this Mac is no folder of a PC and the other way round). A start with no `add_dirs`, or with a `branch` (it makes its own worktree), is returned as it is and reads no file. Any other project is refused, so the settings of a project of the owner are never written.
+pub fn with_recorded_folder(
+    dir: &Path,
+    project: &str,
+    environment: Option<&str>,
+    mut options: Options,
+) -> Result<Options, String> {
+    if options.branch.is_some() || options.add_dirs.is_empty() {
+        return Ok(options);
+    }
+    let _lock = folders_lock();
+    let recorded = read_folders(dir)?.iter().any(|f| {
+        f.path.trim_end_matches('/') == project && f.environment.as_deref() == environment
+    });
+    if !recorded {
+        return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
+    }
+    options.own_folder = true;
+    Ok(options)
 }
 
 const SETTINGS_BROKEN: &str =
@@ -458,15 +501,15 @@ pub fn start(
     start_with(checked, environment, leader, &Options::default())
 }
 
-/// `start` with the options of the request (#2031, #2051): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts. All of it happens in `environment` (this Mac when `None`).
+/// `start` with the options of the request (#2031, #2051): with a `branch` the worktree is made first and the session starts there, with an `effort` it is started with `claude --effort`, and with `add_dirs` the worktree's `.claude/settings.local.json` takes them before it starts (with no `branch`, only when `options.own_folder` says the project is a folder of `teammate_folder`, #2072). All of it happens in `environment` (this Mac when `None`).
 fn start_with(
     checked: &Checked,
     environment: Option<&str>,
     leader: Option<&str>,
     options: &Options,
 ) -> Result<Teammate, String> {
-    if options.branch.is_none() && !options.add_dirs.is_empty() {
-        return Err(ADD_DIRS_NEED_BRANCH.to_owned());
+    if options.branch.is_none() && !options.add_dirs.is_empty() && !options.own_folder {
+        return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
     }
     let (path, branch) = worktree_for(checked, options, environment)?;
     let launched = orca::launch_teammate(
@@ -475,7 +518,10 @@ fn start_with(
         &checked.name,
         environment,
         options.effort.as_deref(),
-        &options.add_dirs,
+        orca::AddDirs {
+            dirs: &options.add_dirs,
+            own_folder: options.own_folder,
+        },
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(
@@ -574,35 +620,204 @@ fn started_teammate(
     }
 }
 
-/// What the app keeps of a teammate it started: the saved environment it runs in (`None`: this Mac) and its leader, the terminal of the session that asked for it (#2029).
+/// What the app keeps of a teammate it started: the saved environment it runs in (`None`: this Mac), its leader, the terminal of the session that asked for it (#2029), and when it started, in epoch milliseconds (#2070: the oldest is dropped at `STARTED_LIMIT`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Record {
     environment: Option<String>,
     leader: Option<String>,
+    started_at: u64,
 }
 
-/// The teammates this run of the app started (#1995): the terminal handle of each with its `Record`. It is in memory only, so a teammate of an earlier run is closed with the × of its tab.
+/// The file of the config folder that keeps `Started` over a restart of the app (#2070).
+const STARTED_FILE: &str = "teammates.json";
+const STARTED_VERSION: u32 = 1;
+/// The most teammates `Started` keeps: one more drops the one with the oldest `started_at`, so the file does not grow for ever.
+const STARTED_LIMIT: usize = 256;
+const STARTED_SOURCE: &str = "teammate:started";
+
+/// The file as it is written: the handle of each teammate with its `Record`.
+#[derive(Serialize)]
+struct StartedOut<'a> {
+    version: u32,
+    teammates: BTreeMap<&'a str, &'a Record>,
+}
+
+/// The file as it is read: a row is read apart, so that one that is not a `Record` is dropped alone.
+#[derive(Deserialize)]
+struct StartedIn {
+    version: u32,
+    teammates: BTreeMap<String, Value>,
+}
+
+/// Whether a row read from the file may enter `Started`: the handle and the leader have the shape of a terminal handle (`orca_preview::check_terminal`) and the environment is a name.
+fn sound_row(terminal: &str, record: &Record) -> bool {
+    crate::orca_preview::check_terminal(terminal).is_ok()
+        && record
+            .leader
+            .as_deref()
+            .is_none_or(|l| crate::orca_preview::check_terminal(l).is_ok())
+        && record
+            .environment
+            .as_deref()
+            .is_none_or(|e| !e.is_empty() && !e.chars().any(char::is_control))
+}
+
+/// The teammates of the text of `teammates.json`, and how many rows were dropped for not being sound. A text that is not the file of this version is an error, with the words for the log.
+fn parse_started(text: &str) -> Result<(HashMap<String, Record>, usize), String> {
+    let file: StartedIn = serde_json::from_str(text)
+        .map_err(|_| format!("{STARTED_FILE} を読めない形式なので、空の一覧から始めます"))?;
+    if file.version != STARTED_VERSION {
+        return Err(format!(
+            "{STARTED_FILE} の version が {} ではないので、空の一覧から始めます",
+            STARTED_VERSION
+        ));
+    }
+    let total = file.teammates.len();
+    let kept: HashMap<String, Record> = file
+        .teammates
+        .into_iter()
+        .filter_map(|(terminal, row)| {
+            let record: Record = serde_json::from_value(row).ok()?;
+            sound_row(&terminal, &record).then_some((terminal, record))
+        })
+        .collect();
+    let dropped = total - kept.len();
+    Ok((kept, dropped))
+}
+
+/// The text of `teammates.json` for `book`.
+fn render_started(book: &HashMap<String, Record>) -> Result<String, String> {
+    let out = StartedOut {
+        version: STARTED_VERSION,
+        teammates: book.iter().map(|(k, r)| (k.as_str(), r)).collect(),
+    };
+    let mut text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// Writes `text` to `file` in `dir` with the mode 0600, through a temporary file and a rename (`accounts::write_atomic` sets no mode).
+fn write_private(dir: &Path, file: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let (path, tmp) = (dir.join(file), dir.join(format!("{file}.tmp")));
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut handle = options.open(&tmp)?;
+        handle.write_all(text.as_bytes())?;
+        handle.sync_all()?;
+        std::fs::rename(&tmp, &path)
+    })();
+    written.map_err(|e| format!("{} を書けません: {e}", path.display()))
+}
+
+/// The teammates this app started (#1995): the terminal handle of each with its `Record`. With a folder (`Started::open`, #2070) it is kept in `teammates.json` there and read again at the next start, so a teammate of an earlier run keeps its place; `Started::default()` is in memory only.
 #[derive(Default)]
-pub struct Started(Mutex<HashMap<String, Record>>);
+pub struct Started {
+    book: Mutex<HashMap<String, Record>>,
+    dir: Option<PathBuf>,
+}
 
 impl Started {
+    /// What the folder `dir` keeps. A file that is missing, cannot be read, is not the file of this version or is not JSON gives an empty list (the last three are logged); a row that is not sound is dropped (logged).
+    pub fn open(dir: &Path) -> Self {
+        let log = |level, message: &str| {
+            let _ = crate::app_log::write(dir, level, STARTED_SOURCE, message);
+        };
+        let book = match std::fs::read_to_string(dir.join(STARTED_FILE)) {
+            Ok(text) => match parse_started(&text) {
+                Ok((book, 0)) => book,
+                Ok((book, dropped)) => {
+                    log(
+                        crate::app_log::LogLevel::Warn,
+                        &format!("{STARTED_FILE} の {dropped} 件は形が合わないので捨てました"),
+                    );
+                    book
+                }
+                Err(e) => {
+                    log(crate::app_log::LogLevel::Warn, &e);
+                    HashMap::new()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => {
+                log(
+                    crate::app_log::LogLevel::Warn,
+                    &format!("{STARTED_FILE} を読めないので、空の一覧から始めます: {e}"),
+                );
+                HashMap::new()
+            }
+        };
+        Self {
+            book: Mutex::new(book),
+            dir: Some(dir.to_owned()),
+        }
+    }
+
+    /// Writes `book` (the list under the lock) to the file. A failure is logged and changes nothing in memory, so the teammates that run now stay reachable.
+    fn save(&self, book: &HashMap<String, Record>) {
+        let Some(dir) = &self.dir else { return };
+        let written = render_started(book).and_then(|text| write_private(dir, STARTED_FILE, &text));
+        if let Err(e) = written {
+            let _ = crate::app_log::write(
+                dir,
+                crate::app_log::LogLevel::Error,
+                STARTED_SOURCE,
+                &format!("チームメイトの一覧を保存できませんでした: {e}"),
+            );
+        }
+    }
+
     fn record(&self, terminal: &str, environment: Option<&str>, leader: Option<&str>) {
-        self.0.lock().unwrap().insert(
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        self.record_at(terminal, environment, leader, now);
+    }
+
+    /// `record` at the time `started_at`. Over `STARTED_LIMIT` the one with the oldest time goes (never the one just recorded).
+    fn record_at(
+        &self,
+        terminal: &str,
+        environment: Option<&str>,
+        leader: Option<&str>,
+        started_at: u64,
+    ) {
+        let mut book = self.book.lock().unwrap();
+        book.insert(
             terminal.to_owned(),
             Record {
                 environment: environment.map(str::to_owned),
                 leader: leader.map(str::to_owned),
+                started_at,
             },
         );
+        while book.len() > STARTED_LIMIT {
+            let oldest = book
+                .iter()
+                .filter(|(handle, _)| handle.as_str() != terminal)
+                .min_by(|(ha, ra), (hb, rb)| (ra.started_at, ha).cmp(&(rb.started_at, hb)))
+                .map(|(handle, _)| handle.clone());
+            match oldest {
+                Some(handle) => book.remove(&handle),
+                None => break,
+            };
+        }
+        self.save(&book);
     }
 
-    /// Where a message from `caller` goes (#2029, #2051): `terminal` when it is a teammate that the app started in `environment` (this Mac when `None`: the Orca the caller's terminal belongs to) or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a teammate of an earlier run, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
+    /// Where a message from `caller` goes (#2029, #2051): `terminal` when it is a teammate that the app started in `environment` (this Mac when `None`: the Orca the caller's terminal belongs to) or the leader of `caller`, and, when `terminal` is left out, the leader of `caller`. Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place) is refused, so a handle of one Orca is never asked of another.
     fn route(
         &self,
         environment: Option<&str>,
         terminal: Option<&str>,
         caller: &str,
     ) -> Result<String, String> {
-        let book = self.0.lock().unwrap();
+        let book = self.book.lock().unwrap();
         let in_place = |r: &Record| r.environment.as_deref() == environment;
         let leader = book
             .get(caller)
@@ -627,7 +842,7 @@ impl Started {
 
     /// The environment of the teammate `terminal`, or the refusal when the app did not start it.
     fn environment_of(&self, terminal: &str) -> Result<Option<String>, String> {
-        self.0
+        self.book
             .lock()
             .unwrap()
             .get(terminal)
@@ -637,7 +852,7 @@ impl Started {
 
     /// Whether `terminal` is a teammate that the app started in `environment` (this Mac when `None`; #2030, #2051): the state of anything else is not read.
     fn started_in(&self, environment: Option<&str>, terminal: &str) -> Result<(), String> {
-        let book = self.0.lock().unwrap();
+        let book = self.book.lock().unwrap();
         if book
             .get(terminal)
             .is_some_and(|r| r.environment.as_deref() == environment)
@@ -653,11 +868,17 @@ impl Started {
     }
 
     fn forget(&self, terminal: &str) {
-        self.0.lock().unwrap().remove(terminal);
+        let mut book = self.book.lock().unwrap();
+        if book.remove(terminal).is_some() {
+            self.save(&book);
+        }
     }
 }
 
-static STARTED: LazyLock<Started> = LazyLock::new(Started::default);
+static STARTED: LazyLock<Started> = LazyLock::new(|| match crate::identity::config_dir() {
+    Ok(dir) => Started::open(&dir),
+    Err(_) => Started::default(),
+});
 const NOT_STARTED: &str =
     "このターミナルは、つなぎAIが立ち上げたチームメイトではないので、閉じません";
 /// What a push of a saved environment's PC is told when the teammate runs in another place: the same words as `NOT_STARTED` for the PC, so that it learns nothing of where the others run.
@@ -793,6 +1014,9 @@ pub async fn start_here(
     let environment = environment.map(str::to_owned);
     let leader = caller_terminal.map(str::to_owned);
     let teammate = orca::blocking(move || {
+        let dir = crate::identity::config_dir()?;
+        let options =
+            with_recorded_folder(&dir, &checked.project, environment.as_deref(), options)?;
         start_agent(
             &checked,
             agent,
@@ -835,7 +1059,10 @@ pub async fn answer_push(
             &environment,
             &push,
             |checked, environment, options| {
-                start_with(checked, environment, leader.as_deref(), options)
+                let dir = crate::identity::config_dir()?;
+                let options =
+                    with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
+                start_with(checked, environment, leader.as_deref(), &options)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -1293,7 +1520,7 @@ fn folder_with(
     })
 }
 
-/// `teammate_folder_remove`: only a folder of the record for `environment` is removed, with `remove` (no force, the branch stays), and then it leaves the record. A name that is not recorded for that place is refused and nothing is removed; a folder that Orca's list no longer holds just leaves the record.
+/// `teammate_folder_remove`: only a folder of the record for `environment` is removed, with `remove` (no force, no `--delete-branch`: the branch is left to `folder_remove_with_branch`), and then it leaves the record. A name that is not recorded for that place is refused and nothing is removed; a folder that Orca's list no longer holds just leaves the record.
 fn folder_remove_with(
     dir: &Path,
     environment: Option<&str>,
@@ -1355,24 +1582,277 @@ async fn folder_for(
     .await?
 }
 
-/// What the app does with a request of the socket for `teammate_folder_remove` (A-59, #2032).
-pub async fn folder_remove_here(dir: PathBuf, name: String) -> Result<Folder, String> {
-    let name = check_folder_name(&name)?;
-    folder_remove_for(dir, None, name).await
+/// The only ref shape `delete_branch_if_merged_into` takes (#2073): a remote-tracking branch of `origin`.
+const MERGED_INTO_PREFIX: &str = "refs/remotes/origin/";
+const MERGED_INTO_BAD: &str = "delete_branch_if_merged_into には refs/remotes/origin/ で始まるリモート追跡ブランチの ref を渡してください（例: refs/remotes/origin/feature/X）";
+/// Why `teammate_folder_remove` from the PC of a saved environment refuses `delete_branch_if_merged_into` (#2073): the branch step runs `git` in the repository of this Mac only.
+pub const MERGED_INTO_REMOTE_PC: &str =
+    "保存した環境の PC のフォルダには delete_branch_if_merged_into を使えません。何も消していません";
+/// What `teammate_folder_remove` says of the branch when `delete_branch_if_merged_into` was not given or the app did not report it.
+pub const BRANCH_KEPT_NOT_ASKED: &str =
+    "its branch was kept (delete_branch_if_merged_into was not given)";
+/// How long all the `git` runs of the branch step after the removal (`delete_merged_branch`) may take together: each run gets what is left, is killed when that ends, and a branch that is not deleted by then stays (#2073).
+pub(crate) const BRANCH_STEP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the one `git` before the removal (`branch_before`, a read of a local ref) may run. `TEAMMATE_TIMEOUT` of the client must stay above the list of Orca, the removal, this and `BRANCH_STEP_TIMEOUT` together (`screen_bridge.rs` checks it).
+pub(crate) const BRANCH_BEFORE_TIMEOUT: Duration = Duration::from_secs(3);
+const GIT_TIMED_OUT: &str = "git が時間内に終わりませんでした";
+
+/// `delete_branch_if_merged_into` of `teammate_folder_remove` (#2073), trimmed: `None` when not given or blank, else a ref that passes `orca::check_ref` and has the shape `refs/remotes/origin/{branch}`.
+pub fn check_merged_into(value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = orca::check_ref("マージ先", value)? else {
+        return Ok(None);
+    };
+    if value
+        .strip_prefix(MERGED_INTO_PREFIX)
+        .is_some_and(|branch| !branch.is_empty())
+    {
+        Ok(Some(value.to_owned()))
+    } else {
+        Err(MERGED_INTO_BAD.to_owned())
+    }
 }
 
-/// `teammate_folder_remove` in `environment` (this Mac when `None`) for a name that passed `check_folder_name`.
+/// What `teammate_folder_remove` did: the folder that left the record, and what became of its branch (`branch_note` says why it was kept or deleted; English, for the tool's caller).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRemoved {
+    pub folder: Folder,
+    pub branch_deleted: bool,
+    pub branch_note: String,
+}
+
+/// The fields of the answer of the socket for `FolderRemoved`: the folder as `result` (as before, so a client of an older version still reads it) and the two fields about the branch.
+const BRANCH_DELETED_FIELD: &str = "branch_deleted";
+const BRANCH_NOTE_FIELD: &str = "branch_note";
+
+pub fn folder_removed_to_fields(removed: &FolderRemoved) -> Fields {
+    let mut fields = folder_to_fields(&removed.folder);
+    fields.insert(
+        BRANCH_DELETED_FIELD.to_owned(),
+        removed.branch_deleted.to_string(),
+    );
+    fields.insert(BRANCH_NOTE_FIELD.to_owned(), removed.branch_note.clone());
+    fields
+}
+
+/// The `FolderRemoved` that the fields of an answer hold; an answer of an app that does not know the branch step has no branch fields, and the branch was kept.
+pub fn folder_removed_of_fields(fields: &Fields) -> Result<FolderRemoved, String> {
+    Ok(FolderRemoved {
+        folder: folder_of_fields(fields)?,
+        branch_deleted: fields
+            .get(BRANCH_DELETED_FIELD)
+            .is_some_and(|v| v == "true"),
+        branch_note: fields
+            .get(BRANCH_NOTE_FIELD)
+            .cloned()
+            .unwrap_or_else(|| BRANCH_KEPT_NOT_ASKED.to_owned()),
+    })
+}
+
+/// Runs `git -C project args` (an argument array, no shell, no prompt for a password) and gives its exit code and stdout; a run past `limit` is killed (`GIT_TIMED_OUT`).
+fn git(project: &str, args: &[&str], limit: Duration) -> Result<(Option<i32>, String), String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git を起動できません: {e}"))?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        let _ = tx.send(String::from_utf8_lossy(&out).into_owned());
+    });
+    match rx.recv_timeout(limit) {
+        Ok(out) => Ok((child.wait().ok().and_then(|s| s.code()), out)),
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(GIT_TIMED_OUT.to_owned())
+        }
+    }
+}
+
+/// `git` with what is left until `end` as its limit; with nothing left it is not run (`GIT_TIMED_OUT`).
+fn git_until(project: &str, end: Instant, args: &[&str]) -> Result<(Option<i32>, String), String> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(GIT_TIMED_OUT.to_owned());
+    }
+    git(project, args, left)
+}
+
+/// Before the worktree of `folder` is removed: its branch and the commit the branch points at, or why there is nothing to delete.
+fn branch_before(folder: &Folder) -> Result<(String, String), String> {
+    let Some(branch) = folder
+        .branch
+        .as_deref()
+        .and_then(|b| orca::check_ref("ブランチ名", Some(b)).ok().flatten())
+    else {
+        return Err("the folder has no recorded branch, so no branch was deleted".to_owned());
+    };
+    match git(
+        &folder.project,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+        BRANCH_BEFORE_TIMEOUT,
+    ) {
+        Ok((Some(0), out)) if !out.trim().is_empty() => {
+            Ok((branch.to_owned(), out.trim().to_owned()))
+        }
+        _ => Err(format!(
+            "branch {branch} was not found, so no branch was deleted"
+        )),
+    }
+}
+
+/// After the worktree is removed: deletes `branch` of the repository at `project` only when it still points at `tip`, no other worktree uses it, and `tip` is in `merged_into` (`refs/remotes/origin/{X}`, fetched just now). All the `git` runs together have `budget`; when it ends the branch stays. Whatever stops it leaves the branch and says why; none of it is an error, because the worktree is gone already.
+fn delete_merged_branch(
+    project: &str,
+    branch: &str,
+    tip: &str,
+    merged_into: &str,
+    budget: Duration,
+) -> (bool, String) {
+    let end = Instant::now() + budget;
+    let run = |args: &[&str]| git_until(project, end, args);
+    let kept = |why: String| (false, format!("branch {branch} was kept: {why}"));
+    // The reason for a run that did not do its part: the time of the step when it ran out, else `why`.
+    let stopped = |ran: &Result<(Option<i32>, String), String>, why: String| {
+        if matches!(ran, Err(e) if e == GIT_TIMED_OUT) {
+            kept(format!(
+                "the {} seconds of the branch step ran out",
+                budget.as_secs()
+            ))
+        } else {
+            kept(why)
+        }
+    };
+    let listed = run(&["worktree", "list", "--porcelain"]);
+    match &listed {
+        Ok((Some(0), out)) => {
+            let used = format!("branch refs/heads/{branch}");
+            if out.lines().any(|line| line == used) {
+                return kept("another worktree uses it".to_owned());
+            }
+        }
+        _ => return stopped(&listed, "git could not list the worktrees".to_owned()),
+    }
+    let remote = &merged_into[MERGED_INTO_PREFIX.len()..];
+    let refspec = format!("+refs/heads/{remote}:{merged_into}");
+    let fetched = run(&["fetch", "origin", &refspec]);
+    if !matches!(fetched, Ok((Some(0), _))) {
+        return stopped(
+            &fetched,
+            format!("{merged_into} could not be fetched from origin"),
+        );
+    }
+    let ancestor = run(&["merge-base", "--is-ancestor", tip, merged_into]);
+    match &ancestor {
+        Ok((Some(0), _)) => {}
+        Ok((Some(1), _)) => return kept(format!("it is not merged into {merged_into}")),
+        _ => {
+            return stopped(
+                &ancestor,
+                format!("whether it is merged into {merged_into} could not be checked"),
+            )
+        }
+    }
+    let deleted = run(&["update-ref", "-d", &format!("refs/heads/{branch}"), tip]);
+    if !matches!(deleted, Ok((Some(0), _))) {
+        return stopped(
+            &deleted,
+            "it moved since the folder was removed, or git could not delete it".to_owned(),
+        );
+    }
+    // The settings Orca keeps for the branch (`branch.{name}.base`); a branch with none has no section, which is no error.
+    let _ = run(&["config", "--remove-section", &format!("branch.{branch}")]);
+    (
+        true,
+        format!("branch {branch} was deleted: it is merged into {merged_into}"),
+    )
+}
+
+/// The record of the folder `name` of `environment`, or the refusal `folder_remove_with` gives for a name with no record.
+fn recorded_folder(dir: &Path, environment: Option<&str>, name: &str) -> Result<Folder, String> {
+    let _lock = folders_lock();
+    read_folders(dir)?
+        .into_iter()
+        .find(|f| f.name == name && f.environment.as_deref() == environment)
+        .ok_or_else(|| FOLDER_UNKNOWN.to_owned())
+}
+
+/// `teammate_folder_remove` with `delete_branch_if_merged_into` (#2073): the folder is removed as `folder_remove_with` does it, and, when `merged_into` is given, its branch is deleted afterwards only if it is merged there (`delete_merged_branch`). The branch's commit is read before the removal, so a branch that moves in between is kept. A branch that stays is no failure: the answer says so.
+fn folder_remove_with_branch(
+    dir: &Path,
+    environment: Option<&str>,
+    name: &str,
+    merged_into: Option<&str>,
+    listed: impl FnOnce(&str) -> Result<bool, String>,
+    remove: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<FolderRemoved, String> {
+    let Some(merged_into) = merged_into else {
+        let folder = folder_remove_with(dir, environment, name, listed, remove)?;
+        return Ok(FolderRemoved {
+            folder,
+            branch_deleted: false,
+            branch_note: BRANCH_KEPT_NOT_ASKED.to_owned(),
+        });
+    };
+    let before = branch_before(&recorded_folder(dir, environment, name)?);
+    let folder = folder_remove_with(dir, environment, name, listed, remove)?;
+    let (branch_deleted, branch_note) = match before {
+        Ok((branch, tip)) => delete_merged_branch(
+            &folder.project,
+            &branch,
+            &tip,
+            merged_into,
+            BRANCH_STEP_TIMEOUT,
+        ),
+        Err(note) => (false, note),
+    };
+    Ok(FolderRemoved {
+        folder,
+        branch_deleted,
+        branch_note,
+    })
+}
+
+/// What the app does with a request of the socket for `teammate_folder_remove` (A-59, #2032, #2073): `merged_into` is the `delete_branch_if_merged_into` of the request, checked again here.
+pub async fn folder_remove_here(
+    dir: PathBuf,
+    name: String,
+    merged_into: Option<String>,
+) -> Result<FolderRemoved, String> {
+    let name = check_folder_name(&name)?;
+    let merged_into = check_merged_into(merged_into.as_deref())?;
+    folder_remove_for(dir, None, name, merged_into).await
+}
+
+/// `teammate_folder_remove` in `environment` (this Mac when `None`) for a name that passed `check_folder_name`. Only this Mac gets a `merged_into`: the push of a saved environment carries none.
 async fn folder_remove_for(
     dir: PathBuf,
     environment: Option<String>,
     name: String,
-) -> Result<Folder, String> {
+    merged_into: Option<String>,
+) -> Result<FolderRemoved, String> {
     orca::blocking(move || {
         let env = environment.as_deref();
-        folder_remove_with(
+        folder_remove_with_branch(
             &dir,
             env,
             &name,
+            merged_into.as_deref(),
             |path| orca::worktree_listed(path, env),
             |path| orca::remove_worktree(path, env),
         )
@@ -1646,7 +2126,9 @@ pub async fn answer_folder_remove_push(
 ) -> Result<Value, String> {
     let name = check_folder_name(&push.name)?;
     Ok(json!(
-        folder_remove_for(dir, Some(environment), name).await?
+        folder_remove_for(dir, Some(environment), name, None)
+            .await?
+            .folder
     ))
 }
 
@@ -3071,6 +3553,7 @@ mod tests {
                     base: Some("origin/main".into()),
                     effort: Some("xhigh".into()),
                     add_dirs: vec!["/w/shared".into(), "/w/lib".into()],
+                    own_folder: false,
                 }
             ))
         );
@@ -3142,27 +3625,21 @@ mod tests {
     }
 
     #[test]
-    fn the_folders_are_for_the_worktree_that_the_start_makes_and_never_for_the_project_itself() {
+    fn the_folders_are_for_the_worktree_that_the_start_makes_or_a_folder_of_teammate_folder_and_never_for_the_project_itself(
+    ) {
         let dirs = vec!["/w/shared".to_owned()];
-        // Without a branch (a blank one is none) the folders have no worktree to go into: refused, and nothing is started.
-        for branch in [None, Some("  ")] {
+        // The pure check lets them through with or without a branch (a blank one is none): where they go is decided by the record (`with_recorded_folder`).
+        for branch in [None, Some("  "), Some("feat/a")] {
             let one = Extras {
                 branch: branch.map(str::to_owned),
                 add_dirs: dirs.clone(),
                 ..Extras::default()
             };
-            assert_eq!(
-                check_extras(&one, None),
-                Err(ADD_DIRS_NEED_BRANCH.to_owned())
-            );
+            let (_, options) = check_extras(&one, None).unwrap();
+            assert_eq!(options.add_dirs, dirs);
+            assert!(!options.own_folder);
         }
-        let with_branch = Extras {
-            branch: Some("feat/a".into()),
-            add_dirs: dirs.clone(),
-            ..Extras::default()
-        };
-        assert!(check_extras(&with_branch, None).is_ok());
-        // The start refuses them again before it makes a worktree or writes a file, so that the settings of the project are left as they are.
+        // The start refuses them before it makes a worktree or writes a file when the project is no recorded folder, so that the settings of the project are left as they are.
         let project =
             std::env::temp_dir().join(format!("teammate-no-write-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&project);
@@ -3173,19 +3650,111 @@ mod tests {
         };
         assert_eq!(
             start_with(&checked(project.to_str().unwrap()), None, None, &options).map(|_| ()),
-            Err(ADD_DIRS_NEED_BRANCH.to_owned())
+            Err(ADD_DIRS_NO_OWN_FOLDER.to_owned())
         );
         assert!(!project.join(".claude").exists());
         std::fs::remove_dir_all(&project).unwrap();
+    }
+
+    fn folder_row(path: &str, environment: Option<&str>) -> Folder {
+        Folder {
+            name: "work".into(),
+            project: "/w/repo".into(),
+            path: path.into(),
+            branch: None,
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    fn with_dirs() -> Options {
+        Options {
+            add_dirs: vec!["/w/shared".to_owned()],
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn the_folders_go_into_a_recorded_folder_of_the_same_place_only() {
+        let dir = folders_dir("add-dirs-place");
+        write_folders(
+            &dir,
+            &[
+                folder_row("/w/repo-work", None),
+                folder_row("/srv/repo-work", Some("pc-a")),
+            ],
+        )
+        .unwrap();
+        let refused = Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
+        // The path of a folder of this Mac, asked for this Mac: allowed, and the folders are kept.
+        let ok = with_recorded_folder(&dir, "/w/repo-work", None, with_dirs()).unwrap();
+        assert!(ok.own_folder);
+        assert_eq!(ok.add_dirs, ["/w/shared"]);
+        // The path of a folder of the PC pc-a, asked of pc-a: allowed.
+        assert!(
+            with_recorded_folder(&dir, "/srv/repo-work", Some("pc-a"), with_dirs())
+                .unwrap()
+                .own_folder
+        );
+        // The record of another place does not count: this Mac's folder for a PC, a PC's folder for this Mac or for another PC.
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo-work", Some("pc-a"), with_dirs()),
+            refused
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/srv/repo-work", None, with_dirs()),
+            refused
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/srv/repo-work", Some("pc-b"), with_dirs()),
+            refused
+        );
+        // A project that is not a recorded path is refused: the repository that a folder was made from, and any other project.
+        for project in ["/w/repo", "/w/other", "/w/repo-work/sub"] {
+            assert_eq!(
+                with_recorded_folder(&dir, project, None, with_dirs()),
+                refused,
+                "{project}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_with_a_branch_or_with_no_folders_reads_no_record() {
+        let dir = folders_dir("add-dirs-no-read");
+        // A record that cannot be read is no obstacle when nothing needs it, and it is never overwritten.
+        std::fs::write(dir.join(FOLDERS_FILE), "not json").unwrap();
+        let branch = Options {
+            branch: Some("feat/a".into()),
+            ..with_dirs()
+        };
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo", None, branch.clone()),
+            Ok(branch)
+        );
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo", None, Options::default()),
+            Ok(Options::default())
+        );
+        // When the folders need the record and it is broken, the start is refused.
+        assert_eq!(
+            with_recorded_folder(&dir, "/w/repo-work", None, with_dirs()),
+            Err(FOLDERS_BROKEN.to_owned())
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(FOLDERS_FILE)).unwrap(),
+            "not json"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn the_root_and_the_home_folder_are_no_folder_to_add() {
         let home = Path::new("/Users/owner");
         for bad in ["/", "///", "/Users/owner", "/Users/owner/"] {
-            assert!(check_add_dir(bad, Some(home)).is_err(), "{bad:?}");
+            assert!(check_add_dir(bad, Some(home), None).is_err(), "{bad:?}");
         }
-        assert!(check_add_dir("/", None).is_err());
+        assert!(check_add_dir("/", None, None).is_err());
         // A folder under the home folder, and the folder that holds the homes, are fine.
         for (dir, ok) in [
             ("/Users/owner/work/", "/Users/owner/work"),
@@ -3193,8 +3762,57 @@ mod tests {
             ("/home/owner/work", "/home/owner/work"),
             ("/var/roots", "/var/roots"),
         ] {
-            assert_eq!(check_add_dir(dir, Some(home)), Ok(ok.to_owned()), "{dir:?}");
+            assert_eq!(
+                check_add_dir(dir, Some(home), None),
+                Ok(ok.to_owned()),
+                "{dir:?}"
+            );
         }
+    }
+
+    #[test]
+    fn the_config_folder_of_the_app_a_folder_in_it_and_a_folder_that_holds_it_are_no_folder_to_add()
+    {
+        let config = Path::new("/Users/owner/Library/Application Support/jp.mysis.tsunagiai");
+        for bad in [
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai/",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai/remote",
+            "/Users/owner/Library/Application Support",
+            "/Users/owner/Library",
+        ] {
+            assert!(
+                check_add_dir(bad, Some(Path::new("/Users/owner")), Some(config)).is_err(),
+                "{bad:?}"
+            );
+        }
+        // A sibling folder, a folder whose name only starts like the config folder's, and a work folder are fine.
+        for ok in [
+            "/Users/owner/Library/Application Support/other",
+            "/Users/owner/Library/Application Support/jp.mysis.tsunagiai2",
+            "/Users/owner/work",
+        ] {
+            assert_eq!(
+                check_add_dir(ok, Some(Path::new("/Users/owner")), Some(config)),
+                Ok(ok.to_owned()),
+                "{ok:?}"
+            );
+        }
+        // With no config folder known (a saved environment's PC seen from the app) the check is the one of before.
+        assert!(check_add_dir("/Users/owner/Library", None, None).is_ok());
+    }
+
+    #[test]
+    fn a_link_to_the_config_folder_is_refused_too() {
+        let root = std::env::temp_dir().join(format!("tsunagiai-cfglink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let config = root.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::os::unix::fs::symlink(&config, root.join("link")).unwrap();
+        let link = root.join("link");
+        assert!(check_add_dir(link.to_str().unwrap(), None, Some(&config)).is_err());
+        assert!(check_add_dir(link.to_str().unwrap(), None, None).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3208,7 +3826,7 @@ mod tests {
             "/root/",
             "/var/root",
         ] {
-            assert!(check_add_dir(bad, None).is_err(), "{bad:?}");
+            assert!(check_add_dir(bad, None, None).is_err(), "{bad:?}");
             assert!(is_home_shaped(bad.trim_end_matches('/')), "{bad:?}");
             let extras = Extras {
                 branch: Some("feat/a".into()),
@@ -3261,14 +3879,10 @@ mod tests {
             assert_eq!(here, there);
         }
         assert!(check_extras(&Extras::default(), Some("pc")).is_ok());
-        // The refusals are those of this Mac: a base with no branch, a folder with no branch, a bad effort and a folder that is not absolute.
+        // The refusals are those of this Mac: a base with no branch, a bad effort and a folder that is not absolute. A folder with no branch passes (the record decides, #2072).
         for bad in [
             Extras {
                 base: Some("main".into()),
-                ..Extras::default()
-            },
-            Extras {
-                add_dirs: vec!["/d".into()],
                 ..Extras::default()
             },
             Extras {
@@ -3678,6 +4292,385 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_target_is_a_remote_tracking_branch_of_origin() {
+        assert_eq!(check_merged_into(None), Ok(None));
+        assert_eq!(check_merged_into(Some("  ")), Ok(None));
+        assert_eq!(
+            check_merged_into(Some(" refs/remotes/origin/feature/X ")),
+            Ok(Some("refs/remotes/origin/feature/X".to_owned()))
+        );
+        for bad in [
+            "feature/X",
+            "origin/feature/X",
+            "refs/heads/feature/X",
+            "refs/remotes/upstream/X",
+            "refs/remotes/origin/",
+            "refs/remotes/origin",
+            "refs/remotes/origin/a..b",
+            "refs/remotes/origin/a b",
+            "refs/remotes/origin/x:y",
+            "-refs/remotes/origin/X",
+        ] {
+            assert!(check_merged_into(Some(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_push_of_a_saved_environment_carries_no_merge_target() {
+        let push = PushRequest {
+            method: FOLDER_REMOVE_PUSH_METHOD.to_owned(),
+            params: json!({"name": "w", "delete_branch_if_merged_into": "refs/remotes/origin/X"}),
+        };
+        assert!(matches!(FolderRemovePush::of_push(&push), Some(Err(_))));
+    }
+
+    #[test]
+    fn the_answer_of_a_folder_remove_keeps_the_folder_in_result_and_defaults_the_branch_to_kept() {
+        let removed = FolderRemoved {
+            folder: Folder {
+                name: "w".into(),
+                project: "/w/repo".into(),
+                path: "/w/x".into(),
+                branch: Some("b".into()),
+                environment: None,
+            },
+            branch_deleted: true,
+            branch_note: "gone".into(),
+        };
+        let fields = folder_removed_to_fields(&removed);
+        assert_eq!(folder_removed_of_fields(&fields), Ok(removed.clone()));
+        // A client that knows only `result` reads the same folder.
+        assert_eq!(
+            folder_of_fields::<Folder>(&fields),
+            Ok(removed.folder.clone())
+        );
+        // An answer of an app with no branch step: the branch was kept.
+        let old = folder_to_fields(&removed.folder);
+        let read = folder_removed_of_fields(&old).unwrap();
+        assert!(!read.branch_deleted);
+        assert_eq!(read.branch_note, BRANCH_KEPT_NOT_ASKED);
+    }
+
+    /// A repository `project` with an `origin` (a bare repository), the branch `main` pushed, a worktree `wt` on the new branch `child` with one commit, and the commit pushed to origin as `feature/X` when `merged`; the record holds the folder `w`. Gives (the root, the dir of the record).
+    fn branch_repo(label: &str, merged: bool) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "tsunagiai-folder-branch-{}-{label}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        run_git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        run_git(&root, &["init", "-q", "-b", "main", "project"]);
+        let project = root.join("project");
+        run_git(&project, &["commit", "-q", "--allow-empty", "-m", "i"]);
+        run_git(&project, &["remote", "add", "origin", "../origin.git"]);
+        run_git(&project, &["push", "-q", "origin", "main"]);
+        run_git(&project, &["worktree", "add", "-q", "-b", "child", "../wt"]);
+        let wt = root.join("wt");
+        run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        run_git(
+            &wt,
+            &["config", "branch.child.base", "refs/remotes/origin/main"],
+        );
+        if merged {
+            run_git(&wt, &["push", "-q", "origin", "child:refs/heads/feature/X"]);
+        } else {
+            run_git(
+                &project,
+                &["push", "-q", "origin", "main:refs/heads/feature/X"],
+            );
+        }
+        let dir = root.join("config");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_folders(
+            &dir,
+            &[Folder {
+                name: "w".into(),
+                project: project.to_string_lossy().into_owned(),
+                path: wt.to_string_lossy().into_owned(),
+                branch: Some("child".into()),
+                environment: None,
+            }],
+        )
+        .unwrap();
+        (root, dir)
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn has_branch(root: &Path) -> bool {
+        !run_git(&root.join("project"), &["branch", "--list", "child"])
+            .trim()
+            .is_empty()
+    }
+
+    const MERGED_INTO: &str = "refs/remotes/origin/feature/X";
+
+    /// Removes folder `w` the way `orca worktree rm` does (`git worktree remove`), after `before` ran on the worktree.
+    fn remove_w(
+        root: &Path,
+        merged_into: Option<&str>,
+        before: impl FnOnce(&Path),
+    ) -> FolderRemoved {
+        let dir = root.join("config");
+        let wt = root.join("wt");
+        folder_remove_with_branch(
+            &dir,
+            None,
+            "w",
+            merged_into,
+            |_| Ok(true),
+            |path| {
+                assert_eq!(Path::new(path), wt);
+                before(root);
+                run_git(&root.join("project"), &["worktree", "remove", path]);
+                Ok(())
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_branch_merged_into_the_target_is_deleted_with_its_settings_and_the_record_goes() {
+        let (root, dir) = branch_repo("merged", true);
+        let removed = remove_w(&root, Some(MERGED_INTO), |_| {});
+        assert!(removed.branch_deleted, "{}", removed.branch_note);
+        assert!(
+            removed.branch_note.contains("deleted"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(!has_branch(&root));
+        // The setting of the branch (set by `branch_repo`) went with it: `git config --get` finds none, which is its exit code 1.
+        let setting = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.join("project"))
+            .args(["config", "--get", "branch.child.base"])
+            .output()
+            .unwrap();
+        assert_eq!(setting.status.code(), Some(1));
+        assert!(read_folders(&dir).unwrap().is_empty());
+        // The ref was fetched into the repository by the check.
+        assert!(!run_git(
+            &root.join("project"),
+            &["rev-parse", "--verify", MERGED_INTO]
+        )
+        .is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_step_that_runs_out_of_time_leaves_the_branch_and_says_so() {
+        let (root, _) = branch_repo("late", true);
+        let project = root.join("project");
+        let tip = run_git(&project, &["rev-parse", "refs/heads/child"]);
+        // No time at all: no `git` is run, and the branch stays.
+        let (deleted, note) = delete_merged_branch(
+            project.to_str().unwrap(),
+            "child",
+            tip.trim(),
+            MERGED_INTO,
+            Duration::ZERO,
+        );
+        assert!(!deleted);
+        assert!(note.contains("ran out"), "{note}");
+        assert!(has_branch(&root));
+        // The same call with time to spare deletes it (the branch is merged, and no other worktree uses it once the folder is removed).
+        run_git(
+            &project,
+            &["worktree", "remove", root.join("wt").to_str().unwrap()],
+        );
+        let (deleted, note) = delete_merged_branch(
+            project.to_str().unwrap(),
+            "child",
+            tip.trim(),
+            MERGED_INTO,
+            BRANCH_STEP_TIMEOUT,
+        );
+        assert!(deleted, "{note}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_with_no_time_left_is_not_run_and_is_told_apart_from_a_failure() {
+        let root = std::env::temp_dir().join(format!("tsunagiai-gitlimit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_str().unwrap();
+        run_git(&root, &["init", "-q"]);
+        // A run that ends in time answers its exit code; one with no time left is not run.
+        assert_eq!(
+            git(dir, &["status", "--porcelain"], Duration::from_secs(20))
+                .unwrap()
+                .0,
+            Some(0)
+        );
+        assert_eq!(
+            git_until(dir, Instant::now(), &["status"]),
+            Err(GIT_TIMED_OUT.to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_not_yet_merged_stays_and_is_no_error() {
+        let (root, dir) = branch_repo("unmerged", false);
+        let removed = remove_w(&root, Some(MERGED_INTO), |_| {});
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("not merged"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(has_branch(&root));
+        assert!(read_folders(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn without_a_target_the_branch_stays_and_nothing_is_run_in_git() {
+        let (root, _) = branch_repo("untargeted", true);
+        let removed = remove_w(&root, None, |_| {});
+        assert!(!removed.branch_deleted);
+        assert_eq!(removed.branch_note, BRANCH_KEPT_NOT_ASKED);
+        assert!(has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_that_moved_after_the_tip_was_read_stays() {
+        let (root, _) = branch_repo("moved", true);
+        let removed = remove_w(&root, Some(MERGED_INTO), |root| {
+            run_git(
+                &root.join("wt"),
+                &["commit", "-q", "--allow-empty", "-m", "more"],
+            );
+        });
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("moved"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_another_worktree_uses_stays() {
+        let (root, _) = branch_repo("used", true);
+        let removed = remove_w(&root, Some(MERGED_INTO), |root| {
+            // The branch can be checked out again once the first worktree is gone; here a second one takes it by force.
+            run_git(
+                &root.join("project"),
+                &["worktree", "add", "-q", "-f", "../wt2", "child"],
+            );
+        });
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("another worktree"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_target_that_cannot_be_fetched_leaves_the_branch() {
+        let (root, dir) = branch_repo("nofetch", true);
+        let removed = remove_w(&root, Some("refs/remotes/origin/feature/none"), |_| {});
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("fetched"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(has_branch(&root));
+        assert!(read_folders(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_with_no_branch_or_a_missing_one_has_nothing_to_delete_and_a_failed_removal_deletes_nothing(
+    ) {
+        let (root, dir) = branch_repo("nobranch", true);
+        // A failed removal is the error, the record stays and no branch is touched.
+        let failed = folder_remove_with_branch(
+            &dir,
+            None,
+            "w",
+            Some(MERGED_INTO),
+            |_| Ok(true),
+            |_| Err("dirty".into()),
+        );
+        assert_eq!(failed, Err("dirty".to_owned()));
+        assert!(has_branch(&root));
+        assert_eq!(read_folders(&dir).unwrap().len(), 1);
+        // A name with no record is refused as before.
+        assert_eq!(
+            folder_remove_with_branch(
+                &dir,
+                None,
+                "zz",
+                Some(MERGED_INTO),
+                |_| Ok(true),
+                |_| Ok(())
+            ),
+            Err(FOLDER_UNKNOWN.to_owned())
+        );
+        // A recorded branch that git does not have.
+        let mut rows = read_folders(&dir).unwrap();
+        rows[0].branch = Some("gone".into());
+        write_folders(&dir, &rows).unwrap();
+        let removed = folder_remove_with_branch(
+            &dir,
+            None,
+            "w",
+            Some(MERGED_INTO),
+            |_| Ok(false),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("not found"),
+            "{}",
+            removed.branch_note
+        );
+        // A record with no branch.
+        rows[0].branch = None;
+        write_folders(&dir, &rows).unwrap();
+        let removed = folder_remove_with_branch(
+            &dir,
+            None,
+            "w",
+            Some(MERGED_INTO),
+            |_| Ok(false),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(!removed.branch_deleted);
+        assert!(
+            removed.branch_note.contains("no recorded branch"),
+            "{}",
+            removed.branch_note
+        );
+        assert!(has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_folder_answer_goes_through_the_fields_of_the_socket() {
         let answer = FolderAnswer {
             name: "w".into(),
@@ -3920,11 +4913,6 @@ mod tests {
         for bad in [
             StartPush {
                 branch: None,
-                add_dirs: vec!["/srv/data".into()],
-                ..with.clone()
-            },
-            StartPush {
-                branch: None,
                 ..with.clone()
             },
             StartPush {
@@ -3953,6 +4941,24 @@ mod tests {
             assert!(refused.is_err(), "{bad:?}");
             assert!(!started.get(), "{bad:?}");
         }
+        // Folders with no branch pass the check and reach the start, which decides by the record of `teammate_folder` (#2072).
+        let folders_only = StartPush {
+            add_dirs: vec!["/srv/data".into()],
+            ..push("/srv/a", "p", None)
+        };
+        let reached = std::cell::RefCell::new(None);
+        let _ = answer_with(
+            "pc-a",
+            &folders_only,
+            |_, _, options| {
+                *reached.borrow_mut() = Some(options.clone());
+                Err("stop".into())
+            },
+            |_| {},
+        );
+        let reached = reached.into_inner().unwrap();
+        assert_eq!(reached.add_dirs, ["/srv/data"]);
+        assert_eq!(reached.branch, None);
         // What the start is given is the options, in the environment of the connection.
         let given = std::cell::RefCell::new(None);
         answer_with(
@@ -4206,6 +5212,189 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_folders(&dir), Err(FOLDERS_BROKEN.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- the teammates kept over a restart (#2070) ----
+
+    fn started_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-started-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn handle(n: u32) -> String {
+        format!("term_{n:08}-0000-0000-0000-000000000000")
+    }
+
+    #[test]
+    fn a_started_made_again_from_the_folder_keeps_where_each_teammate_runs() {
+        let dir = started_dir("again");
+        let (here, pc, leader) = (handle(1), handle(2), handle(3));
+        let book = Started::open(&dir);
+        book.record(&here, None, Some(&leader));
+        book.record(&pc, Some("work-pc"), None);
+        drop(book);
+
+        let book = Started::open(&dir);
+        assert_eq!(book.started_in(None, &here), Ok(()));
+        assert_eq!(book.started_in(Some("work-pc"), &pc), Ok(()));
+        // Where a teammate runs is as before: the other place still refuses it.
+        assert_eq!(
+            book.started_in(None, &pc),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert_eq!(book.environment_of(&pc), Ok(Some("work-pc".to_owned())));
+        // The leader of a teammate is kept too, so the teammate can still report to it.
+        assert_eq!(book.route(None, None, &here), Ok(leader.clone()));
+        assert_eq!(book.route(None, Some(&leader), &here), Ok(leader));
+        // A handle that was never recorded is refused as before.
+        assert_eq!(
+            book.started_in(None, &handle(9)),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_of_the_teammates_is_readable_by_the_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = started_dir("mode");
+        Started::open(&dir).record(&handle(1), None, None);
+        let mode = std::fs::metadata(dir.join(STARTED_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_forgotten_teammate_is_refused_after_the_next_start() {
+        let dir = started_dir("forget");
+        let (closed, kept) = (handle(1), handle(2));
+        let book = Started::open(&dir);
+        book.record(&closed, None, None);
+        book.record(&kept, None, None);
+        book.forget(&closed);
+        drop(book);
+
+        let book = Started::open(&dir);
+        assert_eq!(
+            book.started_in(None, &closed),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert_eq!(book.started_in(None, &kept), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_gives_an_empty_list_and_a_line_in_the_log() {
+        let good = handle(1);
+        for (name, text) in [
+            ("garbage", "not json".to_owned()),
+            ("empty", String::new()),
+            ("version", r#"{"version":2,"teammates":{}}"#.to_owned()),
+            ("no-version", r#"{"teammates":{}}"#.to_owned()),
+            (
+                "not-an-object",
+                r#"{"version":1,"teammates":[1]}"#.to_owned(),
+            ),
+        ] {
+            let dir = started_dir(name);
+            std::fs::write(dir.join(STARTED_FILE), text).unwrap();
+            let book = Started::open(&dir);
+            assert_eq!(
+                book.started_in(None, &good),
+                Err(NOT_STARTED_STATUS.to_owned()),
+                "{name}"
+            );
+            let log = crate::app_log::read(&dir).unwrap();
+            assert_eq!(log.len(), 1, "{name}");
+            assert_eq!(log[0].source, STARTED_SOURCE, "{name}");
+            // The list works from then on, and the next record replaces the broken file.
+            book.record(&good, None, None);
+            assert_eq!(
+                Started::open(&dir).started_in(None, &good),
+                Ok(()),
+                "{name}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        // No file is the first start: an empty list and nothing in the log.
+        let dir = started_dir("missing");
+        let book = Started::open(&dir);
+        assert_eq!(
+            book.started_in(None, &good),
+            Err(NOT_STARTED_STATUS.to_owned())
+        );
+        assert!(crate::app_log::read(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_row_of_a_wrong_shape_is_dropped_and_the_rest_of_the_file_is_read() {
+        let dir = started_dir("rows");
+        let (ok, with_leader) = (handle(1), handle(2));
+        let text = serde_json::to_string(&json!({
+            "version": 1,
+            "teammates": {
+                ok.clone(): {"environment": null, "leader": null, "startedAt": 5},
+                with_leader.clone(): {"environment": "work-pc", "leader": handle(7), "startedAt": 6},
+                "not-a-terminal": {"environment": null, "leader": null, "startedAt": 1},
+                "term_": {"environment": null, "leader": null, "startedAt": 1},
+                handle(3): {"environment": null, "leader": "../leader", "startedAt": 1},
+                handle(4): {"environment": "", "leader": null, "startedAt": 1},
+                handle(5): {"environment": "a\nb", "leader": null, "startedAt": 1},
+                handle(6): {"environment": 7, "leader": null, "startedAt": 1},
+                handle(8): {"environment": null, "leader": null},
+                handle(9): "text",
+            }
+        }))
+        .unwrap();
+        std::fs::write(dir.join(STARTED_FILE), text).unwrap();
+
+        let book = Started::open(&dir);
+        assert_eq!(book.book.lock().unwrap().len(), 2);
+        assert_eq!(book.started_in(None, &ok), Ok(()));
+        assert_eq!(book.started_in(Some("work-pc"), &with_leader), Ok(()));
+        let log = crate::app_log::read(&dir).unwrap();
+        assert_eq!(log.len(), 1);
+        assert!(log[0].message.contains("8 件"), "{}", log[0].message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_oldest_teammate_goes_when_one_more_than_the_limit_is_recorded() {
+        let dir = started_dir("limit");
+        let book = Started::open(&dir);
+        for n in 1..=STARTED_LIMIT as u32 {
+            book.record_at(&handle(n), None, None, u64::from(n) + 10);
+        }
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+
+        // The 257th: the one with the oldest time (the first) goes, the rest stay.
+        book.record_at(&handle(1000), None, None, 5_000);
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+        let refused = Err(NOT_STARTED_STATUS.to_owned());
+        assert_eq!(book.started_in(None, &handle(1)), refused);
+        assert_eq!(book.started_in(None, &handle(2)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(STARTED_LIMIT as u32)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(1000)), Ok(()));
+
+        // One with a time older than all the others is still the one just recorded, so it stays and the oldest of the others goes.
+        book.record_at(&handle(1001), None, None, 0);
+        assert_eq!(book.book.lock().unwrap().len(), STARTED_LIMIT);
+        assert_eq!(book.started_in(None, &handle(1001)), Ok(()));
+        assert_eq!(book.started_in(None, &handle(2)), refused);
+        assert_eq!(book.started_in(None, &handle(3)), Ok(()));
+
+        // The file holds the same list.
+        let again = Started::open(&dir);
+        assert_eq!(*again.book.lock().unwrap(), *book.book.lock().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
