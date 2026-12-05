@@ -2290,13 +2290,12 @@ describe("orca: the label of a project (A-56)", () => {
     expect(await callsOf(set)).toEqual([]);
   });
 
-  it("closes when another screen is shown with the keys, which sends no press, and writes nothing", async () => {
+  it("closes when another screen is shown by a click that sends no press, and writes nothing", async () => {
     await openStopped();
     const set = await mock("project_label_set", []);
     await openEdit("example-app");
-    // The keys move to the sidebar's button and Enter presses it: no pointerdown reaches the page.
-    await browser.execute(() => document.getElementById("nav-todo")!.focus());
-    await browser.keys("Enter");
+    // The sidebar's button is activated by the page itself, as Enter on it does: no pointerdown reaches the page (WebDriver's keys do not activate a focused button in this WebView).
+    await browser.execute((once) => window.__e2e_once__(once) && document.getElementById("nav-todo")!.click(), onceId());
     await expect($("#todo")).toBeDisplayed();
     await waitForCount(POP, 0);
     expect(await callsOf(set)).toEqual([]);
@@ -3764,7 +3763,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($(`${FEATURE} .orca-active-group-head`)).toHaveAttribute("aria-expanded", "true");
     expect(await count(`${FEATURE} .orca-active`)).toBe(2);
     // With the selected card in it, a folded box is marked; the box of no selected card is not.
-    await $(`${FEATURE} .orca-active`).click();
+    await (await $$(`${FEATURE} .orca-active`))[0].click();
     await expect($(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBeDisplayed();
     await $(`${BUGFIX} .orca-active-group-head`).click();
     expect(await textsOf(`${BUGFIX} .orca-active-count`)).toEqual(["0", "1"]);
