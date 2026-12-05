@@ -1030,6 +1030,62 @@ describe("orca: files and editor (A-18)", () => {
     expect(restored.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴", "Todo"]);
   });
 
+  it("shows top and bottom rail tools simultaneously in a resizable vertical split and follows dragged active tools (A-18, #2169)", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), {
+      orca_terminal_read: ["$"],
+      orca_files_list: root(),
+      orca_files_ignored: rootIgnored,
+      ...historyFixtures(),
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "database", "jira"], railBottom: ["history", "todo"] },
+    });
+    await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 2);
+    await paneMode("ファイル").click();
+    await expect($("#orca-files-top")).toBeDisplayed();
+    await expect($("#orca-files-tree")).toBeDisplayed();
+    await expect($("#orca-files-bottom")).not.toBeDisplayed();
+    await expect($("#orca-files-vsplit")).not.toBeDisplayed();
+
+    await paneMode("履歴").click();
+    await expect($("#orca-files-top")).toBeDisplayed();
+    await expect($("#orca-files-bottom")).toBeDisplayed();
+    await expect($("#orca-files-vsplit")).toBeDisplayed();
+    await expect($("#orca-files-tree")).toBeDisplayed();
+    await expect($("#orca-history")).toBeDisplayed();
+    await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "true");
+    await expect(paneMode("履歴")).toHaveAttribute("aria-pressed", "true");
+
+    // Keyboard resize of the vertical split updates aria-valuenow.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.getElementById("orca-files-vsplit")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    }, onceId());
+    await expect($("#orca-files-vsplit")).toHaveAttribute("aria-valuenow", "52");
+
+    // Dragging the active top tool (files) to the bottom zone moves its panel to #orca-files-bottom.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const btn = document.getElementById("orca-rail-mode-files")!;
+      const rail = document.getElementById("orca-rail")!;
+      const br = btn.getBoundingClientRect();
+      const rr = rail.getBoundingClientRect();
+      const sx = br.left + br.width / 2;
+      const sy = br.top + br.height / 2;
+      const ey = rr.bottom - 6;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: sy, pointerId: 2, isPrimary: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: sy + 12, pointerId: 2, isPrimary: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: ey, pointerId: 2, isPrimary: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: ey, pointerId: 2, isPrimary: true }));
+    }, onceId());
+    await expect($("#orca-files-top")).not.toBeDisplayed();
+    await expect($("#orca-files-vsplit")).not.toBeDisplayed();
+    await expect($("#orca-files-bottom")).toBeDisplayed();
+    await expect($("#orca-files-tree")).toBeDisplayed();
+    await expect($("#orca-history")).not.toBeDisplayed();
+
+    await paneMode("ファイル").click();
+    await expect($("#orca-files")).not.toBeDisplayed();
+  });
+
   it("shows the heading of the selected session's worktree, reads its root, and draws the folders first, with the ignored ones in italics once git has answered", async () => {
     await openFiles({ orca_files_ignored: holds });
     await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");

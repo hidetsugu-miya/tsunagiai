@@ -29,14 +29,25 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
         <div id="orca-stash" hidden></div>
       <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="25" tabindex="0" hidden><span></span></div>
       <aside id="orca-files" aria-label="ファイル" hidden>
-        <header id="orca-files-head">
-          <h2 id="orca-files-title"></h2>
-        </header>
+        <div id="orca-files-top" class="orca-files-slot" hidden>
+          <header id="orca-files-head" class="orca-files-head">
+            <h2 id="orca-files-title" class="orca-files-title"></h2>
+          </header>
+        </div>
+        <div id="orca-files-vsplit" class="split-bar" role="separator" aria-orientation="horizontal" aria-label="ツール欄の上下の割合" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" hidden><span></span></div>
+        <div id="orca-files-bottom" class="orca-files-slot" hidden>
+          <header id="orca-files-bottom-head" class="orca-files-head">
+            <h2 id="orca-files-bottom-title" class="orca-files-title"></h2>
+          </header>
+        </div>
+        <div id="orca-files-pool" hidden>
+        <div id="orca-files-panel" class="orca-files-panel">
         <div id="orca-drop" role="status" hidden>
           <div class="orca-drop-text"><span id="orca-drop-label"></span><span id="orca-drop-count"></span></div>
           <div class="orca-drop-bar"><i id="orca-drop-fill"></i></div>
         </div>
         <div id="orca-files-tree"></div>
+        </div>
         <div id="orca-history" hidden>
           <div id="orca-history-list"></div>
           <div id="orca-history-files"></div>
@@ -88,6 +99,7 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
             </div>
             <div id="orca-lsp-cards"></div>
           </section>
+        </div>
         </div>
       </aside>
       <aside id="orca-rail" aria-label="ツール">

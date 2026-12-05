@@ -48,7 +48,7 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { type FilesMode, filesShown, initOrcaFiles, moveRailMode, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
@@ -2991,18 +2991,10 @@ function followLsp(launched: OrcaStarted, target: string | null) {
   reread(target);
 }
 
-function openFilesAndDraw(next: FilesMode) {
-  openFilesAs(next);
+function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
+  toggleRailMode(zone, next);
   draw();
   focusRail(next);
-}
-
-function pressRailTool(next: FilesMode) {
-  if (filesShown() && filesMode() === next) {
-    closeFilesAndDraw(next);
-    return;
-  }
-  openFilesAndDraw(next);
 }
 
 function closeFilesAndDraw(from: FilesMode) {
@@ -3089,6 +3081,7 @@ export function initOrca() {
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
+  initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
@@ -3162,9 +3155,13 @@ export function initOrca() {
     onModesChange: syncRailPressed,
   });
   initOrcaRail({
-    press: (_zone, mode) => pressRailTool(mode),
-    reorder: () => {
+    press: (zone, mode) => pressRailTool(zone, mode),
+    reorder: (_layout, moved) => {
       railApplied = true;
+      if (moved) {
+        moveRailMode(moved.mode, moved.from, moved.to);
+        draw();
+      }
       persistSelection();
     },
   });

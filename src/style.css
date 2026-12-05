@@ -1323,11 +1323,20 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
 /* A-18: --files-w is where the divider put it, 15% to 40% of the right side, `#orca-session`. */
 #orca-files { flex: none; width: clamp(15%, var(--files-w, 25%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
+#orca-files.dragging { user-select: none; -webkit-user-select: none; }
+#orca-files.dragging.dragging-row { cursor: row-resize; }
+.orca-files-slot { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+#orca-files[data-split="true"] #orca-files-top { flex: clamp(0.15, var(--files-top-h, 0.5), 0.85) 1 0; }
+#orca-files[data-split="true"] #orca-files-bottom { flex: calc(1 - clamp(0.15, var(--files-top-h, 0.5), 0.85)) 1 0; }
+#orca-files-vsplit { width: auto; height: 1px; cursor: row-resize; }
+#orca-files-vsplit::before { inset: -3px 0; }
+#orca-files-vsplit span { width: 32px; height: 3px; }
+.orca-files-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
-#orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
-#orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
+#orca-files-head, .orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
+#orca-files-title, .orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
-#orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+#orca-files-title > span, .orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 /* A-25: the button cuts its own text with an ellipsis and is never replaced by one. */
 .orca-branch-btn { flex: 0 1 auto; min-width: 6ch; max-width: 100%; box-sizing: border-box; margin: 0 0 0 -4px; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
 .orca-branch-btn:hover, .orca-branch-btn[aria-expanded="true"], .orca-branch-btn:focus-visible { background: var(--soft); outline: none; }

@@ -36,6 +36,8 @@ interface Listing {
 
 let shown = false;
 let mode: FilesMode = "files";
+let topMode: FilesMode | null = null;
+let bottomMode: FilesMode | null = null;
 let context: FilesContext | null = null;
 let generation = 0;
 const listings = new Map<string, Listing>();
@@ -98,40 +100,129 @@ let opened = new Set<string>();
 
 export type FilesMode = "files" | "history" | "server" | "database" | "jira" | "todo";
 
-export const filesShown = () => shown;
+const isProjectMode = (m: FilesMode | null) => m === "files" || m === "history" || m === "server";
+const hasSlots = () => document.getElementById("orca-files-top") !== null;
+const isModeOpen = (m: FilesMode) => (hasSlots() ? topMode === m || bottomMode === m : shown && mode === m);
+const panelIdOf = (m: FilesMode) => (m === "files" ? "orca-files-panel" : `orca-${m}`);
+
+export const filesShown = () => (hasSlots() ? topMode !== null || bottomMode !== null : shown);
 export const filesMode = (): FilesMode => mode;
 
+function syncContainerVisibility() {
+  const open = filesShown();
+  shown = open;
+  $("orca-files").hidden = !open;
+  $("orca-files-split").hidden = !open;
+}
+
 export function toggleFiles() {
+  if (hasSlots()) {
+    if (filesShown()) {
+      topMode = null;
+      bottomMode = null;
+    } else {
+      topMode = mode;
+    }
+    syncContainerVisibility();
+    syncModes();
+    return;
+  }
   shown = !shown;
   $("orca-files").hidden = !shown;
   $("orca-files-split").hidden = !shown;
   syncModes();
 }
 
-function syncModes() {
-  const part = shownPart();
-  $("orca-files-tree").hidden = part !== "files";
-  $("orca-history").hidden = part !== "history";
-  $("orca-server").hidden = part !== "server";
-  $("orca-database").hidden = part !== "database";
-  $("orca-jira").hidden = part !== "jira";
-  $("orca-todo").hidden = part !== "todo";
-  $("orca-files-head").hidden = part === "database" || part === "jira" || part === "todo";
-  for (const [name, button] of [["files", "orca-files-mode-files"], ["history", "orca-files-mode-history"], ["server", "orca-files-mode-server"], ["database", "orca-files-mode-database"], ["jira", "orca-files-mode-jira"], ["todo", "orca-files-mode-todo"]] as const) {
-    document.getElementById(button)?.setAttribute("aria-pressed", String(part === name));
+export function toggleRailMode(zone: "top" | "bottom", next: FilesMode) {
+  if (!hasSlots()) {
+    if (shown && mode === next) toggleFiles();
+    else openFilesAs(next);
+    return;
   }
-  onModesChange(shown ? new Set([part]) : new Set());
-  syncHistory(context === null ? null : { target: context.target, path: context.path }, shown && part === "history");
-  syncLsp(context === null ? null : { target: context.target, project: context.project, path: context.path }, shown && part === "server");
-  syncDatabase(shown && part === "database");
-  syncJira(shown && part === "jira", context === null ? null : { environment: context.target, project: context.project });
-  syncTodo(shown && part === "todo");
+  if (zone === "top") {
+    topMode = topMode === next ? null : next;
+    if (topMode !== null && bottomMode === topMode) bottomMode = null;
+  } else {
+    bottomMode = bottomMode === next ? null : next;
+    if (bottomMode !== null && topMode === bottomMode) topMode = null;
+  }
+  if (topMode !== null) mode = topMode;
+  else if (bottomMode !== null) mode = bottomMode;
+  syncContainerVisibility();
+  syncModes();
+  modeChanged();
+}
+
+export function moveRailMode(moved: FilesMode, from: "top" | "bottom", to: "top" | "bottom") {
+  if (!hasSlots() || from === to) return;
+  if (from === "top" && topMode === moved) {
+    topMode = null;
+    bottomMode = moved;
+  } else if (from === "bottom" && bottomMode === moved) {
+    bottomMode = null;
+    topMode = moved;
+  } else {
+    return;
+  }
+  syncContainerVisibility();
+  syncModes();
+  modeChanged();
+}
+
+function syncModes() {
+  if (hasSlots()) {
+    const pool = $("orca-files-pool");
+    const topSlot = $("orca-files-top");
+    const bottomSlot = $("orca-files-bottom");
+    const vsplit = $("orca-files-vsplit");
+    for (const m of ["files", "history", "server", "database", "jira", "todo"] as const) {
+      const el = $(panelIdOf(m));
+      if (topMode === m) {
+        if (el.parentElement !== topSlot) topSlot.append(el);
+        el.hidden = false;
+      } else if (bottomMode === m) {
+        if (el.parentElement !== bottomSlot) bottomSlot.append(el);
+        el.hidden = false;
+      } else {
+        el.hidden = true;
+        if (el.parentElement !== pool) pool.append(el);
+      }
+    }
+    topSlot.hidden = topMode === null;
+    bottomSlot.hidden = bottomMode === null;
+    const split = topMode !== null && bottomMode !== null;
+    vsplit.hidden = !split;
+    $("orca-files").dataset.split = String(split);
+    $("orca-files-head").hidden = !isProjectMode(topMode);
+    $("orca-files-bottom-head").hidden = !isProjectMode(bottomMode);
+    const active = new Set<FilesMode>();
+    if (topMode !== null) active.add(topMode);
+    if (bottomMode !== null) active.add(bottomMode);
+    onModesChange(active);
+  } else {
+    const part = shownPart();
+    $("orca-files-tree").hidden = part !== "files";
+    $("orca-history").hidden = part !== "history";
+    $("orca-server").hidden = part !== "server";
+    $("orca-database").hidden = part !== "database";
+    $("orca-jira").hidden = part !== "jira";
+    $("orca-todo").hidden = part !== "todo";
+    $("orca-files-head").hidden = !isProjectMode(part);
+    for (const [name, button] of [["files", "orca-files-mode-files"], ["history", "orca-files-mode-history"], ["server", "orca-files-mode-server"], ["database", "orca-files-mode-database"], ["jira", "orca-files-mode-jira"], ["todo", "orca-files-mode-todo"]] as const) {
+      document.getElementById(button)?.setAttribute("aria-pressed", String(part === name));
+    }
+    onModesChange(shown ? new Set([part]) : new Set());
+  }
+  syncHistory(context === null ? null : { target: context.target, path: context.path }, isModeOpen("history"));
+  syncLsp(context === null ? null : { target: context.target, project: context.project, path: context.path }, isModeOpen("server"));
+  syncDatabase(isModeOpen("database"));
+  syncJira(isModeOpen("jira"), context === null ? null : { environment: context.target, project: context.project });
+  syncTodo(isModeOpen("todo"));
   drawDrop();
-  if (shown && part === "files" && context !== null && !listings.has("")) void readDir("");
+  if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
 }
 
 const shownPart = () => mode;
-const showsHistory = () => shownPart() === "history";
 
 function chooseMode(next: FilesMode) {
   if (mode === next) return;
@@ -329,19 +420,16 @@ async function reload(quiet = false, clock = false, only?: string[]) {
 }
 
 export function refreshFiles(clock = false) {
-  if (!shown || context === null) return;
-  if (shownPart() === "jira") {
-    if (!clock) refreshJira();
-    return;
-  }
-  if (shownPart() === "server" || shownPart() === "database" || shownPart() === "todo") return;
-  if (showsHistory()) {
+  if (!filesShown() || context === null) return;
+  if (isModeOpen("jira") && !clock) refreshJira();
+  if (isModeOpen("history")) {
     if (clock) void checkHistory();
     else refreshHistory();
-  } else if (![...listings.values()].some((l) => l.busy)) void reload(clock, clock);
+  }
+  if (isModeOpen("files") && ![...listings.values()].some((l) => l.busy)) void reload(clock, clock);
 }
 
-export const treeWatch = () => (shown && context !== null && shownPart() === "files" ? { target: context.target, path: context.path } : null);
+export const treeWatch = () => (isModeOpen("files") && context !== null ? { target: context.target, path: context.path } : null);
 
 // Orca's watch tells of what changes there (a build writes there without a pause), and it is not read.
 function inIgnored(dir: string) {
@@ -669,7 +757,7 @@ function folderName(dir: string) {
 
 function drawDrop() {
   const now = dropping;
-  const live = now !== null && shownPart() === "files";
+  const live = now !== null && isModeOpen("files");
   $("orca-drop").hidden = !live;
   if (!live) return;
   $("orca-drop-label").textContent = `${folderName(now.dir)} に置いています`;
@@ -1120,11 +1208,7 @@ function openBranches(anchor: Element) {
   );
 }
 
-function drawTitle() {
-  const key = JSON.stringify([context?.label, context?.branch]);
-  if (key === drawnTitle) return;
-  drawnTitle = key;
-  const title = $("orca-files-title");
+function renderTitleInto(title: HTMLElement) {
   if (context === null || context.branch === null) {
     title.replaceChildren(tag("span", "", context?.label ?? ""));
     return;
@@ -1136,6 +1220,15 @@ function drawTitle() {
   const named = context.label.endsWith(separator + context.branch);
   const name = tag("span", "", named ? context.label.slice(0, context.label.length - context.branch.length) : `${context.label}${separator}`);
   title.replaceChildren(name, button);
+}
+
+function drawTitle() {
+  const key = JSON.stringify([context?.label, context?.branch]);
+  if (key === drawnTitle) return;
+  drawnTitle = key;
+  renderTitleInto($("orca-files-title"));
+  const bottomTitle = document.getElementById("orca-files-bottom-title");
+  if (bottomTitle) renderTitleInto(bottomTitle);
 }
 
 function draw() {
@@ -1238,7 +1331,14 @@ export function initOrcaFiles(on: { open: (relative: string) => void; diff: (rel
     () => document.body.classList.remove("menu-todo-off"),
     () => {
       document.body.classList.add("menu-todo-off");
-      if (mode === "todo") chooseMode("files");
+      if (hasSlots()) {
+        if (topMode === "todo") topMode = null;
+        if (bottomMode === "todo") bottomMode = null;
+        syncContainerVisibility();
+        syncModes();
+      } else if (mode === "todo") {
+        chooseMode("files");
+      }
     },
   );
 }
