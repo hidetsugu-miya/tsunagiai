@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.0
+
+M-16: 保存した環境（Orca に保存した接続先）の PC の Claude Code から、`tsunagiai-mcp` の `list_inbox` と `get_thread` で、この Mac のつなぎAIのメールを読めるようにした（#2102、#2103、#2104）。その PC はアプリに頼み、アプリが答える。読ませるかどうかは、設定の「開発」タブの「サーバーを置いた PC」の各 PC の「メールを読ませる」で選び、初めはオフ。オフの PC やアプリが動いていないときは、日本語で断る。その PC では `archive` と `trash` を断る。1 MiB を超えるスレッドは、本文を後ろから切って印を付けて返す。
+
+リリースビルド短縮に向けて、Orca まわり（`tsunagiai-orca`、`tsunagiai-orca-fs`、`tsunagiai-lsp`）、Claude（`tsunagiai-claude`）、MCP サーバー（`tsunagiai-mcp`）を Cargo ワークスペースの独立クレートへ切り出し、リリースのビルドに増分キャッシュを入れた（#2096、#2097、#2098、#2099、#2100）。
+
 ## v0.114.14
 
 リリースビルド短縮に向けて、Slack・Sentry（`tsunagiai-slack`）、メール・カレンダー（`tsunagiai-mail`）、Notion・Todoist（`tsunagiai-notion`・`tsunagiai-todoist`）、Database（`tsunagiai-database`）を Cargo ワークスペースの独立クレートへ切り出し、全体の約 45.5%（69,570 行）を未変更時キャッシュ対象にした（#2081、#2082、#2083、#2084）。あわせて、ワークスペース構成を守るルールと Claude Code・Antigravity 共通の編集後フック・CI 検査を追加した（#2092）。アプリの動作や画面の変更はない。
