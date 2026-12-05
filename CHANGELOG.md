@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.114.8
+
+A-59: 保存した環境の PC の Claude Code から、`tsunagiai-mcp` のチームメイトのツールをすべて使えるようにした（#2051）。`teammate_start` の `branch`、`base`、`effort`、`add_dirs` と、`teammate_send`、`teammate_check`、`teammate_status`、`teammate_folder`、`teammate_folder_remove` は、`teammate_stop` と同じく、つなぎAIの接続を通して、その PC の Orca に頼む。届くのは、つなぎAIがその PC で起動したチームメイトとフォルダ、呼んだ端末のリーダーだけで、呼んだ端末は `ORCA_TERMINAL_HANDLE` から取り、引数では渡せない。`add_dirs` は、その起動で作った worktree にだけ書く。その PC から起動したチームメイトは、呼んだセッションをリーダーに持つので、`terminal` を省いた `teammate_send` がそのリーダーに届く。この Mac とその PC のフォルダは、同じ名前でも別に記録する。
+
 ## v0.114.7
 
 A-6、A-33: Orca に保存した環境の名前を、`orca environment list` を起動せずに、Orca の `orca-environments.json` から読むようにした（#2008）。開発の画面の読み込み、コマンドを送る前の環境名の確認、送り先のペイン、保存した PC とのつなぎの 30 秒ごとの確認が、そのたびに `orca` のプロセスを起動しなくなった。送り先の確認で内部のロックを握ったまま Orca の返事を待つこともなくなった。
