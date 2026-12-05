@@ -1,5 +1,5 @@
 // The AI weekly usage list at the bottom of the Orca list pane (#orca-dock > #ai-usage) and the popup of an account (A-48, #1763, #1810).
-// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown, draws a compact row for each Claude account and for Antigravity, and a press on a row opens its popup. The popup stands in the frame of #account-popup.
+// Rust answers the usage merged by account across the machines (#1762); this module reads it every 60 seconds while the window is shown and the development screen is on screen, and at once when that screen comes on screen, draws a compact row for each Claude account and for Antigravity, and a press on a row opens its popup. The popup stands in the frame of #account-popup.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { DayBudget } from "./bindings/DayBudget";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
@@ -41,7 +41,18 @@ function formatTime(unixSecs: number): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+// Whether the development screen, the one place that draws the tiles and the machine rows (`#orca-dock`), is on screen.
+export const orcaShown = () => !$("orca").hidden;
+
+// Runs `run` each time the development screen comes on screen (`show("orca")` takes `hidden` off `#orca`, from whichever screen and by whichever way).
+export function onOrcaShown(run: () => void) {
+  new MutationObserver(() => {
+    if (orcaShown()) run();
+  }).observe($("orca"), { attributes: true, attributeFilter: ["hidden"] });
+}
+
 // Reads `ai_usage_all` and draws it; a failure leaves what was drawn. Nothing is read while the window is hidden or the read before is not back.
+// The period and the screen's coming on screen read it only for the development screen; the settings card asks for it by its own switch (A-48).
 export async function refreshAiUsage() {
   if (document.hidden || reading) return;
   reading = true;
@@ -297,6 +308,8 @@ export function initAiUsageTiles() {
     if (inside) tile?.focus();
   });
   window.addEventListener("resize", placePopup);
-  refreshAiUsage();
-  setInterval(refreshAiUsage, periodMs("aiUsage", AI_USAGE_MS));
+  onOrcaShown(refreshAiUsage);
+  setInterval(() => {
+    if (orcaShown()) refreshAiUsage();
+  }, periodMs("aiUsage", AI_USAGE_MS));
 }
