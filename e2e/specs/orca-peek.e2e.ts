@@ -126,7 +126,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await mock("orca_terminal_read", ["$"]);
     const input = await mock("orca_terminal_input", null);
     await selectProject("example-app");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await openList("example-api");
     await rightClick("example-api");
     await expect($("#orca-peek")).toBeDisplayed();
@@ -139,7 +139,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     expect(await callsOf(input)).toEqual([]);
     // The work pane is as it was.
     await expect(projectTabOf("example-app")).toHaveAttribute("aria-selected", "true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await expect($(".orca-term")).toBeDisplayed();
     // Only the terminal of the work pane is read now.
     await mock("orca_terminal_read", ["$"]);
@@ -194,7 +194,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await expect($("#orca-peek")).not.toBeDisplayed();
     await expect(projectTabOf("example-api")).toHaveAttribute("aria-selected", "true");
     await expect(sessionOf("example-api")).toHaveAttribute("aria-pressed", "true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
     // The terminal is the work pane's now, and the modal holds none.
     await expect($(".orca-term")).toBeDisplayed();
     expect(await browser.execute(() => document.querySelectorAll("#orca-peek-term .orca-term-box").length)).toBe(0);

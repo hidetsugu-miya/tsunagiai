@@ -1358,6 +1358,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-panes[data-multi="true"] .orca-pane[data-focused="true"]::after { content: ""; position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); pointer-events: none; }
 .orca-tabbar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--bar); }
 .orca-pane-tools { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: calc(28px * var(--fs)); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bar); }
+.orca-pane-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); }
 .orca-pane-tool { flex: none; width: calc(22px * var(--fs)); height: calc(22px * var(--fs)); color: var(--ink-soft); }
 .orca-pane-tool svg { width: calc(14px * var(--fs)); height: calc(14px * var(--fs)); }
 .orca-pane-tool[aria-pressed="true"] { background: var(--soft); color: var(--accent); }

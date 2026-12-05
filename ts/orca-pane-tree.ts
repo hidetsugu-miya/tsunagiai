@@ -18,11 +18,12 @@ const DRAG_PX = 5;
 // The shares of a split are drawn as `flex-grow`, times this (so that rounding never leaves them under 1, which would leave room unused).
 const GROW = 100;
 
-// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, the active mode of the file pane while it is shown (null when hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
+// A pane to draw: its strip's tabs (made only when `key` changed since the last drawing), the message of its selected session tab that the row under the strip shows (empty: none), whether it has the focus, the line under the strip (null: none), whether its terminal shows, whether its editor shows, whether its plus is off, the active mode of the file pane while it is shown (null when hidden), and whether the list of projects is open (the button of the pane at the left edge shows while it is not).
 export interface PaneModel {
   id: string;
   key: string;
   tabs: () => HTMLElement[];
+  title: string;
   focused: boolean;
   empty: string | null;
   terminal: boolean;
@@ -76,6 +77,7 @@ interface PaneEl {
   strip: HTMLElement;
   plus: HTMLButtonElement;
   tools: HTMLElement;
+  title: HTMLElement;
   toolButtons: Map<FilesMode, HTMLButtonElement>;
   list: HTMLButtonElement;
   empty: HTMLElement;
@@ -150,6 +152,8 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const list = listToggle("プロジェクト一覧", () => handlers.list());
     tabbar.append(list, strip, plus);
     const tools = tag("div", "orca-pane-tools");
+    const title = tag("span", "orca-pane-title");
+    tools.append(title);
     const toolButtons = new Map<FilesMode, HTMLButtonElement>();
     for (const [mode, label, svg] of PANE_TOOLS) {
       const button = tag("button", "icon-btn orca-pane-tool");
@@ -189,7 +193,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       e.preventDefault();
       handlers.menu(tab, tab.dataset.tab!, id);
     });
-    return { el, tabbar, strip, plus, tools, toolButtons, list, empty, host: termHost, editor, key: null, tabCount: 0 };
+    return { el, tabbar, strip, plus, tools, title, toolButtons, list, empty, host: termHost, editor, key: null, tabCount: 0 };
   }
 
   // Updates a pane's own parts from its model.
@@ -203,6 +207,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       p.strip.replaceChildren(...tabs);
       if (focused) p.strip.querySelector<HTMLElement>(`[data-tab="${CSS.escape(focused)}"] .orca-tab-btn`)?.focus({ preventScroll: true });
     }
+    p.title.textContent = m.title;
     p.empty.hidden = m.empty === null;
     p.empty.textContent = m.empty ?? "";
     p.host.hidden = !m.terminal;

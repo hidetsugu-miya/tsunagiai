@@ -1724,6 +1724,15 @@ describe("orca: files and editor (A-18)", () => {
     expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
   });
 
+  it("draws the message of the selected session tab under the strip, and nothing while a file tab is selected (A-57, #2005)", async () => {
+    await openFiles();
+    await expect($(".orca-pane-title")).toHaveText("Write the docs");
+    await openA();
+    await browser.waitUntil(async () => (await $(".orca-pane-title").getText()) === "", { timeoutMsg: "the message stayed under a file tab" });
+    await tabOf(claude).$(".orca-tab-btn").click();
+    await expect($(".orca-pane-title")).toHaveText("Write the docs");
+  });
+
   it("opens a file that is open already by selecting its tab, and reads it again as it comes back into the pane: the text of the disk takes the place of the one held", async () => {
     await openFiles();
     await openA();

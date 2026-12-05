@@ -438,7 +438,8 @@ describe("orca: split panes (A-17)", () => {
   const overview = () => orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash")] });
   // Claude and bash on the left, zsh on the right.
   const saved = () => layout(row(pane("p1", [claude, bash]), pane("p2", [zsh])), "p1");
-  const paneTabs = (id: string) => textsOf(`.orca-pane[data-pane="${id}"] .orca-tab-title`);
+  // The message of a session tab is the `title` of its button (A-57, #2005).
+  const paneTabs = (id: string) => browser.execute((p) => [...document.querySelectorAll<HTMLElement>(`.orca-pane[data-pane="${p}"] .orca-tab-btn`)].map((b) => b.querySelector(".orca-tab-title")?.textContent ?? b.title), id);
   const moves = async () => (await callsOf("orca_panes")).filter((c) => (c as { op: { kind: string } | null }).op?.kind === "move");
 
   // The right button on the tab, as the page gets it.
@@ -510,7 +511,7 @@ describe("orca: split panes (A-17)", () => {
     // The two panes lie side by side, with the first on the left.
     const [left, right] = await browser.execute(() => [...document.querySelectorAll(".orca-pane")].map((e) => e.getBoundingClientRect().left));
     expect(left).toBeLessThan(right);
-    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Write the docs"));
+    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Write the docs"));
   });
 
   it("draws a column split with its panes one above the other, and a split in a split", async () => {
@@ -641,6 +642,22 @@ describe("orca: split panes (A-17)", () => {
     await expect($('.orca-pane[data-pane="p3"] .list-toggle')).not.toBeDisplayed();
   });
 
+  it("names only the project in a session tab, and draws the message of each pane's selected tab in the row under its strip (A-57, #2005)", async () => {
+    await openSplit();
+    const titleOf = (id: string) => $(`.orca-pane[data-pane="${id}"] .orca-pane-tools .orca-pane-title`);
+    await expect(titleOf("p1")).toHaveText("Write the docs");
+    await expect(titleOf("p2")).toHaveText("zsh");
+    expect(await count(".orca-pane .orca-tab-title")).toBe(0);
+    expect(await textsOf(".orca-pane .orca-tab-proj")).toEqual(["example-app", "example-app", "example-app"]);
+    // The message is also the tooltip of the tab, so the whole of a long one can be read.
+    await expect(tabOf(bash).$(".orca-tab-btn")).toHaveAttribute("title", "bash");
+    // Selecting another tab of the pane changes its message and leaves the other pane's.
+    await mock("orca_panes", focusedOn("p1", bash));
+    await tabOf(bash).$(".orca-tab-btn").click();
+    await expect(titleOf("p1")).toHaveText("bash");
+    await expect(titleOf("p2")).toHaveText("zsh");
+  });
+
   it("has only 「別ウィンドウで開く」 (A-46) in the menu of a tab that is alone in its pane: it cannot be split", async () => {
     await openSplit();
     await rightClick(zsh);
@@ -735,8 +752,8 @@ describe("orca: split panes (A-17)", () => {
   it("draws the focused pane's bar marked, and the selected tab of each pane", async () => {
     await openSplit(overview(), layout(row(pane("p1", [claude, bash], bash), pane("p2", [zsh])), "p2"));
     expect(await browser.execute(() => document.querySelector(".orca-pane[data-focused='true']")!.getAttribute("data-pane"))).toBe("p2");
-    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveText(expect.stringContaining("bash"));
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("zsh"));
+    await expect($('.orca-pane[data-pane="p1"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("bash"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("zsh"));
   });
 
   it("draws the line of the focused pane down its whole left edge, and none on the other pane or with one pane", async () => {
@@ -813,7 +830,7 @@ describe("orca: split panes (A-17)", () => {
     await browser.waitUntil(async () => (await paneTabs("p2")).join() === "Run the tests", { timeoutMsg: "the right pane did not draw the Claude tab" });
     expect(await count(".orca-pane")).toBe(2);
     expect(await paneTabs("p1")).toEqual(["Write the docs", "bash"]);
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Run the tests"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Run the tests"));
     await expect($('.orca-pane[data-pane="p2"] .orca-term .orca-term-box[data-mark="same"]')).toBeDisplayed();
     // Claude ends and the shell is back: the terminal is a plain one again, in the same pane.
     const ended = await mock("orca_panes", saved());
@@ -837,7 +854,7 @@ describe("orca: split panes (A-17)", () => {
     await mock("orca_overview", orcaOverview(sessions, worktrees(), { terminals: [orcaTerminal("example-app", "bash")] }));
     await waitForCalls(old);
     await browser.waitUntil(async () => (await paneTabs("p2")).join() === "Run the tests", { timeoutMsg: "the right pane did not draw the Claude tab" });
-    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveText(expect.stringContaining("Run the tests"));
+    await expect($('.orca-pane[data-pane="p2"] [aria-selected="true"]')).toHaveAttribute("title", expect.stringContaining("Run the tests"));
     await expect($('.orca-pane[data-pane="p2"] .orca-term .orca-term-box[data-mark="same"]')).toBeDisplayed();
   });
 
@@ -1837,7 +1854,7 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
     expect(await waitForCalls(start)).toEqual([{ path: "/work/mac-1", environment: null }]);
     // The streamed target says nothing of it: the list of this machine is read at once, and the tab is selected when it holds it.
     expect(await waitForCalls(destination)).toEqual([{ environment: null, force: false }]);
-    await expect(selectedTab()).toHaveText(expect.stringContaining("New session"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("New session"));
     await expect($(".toast")).not.toBeDisplayed();
   });
 
@@ -2933,7 +2950,7 @@ describe("orca: project tabs (A-57)", () => {
     await $(`${ptab("example-api")} .orca-ptab-btn`).click();
     await expect(selectedProjectTab()).toHaveText("example-api");
     await expect($(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`)).toHaveAttribute("aria-pressed", "true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
     expect(await lastSaved()).toEqual({ kind: "project", environment: null, projectKey: "proj_example-api", openProjects: keysOf("example-app", "example-api") });
   });
 
@@ -3755,12 +3772,13 @@ describe("orca: the groups of the projects (A-58)", () => {
       [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-tab")].map((el) => ({
         id: el.dataset.tab,
         proj: el.querySelector(".orca-tab-proj")?.textContent ?? null,
-        title: el.querySelector(".orca-tab-title")?.textContent ?? null,
+        title: el.querySelector(".orca-tab-btn")?.getAttribute("title") ?? null,
+        inTab: el.querySelector(".orca-tab-title") !== null,
       })),
     );
     expect(tabs).toEqual([
-      { id: claudeTab("example-app"), proj: "example-app", title: "Write the docs" },
-      { id: claudeTab("example-api"), proj: "example-api", title: "Fix the parser" },
+      { id: claudeTab("example-app"), proj: "example-app", title: "Write the docs", inTab: false },
+      { id: claudeTab("example-api"), proj: "example-api", title: "Fix the parser", inTab: false },
     ]);
     const calls = (await callsOf("orca_panes")) as { environment: string | null; project: string; tabs: string[] }[];
     expect(calls.some((c) => c.environment === null && c.project === "group:feature-dev" && c.tabs.length === 2)).toBe(true);

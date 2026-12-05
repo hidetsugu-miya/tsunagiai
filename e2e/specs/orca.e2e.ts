@@ -395,7 +395,7 @@ describe("orca", () => {
     const read = await mock("orca_terminal_read", ["$ claude", "> Write the docs"]);
     await select("example-app");
     expect(await pressed("example-app")).toBe("true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await expect($(".orca-term")).toBeDisplayed();
     expect((await waitForCalls(read))[0]).toEqual({ handle: "term_example-app" });
     await browser.waitUntil(async () => (await screenText()).includes("Write the docs"), { timeoutMsg: "the screen of the session never showed" });
@@ -405,7 +405,7 @@ describe("orca", () => {
     await mock("orca_terminal_read", ["$"]);
     await select("example-lib");
     expect(await pressed("example-app")).toBe("false");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Opened the pull request."));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Opened the pull request."));
     expect((await waitForCalls("orca_terminal_read"))[0]).toEqual({ handle: "term_example-lib" });
   });
 
@@ -951,7 +951,7 @@ describe("orca", () => {
     await showAgain();
     await waitForCalls("orca_overview");
     await expect(projectTab("example-app")).toHaveAttribute("aria-selected", "true");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
   });
 
   it("does not follow a start when the user selected another project while it was on its way", async () => {
@@ -1090,7 +1090,7 @@ describe("orca", () => {
     await waitForCount("#orca-feed .orca-active", 4);
     expect(await pressed("example-app")).toBe("true");
     await expect($("#orca")).toBeDisplayed();
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await expect($('.orca-term .orca-term-box[data-mark="same"]')).toBeDisplayed();
   });
 
@@ -1446,7 +1446,7 @@ describe("orca: projects", () => {
     // The Claude session first, then the shell of Orca; a tab has its title only.
     expect(await tabTitles()).toEqual(["Write the docs", "zsh"]);
     expect(await count(".orca-tabs .orca-tab-sub")).toBe(0);
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs .orca-ic")].map((i) => [i.dataset.status, i.getAttribute("aria-label")]))).toEqual([
       ["working", "作業中"],
       ["done", "起動中"],
@@ -1457,9 +1457,9 @@ describe("orca: projects", () => {
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-btn").click();
     await expect($(".orca-term")).toBeDisplayed();
     await selectProject("example-api");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
     await selectProject("example-app");
-    await expect(selectedTab()).toHaveText(expect.stringContaining("zsh"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("zsh"));
   });
 
   // Where the last tab, the plus and the bar end, and whether the strip of tabs scrolls.
@@ -1513,7 +1513,7 @@ describe("orca: projects", () => {
     await showAgain();
     await browser.waitUntil(async () => (await tabTitles()).length === 3, { timeoutMsg: "the new terminal never became a tab" });
     expect(await tabTitles()).toEqual(["Write the docs", "zsh", "bash"]);
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
   });
 
   describe("the work (A-8)", () => {
@@ -1613,10 +1613,10 @@ describe("orca: projects", () => {
       await mock("orca_terminal_read", ["$ claude"]);
       expect(await pressedWorks()).toEqual([]);
       await activeOf("example-api").click();
-      await expect(selectedTab()).toHaveText(expect.stringContaining("Fix the parser"));
+      await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Fix the parser"));
       await expectPressed([tabId("example-api")]);
       await activeOf("example-app").click();
-      await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+      await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
       await expectPressed([tabId("example-app")]);
       await expect(projectTab("example-app")).toHaveAttribute("aria-selected", "true");
     });
@@ -1870,7 +1870,7 @@ describe("orca: projects", () => {
     // The plain terminal's close button is beside its tab: it does not select it.
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-close").click();
     expect(await waitForCalls(close)).toEqual([{ handle: "term_example-app_zsh", environment: null }]);
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     // The list is read at once, and the tab leaves when the read no longer holds it.
     await waitForCalls(overview);
     await tabOf(claudeTab("example-app")).$(".orca-tab-close").click();
@@ -1888,11 +1888,11 @@ describe("orca: projects", () => {
     await openOrca(withTerminals());
     await selectProject("example-app");
     await tabOf("orca:term_example-app_zsh").$(".orca-tab-btn").click();
-    await expect(selectedTab()).toHaveText(expect.stringContaining("zsh"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("zsh"));
     await mock("orca_overview", orcaOverview(sample(), worktrees()));
     await showAgain();
     await browser.waitUntil(async () => (await tabTitles()).length === 1, { timeoutMsg: "the tab of the closed terminal stayed" });
-    await expect(selectedTab()).toHaveText(expect.stringContaining("Write the docs"));
+    await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
   });
 
   it("keeps the tab and shows the message when Orca cannot close it", async () => {

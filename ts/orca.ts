@@ -1068,6 +1068,9 @@ function drawFeedNow() {
   syncLabelEdit();
 }
 
+// A session tab with a project badge shows the badge in place of its message, which is drawn in the row under the strip.
+const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
+
 function tabNode(t: Tab, selected: boolean) {
   const wrap = tag("div", "orca-tab");
   wrap.dataset.tab = t.id;
@@ -1078,8 +1081,11 @@ function tabNode(t: Tab, selected: boolean) {
   select.setAttribute("aria-selected", String(selected));
   const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : t.kind === "database" ? databaseIcon() : t.kind === "jira" ? ticketIcon() : t.kind === "todo" ? todoIcon() : statusIcon(t.status, t.label);
   select.append(icon);
-  if (!isDocument(t) && t.projectName !== "") select.append(tag("span", "orca-tab-proj", t.projectName));
-  select.append(tag("span", "orca-tab-title", t.title));
+  if (titleBelow(t)) {
+    // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
+    select.title = t.title;
+    select.append(tag("span", "orca-tab-proj", t.projectName));
+  } else select.append(tag("span", "orca-tab-title", t.title));
   if (t.kind === "definition") wrap.dataset.definition = "true";
   if (t.kind === "database") wrap.dataset.database = "true";
   if (t.kind === "jira") wrap.dataset.jira = "true";
@@ -1129,6 +1135,7 @@ function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled:
     id: node.id,
     key: JSON.stringify([mine.map(({ latest, ...t }) => t), node.selected, [...closing], mine.filter((t) => dirty.has(t.id)).map((t) => t.id)]),
     tabs: () => mine.map((t) => tabNode(t, t.id === tab?.id)),
+    title: tab !== undefined && titleBelow(tab) ? tab.title : "",
     focused: node.id === focus,
     empty: emptyText(tabs, tab, hasProject),
     terminal: !!tab?.handle,
@@ -1199,7 +1206,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   if (gt === null) {
     const empty: TreeModel = {
       kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
     };
     groupPaneHosts.set(gpaneId, workTree.drawTree(empty));
     return;
@@ -1210,7 +1217,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const layout = layoutOf(lk.environment, lk.project);
   const empty: TreeModel = {
     kind: "pane",
-    pane: { id: "", key: "", tabs: () => [], focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
+    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, activeMode, listOpen },
   };
   const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), activeMode, listOpen, true) : empty;
   groupPaneHosts.set(gpaneId, workTree.drawTree(model));
