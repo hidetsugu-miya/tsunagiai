@@ -1468,7 +1468,9 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
   const id = openEditorFile(environment, key, path, relative);
   if (isAway(id)) {
-    reloadPopoutPreview(id, terminal ?? null);
+    // A way of opening that names no terminal (a link or a path in a terminal) leaves the reply terminal of the window as it is, and only brings the window to the front.
+    if (terminal !== undefined) reloadPopoutPreview(id, terminal);
+    else focusPopout(id);
     return;
   }
   if (terminal !== undefined) setPreviewReplyTarget(id, terminal);
