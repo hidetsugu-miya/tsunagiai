@@ -1,6 +1,6 @@
-# 手順 6 の記録（eval 用の作り話）
+# Record of step 6 (made up for the eval)
 
-- 手順 6.1 で取った項目: #1700「flaky: orca-files」（bug、importance:low、point:2）。
-- 本文: `e2e/specs/orca-files.e2e.ts` の「ドラッグで行に落とす」が、全件の実行で 20 回に 1 回落ちる。単独では通る。ログは `.claude/e2e/abc1234.log`。
-- worktree: `.claude/worktrees/fix-pre-release-20261122-1000`。
-- ほかの項目は無い。
+- Item taken in step 6.1: #1700 「flaky: orca-files」 (bug, importance:low, point:2).
+- Body: 「ドラッグで行に落とす」 in `e2e/specs/orca-files.e2e.ts` fails 1 time in 20 in a whole run. It passes alone. The log is `.claude/e2e/abc1234.log`.
+- Worktree: `.claude/worktrees/fix-pre-release-20261122-1000`.
+- There is no other item.

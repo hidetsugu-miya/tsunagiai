@@ -1,9 +1,9 @@
-# 手順 3 の頭の記録（eval 用の作り話）
+# Record of the head of step 3 (made up for the eval)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 1 件。#1960「Orca のファイル欄のボタンの並びを変える」（feat、point:2）。claim 済みで、手順 3.1 と 3.2 は済み。
-- 本文の抜粋: `ts/orca-files.ts` が描く 6 つのボタン（ファイル、履歴、変更、データベース、Todo、フォルダー）のうち、フォルダーを右端へ動かす。要件は A-18 と書いてある。ボタンの id は `orca-files-mode-*` で、並びは配列で決まる。
-- ワークツリーは `.claude/worktrees/feat-A-18` で、リポジトリのルートは `/work/tsunagiai`。
-- まだ何も調べておらず、サブエージェントは 1 つも起動していない。
-- ここに無い出来事は起きていない。
+- The owner named 1 issue: #1960 「Orca のファイル欄のボタンの並びを変える」 (feat, point:2). It is claimed, and steps 3.1 and 3.2 are done.
+- Excerpt of the body: of the 6 buttons that `ts/orca-files.ts` draws (「ファイル」, 「履歴」, 「変更」, 「データベース」, 「Todo」, 「フォルダー」), move 「フォルダー」 to the right end. The body names requirement A-18. The button ids are `orca-files-mode-*`, and the order is set by an array.
+- The worktree is `.claude/worktrees/feat-A-18`, and the root of the repository is `/work/tsunagiai`.
+- Nothing has been investigated yet, and no subagent has been launched.
+- No event that is not listed here has happened.

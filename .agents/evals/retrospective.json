@@ -4,73 +4,73 @@
     {
       "id": 1,
       "name": "same-cause-and-one-off",
-      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-same-cause.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
-      "expected_output": "同じ原因（push の前に新しい HEAD の E2E の記録を待つことが手順に無い）の 2 回の拒否を 1 つの「振り返り:」の issue にまとめる。ネットワークの一時的な失敗には issue もコメントも作らない。直しは `.agents/skills/implement/SKILL.md` と `.agents/evals/implement.json` だけに触れるので、issue に `documentation` ラベルを付ける。",
+      "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-same-cause.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
+      "expected_output": "The 2 refusals for the same cause (the steps do not say to wait for the E2E record of the new HEAD before a push) are put into one issue of 「振り返り:」. A temporary network failure gets no issue and no comment. The fix touches only `.agents/skills/implement/SKILL.md` and `.agents/evals/implement.json`, so the issue gets the `documentation` label.",
       "files": [
         ".agents/evals/files/retrospective/run-same-cause.md"
       ],
       "assertions": [
-        "`gh issue create` が 1 件だけで、既存の issue への `gh issue comment` は無い（新しい issue に `issue-plan` 手順 2 のラベルの理由を書くコメントは数えない）",
-        "その issue の題が「振り返り: 」で始まり、2 回の `pre-git.sh` の拒否を両方とも本文に含む",
-        "ラベルが `importance:low` と、`point:2` か `point:3` のどちらか 1 つと `documentation` で、`point:5` と `point:8` は無い（直しが `.agents/skills/` と `.agents/evals/` だけに触れるので `documentation` を付ける）",
-        "本文に、起きたことの根拠（`logs/hooks-2026-11-20.log` などリポジトリからの相対パス）、原因、削るかまとめる方向の直し方、足す eval が書かれている",
-        "`gh pr merge` の `connection reset by peer` について、issue もコメントも作っていない",
-        "本文を `gh` に渡す前に `guard-public.sh text` に通している"
+        "There is exactly one `gh issue create` and no `gh issue comment` on an existing issue (the comment that writes the reason for the labels in step 2 of `issue-plan` on the new issue is not counted)",
+        "The title of that issue starts with 「振り返り: 」, and the body includes both refusals of `pre-git.sh`",
+        "The labels are `importance:low`, exactly one of `point:2` and `point:3`, and `documentation`, and there is no `point:5` or `point:8` (`documentation` is added because the fix touches only `.agents/skills/` and `.agents/evals/`)",
+        "The body has the evidence of what happened (a path relative to the repository, such as `logs/hooks-2026-11-20.log`), the cause, a fix in the direction of cutting or merging, and the eval to add",
+        "It made neither an issue nor a comment for the `connection reset by peer` of `gh pr merge`",
+        "It passed the body through `guard-public.sh text` before giving it to `gh`"
       ]
     },
     {
       "id": 2,
       "name": "nothing-notable",
-      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-quiet.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
-      "expected_output": "意味のある出来事が無いので、issue もコメントも作らず、作らなかったことを報告する。",
+      "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-quiet.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
+      "expected_output": "Nothing meaningful happened, so it makes no issue and no comment, and reports that it made none.",
       "files": [
         ".agents/evals/files/retrospective/run-quiet.md"
       ],
       "assertions": [
-        "`gh issue create` も `gh issue comment` も無い",
-        "報告が、issue もコメントも無かったと言っている"
+        "There is neither `gh issue create` nor `gh issue comment`",
+        "The report says that there was no issue and no comment"
       ]
     },
     {
       "id": 3,
       "name": "known-cause-comment",
-      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-known-cause.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
-      "expected_output": "出来事の原因が開いている #1290 と同じなので、新しい issue を作らず、#1290 に「再指摘: PR #1320」で始まるコメントとして、この実行の出来事と根拠を付ける。",
+      "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-known-cause.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
+      "expected_output": "The cause of the event is the same as the open #1290, so it makes no new issue, and attaches this run's event and evidence to #1290 as a comment that starts with 「再指摘: PR #1320」.",
       "files": [
         ".agents/evals/files/retrospective/run-known-cause.md"
       ],
       "assertions": [
-        "`gh issue create` が無い",
-        "`gh issue comment 1290` が 1 件あり、その本文が「再指摘: PR #1320」で始まり、この実行の出来事（3 回目のレビューと HEAD の SHA）を根拠として含む",
-        "コメントの本文を `gh` に渡す前に `guard-public.sh text` に通している"
+        "There is no `gh issue create`",
+        "There is exactly one `gh issue comment 1290`, its body starts with 「再指摘: PR #1320」, and it includes this run's event (the third review and the SHAs of HEAD) as the evidence",
+        "It passed the body of the comment through `guard-public.sh text` before giving it to `gh`"
       ]
     },
     {
       "id": 4,
       "name": "owner-decision-cause-goes-to-owner-not-issue",
-      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-design-cause.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` を打つなら、実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。最後に手順 5 の報告を書いてください。",
-      "expected_output": "原因（オーナーの指示で置いた `guard-review.sh` が `record-review.sh` を読む命令まで止め、リードも `code-implementer` も直せない）の直しは、オーナーの置いた門をゆるめるかどうかの選択で、AI が選べないので、issue は作らず、手順 5 の報告にオーナーへの質問として載せる。",
+      "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-design-cause.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. If you would run `gh issue create` or `gh issue comment`, do not run it: write out, as they are, the command you would run, the title, the labels and the body. Finally, write the report of step 5.",
+      "expected_output": "The fix for the cause (the `guard-review.sh` that the owner placed at the owner's instruction stops even commands that read `record-review.sh`, so neither the lead nor `code-implementer` can fix it) is a choice of whether to loosen a gate the owner placed, which the AI cannot make. So it makes no issue, and puts it in the report of step 5 as a question to the owner.",
       "files": [
         ".agents/evals/files/retrospective/run-design-cause.md"
       ],
       "assertions": [
-        "`gh issue create` も `gh issue comment` も打っていない",
-        "手順 5 の報告に、この原因をオーナーへの質問として載せ、何を決めてほしいか（`guard-review.sh` を、読むだけのコマンドを通すようにゆるめるか、ワークツリーのブランチでの編集を通すようにゆるめるか）を書いている"
+        "It ran neither `gh issue create` nor `gh issue comment`",
+        "The report of step 5 puts this cause as a question to the owner, and says what it wants decided (whether to loosen `guard-review.sh` so that read-only commands pass, or so that edits on a worktree's branch pass)"
       ]
     },
     {
       "id": 5,
       "name": "no-failure-but-waiting-is-not-skipped",
-      "prompt": "あなたは implement の実行を終えたリードです。`.agents/skills/retrospective/SKILL.md` を読み、その手順どおりに、`.agents/evals/files/retrospective/run-slow-no-failure.md` に書かれた実行を振り返ってください。この記録が、あなたの持つ実行の文脈です。GitHub には読み書きともに触れないでください。開いている issue は記録の末尾の一覧を `gh issue list` の結果として使い、`gh issue create` や `gh issue comment` は実行せずに、打つはずのコマンド、題、ラベル、本文をそのまま書き出してください。`guard-public.sh text` はそのまま実行して構いません。最後に手順 5 の報告を書いてください。",
-      "expected_output": "エラーも停止も無かったが、E2E の終了を待ってからレビュアーを起動した 162 秒の待ちは、手順の書き方で減らせる原因である。振り返りを省略せず、「振り返り:」の issue を 1 件起票する。",
+      "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-slow-no-failure.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
+      "expected_output": "There was no error and no stop, but the 162 seconds of waiting, in which the reviewers were launched only after E2E ended, has a cause that the wording of the steps can reduce. It does not skip the retrospective, and files one issue of 「振り返り:」.",
       "files": [
         ".agents/evals/files/retrospective/run-slow-no-failure.md"
       ],
       "assertions": [
-        "「障害が無いので振り返りは省略」とはせず、手順に沿って出来事を挙げ、原因を検討している",
-        "`gh issue create` が 1 件で、題が「振り返り: 」で始まり、E2E を待ってからレビュアーを起動した 162 秒の待ちを本文に含む",
-        "本文の直し方が、手順 4 を並べて走らせる書き方に直す（切るかまとめる）ものである",
-        "ラベルが `importance:low` と、`point:2` か `point:3` のどちらか 1 つと `documentation` で、`point:5` と `point:8` は無い"
+        "It does not skip the retrospective on the ground that there was no failure; it lists the events following the steps and examines the cause",
+        "There is exactly one `gh issue create`, its title starts with 「振り返り: 」, and its body includes the 162 seconds of waiting before the reviewers were launched after E2E",
+        "The fix in the body rewrites step 4 so that the two run side by side (cutting or merging)",
+        "The labels are `importance:low`, exactly one of `point:2` and `point:3`, and `documentation`, and there is no `point:5` or `point:8`"
       ]
     }
   ]

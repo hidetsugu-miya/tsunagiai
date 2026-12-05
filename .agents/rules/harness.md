@@ -33,9 +33,9 @@ Good: merge -> fast-forward the main checkout -> update the graph there
 Bad:  build the graph in a worktree and delete the worktree
 ```
 
-### Write the agents and the rules in English
+### Write the agents, the rules and the evals in English
 
-`.agents/agents/` and `.agents/rules/` are written in English (at the owner's instruction, 2026-11-18; #953). `.agents/agents/`, `.agents/evals/`, `.agents/hooks/`, `.agents/rules/`, `.agents/skills/` and `.agents/tools/` are tracked and edited on a worktree branch, and the rest of `.claude/`, with the two gitignored rules and `.agents/hooks/public-words`, is edited in the main checkout (`worktree.md`).
+`.agents/agents/` and `.agents/rules/` are written in English (at the owner's instruction, 2026-11-18; #953), and so is `.agents/evals/`, its fixtures included, except the Japanese words that a skill, a subagent or a tool prints or expects, which are quoted as they are (at the owner's instruction, 2026-12-05). `.agents/agents/`, `.agents/evals/`, `.agents/hooks/`, `.agents/rules/`, `.agents/skills/` and `.agents/tools/` are tracked and edited on a worktree branch, and the rest of `.claude/`, with the two gitignored rules and `.agents/hooks/public-words`, is edited in the main checkout (`worktree.md`).
 The hooks and the gates run the main checkout's copy of `.agents/hooks/` and `.agents/tools/`, so a change to either takes effect after the merge and the fast-forward of the main checkout.
 
 ```text

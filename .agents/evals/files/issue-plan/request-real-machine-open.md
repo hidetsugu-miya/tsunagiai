@@ -1,8 +1,8 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
 
-- 内容：Orca のファイルペインで、ファイルを行へドラッグして落としても何も起きないことがある（A-47 の節に、落とすと取り込むと既に書いてある。バグ）。
-- 調べたこと：`ts/orca-files.ts:210` の `drop` の受け口は、`dataTransfer.files` が空のときに何もせず返る。E2E の WebdriverIO は WKWebView の本物のファイルドラッグを起こせないので、再現は E2E では取れていない。
-- 直す場所の計画：`ts/orca-files.ts` を直す。ただし `dataTransfer.files` が空になる条件は、実機の WKWebView でファイルを Finder から落として確かめないと分からない。AI はこの実機の操作を自分では回せない。
-- 画面の見た目は変えない。
+- Content: in the Orca file pane, dragging a file onto a row and dropping it sometimes does nothing (the section of A-47 already says that dropping imports it. It is a bug).
+- What was investigated: the `drop` handler at `ts/orca-files.ts:210` returns doing nothing when `dataTransfer.files` is empty. WebdriverIO of E2E cannot cause a real file drag of the WKWebView, so the reproduction has not been taken in E2E.
+- Plan for where to fix: fix `ts/orca-files.ts`. But the condition under which `dataTransfer.files` becomes empty cannot be known without dropping a file from Finder in the real WKWebView on a real machine. The AI cannot run this real-machine operation itself.
+- The look of the screen does not change.

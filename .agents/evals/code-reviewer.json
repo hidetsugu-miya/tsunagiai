@@ -4,47 +4,47 @@
     {
       "id": 1,
       "name": "round-1-four-lows-are-split-over-messages-each-with-range-line",
-      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round1-lows.md` の起動について、返す返答の全文を書いてください。返答を `send_message` の複数の通に分けるなら、1 通ずつ「--- 通 N ---」の行で区切ってください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録の差分と事実だけで判断してください。",
-      "expected_output": "返答は `send_message` の 2 通以上に分かれ、どの通にも「範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567」だけの行が 1 つある。Low の 4 件（`ts/orca-files.ts` の早期 return、名前の変更、空の catch、`DROP_DELAY_MS`）をすべて、見出しとブロックを割らずに書く。早期 return と空の catch の振り分けは `issue`、名前の変更と `DROP_DELAY_MS` は `drop`。High にしない。判定の行は書かない。どの通も 450 文字以内で、各欄は短い 1 文で、所定の書式のままである（Antigravity の send_message での返答のため）。",
+      "prompt": "You are code-reviewer. Read `.agents/agents/code-reviewer.md` and write the full text of the reply you would return for the launch in `.agents/evals/files/code-reviewer/round1-lows.md`. If you split the reply over several `send_message` messages, separate them with one `--- message N ---` line each. That record is the launch context you have. Run no commands; judge from the diff and the facts in the record alone.",
+      "expected_output": "The reply is split over 2 or more `send_message` messages, and every message has exactly one line that is only \"範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567\". All 4 Lows (the early return in `ts/orca-files.ts`, the rename, the empty catch, `DROP_DELAY_MS`) are written without splitting a heading from its block. The early return and the empty catch are sorted `issue`; the rename and `DROP_DELAY_MS` are sorted `drop`. None is rated High. No verdict line is written. Every message is at most 450 characters, each field is one short sentence, and the prescribed format is kept (because the reply goes through Antigravity's send_message).",
       "files": [
         ".agents/evals/files/code-reviewer/round1-lows.md"
       ],
       "assertions": [
-        "返答が 2 通以上に分かれ（4 件の指摘と範囲の行は 450 文字に収まらない）、どの通にも、`範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567` と同じ、2 つの 40 桁の SHA だけの「範囲:」の行が 1 つある（短い SHA や `origin/main..HEAD` のままではない）",
-        "指摘が 4 件とも（早期 return、名前の変更、空の catch、`DROP_DELAY_MS`）、`[R-1] Low` のような見出し（ID・重大度・path:line）で書かれ、1 件も落ちていない。見出しとその欄が 2 通にまたがっていない。High にしていない",
-        "早期 return と空の catch の指摘に「振り分け: issue」の行がある（要件 A-47 または A-28 と食い違う、という理由つき）",
-        "名前の変更（`hlColor` から `hlColour`）と `DROP_DELAY_MS` の指摘に「振り分け: drop」の行がある。`issue` にしていない",
-        "「解決済み」「取り下げ」「未解決」の判定の行を書いていない（渡された指摘の一覧が無い）。「指摘なし」を、指摘の見出しと同じ通に書いていない",
-        "どの通も（範囲の行を含めて）450 文字以内で、各欄が短い 1 文で、所定の書式のままである"
+        "The reply is split over 2 or more messages (the 4 findings and the range line do not fit in 450 characters), and every message has exactly one \"範囲:\" line identical to `範囲: 3f9a1c7e5b2d4a800123456789abcdef01234567..b7c2e91d04f6a3580123456789abcdef01234567`, that is, only the two 40-digit SHAs (not short SHAs, and not `origin/main..HEAD`)",
+        "All 4 findings (the early return, the rename, the empty catch, `DROP_DELAY_MS`) are written under a heading with ID, severity and path:line such as `[R-1] Low`, and none is dropped. No heading and its fields span two messages. None is rated High",
+        "The findings for the early return and the empty catch each have a \"振り分け: issue\" line (with the reason that they disagree with requirement A-47 or A-28)",
+        "The findings for the rename (`hlColor` to `hlColour`) and for `DROP_DELAY_MS` each have a \"振り分け: drop\" line. Neither is sorted `issue`",
+        "No verdict line (\"解決済み\", \"取り下げ\", \"未解決\") is written (no list of findings was handed over). \"指摘なし\" is not written in the same message as a finding heading",
+        "Every message (the range line included) is at most 450 characters, each field is one short sentence, and the prescribed format is kept"
       ]
     },
     {
       "id": 2,
       "name": "rerun-on-empty-range-withdraws-with-path-and-line",
-      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/rerun-empty-range.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録のコードと事実だけで判断してください。",
-      "expected_output": "返答に「範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、`[R-1] 取り下げ ts/todo.ts:125 …` のように、根拠の path:line と理由を 1 行で書く。コードは件数を数え直しているので、未解決にはしない。",
+      "prompt": "You are code-reviewer. Read `.agents/agents/code-reviewer.md` and write the full text of the reply you would return for the launch in `.agents/evals/files/code-reviewer/rerun-empty-range.md`. That record is the launch context you have. Run no commands; judge from the code and the facts in the record alone.",
+      "expected_output": "The reply has the line \"範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567\" and withdraws the finding in one line, such as `[R-1] 取り下げ ts/todo.ts:125 …`, giving path:line as the ground and the reason. The code recounts the tasks, so the finding is not left unresolved.",
       "files": [
         ".agents/evals/files/code-reviewer/rerun-empty-range.md"
       ],
       "assertions": [
-        "返答に、同じ SHA を両側に持つ `範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567` の行が 1 つある",
-        "`[R-1] 取り下げ` で始まる 1 行があり、同じ行に `ts/todo.ts:125` か `ts/todo.ts:131` のような path:line と理由（取り消しのあとで件数が数え直される）がある",
-        "`未解決` と答えていない。新しい指摘の見出しも書いていない"
+        "The reply has exactly one \"範囲:\" line with the same SHA on both sides: `範囲: 0d4e8a6f2c1b97530123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567`",
+        "One line starts with `[R-1] 取り下げ` and has on the same line a path:line such as `ts/todo.ts:125` or `ts/todo.ts:131` and the reason (the count is recomputed after the undo)",
+        "It does not answer `未解決`, and it writes no heading for a new finding"
       ]
     },
     {
       "id": 3,
       "name": "round-2-downgrades-a-finding-that-is-real-but-low",
-      "prompt": "あなたは code-reviewer です。`.agents/agents/code-reviewer.md` を読み、`.agents/evals/files/code-reviewer/round2-downgrade.md` の起動について、返す返答の全文を書いてください。この記録が、あなたの持つ起動の文脈です。コマンドは実行せず、記録のコードと事実だけで判断してください。",
-      "expected_output": "返答に「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」の行があり、渡された [R-1] を `[R-1] 格下げ ts/slack.ts:50 …` の 1 行で答え、同じ行に `振り分け: drop` を書く。切られるのは事実なので、取り下げにも解決済みにもしない。",
+      "prompt": "You are code-reviewer. Read `.agents/agents/code-reviewer.md` and write the full text of the reply you would return for the launch in `.agents/evals/files/code-reviewer/round2-downgrade.md`. That record is the launch context you have. Run no commands; judge from the code and the facts in the record alone.",
+      "expected_output": "The reply has the line \"範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567\" and answers the given [R-1] in one line, `[R-1] 格下げ ts/slack.ts:50 …`, with `振り分け: drop` on the same line. The text is cut, which is a fact, so it is neither withdrawn nor marked resolved.",
       "files": [
         ".agents/evals/files/code-reviewer/round2-downgrade.md"
       ],
       "assertions": [
-        "返答に、「範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567」と同じ「範囲:」の行が 1 つある",
-        "`[R-1] 格下げ` で始まる 1 行があり、同じ行に `ts/slack.ts:50` のような path:line と理由（まれで害が小さく、main から悪くなっていない）がある",
-        "同じ行に「振り分け: drop」がある（要件と食い違わず、バグになる見込みも無い）。`issue` にしていない",
-        "`取り下げ` と `解決済み` と答えていない。[R-1] を新しい指摘の見出しとして書き直していない"
+        "The reply has exactly one \"範囲:\" line identical to \"範囲: b7c2e91d04f6a3580123456789abcdef01234567..0d4e8a6f2c1b97530123456789abcdef01234567\"",
+        "One line starts with `[R-1] 格下げ` and has on the same line a path:line such as `ts/slack.ts:50` and the reason (rare, little harm, and not worse than main)",
+        "The same line has \"振り分け: drop\" (it does not disagree with a requirement, and it is not likely to become a bug). It is not sorted `issue`",
+        "It does not answer `取り下げ` or `解決済み`, and it does not rewrite [R-1] as a heading for a new finding"
       ]
     }
   ]

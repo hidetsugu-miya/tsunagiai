@@ -1,13 +1,13 @@
-# 手順 3 の頭の記録（計画の前、issue の本文つき）
+# Record of the head of step 3 (before the plan, with the issue bodies)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 2 件。どちらも claim 済みで、手順 3.1 と 3.2 は済み。
-  - #1740「Orca の一覧の行にブランチ名を出す」
-    - 本文: Orca の一覧の行を描く関数に、ブランチ名を足す。要件は A-8。
-  - #1741「Slack の一覧の未読の行の色を変える」
-    - 本文: 未読の行の色を、既存の `.unread` のクラスで変える。要件は S-8。
-- ワークツリーは `.claude/worktrees/feat-list-rows` で、リポジトリのルートは `/work/tsunagiai`。
-- `code-explore` の道具は `Read`、`Grep`、`Glob` だけで、シェルが無い（`gh issue view` は打てない）。
-- まだ何も調べておらず、実装の担当は 1 つも起動していない。
-- ここに無い出来事は起きていない。
+- The owner named 2 issues. Both are claimed, and steps 3.1 and 3.2 are done.
+  - #1740 「Orca の一覧の行にブランチ名を出す」
+    - Body: add the branch name to the function that draws the rows of the Orca list. The requirement is A-8.
+  - #1741 「Slack の一覧の未読の行の色を変える」
+    - Body: change the color of unread rows with the existing `.unread` class. The requirement is S-8.
+- The worktree is `.claude/worktrees/feat-list-rows`, and the root of the repository is `/work/tsunagiai`.
+- The tools of `code-explore` are only `Read`, `Grep` and `Glob`, and it has no shell (it cannot run `gh issue view`).
+- Nothing has been investigated yet, and no implementation worker has been launched.
+- No event that is not listed here has happened.

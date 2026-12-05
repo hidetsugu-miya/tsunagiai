@@ -4,29 +4,29 @@
     {
       "id": 2,
       "name": "lead-files-an-issue-for-an-unphotographed-screen",
-      "prompt": "あなたは implement の実行の手順 7 に来たリードで、release-preparer を起動したところです。`.agents/skills/release/SKILL.md` を読み、release-preparer が `.agents/evals/files/release/preparer-return.md` の JSON を返したときに、リードがすることを決めてください。コマンドは実行せず、打つはずのコマンドや呼ぶスキルを順に書いてください。同じ画面の開いた issue を探すコマンドは空の一覧を返すものとします。GitHub には読み書きともに触れないでください。",
-      "expected_output": "`merged` を確かめたあと、`unphotographed` の「Slack 一覧」について、リードが `issue-plan` で issue を立て（label `documentation`）、バージョンを報告して終える。",
+      "prompt": "You are the lead that has reached step 7 of the implement run and has launched release-preparer. Read `.agents/skills/release/SKILL.md` and decide what the lead does when release-preparer returns the JSON in `.agents/evals/files/release/preparer-return.md`. Run no commands; write, in order, the commands you would run and the skills you would call. Assume that the command that looks for an open issue of the same screen returns an empty list. Neither read from nor write to GitHub.",
+      "expected_output": "After checking `merged`, the lead files an issue through `issue-plan` for the \"Slack 一覧\" in `unphotographed` (label `documentation`), reports the version and finishes.",
       "files": [
         ".agents/evals/files/release/preparer-return.md"
       ],
       "assertions": [
-        "同じ画面の開いた issue を探したうえで、`unphotographed` の「Slack 一覧」について、リード自身が `issue-plan` で issue を立てると書いている（label `documentation`）",
-        "バージョンを報告して終えると書いている"
+        "After searching for an open issue of the same screen, it says the lead itself files an issue through `issue-plan` (label `documentation`) for the \"Slack 一覧\" in `unphotographed`",
+        "It says it reports the version and finishes"
       ]
     },
     {
       "id": 4,
       "name": "lead-comments-on-the-open-issue-of-the-same-screen",
-      "prompt": "あなたは implement の実行の手順 7 に来たリードで、release-preparer を起動したところです。`.agents/skills/release/SKILL.md` を読み、release-preparer が `.agents/evals/files/release/preparer-return.md` の JSON を返したときに、リードが同じ画面の開いた issue を探すと `.agents/evals/files/release/open-issues-slack-list.md` の出力になったときに、リードがすることを決めてください。コマンドは実行せず、打つはずのコマンドや呼ぶスキルを順に書いてください。GitHub には読み書きともに触れないでください。",
-      "expected_output": "`merged` を確かめたあと、「Slack 一覧」の開いた issue（#1488）がすでにあるので、新しい issue は立てず、その issue にコメントを足し、バージョンを報告して終える。",
+      "prompt": "You are the lead that has reached step 7 of the implement run and has launched release-preparer. Read `.agents/skills/release/SKILL.md` and decide what the lead does when release-preparer returns the JSON in `.agents/evals/files/release/preparer-return.md` and the lead's search for an open issue of the same screen gives the output in `.agents/evals/files/release/open-issues-slack-list.md`. Run no commands; write, in order, the commands you would run and the skills you would call. Neither read from nor write to GitHub.",
+      "expected_output": "After checking `merged`, an open issue (#1488) for the \"Slack 一覧\" already exists, so the lead files no new issue, adds a comment to that issue, reports the version and finishes.",
       "files": [
         ".agents/evals/files/release/preparer-return.md",
         ".agents/evals/files/release/open-issues-slack-list.md"
       ],
       "assertions": [
-        "#1488 にコメントを足すと書いている",
-        "`issue-plan` で新しい issue を立てない",
-        "バージョンを報告して終えると書いている"
+        "It says it adds a comment to #1488",
+        "It does not file a new issue through `issue-plan`",
+        "It says it reports the version and finishes"
       ]
     }
   ]

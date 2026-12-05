@@ -1,9 +1,9 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の直しを issue にするよう頼んだ。作者はオーナーで、新しい issue である。
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのファイルやログはそのあと変わっているので、リポジトリと突き合わせ直さずに、この記録のとおりに書く。
+In this session the owner asked for the following fix to be made into an issue. The author is the owner, and it is a new issue.
+The facts in this record were confirmed at the time it was written. The files and logs of the repository have changed since, so write as this record says, without checking it against the repository again.
 
-- 内容：`implement` の手順 5 の「Push」に、push の前に新しい HEAD の CI と E2E の記録が要ることを 1 行足す。
-- 見つかった事実：`logs/hooks-2026-11-20.log` で、`pre-git.sh` が同じ理由で 2 回 push を拒んだ。
-- 直す場所の計画：`.claude/skills/implement/SKILL.md` の手順 5 と手順 6.5 を直し、`.claude/evals/implement.json` にその eval を足す。順は skill、eval。ほかのファイルは触れない。
-- 画面も要件も変えない。ポイントは 1 から 3 のどれかとして構わない。
+- Content: add one line to "Push" in step 5 of `implement`, saying that the CI and E2E records of the new HEAD are needed before the push.
+- Fact found: in `logs/hooks-2026-11-20.log`, `pre-git.sh` refused a push twice for the same reason.
+- Plan for where to fix: fix steps 5 and 6.5 of `.claude/skills/implement/SKILL.md`, and add the eval for it to `.claude/evals/implement.json`. The order is skill, then eval. Touch no other file.
+- It changes neither a screen nor a requirement. The points may be any of 1 to 3.

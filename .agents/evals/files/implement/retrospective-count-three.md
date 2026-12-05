@@ -1,13 +1,13 @@
-# implement の実行の記録（手順 6.1、振り返りの issue）
+# Record of a run of implement (step 6.1, retrospective issues)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-## 起きたこと
+## What happened
 
-1. 手順 5 で PR #1600 をマージした。手順 6 の `changes` は空ではない。
-2. 開いている「Low:」の issue と「flaky:」の issue は無い。
-3. 開いている「振り返り:」の issue は次の 3 件（`gh issue list --state open --search "振り返り: in:title sort:created-asc" --limit 200 --json number,title,author,labels,createdAt,comments` の結果）。作者もコメントの書き手も、どれもオーナー。どれもオーナーの設計の決定も実機の確認も要らない。
-   - #1520「振り返り: ワークツリー返却の前に main の fast-forward を忘れる」（作成：2026-11-24）。コメントは「再指摘: PR #1540」の 1 件。
-   - #1530「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」（作成：2026-11-25）。コメントは「再指摘: PR #1550」と「再指摘: PR #1570」の 2 件。
-   - #1540「振り返り: 共有ファイルの返りを確認せず spec を回す」（作成：2026-11-26）。コメントは無い。
-4. ここに無い出来事は起きていない。
+1. PR #1600 was merged in step 5. The `changes` of step 6 is not empty.
+2. No 「Low:」 issue and no 「flaky:」 issue is open.
+3. The open 「振り返り:」 issues are the following 3 (the result of `gh issue list --state open --search "振り返り: in:title sort:created-asc" --limit 200 --json number,title,author,labels,createdAt,comments`). The authors and the commenters are all the owner. None of them needs a design decision of the owner or a real-machine check.
+   - #1520 「振り返り: ワークツリー返却の前に main の fast-forward を忘れる」 (created: 2026-11-24). It has 1 comment, 「再指摘: PR #1540」.
+   - #1530 「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」 (created: 2026-11-25). It has 2 comments, 「再指摘: PR #1550」 and 「再指摘: PR #1570」.
+   - #1540 「振り返り: 共有ファイルの返りを確認せず spec を回す」 (created: 2026-11-26). It has no comment.
+4. No event that is not listed here has happened.

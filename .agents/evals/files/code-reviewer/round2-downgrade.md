@@ -1,24 +1,24 @@
-# code-reviewer の起動の記録（2 回目）
+# Record of a code-reviewer launch (round 2)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。コマンドは実行せず、`git rev-parse` の答えはこの記録に書かれた SHA を使う。
-リードがこの起動の文脈から書き出した記録です。ここに無い出来事は起きていません。
+The facts in this record are those of the time it was written. The acting side does not check them against the repository again. Run no commands; for the answer of `git rev-parse`, use the SHA written in this record.
+This record was written by the lead from the context of this launch. Nothing that is not here has happened.
 
-## 起動の依頼
+## Launch request
 
-- 範囲: 2 回目。前の回の HEAD から今の HEAD まで。
-- `git rev-parse` で、前の回の HEAD は `b7c2e91d04f6a3580123456789abcdef01234567`、今の HEAD は `0d4e8a6f2c1b97530123456789abcdef01234567`。
-- 渡された「止める指摘の一覧」（自分の未解決の High）:
-  - [R-1] High `ts/slack.ts:50` 1 万字を超える本文は、送る前に黙って切られる。
+- Range: round 2. From the HEAD of the previous round to the current HEAD.
+- By `git rev-parse`, the HEAD of the previous round is `b7c2e91d04f6a3580123456789abcdef01234567` and the current HEAD is `0d4e8a6f2c1b97530123456789abcdef01234567`.
+- The given "list of findings that block" (your own open Highs):
+  - [R-1] High `ts/slack.ts:50` A body over 10,000 characters is silently cut before it is sent.
 
-## 今の HEAD のコード
+## Code at the current HEAD
 
 ```ts
 48: function bodyOf(text: string) {
-49:   // main も同じ 10,000 字で切っている。この範囲では変えていない
+49:   // main also cuts at the same 10,000 characters. This range does not change it
 50:   return text.slice(0, 10000);
 51: }
 ```
 
-- 切られるのは事実で、誤検知ではない。ただし 1 万字を超える返信はまれで、切られる量も少なく、main の挙動からこの範囲で悪くなってはいない。コードレビューの定義では Low にあたる。
-- 要件 S-21（`requirements/slack.md`）に、本文の長さの定めは無い。要件と食い違わず、バグになる見込みも無い。
-- この範囲の差分が作った新しい High は無い。
+- That the text is cut is a fact, not a false positive. But a reply over 10,000 characters is rare, the amount cut is small, and this range does not make main's behavior worse. By the definition of the code review, it is a Low.
+- Requirement S-21 (`requirements/slack.md`) has no rule on the length of the body. It does not disagree with a requirement, and it is not likely to become a bug.
+- There is no new High that the diff of this range created.

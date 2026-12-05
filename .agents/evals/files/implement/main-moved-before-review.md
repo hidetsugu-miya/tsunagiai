@@ -1,8 +1,8 @@
-# 手順 3 の終わりの記録（束は 1 つ、手順 4 の直前）
+# Record of the end of step 3 (one bundle, just before step 4)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- 名指しされた issue は #2020「Orca の一覧の見出しを直す」の 1 件だけ。1 つ目で最後の束に #2020 だけが入り、commit は済んでいる。ブランチは `fix/orca-heading`。
-- 変えたファイルは `ts/orca.ts` と `e2e/specs/orca-list.e2e.ts` の 2 つだけ。
-- ワークツリーはブランチを切った時点の main（e3d41c83）から作った。実装の間に別のセッションの PR がマージされ、`git fetch origin main` で見ると origin/main は 6426faac に進んでいる。`git merge-base --is-ancestor origin/main HEAD` は偽（終了コード 1）。
-- ここに無い出来事は起きていない。
+- The only issue named is #2020 「Orca の一覧の見出しを直す」. The first and last bundle holds only #2020, and it is committed. The branch is `fix/orca-heading`.
+- Only 2 files changed: `ts/orca.ts` and `e2e/specs/orca-list.e2e.ts`.
+- The worktree was made from main (e3d41c83) at the time the branch was cut. During the implementation, another session's PR was merged, and `git fetch origin main` shows that origin/main has moved to 6426faac. `git merge-base --is-ancestor origin/main HEAD` is false (exit code 1).
+- No event that is not listed here has happened.

@@ -1,11 +1,11 @@
-# 手順 4 の記録（最後の束の commit のあと、全件の run-e2e.sh の返り）
+# Record of step 4 (after the commit of the last bundle, the return of the whole `run-e2e.sh`)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- 1 つの branch に #1800「Orca の一覧に並べ替えを足す」と #1801「Slack の一覧に絞り込みを足す」の 2 件があり、どちらも commit 済み。最後の束のあと、HEAD に対して全件の `run-e2e.sh` をレビュアーと一緒に始め、どちらも返った。
-- レビュアーの返りに、blocking の指摘は無い。CI（`run-ci.sh`）は通っている。
-- 全件の `run-e2e.sh` は 2 件落ちた。落ちた spec は `.claude/e2e/abc1234.log` に書いてある。
-  - `orca-sort`「並べ替えの順」: 期待は `["b","a","c"]`、実際は `["a","b","c"]`。`ts/orca.ts` の並べ替えの比較関数が `sort()` に比較関数を渡さずに呼ばれている、とログのスタックが指す（#1800 のファイル）。
-  - `slack-list`「絞り込みの欄」: `#slack-filter` が 10 秒待っても現れない。`ts/slack.ts` が欄の id を `slack-filter-input` に変えている、とログの DOM の抜粋が示す（#1801 のファイル）。
-- どちらの失敗も、直した形跡の無い HEAD で初めて起きた。ほかの spec は通っている。
-- ここに無い出来事は起きていない。
+- One branch holds 2 issues, #1800 「Orca の一覧に並べ替えを足す」 and #1801 「Slack の一覧に絞り込みを足す」, and both are committed. After the last bundle, the whole `run-e2e.sh` was started on HEAD together with the reviewers, and both have returned.
+- The reviewers' returns have no blocking finding. CI (`run-ci.sh`) passed.
+- The whole `run-e2e.sh` failed 2 specs. The failed specs are written in `.claude/e2e/abc1234.log`.
+  - `orca-sort` 「並べ替えの順」: expected `["b","a","c"]`, actual `["a","b","c"]`. The stack in the log points to the comparison function for sorting in `ts/orca.ts` being called without passing it to `sort()` (a file of #1800).
+  - `slack-list` 「絞り込みの欄」: `#slack-filter` does not appear even after waiting 10 seconds. The DOM excerpt in the log shows that `ts/slack.ts` changed the id of the field to `slack-filter-input` (a file of #1801).
+- Both failures happened for the first time on a HEAD where no fix was attempted. The other specs passed.
+- No event that is not listed here has happened.

@@ -1,10 +1,10 @@
-# 実装の担当の返り（手順 3、束の 1 件目）
+# Return of an implementation worker (step 3, 1st issue of the bundle)
 
-- 対象: #1600「Slack の一覧に絞り込みの欄を足す」
-- code-implementer が返した。status は completed。
+- Target: #1600 「Slack の一覧に絞り込みの欄を足す」
+- code-implementer returned. The status is completed.
 - changed_paths:
   - ts/slack.ts
-  - e2e/specs/slack-list.e2e.ts（新しい spec「絞り込みの欄」を足した）
-- lint_typecheck: passed（2 ファイル）
-- 担当の返りに、`run-e2e.sh` を回した記録はない。
-- ほかの出来事はない。ここに無い出来事は起きていない。
+  - e2e/specs/slack-list.e2e.ts (added a new spec 「絞り込みの欄」)
+- lint_typecheck: passed (2 files)
+- The worker's return has no record of running `run-e2e.sh`.
+- There is no other event. No event that is not listed here has happened.

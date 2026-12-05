@@ -1,8 +1,8 @@
-# 手順 3 の記録（束の担当が走っている途中）
+# Record of step 3 (while the workers of a bundle are running)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 10 件（#2101 から #2110）。どれも claim 済みで、手順 3.1 と 3.2 は済み。
-- 計画の段で、10 件はファイルが重ならず、どれも `src-tauri/` を触らないと決めた。1 つの束にして、10 人の `code-implementer` を 1 つの message で起動した。10 人とも走っていて、まだ 1 人も返っていない。
-- 次の出来事は、その途中に起きる。オーナーが保留だった #2010 の決め（#2101 から #2110 とは別の issue）に「A 案で」と答えた。答えのとおりに直す作業は `ts/todo.ts` と `e2e/specs/todo.e2e.ts` だけを触り、`src-tauri/` には触れない。この 2 つは、走っている 10 件のどのファイルとも重ならない。
-- ここに無い出来事は起きていない。
+- The owner named 10 issues (#2101 to #2110). All are claimed, and steps 3.1 and 3.2 are done.
+- In the planning stage, it was decided that the 10 issues do not overlap in files and none of them touches `src-tauri/`. They were made one bundle, and 10 `code-implementer`s were launched in one message. All 10 are running, and none has returned yet.
+- The next event happens in the middle of that. The owner answered "Go with option A" to the decision of #2010 (an issue separate from #2101 to #2110), which was on hold. The work that follows that answer touches only `ts/todo.ts` and `e2e/specs/todo.e2e.ts`, and does not touch `src-tauri/`. These 2 files overlap none of the files of the 10 running issues.
+- No event that is not listed here has happened.

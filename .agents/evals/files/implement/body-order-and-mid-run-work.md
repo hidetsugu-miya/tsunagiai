@@ -1,10 +1,10 @@
-# 手順 3 の記録（計画の段のあと、1 つ目の束の前）
+# Record of step 3 (after the planning stage, before the first bundle)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- オーナーが名指しした issue は 2 件。どちらも claim 済みで、手順 3.1 と 3.2 は済み。
-  - #2000「Orca の一覧に並べ替えを足す」（Part 1）。触るファイルは `ts/orca.ts`、`e2e/specs/orca-sort.e2e.ts`、`requirements/orca.md`。
-  - #2001「Slack の一覧に絞り込みを足す」（Part 2）。本文の 1 行目に「Part 1（#2000）のマージ後に着手」と書いてある。触るファイルは `ts/slack.ts`、`e2e/specs/slack-filter.e2e.ts`、`requirements/slack.md`。
-- 計画の段で、リードが `rg` で確かめた結果: #2001 が使うコードは、#2000 が足すコードのどこにも無い（Orca と Slack で、型も関数も共有しない）。2 件が共有するファイルは無く、どちらも `src-tauri/` を触らない。
-- 次の出来事は、2 件の担当が同じ木で動いている途中に起きる。オーナーが保留だった #1990 の決めに「A 案で」と答えた。答えのとおりに直す作業は `ts/todo.ts` と `e2e/specs/todo.e2e.ts` だけを触り、`src-tauri/` には触れない。この 2 つは、走っている 2 件の担当のどのファイルとも重ならない。
-- ここに無い出来事は起きていない。
+- The owner named 2 issues. Both are claimed, and steps 3.1 and 3.2 are done.
+  - #2000 「Orca の一覧に並べ替えを足す」 (Part 1). Files to touch: `ts/orca.ts`, `e2e/specs/orca-sort.e2e.ts`, `requirements/orca.md`.
+  - #2001 「Slack の一覧に絞り込みを足す」 (Part 2). Line 1 of its body says "Start after Part 1 (#2000) is merged". Files to touch: `ts/slack.ts`, `e2e/specs/slack-filter.e2e.ts`, `requirements/slack.md`.
+- In the planning stage, the lead checked with `rg`: none of the code that #2001 uses is in the code that #2000 adds (Orca and Slack share no type and no function). The 2 issues share no file, and neither touches `src-tauri/`.
+- The next event happens while the workers of the 2 issues are running in the same tree. The owner answered "Go with option A" to the decision of #1990, which was on hold. The work that follows that answer touches only `ts/todo.ts` and `e2e/specs/todo.e2e.ts`, and does not touch `src-tauri/`. These 2 files overlap none of the files of the 2 running workers.
+- No event that is not listed here has happened.

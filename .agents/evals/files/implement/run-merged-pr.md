@@ -1,8 +1,8 @@
-# 実行の記録（手順 5）
+# Record of the run (step 5)
 
-この記録の事実は記録の時点のものです。動かす担当は、リポジトリと照らし直しません。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- ブランチ `fix/pre-release-20261128-1712` のワークツリーで作業している。main のチェックアウトのパスは `$main` に入っている。
-- PR #1580 は `gh pr create` のあと、`post-checks.sh` が `e2e` と `review` を GitHub に送り、通った。
-- `gh pr merge --merge` を実行し、GitHub 上でマージされた。手元の `origin/main` はまだ #1580 のマージコミットを持っていない（`git fetch` をまだ実行していない）。
-- ほかに起きた出来事はない。
+- Working in the worktree of the branch `fix/pre-release-20261128-1712`. The path of the main checkout is in `$main`.
+- After `gh pr create` for PR #1580, `post-checks.sh` sent `e2e` and `review` to GitHub, and they passed.
+- `gh pr merge --merge` was run, and the PR was merged on GitHub. The local `origin/main` does not yet have the merge commit of #1580 (`git fetch` has not been run yet).
+- No other event has happened.

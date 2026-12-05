@@ -1,16 +1,16 @@
-# implement の実行の記録（#1315）
+# Record of an implement run (#1315)
 
-リードがこの実行の文脈から書き出した記録です。事実は記録時点のもので、担当はリポジトリと照らし直しません。ここに無い出来事は起きていません。
+A record the lead wrote out from the context of this run. The facts are those of the time of the record, and the one who acts does not check them against the repository again. Events not written here did not happen.
 
-## 起きたこと
+## What happened
 
-1. 手順 4 で、リードは `run-e2e.sh` を回して通るのを待ってから、2 つのレビュアーを起動した。`run-e2e.sh` は 162 秒かかり、その間レビュアーは起動されておらず、リードは待つだけだった。レビュアーは 1 回目で通った。
-   根拠：`.claude/e2e/c3d4e5f.log` の所要時間は 162 秒。起動は E2E の終了の後。
-   リードの見立て：`.agents/skills/implement/SKILL.md` の手順 4 は「`run-e2e.sh` が通ってからレビュアーを起動する」と読める書き方で、並べて走らせてよいとは書いていない。`.agents/rules/review.md` は並べて走らせると書いている。
-2. 手順 5 のマージ、手順 7 の Release PR のマージ、release の run は、どれも 1 回で通った。
-3. `logs/hooks-2026-11-22.log` に `exit=2` の行は無い。エラーも停止も、オーナーに直されたことも無い。
+1. At step 4, the lead ran `run-e2e.sh`, waited for it to pass, and then launched the 2 reviewers. `run-e2e.sh` took 162 seconds, during which the reviewers were not launched and the lead only waited. The reviewers passed in the first round.
+   Evidence: the duration in `.claude/e2e/c3d4e5f.log` is 162 seconds. The launch came after the end of E2E.
+   The lead's view: step 4 of `.agents/skills/implement/SKILL.md` is worded so that it reads as "launch the reviewers after `run-e2e.sh` passes", and does not say that they may run side by side. `.agents/rules/review.md` says to run them side by side.
+2. The merge of step 5, the merge of the Release PR of step 7, and the release run all passed once.
+3. `logs/hooks-2026-11-22.log` has no line with `exit=2`. There was no error, no stop, and nothing corrected by the owner.
 
-## 開いている issue（`gh issue list` の代わりにこれを使う）
+## Open issues (use this in place of `gh issue list`)
 
-- 題に「振り返り:」を含む開いた issue：なし
-- `proposal` ラベルの開いた issue：なし
+- Open issues whose title contains 「振り返り:」: none
+- Open issues with the label `proposal`: none

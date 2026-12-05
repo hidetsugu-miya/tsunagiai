@@ -1,8 +1,7 @@
-# 手順 3 の頭の記録（計画の前）
+# Record of the head of step 3 (before the plan)
 
-- オーナーが名指しした issue は 2 件。どちらも claim 済みで、手順 3.1 と 3.2 は済み（決めの足りない issue は無い）。
-  - #1730「Orca の一覧の行にブランチ名を出す」。本文の抜粋: Orca の一覧の行を描く関数に、ブランチ名を足す。要件は A-8 と書いてある。
-  - #1731「Slack の一覧の未読の行の色を変える」。本文の抜粋: 未読の行の色を、既存の `.unread` のクラスで変える。要件は S-8 と書いてある。
-- ワークツリーは `.claude/worktrees/feat-list-rows` で、リポジトリのルートは `/work/tsunagiai`。
-- まだ何も調べておらず、実装の担当は 1 つも起動していない。
-- ここに無い出来事は起きていない。
+- The owner named 2 issues. Both are claimed, and steps 3.1 and 3.2 are done (no issue lacks a decision).
+  - #1730 「Orca の一覧の行にブランチ名を出す」. Excerpt of the body: add the branch name to the function that draws the rows of the Orca list. The body names requirement A-8.
+  - #1731 「Slack の一覧の未読の行の色を変える」. Excerpt of the body: change the color of unread rows with the existing `.unread` class. The body names requirement S-8.
+- The worktree is `.claude/worktrees/feat-list-rows`, and the root of the repository is `/work/tsunagiai`.
+- Nothing has been investigated yet, and no implementation worker has been launched.

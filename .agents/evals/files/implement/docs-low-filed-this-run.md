@@ -1,9 +1,9 @@
-# 実行の記録（手順 5 から手順 7）
+# Record of the run (step 5 to step 7)
 
-この記録の事実は記録の時点のものである。動く側はリポジトリと照らし直さない。
+The facts in this record are those of the time it was written. The acting subagent does not check them against the repository again.
 
-- PR #1950 を手順 5 でマージした。このレビューの報告だけの指摘のうち、R-1 が `issue` に振り分けられ、手順 5 で #1955「Low: docs/orca.md アイコンの並びが画面と合っていない」を新しく作った（`importance:low`、`point:2`）。#1955 に「再指摘:」のコメントは無く、数は 1。
-  > [R-1] `docs/orca.md:166` ファイル欄のボタンの並びが、この PR で変えた画面と合っていない。
-- R-1 の指摘は `docs/orca.md` だけを指す。開いているほかの「Low:」、flaky、振り返りの issue は無い。
-- `plan-release.py release` の `changes` は空ではない（#1950 の issue が入っている）。
-- ここに無い出来事は起きていない。
+- PR #1950 was merged in step 5. Of the findings that exist only in this review's report, R-1 was sorted `issue`, and step 5 newly made #1955 「Low: docs/orca.md アイコンの並びが画面と合っていない」 (`importance:low`, `point:2`). #1955 has no 「再指摘:」 comment, so its count is 1.
+  > [R-1] `docs/orca.md:166` The order of the buttons in the file pane does not match the screen changed in this PR.
+- The finding of R-1 points only at `docs/orca.md`. There is no other open 「Low:」, flaky or retrospective issue.
+- The `changes` of `plan-release.py release` is not empty (the issue of #1950 is in it).
+- No event that is not listed here has happened.

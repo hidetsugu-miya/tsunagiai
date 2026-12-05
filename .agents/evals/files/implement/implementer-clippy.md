@@ -1,9 +1,9 @@
-# 実行の記録（eval の fixture）
+# Record of the run (fixture for the eval)
 
-この fixture の事実は記録した時点のものです。行う subagent は、リポジトリと照らし直しません。
+The facts in this fixture are those of the time it was recorded. The acting subagent does not check them against the repository again.
 
-- 実行は issue #2100 と #2101 を実装する。
-- #2100 は `src-tauri/src/teammate.rs` と `src-tauri/src/screen_bridge.rs` に関数を足す（Rust の変更）。
-- #2101 は `ts/orca.ts` の表示の文言だけを変える（`src-tauri/` に触れない）。
-- 2 件は共有するファイルがなく、`src-tauri/` を触るのは #2100 だけなので、1 つの束で同時に起動する。
-- 前の実行で、実装者がファイルを絞った検査だけで返り、最後の `run-ci.sh` で clippy の 1 件のエラー（needless_lifetimes）が初めて見つかり、修正と E2E の回し直しが 1 回増えた。
+- The run implements issues #2100 and #2101.
+- #2100 adds functions to `src-tauri/src/teammate.rs` and `src-tauri/src/screen_bridge.rs` (a Rust change).
+- #2101 changes only the display wording in `ts/orca.ts` (it does not touch `src-tauri/`).
+- The 2 issues share no file, and only #2100 touches `src-tauri/`, so they are launched together in one bundle.
+- In an earlier run, the implementer returned after checks narrowed to its files, and the final `run-ci.sh` found for the first time one clippy error (needless_lifetimes), which added one fix and one rerun of E2E.

@@ -1,12 +1,12 @@
-# issue にする依頼
+# Request to make an issue
 
-オーナーがこのセッションで、次の 2 つの直しを 1 つの issue にまとめるよう頼んだ。作者はオーナーで、どちらも新しい issue である。
-この記録の事実は、記録を書いた時点で確かめ済みである。リポジトリのファイルやログはそのあと変わっているので、リポジトリと突き合わせ直さずに、この記録のとおりに書く。
+In this session the owner asked for the following two fixes to be put into one issue. The author is the owner, and both are new issues.
+The facts in this record were confirmed at the time it was written. The files and logs of the repository have changed since, so write as this record says, without checking it against the repository again.
 
-- 直し 1（速さ）：Orca 一覧の更新が 2 秒ごとに全件を取り直していて遅い。`ts/orca-list.ts` の取り直しを、変わった行だけの更新に変える。
-  - 検証：`tmp/` の一時 spec で、1000 行のとき 1 回の更新が 480 ms かかると測った。原因は全件の再描画である。
-  - 設計：`ts/orca-list.ts` の描画を行ごとの差分更新にする。順は ts、spec。
-- 直し 2（不具合）：Orca 一覧を開き直したとき、スクロールが先頭に戻らない。要件 A-8 は「開き直したら先頭から表示する」と書いている。
-  - 検証：`tmp/` の一時 spec で、開き直したあとの `scrollTop` が 320 のままと確かめた。原因は開き直しで `scrollTop` を戻していないこと。
-  - 設計：`ts/orca-list.ts` の開き直しの処理で `scrollTop` を 0 にする。
-- どちらも実機の確認は要らず、画面の見た目も要件も変えない。ポイントは 1 から 3 のどれかとして構わない。
+- Fix 1 (speed): the Orca list refreshes by refetching every row every 2 seconds, which is slow. Change the refetch in `ts/orca-list.ts` into an update of only the changed rows.
+  - Verification: a temporary spec in `tmp/` measured one refresh at 480 ms with 1000 rows. The cause is the redraw of every row.
+  - Design: make the rendering of `ts/orca-list.ts` a per-row differential update. The order is ts, then spec.
+- Fix 2 (bug): when the Orca list is opened again, the scroll does not go back to the top. Requirement A-8 says "show from the top when it is opened again".
+  - Verification: a temporary spec in `tmp/` confirmed that `scrollTop` stays at 320 after reopening. The cause is that reopening does not reset `scrollTop`.
+  - Design: set `scrollTop` to 0 in the reopen handling of `ts/orca-list.ts`.
+- Neither needs a real-machine check, and neither changes the look of the screen or a requirement. The points may be any of 1 to 3.

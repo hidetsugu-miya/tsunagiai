@@ -2,8 +2,8 @@
   "free": [
     {
       "number": 61,
-      "title": "一覧の空の名前を直す",
-      "body": "ts/slack-list.ts の名前の描画を直す。",
+      "title": "Fix the empty name in the list",
+      "body": "Fix the rendering of the name in ts/slack-list.ts.",
       "labels": [
         "bug",
         "point:1"
@@ -18,8 +18,8 @@
     },
     {
       "number": 62,
-      "title": "Todo の検索に履歴を足す",
-      "body": "ts/todo.ts に検索の履歴を足す。",
+      "title": "Add a history to the Todo search",
+      "body": "Add a search history to ts/todo.ts.",
       "labels": [
         "point:3",
         "importance:high"
@@ -34,8 +34,8 @@
     },
     {
       "number": 63,
-      "title": "依存の更新 serde",
-      "body": "<!-- dependabot #900 -->\nserde を更新する。",
+      "title": "Update dependency serde",
+      "body": "<!-- dependabot #900 -->\nUpdate serde.",
       "labels": [
         "dependencies",
         "point:2"
