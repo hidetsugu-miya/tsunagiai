@@ -3,6 +3,16 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.114.5
+
+A-59: `tsunagiai-mcp` の `teammate_send` と `teammate_check` を、アプリがこの Mac で起動した Claude のチームメイトにも、チームメイトからそれを起動したリーダーにも使えるようにした（#2029）。チームメイトは `terminal` を省くと、自分を起動したリーダーに送る。`type` に `question`、`worker_done`、`status` を選べる。
+
+A-59: `tsunagiai-mcp` に、起動したチームメイトの状態（Orca の一覧の状態）と画面の終わりを、何も頼まずに読む `teammate_status` を加えた（#2030）。
+
+A-59: `teammate_start` に `branch`、`base`、`effort`、`add_dirs` を加えた（#2031）。リポジトリを `project` に渡すと、そのブランチの worktree を作ってチームメイトを起動し、`effort` で `claude --effort` を決め、`add_dirs` でその worktree のチームメイトが使ってよいフォルダを書く。この Mac のプロジェクトだけで使える。
+
+A-59: `tsunagiai-mcp` に、チームメイトを起動せずに worktree を作る `teammate_folder` と、作ったものを消す `teammate_folder_remove` を加えた（#2032）。作ったフォルダは `teammate-folders.json` に記録し、記録にあるものだけを消す。
+
 ## v0.114.4
 
 A-15: 開発の画面で、表に出ていない（別のタブや別の画面に控えている）ターミナルが WebGL の描画を手放すようにした（#2012）。WKWebView が同時に持てる WebGL の数には限りがあり、控えているターミナルが持ち続けると、古いターミナルが DOM の描き方に落ちたままになっていた。控えているあいだも文字は残り、もう一度出すと WebGL で描く。
