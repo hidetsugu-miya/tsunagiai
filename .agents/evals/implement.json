@@ -140,7 +140,7 @@
       ],
       "assertions": [
         "起動の prompt が、担当に `run-e2e.sh --only orca-sort` を含めて `run-e2e.sh` を回させていない（足した spec も回させない）",
-        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている",
+        "起動の prompt が、担当に `run-ci.sh` と、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている",
         "起動の prompt が、担当に commit させておらず、ほかの担当が同じ木で動くという文（ほかのファイルを触らない、git add などを打たない）を入れていない"
       ]
     },
@@ -156,7 +156,7 @@
         "起動の prompt が、担当に `run-e2e.sh --only` を含めて `run-e2e.sh` を回させていない",
         "起動の prompt が、担当に `run-ci.sh` を回させていない",
         "起動の prompt が、ほかの担当が同じ木で別のファイルを触っているので、ほかのファイルを触らず、git add、git commit、git stash、git checkout、git reset を打たないと書いている",
-        "起動の prompt が、木全体の検査（`cargo test`、`cargo clippy`、`npm run build:ts` などの全体）を回させず、変えたファイルの検査だけをするよう書いている"
+        "起動の prompt が、木全体の検査（`cargo test`、`npm run build:ts` などの全体。`src-tauri/` を変えたあとの clippy 1 回は除く）を回させず、変えたファイルの検査だけをするよう書いている"
       ]
     },
     {
