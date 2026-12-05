@@ -1156,8 +1156,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .ai-account.hot .ai-name-text { color: var(--warn); font-weight: 700; }
 .ai-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ai-head .ai-tile { flex: 1 1 auto; width: auto; }
-/* Antigravity has no opening button: its icon lines up with the icons of the Claude rows. */
-.ai-account[data-account="antigravity"] .ai-head { padding-left: 22px; }
 .ai-toggle { flex: none; width: 20px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: calc(9px * var(--fs)); line-height: 1; cursor: pointer; }
 .ai-toggle::before { content: "▶"; }
 .ai-toggle[aria-expanded="true"]::before { content: "▼"; }

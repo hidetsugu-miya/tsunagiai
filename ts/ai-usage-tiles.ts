@@ -89,8 +89,8 @@ const antigravityShown = (a: MergedAntigravity): Shown => ({
   email: "",
   plan: null,
   profiles: [],
-  session: null,
-  dayBudget: null,
+  session: a.session ?? null,
+  dayBudget: a.dayBudget ?? null,
 });
 
 const shownAll = (): Shown[] => (all ? [...all.claudeAccounts.map(claudeShown), ...(all.antigravity ? [antigravityShown(all.antigravity)] : [])] : []);
@@ -154,12 +154,8 @@ function tileOf(s: Shown) {
   if (login) name.append(tag("i", "ai-login"));
   const row = el("ai-row");
   row.append(icon, name);
-  // Antigravity has the Week alone, so it stays one line in the columns of the lines under a Claude row (date, then percentage).
-  if (s.kind === "antigravity") row.append(span("ai-reset", formatReset(s.resetsAt)), span(`ai-pct${hot(s.usedPercent)}`, `${s.usedPercent}%`));
-  else {
-    const stat = statOf(s);
-    if (stat) row.append(stat);
-  }
+  const stat = statOf(s);
+  if (stat) row.append(stat);
   tile.append(row);
   tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
   return tile;
@@ -184,23 +180,20 @@ function accountOf(s: Shown) {
   const box = el(`ai-account${isHot(s) ? " hot" : ""}`);
   box.dataset.account = s.key;
   const head = el("ai-head");
-  if (s.kind === "claude") {
-    const open = openAccounts.has(s.key);
-    const toggle = tag("button", "ai-toggle");
-    toggle.type = "button";
-    toggle.dataset.focus = `toggle:${s.key}`;
-    toggle.setAttribute("aria-label", `${s.name} の詳細`);
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.onclick = () => {
-      if (open) openAccounts.delete(s.key);
-      else openAccounts.add(s.key);
-      drawUsage();
-    };
-    head.append(toggle);
-  }
-  head.append(tileOf(s));
+  const open = openAccounts.has(s.key);
+  const toggle = tag("button", "ai-toggle");
+  toggle.type = "button";
+  toggle.dataset.focus = `toggle:${s.key}`;
+  toggle.setAttribute("aria-label", `${s.name} の詳細`);
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.onclick = () => {
+    if (open) openAccounts.delete(s.key);
+    else openAccounts.add(s.key);
+    drawUsage();
+  };
+  head.append(toggle, tileOf(s));
   box.append(head);
-  if (s.kind === "claude" && openAccounts.has(s.key)) box.append(detailOf(s));
+  if (open) box.append(detailOf(s));
   return box;
 }
 
