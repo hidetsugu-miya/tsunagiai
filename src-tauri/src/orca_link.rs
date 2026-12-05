@@ -1,16 +1,17 @@
-//! The connection to the Orca of a target: this machine's runtime over its unix socket, or a paired server over an end-to-end encrypted WebSocket (A-8, A-10, A-12, A-18 and the hand-over of A-9 call Orca through it). Nothing is stored here.
+//! The connection to the Orca of a target: this machine's runtime over its unix socket, or a paired server over an end-to-end encrypted WebSocket (A-8, A-10, A-12, A-18 and the hand-over of A-9 call Orca through it). Nothing is written to a file here; the WebSocket of a saved environment waits in memory for up to 30 seconds for the next command (#2007).
 //! What is read from Orca's files: `orca-runtime.json` (this machine) and `orca-environments.json` (a paired server), at each connect and never written.
 //! A token, a key or an auth frame is in no log line, no error text and no `Debug` output (the types that hold one derive none).
 
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
 use futures_util::{
     stream::{SplitSink, SplitStream},
-    SinkExt, StreamExt,
+    FutureExt, SinkExt, StreamExt,
 };
 use serde_json::{json, Value};
 use tokio::time::{timeout, Instant};
@@ -31,6 +32,10 @@ const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(10);
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
 /// One request over an open connection.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the link of a saved environment waits unused for the next command (#2007).
+const IDLE_LIMIT: Duration = Duration::from_secs(30);
+/// The most links of one saved environment that wait unused.
+const IDLE_PER_ENVIRONMENT: usize = 4;
 /// A call over the unix socket.
 const UNIX_TIMEOUT: Duration = Duration::from_secs(15);
 /// The size of one WebSocket message, and of one reply line of the unix socket.
@@ -406,6 +411,17 @@ impl WsLink {
         })
     }
 
+    /// Whether the socket shows no close and no error when it is looked at without waiting (the frames that are there are read: signs of life and answers nobody waits for). The server's end may have gone while the link was unused.
+    fn is_open(&mut self) -> bool {
+        loop {
+            match self.read_frame().now_or_never() {
+                None => return true,
+                Some(Ok(_)) => {}
+                Some(Err(_)) => return false,
+            }
+        }
+    }
+
     /// A request and its one answer; answers of other requests that come first are queued.
     pub(crate) async fn request(
         &mut self,
@@ -413,12 +429,17 @@ impl WsLink {
         params: Value,
     ) -> Result<Value, LinkError> {
         let id = self.send_request(method, params).await?;
+        self.answer(&id).await
+    }
+
+    /// The answer to the request `id`; answers of other requests that come first are queued.
+    async fn answer(&mut self, id: &str) -> Result<Value, LinkError> {
         let wait = async {
             loop {
                 let Frame::Json(value) = self.read_frame().await.map_err(LinkError::Broken)? else {
                     continue;
                 };
-                if value["id"] == id.as_str() {
+                if value["id"] == id {
                     return result_of(&value);
                 }
                 self.queued.push_back(value);
@@ -522,26 +543,257 @@ pub(crate) struct CallError {
     pub(crate) detail: String,
 }
 
+/// How a pairing is told from another: the three values that decide where the link goes and who it is. Never shown, never in a log.
+#[derive(Clone, PartialEq)]
+struct PairingKey {
+    url: String,
+    device_token: String,
+    public_key_b64: String,
+}
+
+/// A link of a saved environment that waits for the next command.
+struct Idle {
+    environment: String,
+    key: PairingKey,
+    link: WsLink,
+    since: Instant,
+}
+
+/// The links of saved environments that wait unused, in memory only (#2007). Each environment keeps at most `IDLE_PER_ENVIRONMENT` of them, and each waits at most `limit`.
+struct Pool {
+    limit: Duration,
+    idle: Vec<Idle>,
+    /// Whether a task is already waiting to drop the links that outlive `limit`.
+    sweeping: bool,
+}
+
+fn locked(pool: &Mutex<Pool>) -> MutexGuard<'_, Pool> {
+    pool.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn shared_pool() -> &'static Arc<Mutex<Pool>> {
+    static POOL: OnceLock<Arc<Mutex<Pool>>> = OnceLock::new();
+    POOL.get_or_init(|| Arc::new(Mutex::new(Pool::new(IDLE_LIMIT))))
+}
+
+impl Pool {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            idle: Vec::new(),
+            sweeping: false,
+        }
+    }
+
+    /// Drops the links that have waited `limit` or longer.
+    fn purge(&mut self) {
+        let limit = self.limit;
+        self.idle.retain(|i| i.since.elapsed() < limit);
+    }
+
+    /// Drops every link of `environment` (its pairing is gone).
+    fn forget(&mut self, environment: &str) {
+        self.idle.retain(|i| i.environment != environment);
+    }
+
+    /// A waiting link of `environment` made with this very pairing and still open; the links of that environment made with another pairing are dropped, and the links of other environments are left.
+    fn take(&mut self, environment: &str, key: &PairingKey) -> Option<WsLink> {
+        self.purge();
+        self.idle
+            .retain(|i| i.environment != environment || i.key == *key);
+        while let Some(position) = self.idle.iter().rposition(|i| i.environment == environment) {
+            let mut idle = self.idle.remove(position);
+            if idle.link.is_open() {
+                return Some(idle.link);
+            }
+        }
+        None
+    }
+
+    fn give(&mut self, environment: String, key: PairingKey, link: WsLink) {
+        self.purge();
+        if self
+            .idle
+            .iter()
+            .filter(|i| i.environment == environment)
+            .count()
+            >= IDLE_PER_ENVIRONMENT
+        {
+            return;
+        }
+        self.idle.push(Idle {
+            environment,
+            key,
+            link,
+            since: Instant::now(),
+        });
+    }
+}
+
+/// Starts the one task that drops the waiting links when their time is over, so that no socket stays open after the last command. It ends when none waits.
+fn sweep_later(pool: &Arc<Mutex<Pool>>) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    {
+        let mut guard = locked(pool);
+        if guard.sweeping || guard.idle.is_empty() {
+            return;
+        }
+        guard.sweeping = true;
+    }
+    let pool = Arc::clone(pool);
+    runtime.spawn(async move {
+        loop {
+            let wait = {
+                let mut guard = locked(&pool);
+                guard.purge();
+                let Some(oldest) = guard.idle.iter().map(|i| i.since).min() else {
+                    guard.sweeping = false;
+                    return;
+                };
+                (oldest + guard.limit).saturating_duration_since(Instant::now())
+            };
+            tokio::time::sleep(wait).await;
+        }
+    });
+}
+
+/// Where a connection of a saved environment goes back to.
+struct Lease {
+    pool: Arc<Mutex<Pool>>,
+    environment: String,
+    key: PairingKey,
+}
+
 /// One connection to the Orca of a target, kept for several calls (A-10 sends a file in many): for a paired server one WebSocket, for this machine the unix socket (a connection for each call, as `local_call`).
-/// The pairing is read from Orca's files when it is opened; no token is in a return value or a log.
-pub(crate) struct Connection(Link);
+/// The pairing is read from Orca's files each time one is opened. The WebSocket of a saved environment is taken from the pool of links that waited less than `IDLE_LIMIT` when the pairing read is the same as the link's (#2007), and goes back to it when the connection is dropped unless a call on it failed; no token is in a return value or a log.
+pub(crate) struct Connection {
+    link: Option<Link>,
+    lease: Option<Lease>,
+    /// The link came from the pool, so the server may have closed it meanwhile.
+    reused: bool,
+    /// False while a call is under way and after one failed: the link is not given back.
+    healthy: bool,
+}
 
 impl Connection {
     pub(crate) async fn open(environment: Option<String>) -> Result<Self, String> {
-        let pairing = tokio::task::spawn_blocking(move || load_pairing(environment.as_deref()))
+        let name = environment.clone();
+        let loaded = tokio::task::spawn_blocking(move || load_pairing(environment.as_deref()))
             .await
-            .map_err(|e| e.to_string())??;
-        Link::open(pairing).await.map(Self)
+            .map_err(|e| e.to_string())?;
+        match loaded {
+            Ok(pairing) => Self::open_in(shared_pool(), name, pairing).await,
+            Err(error) => {
+                // The pairing is gone or unreadable: no link made with it may stay.
+                if let Some(name) = &name {
+                    locked(shared_pool()).forget(name);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn open_in(
+        pool: &Arc<Mutex<Pool>>,
+        environment: Option<String>,
+        pairing: Pairing,
+    ) -> Result<Self, String> {
+        match (environment, pairing) {
+            (
+                Some(environment),
+                Pairing::WebSocket {
+                    url,
+                    device_token,
+                    public_key_b64,
+                },
+            ) => {
+                let key = PairingKey {
+                    url,
+                    device_token,
+                    public_key_b64,
+                };
+                let waiting = locked(pool).take(&environment, &key);
+                let reused = waiting.is_some();
+                let link = match waiting {
+                    Some(link) => link,
+                    None => {
+                        WsLink::connect(&key.url, &key.device_token, &key.public_key_b64).await?
+                    }
+                };
+                Ok(Self {
+                    link: Some(Link::Ws(Box::new(link))),
+                    lease: Some(Lease {
+                        pool: Arc::clone(pool),
+                        environment,
+                        key,
+                    }),
+                    reused,
+                    healthy: true,
+                })
+            }
+            (_, pairing) => Ok(Self {
+                link: Some(Link::open(pairing).await?),
+                lease: None,
+                reused: false,
+                healthy: true,
+            }),
+        }
     }
 
     pub(crate) async fn call(&mut self, method: &str, params: Value) -> Result<Value, CallError> {
-        self.0.request(method, params).await.map_err(|e| match e {
+        self.healthy = false;
+        let result = self.request(method, params).await;
+        self.healthy = result.is_ok();
+        result.map_err(|e| match e {
             LinkError::Broken(shown) => CallError {
                 shown,
                 detail: String::new(),
             },
             LinkError::Remote(shown, detail) => CallError { shown, detail },
         })
+    }
+
+    /// One request. When the link came from the pool and the request cannot be sent (the server closed it), it connects again once and sends it again; a failure after the request was sent is returned, so a write is never sent twice.
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, LinkError> {
+        let Some(link) = self.link.as_mut() else {
+            return Err(broken("接続先に接続できません"));
+        };
+        match link {
+            Link::Unix { endpoint, token } => unix_request(endpoint, token, method, params).await,
+            Link::Ws(ws) => {
+                let again = self.reused.then(|| params.clone());
+                let id = match ws.send_request(method, params).await {
+                    Ok(id) => id,
+                    Err(error) => {
+                        let (Some(params), Some(lease)) = (again, self.lease.as_ref()) else {
+                            return Err(error);
+                        };
+                        let key = &lease.key;
+                        **ws = WsLink::connect(&key.url, &key.device_token, &key.public_key_b64)
+                            .await
+                            .map_err(LinkError::Broken)?;
+                        self.reused = false;
+                        ws.send_request(method, params).await?
+                    }
+                };
+                ws.answer(&id).await
+            }
+        }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let (Some(Link::Ws(link)), Some(lease)) = (self.link.take(), self.lease.take()) else {
+            return;
+        };
+        if !self.healthy {
+            return;
+        }
+        locked(&lease.pool).give(lease.environment, lease.key, *link);
+        sweep_later(&lease.pool);
     }
 }
 
@@ -561,13 +813,6 @@ impl Link {
                 WsLink::connect(&url, &device_token, &public_key_b64).await?,
             ))),
             Pairing::Unix { endpoint, token } => Ok(Self::Unix { endpoint, token }),
-        }
-    }
-
-    async fn request(&mut self, method: &str, params: Value) -> Result<Value, LinkError> {
-        match self {
-            Self::Ws(ws) => ws.request(method, params).await,
-            Self::Unix { endpoint, token } => unix_request(endpoint, token, method, params).await,
         }
     }
 }
@@ -978,5 +1223,207 @@ mod tests {
         assert!(matches!(refused, Err(LinkError::Remote(m, _)) if m.contains("unauthorized")));
         let missing = unix_request("/nonexistent/orca.sock", "t", "x", json!({})).await;
         assert!(matches!(missing, Err(LinkError::Broken(m)) if m.contains("起動")));
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use futures_util::StreamExt;
+    use serde_json::{json, Value};
+    use tokio_tungstenite::tungstenite::Message;
+
+    use super::ws_testing::{bind, FakeDesktop};
+    use super::*;
+    use crate::orca_e2ee::testing::Desktop;
+
+    /// A fake desktop that takes any number of links, counts each finished handshake, and closes a link after it answered `per_link` requests.
+    struct Server {
+        url: String,
+        key: String,
+        handshakes: Arc<AtomicUsize>,
+    }
+
+    async fn server(seed: u8, per_link: usize) -> Server {
+        let (listener, url) = bind().await;
+        let key = Desktop::new([seed; 32]).public_key_b64();
+        let handshakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&handshakes);
+        tokio::spawn(async move {
+            loop {
+                let desktop =
+                    FakeDesktop::accept(&listener, Desktop::new([seed; 32]), "pool-token", None)
+                        .await;
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(answer(desktop, per_link));
+            }
+        });
+        Server {
+            url,
+            key,
+            handshakes,
+        }
+    }
+
+    async fn answer(mut server: FakeDesktop, mut left: usize) {
+        while left > 0 {
+            match server.socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let request: Value =
+                        serde_json::from_str(&server.desktop.open_text(text.as_str()).unwrap())
+                            .unwrap();
+                    let reply = if request["method"] == "fail" {
+                        json!({"id": request["id"], "ok": false, "error": {"code": "not_found", "message": "x"}})
+                    } else {
+                        json!({"id": request["id"], "ok": true, "result": {"fine": true}})
+                    };
+                    server.send(reply).await;
+                    left -= 1;
+                }
+                Some(Ok(_)) => {}
+                _ => return,
+            }
+        }
+    }
+
+    fn pairing(server: &Server) -> Pairing {
+        Pairing::WebSocket {
+            url: server.url.clone(),
+            device_token: "pool-token".into(),
+            public_key_b64: server.key.clone(),
+        }
+    }
+
+    fn new_pool(limit: Duration) -> Arc<Mutex<Pool>> {
+        Arc::new(Mutex::new(Pool::new(limit)))
+    }
+
+    fn handshakes(server: &Server) -> usize {
+        server.handshakes.load(Ordering::SeqCst)
+    }
+
+    /// One command on a connection that is dropped after it.
+    async fn command(
+        pool: &Arc<Mutex<Pool>>,
+        environment: &str,
+        pairing: Pairing,
+        method: &str,
+    ) -> Result<Value, String> {
+        let mut connection =
+            Connection::open_in(pool, Some(environment.to_owned()), pairing).await?;
+        connection
+            .call(method, json!({}))
+            .await
+            .map_err(|e| e.shown)
+    }
+
+    #[tokio::test]
+    async fn two_commands_in_a_row_do_one_handshake() {
+        let server = server(31, usize::MAX).await;
+        let pool = new_pool(IDLE_LIMIT);
+        for _ in 0..2 {
+            let result = command(&pool, "E", pairing(&server), "session.tabs.list").await;
+            assert_eq!(result.ok(), Some(json!({"fine": true})));
+        }
+        assert_eq!(handshakes(&server), 1);
+        assert_eq!(locked(&pool).idle.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_changed_pairing_makes_a_new_handshake_and_drops_the_old_link() {
+        let (old, new) = (server(32, usize::MAX).await, server(33, usize::MAX).await);
+        let pool = new_pool(IDLE_LIMIT);
+        command(&pool, "E", pairing(&old), "x").await.unwrap();
+        command(&pool, "E", pairing(&new), "x").await.unwrap();
+        assert_eq!((handshakes(&old), handshakes(&new)), (1, 1));
+        let guard = locked(&pool);
+        assert_eq!(guard.idle.len(), 1);
+        assert_eq!(guard.idle[0].key.url, new.url);
+    }
+
+    #[tokio::test]
+    async fn a_link_the_server_closed_is_not_reused() {
+        let server = server(34, 1).await;
+        let pool = new_pool(IDLE_LIMIT);
+        command(&pool, "E", pairing(&server), "x").await.unwrap();
+        // The server closes the link after its one answer.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let key = PairingKey {
+            url: server.url.clone(),
+            device_token: "pool-token".into(),
+            public_key_b64: server.key.clone(),
+        };
+        assert!(locked(&pool).take("E", &key).is_none());
+        let result = command(&pool, "E", pairing(&server), "x").await;
+        assert_eq!(result.ok(), Some(json!({"fine": true})));
+        assert_eq!(handshakes(&server), 2);
+    }
+
+    #[tokio::test]
+    async fn a_link_that_waited_over_the_limit_is_not_reused() {
+        let server = server(35, usize::MAX).await;
+        let pool = new_pool(Duration::ZERO);
+        for _ in 0..2 {
+            command(&pool, "E", pairing(&server), "x").await.unwrap();
+        }
+        assert_eq!(handshakes(&server), 2);
+    }
+
+    #[tokio::test]
+    async fn a_link_whose_call_failed_is_not_given_back() {
+        let server = server(36, usize::MAX).await;
+        let pool = new_pool(IDLE_LIMIT);
+        let failed = command(&pool, "E", pairing(&server), "fail").await;
+        assert!(failed.is_err_and(|m| m.contains("not_found")));
+        assert_eq!(locked(&pool).idle.len(), 0);
+        command(&pool, "E", pairing(&server), "x").await.unwrap();
+        assert_eq!(handshakes(&server), 2);
+    }
+
+    #[tokio::test]
+    async fn the_link_of_another_environment_stays_when_one_is_opened() {
+        let server = server(37, usize::MAX).await;
+        let pool = new_pool(IDLE_LIMIT);
+        command(&pool, "A", pairing(&server), "x").await.unwrap();
+        command(&pool, "B", pairing(&server), "x").await.unwrap();
+        command(&pool, "A", pairing(&server), "x").await.unwrap();
+        assert_eq!(handshakes(&server), 2);
+        assert_eq!(locked(&pool).idle.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn at_most_four_links_of_an_environment_wait() {
+        let server = server(38, usize::MAX).await;
+        let pool = new_pool(IDLE_LIMIT);
+        let mut open = Vec::new();
+        for _ in 0..5 {
+            open.push(
+                Connection::open_in(&pool, Some("E".into()), pairing(&server))
+                    .await
+                    .unwrap(),
+            );
+        }
+        drop(open);
+        assert_eq!(locked(&pool).idle.len(), IDLE_PER_ENVIRONMENT);
+    }
+
+    #[tokio::test]
+    async fn a_pooled_link_that_cannot_send_connects_again_once() {
+        let server = server(39, usize::MAX).await;
+        let pool = new_pool(IDLE_LIMIT);
+        let mut connection = Connection::open_in(&pool, Some("E".into()), pairing(&server))
+            .await
+            .unwrap();
+        // As if the link came from the pool and the server had closed it: nothing can be sent on it.
+        connection.reused = true;
+        let Some(Link::Ws(ws)) = connection.link.as_mut() else {
+            panic!("a WebSocket link");
+        };
+        ws.write.close().await.unwrap();
+        let result = connection.call("x", json!({})).await;
+        assert_eq!(result.ok(), Some(json!({"fine": true})));
+        assert_eq!(handshakes(&server), 2);
+        assert!(!connection.reused);
     }
 }

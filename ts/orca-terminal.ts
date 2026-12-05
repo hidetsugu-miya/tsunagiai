@@ -159,6 +159,8 @@ interface Instance {
   ended: boolean;
   // Cancels any debounced terminal-path lookup waiting to fire for this instance.
   cancelLink: () => void;
+  // The WebGL addon while the terminal is shown and has one, else null: a terminal that waits in the stash lets it go (#2012).
+  webgl: InstanceType<typeof WebglAddon.WebglAddon> | null;
 }
 
 const instances = new Map<string, Instance>();
@@ -301,17 +303,28 @@ function writeAgain(instance: Instance, data: string, done?: () => void) {
   });
 }
 
-// Draws the terminal with the WebGL renderer, after `term.open`. When the GPU takes the context away, or WebGL2 is not there at all, the addon is let go and xterm.js draws with its DOM renderer again.
+// Draws the terminal with the WebGL renderer, when it is shown (`showTerminals`, once its box is in its pane). When the GPU takes the context away, or WebGL2 is not there at all, the addon is let go and xterm.js draws with its DOM renderer; the next showing tries WebGL again.
+// A terminal that is not shown lets its addon go (`releaseWebgl`), because WKWebView keeps only a limited number of WebGL contexts, and the older terminals would fall back to the DOM renderer for good (#2012).
 // The E2E build keeps the DOM renderer, because its specs read the text of `.xterm-rows`; only e2e/fixtures.js sets `__e2e_timers__` (even when empty), and a spec that wants WebGL sets `__e2e_webgl__`.
-function useWebgl(term: XTerm) {
+function useWebgl(instance: Instance) {
   if ("__e2e_timers__" in window && !window.__e2e_webgl__) return;
   try {
     const webgl = new WebglAddon.WebglAddon();
-    webgl.onContextLoss(() => webgl.dispose());
-    term.loadAddon(webgl);
+    webgl.onContextLoss(() => {
+      webgl.dispose();
+      if (instance.webgl === webgl) instance.webgl = null;
+    });
+    instance.term.loadAddon(webgl);
+    instance.webgl = webgl;
   } catch {
     // No WebGL2: the DOM renderer, which `term.open` set up, stays.
   }
+}
+
+// Lets the WebGL addon of the terminal go: xterm.js draws it with the DOM renderer again, and its text stays.
+function releaseWebgl(instance: Instance) {
+  instance.webgl?.dispose();
+  instance.webgl = null;
 }
 
 // The 1-based cell range of one UTF-16 code unit of a terminal line, so wrapped and wide characters map back to exact xterm.js coordinates.
@@ -629,8 +642,7 @@ function newInstance(source: TermSource, owner: string): Instance {
     },
   });
   term.open(el);
-  useWebgl(term);
-  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false, cancelLink: cancelPendingLink };
+  const instance: Instance = { term, fit, el, source, host: null, owner, channel: null, generation: 0, fitMode: null, pane: null, claimed: null, timer: null, last: null, reading: false, pending: "", sending: false, failing: false, replaying: 0, copy: null, copyQueued: false, ready: Promise.resolve(null), ended: false, cancelLink: cancelPendingLink, webgl: null };
   el.addEventListener("mouseleave", () => {
     hoveredPath = null;
     ++linkGeneration;
@@ -1009,6 +1021,7 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
     stop(gone);
     gone.host = null;
     gone.el.hidden = true;
+    releaseWebgl(gone);
     stash().append(gone.el);
   }
   const fresh: Instance[] = [];
@@ -1026,7 +1039,8 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
       instance.source = source;
       instance.last = null;
     }
-    if (!shown.has(id) || changed) fresh.push(instance);
+    const entering = !shown.has(id);
+    if (entering || changed) fresh.push(instance);
     // What the list says of a stream or a mirror: it ended (one line, and nothing is read or typed), or it lives again (it starts again).
     if (source.kind !== "pty" && source.ended !== undefined && source.ended !== instance.ended) {
       if (source.ended) endTerminal(instance, ENDED_LINE);
@@ -1046,6 +1060,8 @@ export function showTerminals(placements: Placement[], focusId: string | null, o
       moved = true;
     }
     instance.el.hidden = false;
+    // Shown after a wait in the stash (or just made): the box is in its pane now, so the addon is attached here, before the fit below.
+    if (entering && instance.webgl === null) useWebgl(instance);
     if (source.kind !== "pty" && !listening.has(host)) {
       listening.add(host);
       listenForFiles(host, (files) => attach(host, files));
@@ -1105,6 +1121,7 @@ function dropTerminal(id: string) {
   instance.cancelLink();
   shown.delete(id);
   owners.delete(id);
+  releaseWebgl(instance);
   instance.term.dispose();
   instance.el.remove();
   instances.delete(id);
