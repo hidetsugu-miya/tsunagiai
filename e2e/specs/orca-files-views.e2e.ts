@@ -1692,7 +1692,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await openShop({ database_schema: rejects("MySQL との接続が切れました。もう一度開いてください: broken pipe"), database_connections: [] });
     await dbRightPress("p1/d/shop");
     await $('.menu button[role="menuitem"]:first-child').click();
-    await waitForDbSql();
+    // The failed read closes the tab, so the editor is not waited for.
     await waitForCalls("database_schema");
     await expect(dbRow("p1/d/shop")).not.toBeExisting();
     await expect(dbDot("p1")).toHaveAttribute("data-state", "closed");
