@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
 import { keepLabelEditFocus, labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupColor, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
 import { loadTodo } from "./todo.js";
@@ -54,7 +54,7 @@ import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } fr
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayGroupForProject, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayGroupForProject, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -2045,7 +2045,7 @@ function closeGroupTab(tab: GroupTab) {
   if (tab.groupName !== null) deleteProjectGroup(tab.groupName).catch((e) => showFailure("orca", e));
 }
 
-async function saveGroupEdit(tab: GroupTab, name: string, color: GroupColor) {
+async function saveGroupEdit(tab: Pick<GroupTab, "groupName" | "projects">, name: string, color: string) {
   const trimmed = name.trim();
   if (tab.groupName !== null) {
     await updateProjectGroup(tab.groupName, name, color);
@@ -2062,6 +2062,25 @@ async function saveGroupEdit(tab: GroupTab, name: string, color: GroupColor) {
   if (projects.length === 0) throw "プロジェクトのパスが見つかりません";
   await createProjectGroup(name, color, projects);
   if (trimmed !== "") lastProjectInGroup.set(`group:${trimmed}`, { environment: tab.projects[0].environment, projectKey: tab.projects[0].key });
+}
+
+// The window of a group cannot read or write the groups (A-58), so its title edit comes here: the screen saves it as the edit of the tab does, and gives the window the tab of the new name and color (A-46, #2159).
+// A single project's window that was made a group becomes the group's window by `lookPopout` (#2069), whose draw the save has run when the Orca screen is shown, and is run here again.
+async function editPopoutGroup(entry: PopoutTab, name: string, color: string) {
+  if (entry.content.kind !== "group") return;
+  const { groupName, projects } = entry.content;
+  const members: GroupTabProject[] = projects.map((ref) => {
+    const found = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
+    return { key: ref.projectKey, environment: ref.environment, path: projectPathOf(ref.environment, ref.projectKey), name: found?.name ?? ref.projectKey, status: found?.status ?? "idle" };
+  });
+  try {
+    await saveGroupEdit({ groupName, projects: members }, name, color);
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  retitleGroupPopout(entry.tab, name, color);
+  syncPopouts(lookPopout);
 }
 
 function reorderGroupTab(fromGroupId: string, before: string | null) {
@@ -2524,7 +2543,7 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
 // The tab of a window as the list has it now: its terminal is the one that stays when its id changes (a plain terminal where Claude starts). null when the list no longer has it; undefined when the list of its place cannot say.
 function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
   if (entry.content.kind === "group") {
-    const { groupId, groupName, projects } = entry.content;
+    const { groupId, groupName, projects, color: wasColor } = entry.content;
     const envs = new Set(projects.map((p) => p.environment));
     if ([...envs].some((env) => !listRead(env))) return undefined;
     const map = groupMap(mix.worktrees);
@@ -2550,7 +2569,7 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
       const joined = map.get(groupKey(ref.environment, ref.projectKey));
       const id = joined === undefined ? null : groupTabIdOf(joined.name, ref.environment, ref.projectKey);
       if (joined !== undefined && id !== null && !isGroupAway(id)) {
-        const group = lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, projects, streamed: entry.content.streamed } });
+        const group = lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, color: null, projects, streamed: entry.content.streamed } });
         // The tab of that group that the main window had selected leaves the strip, so the selection moves to the tab beside it, as a pop out does.
         if (group !== null && group !== undefined) {
           const shown = groupTabs();
@@ -2564,12 +2583,14 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
     const first = nextProjects[0];
     const firstPath = first ? projectPathOf(first.environment, first.projectKey) : null;
     const files = firstPath ? popoutFilesOf(first.environment, firstPath, entry.title) : entry.files;
+    // A list that misses the group for a moment keeps the color the window had.
+    const color = groupName === null ? null : (nextProjects.map((ref) => map.get(groupKey(ref.environment, ref.projectKey))).find((g) => g?.name === groupName)?.color ?? wasColor);
     return {
       ...entry,
       status,
       label: STATUS_LABELS[status] ?? "",
       files,
-      content: { kind: "group", groupId, groupName, projects: nextProjects, streamed: streamedOf(nextProjects) },
+      content: { kind: "group", groupId, groupName, color, projects: nextProjects, streamed: streamedOf(nextProjects) },
     };
   }
   // A file is no row of the list: its window holds it until it is closed.
@@ -2615,6 +2636,7 @@ function groupPopoutTab(gt: GroupTab): PopoutTab | null {
       kind: "group",
       groupId,
       groupName: gt.groupName,
+      color: gt.color,
       projects: refs,
       streamed: streamedOf(refs),
     },
@@ -3064,6 +3086,7 @@ export function initOrca() {
     openJira: openPopoutJira,
     openJiraNew: openPopoutJiraNew,
     openTodo: openPopoutTodo,
+    groupEdit: (entry, name, color) => void editPopoutGroup(entry, name, color),
     lspChanged: ({ target, project }) => resolveServers(target, project),
     lspStarted: followLsp,
     failed: (e) => showFailure("orca", e),

@@ -3,6 +3,7 @@ import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
+import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { askScreen, callsOf, count, databaseRecords, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, project, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
@@ -4131,6 +4132,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       kind: "group",
       groupId: "group:feature-dev",
       groupName: "feature-dev",
+      color: "blue",
       projects: [
         { environment: null, projectKey: "proj_example-app" },
         { environment: null, projectKey: "proj_example-api" },
@@ -4153,6 +4155,83 @@ describe("orca: the groups of the projects (A-58)", () => {
     await sendPopout({ kind: "close", tab: soloId });
     expect(await waitForCalls(ended, 2)).toEqual([{ tab: "group:feature-dev" }, { tab: soloId }]);
     await browser.waitUntil(async () => (await ptabNamesOf()).includes("example-web"));
+  });
+
+  describe("the title of a group's window of its own (A-46, #2159)", () => {
+    const popOutFeatureDev = async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
+      await waitForCalls(opened);
+      await browser.waitUntil(async () => !(await ptabNamesOf()).includes("feature-dev"));
+    };
+
+    it("opens the window with the color of the group", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
+      const [sent] = (await waitForCalls(opened)) as { tab: PopoutTab }[];
+      expect(sent.tab.content).toMatchObject({ kind: "group", groupName: "bugfix", color: "purple" });
+    });
+
+    it("saves the new name and color and gives the window the tab of the group under its new name, while the group stays out of the strip", async () => {
+      await popOutFeatureDev();
+      const update = await mock("project_group_update", [group("renamed-dev", "green", "example-app", "example-api"), GROUPS[1]]);
+      const moved = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "groupEdit", tab: "group:feature-dev", name: "renamed-dev", color: "green" });
+      expect(await waitForCalls(update)).toEqual([{ name: "feature-dev", newName: "renamed-dev", color: "green" }]);
+      const [sent] = (await waitForCalls(moved)) as { was: string; tab: PopoutTab }[];
+      expect(sent.was).toBe("group:feature-dev");
+      expect(sent.tab).toMatchObject({
+        tab: "group:renamed-dev",
+        project: "group:renamed-dev",
+        title: "renamed-dev",
+        content: { kind: "group", groupId: "group:renamed-dev", groupName: "renamed-dev", color: "green" },
+      });
+      expect(await ptabNamesOf()).toEqual(["bugfix"]);
+      const focused = await mock("orca_popout_focus", null);
+      await $(`#orca-feed .orca-active[data-session="${claudeTab("example-app")}"]`).click();
+      expect(await waitForCalls(focused)).toEqual([{ tab: "group:renamed-dev" }]);
+    });
+
+    it("changes only the color of the window when the name stays", async () => {
+      await popOutFeatureDev();
+      await mock("project_group_update", [group("feature-dev", "red", "example-app", "example-api"), GROUPS[1]]);
+      const moved = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "groupEdit", tab: "group:feature-dev", name: "feature-dev", color: "red" });
+      const [sent] = (await waitForCalls(moved)) as { was: string; tab: PopoutTab }[];
+      expect(sent.was).toBe("group:feature-dev");
+      expect(sent.tab).toMatchObject({ tab: "group:feature-dev", title: "feature-dev", content: { groupName: "feature-dev", color: "red" } });
+    });
+
+    it("makes a group of a single project's window by the edit, and gives the window the tab of that group", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib", "example-web");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await $(".orca-gpane-popout").click();
+      const [first] = (await waitForCalls(opened)) as { tab: PopoutTab }[];
+      expect(first.tab.content).toMatchObject({ kind: "group", groupName: null, color: null });
+      const create = await mock("project_group_create", [...GROUPS, group("web-work", "teal", "example-web")]);
+      const moved = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "groupEdit", tab: first.tab.tab, name: "web-work", color: "teal" });
+      expect(await waitForCalls(create)).toEqual([{ name: "web-work", color: "teal", projects: [{ environment: null, path: "/work/example-web" }] }]);
+      const [sent] = (await waitForCalls(moved)) as { was: string; tab: PopoutTab }[];
+      expect(sent.was).toBe(first.tab.tab);
+      expect(sent.tab).toMatchObject({ tab: "group:web-work", title: "web-work", content: { kind: "group", groupName: "web-work", color: "teal" } });
+    });
+
+    it("shows the failure of the save on a card and leaves the window as it was", async () => {
+      await popOutFeatureDev();
+      await mock("project_group_update", rejects("グループ名「bugfix」はすでに使われています"));
+      const moved = await mock("orca_popout_update", null);
+      await sendPopout({ kind: "groupEdit", tab: "group:feature-dev", name: "bugfix", color: "red" });
+      await waitForCard("グループ名「bugfix」はすでに使われています");
+      expect(await callsOf(moved)).toEqual([]);
+    });
   });
 
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");

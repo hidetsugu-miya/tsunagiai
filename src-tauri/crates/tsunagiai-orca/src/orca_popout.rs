@@ -24,6 +24,7 @@ use crate::{
     orca::{OrcaStarted, OrcaStatus},
     orca_files::OrcaDeleteEntry,
     orca_selection::OrcaProjectRef,
+    project_groups::{clean_name, COLORS},
 };
 
 /// The capabilities name the windows `tab-*`.
@@ -119,6 +120,9 @@ pub struct PopoutMail {
 pub struct PopoutGroup {
     pub group_id: String,
     pub group_name: Option<String>,
+    /// The color of the group (one of `project_groups::COLORS`) that the dot before the title shows, null for a single project's window that is no group yet. A row saved before this field had none reads as null.
+    #[serde(default)]
+    pub color: Option<String>,
     pub projects: Vec<OrcaProjectRef>,
     /// The places whose terminals stream (the name of a saved environment, null for this machine), as the main window knows them when it builds the window. A terminal of a place not in it is mirrored. A row saved before this field had none reads as an empty list.
     #[serde(default)]
@@ -294,6 +298,12 @@ pub enum PopoutAction {
         tab: String,
         launched: OrcaStarted,
         target: Option<String>,
+    },
+    /// The name and the color that the title of a group window was edited to (A-46): the name is cut of its white space already.
+    GroupEdit {
+        tab: String,
+        name: String,
+        color: String,
     },
 }
 
@@ -522,6 +532,9 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
             if let Some(name) = &g.group_name {
                 check_text("グループ名", name)?;
             }
+            if let Some(color) = &g.color {
+                check_group_color(color)?;
+            }
             if g.projects.is_empty() || g.projects.len() > MAX_GROUP_PROJECTS {
                 return Err("グループのプロジェクトが正しくありません".into());
             }
@@ -544,6 +557,14 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
 
 /// Matches `project_groups::MAX_PROJECTS`.
 const MAX_GROUP_PROJECTS: usize = 64;
+
+fn check_group_color(color: &str) -> Result<(), String> {
+    if COLORS.contains(&color) {
+        Ok(())
+    } else {
+        Err(format!("色が正しくありません（{}）", COLORS.join("、")))
+    }
+}
 
 /// What `lsp_definition` takes.
 const MAX_DEFINITION_TEXT: usize = 1024 * 1024;
@@ -907,6 +928,29 @@ impl Table {
         Ok(PopoutAction::OpenTodo {
             tab: slot.tab.tab.clone(),
             id,
+        })
+    }
+
+    /// Only a group window has a title that names a group, and the screen takes the name as `project_groups` does.
+    fn group_edit_of(
+        &self,
+        label: &str,
+        name: &str,
+        color: String,
+    ) -> Result<PopoutAction, String> {
+        let slot = self
+            .slots
+            .get(label)
+            .ok_or("このウィンドウにタブがありません")?;
+        if !matches!(slot.tab.content, PopoutContent::Group(_)) {
+            return Err("このウィンドウはグループのウィンドウではありません".into());
+        }
+        let name = clean_name(name)?;
+        check_group_color(&color)?;
+        Ok(PopoutAction::GroupEdit {
+            tab: slot.tab.tab.clone(),
+            name,
+            color,
         })
     }
 
@@ -1526,6 +1570,20 @@ pub fn orca_popout_open_todo(
         return Err("このウィンドウは開けません".into());
     }
     let action = state.table().open_todo_of(window.label(), id);
+    tell_screen(&state, action)
+}
+
+#[tauri::command]
+pub fn orca_popout_group_edit(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    name: String,
+    color: String,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state.table().group_edit_of(window.label(), &name, color);
     tell_screen(&state, action)
 }
 
@@ -2846,6 +2904,7 @@ mod tests {
             content: PopoutContent::Group(PopoutGroup {
                 group_id: id.into(),
                 group_name: name.map(Into::into),
+                color: name.map(|_| "blue".into()),
                 projects,
                 streamed: vec![],
             }),
@@ -2881,6 +2940,7 @@ mod tests {
                 "kind": "group",
                 "groupId": "group:feature-dev",
                 "groupName": "feature-dev",
+                "color": "blue",
                 "projects": [
                     { "environment": null, "projectKey": "proj_a" },
                     { "environment": "Studio", "projectKey": "proj_b" },
@@ -2895,7 +2955,10 @@ mod tests {
             "projects": [{ "environment": null, "projectKey": "proj_a" }],
         });
         match serde_json::from_value::<PopoutContent>(old).unwrap() {
-            PopoutContent::Group(g) => assert!(g.streamed.is_empty()),
+            PopoutContent::Group(g) => {
+                assert!(g.streamed.is_empty());
+                assert_eq!(g.color, None);
+            }
             other => panic!("{other:?}"),
         }
         let mut streamed = valid.clone();
@@ -2917,6 +2980,13 @@ mod tests {
             group_tab("group:feature-dev", Some(""), vec![proj_a.clone()]),
             group_tab("group:feature-dev", Some("a\tb"), vec![proj_a.clone()]),
             group_tab("group:feature-dev", Some("feature-dev"), vec![]),
+            {
+                let mut bad = valid.clone();
+                if let PopoutContent::Group(g) = &mut bad.content {
+                    g.color = Some("pink".into());
+                }
+                bad
+            },
             group_tab(
                 "group:feature-dev",
                 Some("feature-dev"),
@@ -2966,5 +3036,62 @@ mod tests {
         assert_eq!(table.open(valid.clone()), Ok(("tab-1".into(), false)));
         assert!(table.dev_slot("tab-1").is_ok());
         assert!(table.files_slot("tab-1").is_ok());
+    }
+
+    #[test]
+    fn the_title_of_a_group_window_is_edited_with_a_checked_name_and_color() {
+        let proj_a = OrcaProjectRef {
+            environment: None,
+            project_key: "proj_a".into(),
+        };
+        let mut table = Table::default();
+        let (group, _) = table
+            .open(group_tab(
+                "group:feature-dev",
+                Some("feature-dev"),
+                vec![proj_a.clone()],
+            ))
+            .unwrap();
+        let (solo, _) = table
+            .open(group_tab("solo:/proj_a", None, vec![proj_a]))
+            .unwrap();
+        let (shell, _) = table.open(tab("orca:t1", "t1")).unwrap();
+
+        assert_eq!(
+            table.group_edit_of(&group, "  renamed  ", "green".into()),
+            Ok(PopoutAction::GroupEdit {
+                tab: "group:feature-dev".into(),
+                name: "renamed".into(),
+                color: "green".into(),
+            })
+        );
+        assert_eq!(
+            table.group_edit_of(&solo, &"あ".repeat(64), "teal".into()),
+            Ok(PopoutAction::GroupEdit {
+                tab: "solo:/proj_a".into(),
+                name: "あ".repeat(64),
+                color: "teal".into(),
+            })
+        );
+        for name in ["", "   ", "a\nb", &"あ".repeat(65)] {
+            assert!(
+                table.group_edit_of(&group, name, "blue".into()).is_err(),
+                "{name:?}"
+            );
+        }
+        for color in ["", "pink", "Blue"] {
+            assert!(
+                table
+                    .group_edit_of(&group, "renamed", color.into())
+                    .is_err(),
+                "{color:?}"
+            );
+        }
+        assert!(table
+            .group_edit_of(&shell, "renamed", "blue".into())
+            .is_err());
+        assert!(table
+            .group_edit_of("tab-99", "renamed", "blue".into())
+            .is_err());
     }
 }

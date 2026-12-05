@@ -880,6 +880,7 @@ mod tests {
             content: PopoutContent::Group(PopoutGroup {
                 group_id: "group:feature-dev".into(),
                 group_name: Some("feature-dev".into()),
+                color: Some("green".into()),
                 projects: vec![
                     OrcaProjectRef {
                         environment: None,
@@ -914,6 +915,7 @@ mod tests {
         bad.content = PopoutContent::Group(PopoutGroup {
             group_id: "group:empty".into(),
             group_name: Some("empty".into()),
+            color: None,
             projects: vec![],
             streamed: vec![],
         });

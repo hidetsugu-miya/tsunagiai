@@ -195,6 +195,7 @@ const answers = {
   orca_popout_open_jira: null,
   orca_popout_open_jira_new: null,
   orca_popout_open_todo: null,
+  orca_popout_group_edit: null,
   orca_stream_viewport: null,
   orca_stream_input: null,
   claude_code_start: 1,

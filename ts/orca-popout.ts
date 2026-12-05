@@ -31,6 +31,7 @@ export interface PopoutHost {
   openJira: (entry: PopoutTab, key: string, boardId: number) => void;
   openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
   openTodo: (entry: PopoutTab, id: string) => void;
+  groupEdit: (entry: PopoutTab, name: string, color: string) => void;
   lspChanged: (place: { target: string | null; project: string }) => void;
   lspStarted: (launched: OrcaStarted, target: string | null) => void;
   failed: (e: unknown) => void;
@@ -73,6 +74,7 @@ let host: PopoutHost = {
   openJira: () => {},
   openJiraNew: () => {},
   openTodo: () => {},
+  groupEdit: () => {},
   lspChanged: () => {},
   lspStarted: () => {},
   failed: () => {},
@@ -157,6 +159,10 @@ export function reloadPopoutPreview(tab: string, replyTerminal: string | null) {
 // The page of a file window closed the file before it asked for the close or the restore, so only the restore has something to do for it: the file opens again in its pane. A diff, a definition and a database tab are kept by the screen, so the restore only shows them again.
 async function act(action: PopoutAction) {
   const entry = windows.get(action.tab);
+  if (action.kind === "groupEdit") {
+    if (entry?.content.kind === "group") host.groupEdit(entry, action.name, action.color);
+    return;
+  }
   if (entry?.content.kind === "todo") {
     if (action.kind !== "close" && action.kind !== "restore") return;
     const { id } = entry.content;
@@ -336,6 +342,18 @@ function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | unde
       if (now.tab !== id) host.changed();
     }
   }
+}
+
+// The window of a group that was saved under another name or color: its tab takes the group's id, title and color. Rust finds its slot by `was`, as `sync` does for a window whose tab got another id.
+export function retitleGroupPopout(was: string, name: string, color: string) {
+  const entry = windows.get(was);
+  if (entry?.content.kind !== "group" || entry.content.groupName === null) return;
+  const id = `group:${name}`;
+  const next: PopoutTab = { ...entry, tab: id, project: id, title: name, content: { ...entry.content, groupId: id, groupName: name, color } };
+  windows.delete(was);
+  windows.set(id, next);
+  invoke("orca_popout_update", { was, tab: next }).catch(host.failed);
+  host.changed();
 }
 
 export function initTodoPopout(screen: TodoPopoutHost) {
