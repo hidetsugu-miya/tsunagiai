@@ -6113,6 +6113,7 @@ dependencies = [
  "ts-rs",
  "tsunagiai-core",
  "tsunagiai-jira",
+ "tsunagiai-slack",
  "url",
  "x25519-dalek",
 ]
@@ -6121,10 +6122,23 @@ dependencies = [
 name = "tsunagiai-core"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
+ "block2",
  "dirs",
+ "getrandom 0.4.3",
  "keyring",
+ "objc2",
+ "objc2-foundation",
+ "reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "similar",
  "tauri",
+ "tauri-plugin-opener",
+ "tokio",
+ "ts-rs",
+ "url",
 ]
 
 [[package]]
@@ -6139,6 +6153,25 @@ dependencies = [
  "serde_json",
  "tauri",
  "tokio",
+ "ts-rs",
+ "tsunagiai-core",
+ "url",
+]
+
+[[package]]
+name = "tsunagiai-slack"
+version = "0.0.0"
+dependencies = [
+ "emojis",
+ "futures-util",
+ "pulldown-cmark",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tokio",
+ "tokio-tungstenite",
  "ts-rs",
  "tsunagiai-core",
  "url",

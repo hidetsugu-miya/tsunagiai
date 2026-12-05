@@ -116,13 +116,12 @@ pub fn save_accounts(dir: &Path, accounts: &[Account]) -> Result<(), String> {
 }
 
 /// Saves `addresses` as Gmail accounts, for the tests of the modules that only need a list of addresses.
-#[cfg(test)]
 pub fn save(dir: &Path, addresses: &[String]) -> Result<(), String> {
     let list: Vec<_> = addresses.iter().map(|a| Account::gmail(a)).collect();
     save_accounts(dir, &list)
 }
 
-pub(crate) use tsunagiai_core::fs::write_atomic;
+pub use crate::fs::write_atomic;
 
 fn parse(text: &str) -> Result<Vec<Account>, serde_json::Error> {
     serde_json::from_str::<AccountsFile>(text)

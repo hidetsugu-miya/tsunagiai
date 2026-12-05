@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, time::Duration};
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -64,4 +64,21 @@ pub fn log_failure(command: &str, account: &str, e: impl Into<ApiError>) -> Stri
         e.message
     );
     e.message
+}
+
+/// How often an interactive command sends a rate-limited request again.
+pub const MAX_RETRIES: usize = 2;
+/// Upper bound of one wait, in step with the client's own 30 s timeout.
+pub const MAX_RETRY_WAIT: Duration = Duration::from_secs(30);
+
+/// Wait before retry number `attempt` (from 0): the server's `Retry-After`, else 1 s, then 2 s.
+pub fn retry_wait(attempt: usize, retry_after: Option<Duration>) -> Duration {
+    retry_after
+        .unwrap_or(Duration::from_secs(1 << attempt))
+        .min(MAX_RETRY_WAIT)
+}
+
+// shortcut: only the delta-seconds form; the HTTP-date form falls back to the fixed waits.
+pub fn parse_retry_after(value: &str) -> Option<Duration> {
+    value.trim().parse().ok().map(Duration::from_secs)
 }

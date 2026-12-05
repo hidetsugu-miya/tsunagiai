@@ -10,7 +10,7 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use super::{blocking, token_key, valid_reaction_name, SlackState};
-use crate::{accounts::write_atomic, auth::config_dir, gmail::log_failure};
+use tsunagiai_core::{api_error::log_failure, config_dir, fs::write_atomic};
 
 const USAGE_FILE: &str = "slack-emoji-usage.json";
 /// How many uses of a workspace are kept: the oldest go first.

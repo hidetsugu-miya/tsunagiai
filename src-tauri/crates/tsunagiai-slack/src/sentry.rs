@@ -20,11 +20,9 @@ use tauri::{AppHandle, State};
 #[cfg(test)]
 use ts_rs::TS;
 
+use tsunagiai_core::{api_error::log_failure, config_dir, fs::write_atomic, keychain};
+
 use crate::{
-    accounts::write_atomic,
-    auth::config_dir,
-    gmail::log_failure,
-    keychain,
     slack::{blocking, has_workspace, token_key, SlackState},
     slack_blocks::sentry_id,
 };

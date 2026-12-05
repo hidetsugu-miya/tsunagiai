@@ -306,14 +306,7 @@ pub struct Summary {
 /// The thread of a Slack message as the summary reads it: each message as a line `{user}: {text}` (the lines of its text after the first indented), oldest first,
 /// `target` the index of the linked one, `has_first` whether the first line is the thread's own message (not a reply, which a blank first message leaves),
 /// `unread` the count of replies the read could not reach, and `target_text` the linked message as the one line the draft page shows (`Summary::target_text`).
-#[derive(Debug, PartialEq)]
-pub struct Thread {
-    pub lines: Vec<String>,
-    pub target: usize,
-    pub has_first: bool,
-    pub unread: usize,
-    pub target_text: String,
-}
+pub use tsunagiai_core::SlackThread as Thread;
 
 /// The summary instructions as the screen shows them: the body that can be edited, the default body, the fixed part around it
 /// (with `{boundary}`, `{today}` and `{projects}` as placeholders), the fixed part after it, and whether the body was edited.
