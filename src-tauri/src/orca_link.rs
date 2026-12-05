@@ -172,7 +172,7 @@ fn host_of_url(url: &str) -> Result<String, String> {
 }
 
 /// The names of the saved environments of `orca-environments.json`, by the label that `environment_pairing` matches (a name, else an id), once each and in the order of the file. A string entry has no pairing and is left out.
-fn environment_labels(doc: &Value) -> Vec<String> {
+pub(crate) fn environment_labels(doc: &Value) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for entry in doc["environments"].as_array().into_iter().flatten() {
         let label = text_of(entry, "name").or_else(|| text_of(entry, "id"));
