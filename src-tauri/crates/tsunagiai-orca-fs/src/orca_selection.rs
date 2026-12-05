@@ -15,6 +15,7 @@ use crate::{accounts::write_atomic, auth::config_dir};
 const FILE: &str = "orca-selection.json";
 const NAME_LIMIT: usize = 256;
 const OPEN_LIMIT: usize = 64;
+const RAIL_MODES: [&str; 6] = ["files", "history", "server", "database", "jira", "todo"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
@@ -41,6 +42,14 @@ pub enum OrcaSelection {
         /// The tabs of the upper row (A-57). A file of an older version has none.
         #[serde(default)]
         open_projects: Vec<OrcaProjectRef>,
+        /// Tool modes placed in the upper zone of the right vertical rail (A-18). Absent in older files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(any(test, feature = "test-helpers"), ts(optional))]
+        rail_top: Option<Vec<String>>,
+        /// Tool modes placed in the lower zone of the right vertical rail (A-18). Absent in older files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(any(test, feature = "test-helpers"), ts(optional))]
+        rail_bottom: Option<Vec<String>>,
     },
 }
 
@@ -61,11 +70,34 @@ fn check_project(environment: &Option<String>, project_key: &str) -> Result<(), 
     check_name("プロジェクト", project_key)
 }
 
+fn check_rail(
+    rail_top: &Option<Vec<String>>,
+    rail_bottom: &Option<Vec<String>>,
+) -> Result<(), String> {
+    let mut seen = [false; RAIL_MODES.len()];
+    for mode in rail_top
+        .iter()
+        .flatten()
+        .chain(rail_bottom.iter().flatten())
+    {
+        let Some(index) = RAIL_MODES.iter().position(|known| known == mode) else {
+            return Err("ツールの並びが正しくありません".to_owned());
+        };
+        if seen[index] {
+            return Err("ツールの並びが重複しています".to_owned());
+        }
+        seen[index] = true;
+    }
+    Ok(())
+}
+
 fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
     let OrcaSelection::Project {
         environment,
         project_key,
         open_projects,
+        rail_top,
+        rail_bottom,
     } = selection;
     match project_key {
         Some(key) => check_project(environment, key)?,
@@ -80,7 +112,8 @@ fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
     }
     open_projects
         .iter()
-        .try_for_each(|open| check_project(&open.environment, &open.project_key))
+        .try_for_each(|open| check_project(&open.environment, &open.project_key))?;
+    check_rail(rail_top, rail_bottom)
 }
 
 fn parse(text: &str) -> Option<OrcaSelection> {
@@ -167,6 +200,8 @@ mod tests {
                     project_key: (*key).to_owned(),
                 })
                 .collect(),
+            rail_top: None,
+            rail_bottom: None,
         }
     }
 
@@ -197,6 +232,8 @@ mod tests {
                 environment: Some("dev".to_owned()),
                 project_key: "proj_a".to_owned(),
             }],
+            rail_top: None,
+            rail_bottom: None,
         };
         set(&dir, Some(tabs.clone())).unwrap();
         assert_eq!(load(&dir), Some(tabs));
@@ -307,6 +344,43 @@ mod tests {
 
         let limit: Vec<(Option<&str>, &str)> = vec![(None, "proj"); OPEN_LIMIT];
         assert!(set(&dir, Some(project(None, "proj", &limit))).is_ok());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_loads_and_validates_rail_zones() {
+        let dir = temp_dir("rail");
+        let with_rail = OrcaSelection::Project {
+            environment: None,
+            project_key: Some("proj_a".to_owned()),
+            open_projects: vec![],
+            rail_top: Some(vec![
+                "files".to_owned(),
+                "server".to_owned(),
+                "database".to_owned(),
+                "jira".to_owned(),
+            ]),
+            rail_bottom: Some(vec!["history".to_owned(), "todo".to_owned()]),
+        };
+        set(&dir, Some(with_rail.clone())).unwrap();
+        assert_eq!(load(&dir), Some(with_rail.clone()));
+
+        for (top, bottom) in [
+            (vec!["unknown"], vec![]),
+            (vec!["files", "files"], vec![]),
+            (vec!["files"], vec!["files"]),
+        ] {
+            let bad = OrcaSelection::Project {
+                environment: None,
+                project_key: Some("proj_a".to_owned()),
+                open_projects: vec![],
+                rail_top: Some(top.into_iter().map(str::to_owned).collect()),
+                rail_bottom: Some(bottom.into_iter().map(str::to_owned).collect()),
+            };
+            assert!(set(&dir, Some(bad)).is_err());
+        }
+        assert_eq!(load(&dir), Some(with_rail));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

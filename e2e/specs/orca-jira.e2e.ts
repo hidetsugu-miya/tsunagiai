@@ -21,7 +21,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
   const me = { accountId: "acc-mia", displayName: "Mia", emailAddress: null };
   const jiraFixtures = (extra: Record<string, unknown> = {}) => ({ jira_settings: connected, jira_myself: { accountId: null, displayName: "", emailAddress: null }, jira_boards: [board, jiraBoard(2, "Example kanban", "kanban")], jira_sprints: [sprint12, sprint13], jira_issues_of: issuesOf, jira_backlog: backlog, ...extra });
 
-  const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+  const paneMode = (label: string) => $(`#orca-rail [aria-label="${label}"]`);
   async function openFiles(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, ...fixtures });
     await selectProject("example-app");

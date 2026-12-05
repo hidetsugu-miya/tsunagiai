@@ -90,6 +90,7 @@ let syncDatabase: (visible: boolean) => void = () => {};
 let syncJira: (visible: boolean, place: { environment: string | null; project: string } | null) => void = () => {};
 let refreshJira: () => void = () => {};
 let syncTodo: (visible: boolean) => void = () => {};
+let onModesChange: (modes: Set<FilesMode>) => void = () => {};
 
 // The heading as it is drawn (the label and the branch), so that the branch button stays while the list under it is open.
 let drawnTitle = "";
@@ -116,7 +117,10 @@ function syncModes() {
   $("orca-jira").hidden = part !== "jira";
   $("orca-todo").hidden = part !== "todo";
   $("orca-files-head").hidden = part === "database" || part === "jira" || part === "todo";
-  for (const [name, button] of [["files", "orca-files-mode-files"], ["history", "orca-files-mode-history"], ["server", "orca-files-mode-server"], ["database", "orca-files-mode-database"], ["jira", "orca-files-mode-jira"], ["todo", "orca-files-mode-todo"]] as const) $(button).setAttribute("aria-pressed", String(part === name));
+  for (const [name, button] of [["files", "orca-files-mode-files"], ["history", "orca-files-mode-history"], ["server", "orca-files-mode-server"], ["database", "orca-files-mode-database"], ["jira", "orca-files-mode-jira"], ["todo", "orca-files-mode-todo"]] as const) {
+    document.getElementById(button)?.setAttribute("aria-pressed", String(part === name));
+  }
+  onModesChange(shown ? new Set([part]) : new Set());
   syncHistory(context === null ? null : { target: context.target, path: context.path }, shown && part === "history");
   syncLsp(context === null ? null : { target: context.target, project: context.project, path: context.path }, shown && part === "server");
   syncDatabase(shown && part === "database");
@@ -1188,7 +1192,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>) {
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void }) {
+export function initOrcaFiles(on: { open: (relative: string) => void; diff: (relative: string) => void; commitDiff: (relative: string, commit: DiffCommit) => void; close: (from: FilesMode) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
   openFile = on.open;
   openDiff = on.diff;
   branchSwitched = on.switched;
@@ -1203,6 +1207,7 @@ export function initOrcaFiles(on: { open: (relative: string) => void; diff: (rel
   syncJira = on.syncJira ?? (() => {});
   refreshJira = on.refreshJira ?? (() => {});
   syncTodo = on.syncTodo ?? (() => {});
+  onModesChange = on.onModesChange ?? (() => {});
   initHistory({ open: on.commitDiff });
   $("orca-files-tree").oncontextmenu = openRootMenu;
   $("orca-files-tree").onkeydown = deleteKey;
@@ -1215,18 +1220,19 @@ export function initOrcaFiles(on: { open: (relative: string) => void; diff: (rel
     leave: () => showDrop(null),
     drop: (target, read) => void putDropped(dropDirAt(target), read),
   });
-  $("orca-files-mode-files").innerHTML = FOLDER_SVG;
-  $("orca-files-mode-files").onclick = () => pressMode("files");
-  $("orca-files-mode-history").innerHTML = BRANCH_SVG;
-  $("orca-files-mode-history").onclick = () => pressMode("history");
-  $("orca-files-mode-server").innerHTML = SERVER_SVG;
-  $("orca-files-mode-server").onclick = () => pressMode("server");
-  $("orca-files-mode-database").innerHTML = DATABASE_SVG;
-  $("orca-files-mode-database").onclick = () => pressMode("database");
-  $("orca-files-mode-jira").innerHTML = TICKET_SVG;
-  $("orca-files-mode-jira").onclick = () => pressMode("jira");
-  $("orca-files-mode-todo").innerHTML = TODO_SVG;
-  $("orca-files-mode-todo").onclick = () => pressMode("todo");
+  for (const [id, svg, m] of [
+    ["orca-files-mode-files", FOLDER_SVG, "files"],
+    ["orca-files-mode-history", BRANCH_SVG, "history"],
+    ["orca-files-mode-server", SERVER_SVG, "server"],
+    ["orca-files-mode-database", DATABASE_SVG, "database"],
+    ["orca-files-mode-jira", TICKET_SVG, "jira"],
+    ["orca-files-mode-todo", TODO_SVG, "todo"],
+  ] as const) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.innerHTML = svg;
+    btn.onclick = () => pressMode(m);
+  }
   whileOn(
     "todo",
     () => document.body.classList.remove("menu-todo-off"),

@@ -49,6 +49,7 @@ import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
 import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
@@ -120,6 +121,7 @@ const makingGroupNames = new Set<string>();
 const closedGroupTabs = new Set<string>();
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
+let railApplied = false;
 // A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
 let workingOrder: string[] = [];
 let workingTarget: string | null = null;
@@ -1082,7 +1084,6 @@ function workHandlersFor(gpaneId: string) {
       focusPane(pane);
       void openStartMenu(anchor);
     },
-    paneTool: (pane: string, mode: FilesMode) => pressPaneTool(pane, mode),
     list: toggleList,
     focus: (pane: string) => focusPane(pane),
     move: (tab: string, pane: string, edge: import("./bindings/Edge").Edge) => {
@@ -1865,8 +1866,19 @@ function saveSelection(selection: OrcaSelection | null) {
 }
 
 function persistSelection() {
-  if (projectKey === null && openProjects.length === 0) saveSelection(null);
-  else saveSelection({ kind: "project", environment: projectKey === null ? null : projectPlace(projectKey), projectKey, openProjects });
+  const customRail = !isDefaultRail();
+  if (projectKey === null && openProjects.length === 0 && !customRail) {
+    saveSelection(null);
+    return;
+  }
+  const rail = railLayout();
+  saveSelection({
+    kind: "project",
+    environment: projectKey === null ? null : projectPlace(projectKey),
+    projectKey,
+    openProjects,
+    ...(customRail ? { railTop: rail.top, railBottom: rail.bottom } : {}),
+  });
 }
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
@@ -1882,11 +1894,14 @@ function readSavedSelection(): Promise<OrcaSelection | null> {
 }
 
 async function maybeRestoreSelection() {
-  if (selectionApplied || projectKey !== null) {
-    selectionApplied = true;
-    return;
-  }
+  if (selectionApplied && railApplied) return;
   const saved = await readSavedSelection();
+  if (!railApplied) {
+    railApplied = true;
+    if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+      setRailLayout(saved.railTop, saved.railBottom);
+    }
+  }
   if (selectionApplied || projectKey !== null) {
     selectionApplied = true;
     return;
@@ -2976,27 +2991,14 @@ function followLsp(launched: OrcaStarted, target: string | null) {
   reread(target);
 }
 
-const GROUP_MODES = new Set<FilesMode>(["database", "jira", "todo"]);
-
 function openFilesAndDraw(next: FilesMode) {
   openFilesAs(next);
   draw();
-  document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
+  focusRail(next);
 }
 
-function pressGroupTool(next: FilesMode) {
+function pressRailTool(next: FilesMode) {
   if (filesShown() && filesMode() === next) {
-    closeFilesAndDraw(next);
-    return;
-  }
-  openFilesAndDraw(next);
-}
-
-function pressPaneTool(pane: string, next: FilesMode) {
-  const focused = currentLayout()?.focus ?? null;
-  const samePane = pane === "" || focused === null || focused === pane;
-  if (!samePane) focusPane(pane);
-  if (samePane && filesShown() && filesMode() === next) {
     closeFilesAndDraw(next);
     return;
   }
@@ -3007,14 +3009,7 @@ function closeFilesAndDraw(from: FilesMode) {
   if (!filesShown()) return;
   toggleFiles();
   draw();
-  if (GROUP_MODES.has(from)) {
-    document.querySelector<HTMLElement>(`#orca-group-tools .orca-group-tool[data-mode="${from}"]`)?.focus({ preventScroll: true });
-    return;
-  }
-  const target =
-    document.querySelector<HTMLElement>(`#orca-panes .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="${from}"]`) ??
-    document.querySelector<HTMLElement>(`#orca-panes .orca-pane .orca-pane-tool[data-mode="${from}"]`);
-  target?.focus({ preventScroll: true });
+  focusRail(from);
 }
 
 // The divider's ratio is kept, so the list opens at the width it had. The pressed button is hidden by it, so the focus goes on to the button that is shown now.
@@ -3164,6 +3159,14 @@ export function initOrca() {
         if (release(to)) draw();
       };
     },
+    onModesChange: syncRailPressed,
+  });
+  initOrcaRail({
+    press: (_zone, mode) => pressRailTool(mode),
+    reorder: () => {
+      railApplied = true;
+      persistSelection();
+    },
   });
   let clock: number | null = null;
   const onVisible = () => {
@@ -3210,11 +3213,6 @@ export function initOrca() {
     plus: openProjectMenu,
     edit: (tab, anchor) => openGroupEdit(tab, anchor, saveGroupEdit),
     menu: openGroupTabMenu,
-    popout: () => {
-      const gt = groupTabOfPane("p1");
-      if (gt !== null) void popOutGroupTab(gt);
-    },
-    groupTool: pressGroupTool,
     reorder: reorderGroupTab,
     popoutAt: (id, at) => {
       const gt = groupTabs().find((t) => t.id === id);

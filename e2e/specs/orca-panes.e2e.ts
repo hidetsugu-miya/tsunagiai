@@ -3174,16 +3174,14 @@ describe("orca: project tabs (A-57)", () => {
           const b = document.querySelector(selector)!.getBoundingClientRect();
           return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
         };
-        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), groupTools: r("#orca-group-tools"), paneTools: r(".orca-pane-tools"), work: r("#orca-work"), session: r("#orca-session") };
+        return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), plus: r(".orca-pplus"), rail: r("#orca-rail"), paneTools: r(".orca-pane-tools"), work: r("#orca-work"), session: r("#orca-session") };
       });
     const closed = await rows();
     expect(closed.projects.left).toBe(closed.session.left);
     expect(closed.projects.right).toBe(closed.session.right);
     expect(closed.plus.bottom).toBeLessThanOrEqual(closed.projects.bottom);
-    expect(closed.groupTools.top).toBeGreaterThanOrEqual(closed.projects.top);
-    expect(closed.groupTools.bottom).toBeLessThanOrEqual(closed.projects.bottom);
-    expect(closed.groupTools.right).toBeLessThanOrEqual(closed.projects.right);
-    expect(closed.groupTools.left).toBeGreaterThan(closed.plus.right);
+    expect(closed.rail.top).toBe(closed.projects.bottom);
+    expect(closed.rail.right).toBeCloseTo(closed.session.right, 0);
     expect(closed.tabs.top).toBe(closed.projects.bottom);
     expect(closed.paneTools.top).toBeCloseTo(closed.tabs.bottom, 0);
     expect(closed.work.top).toBe(closed.projects.bottom);
@@ -3194,7 +3192,7 @@ describe("orca: project tabs (A-57)", () => {
         const b = document.querySelector(selector)!.getBoundingClientRect();
         return { right: b.right, top: b.top, bottom: b.bottom };
       };
-      return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), files: r("#orca-files-bar") };
+      return { projects: r("#orca-ptabbar"), tabs: r(".orca-tabbar"), files: r("#orca-files") };
     });
     expect(open.projects.right).toBe(closed.projects.right);
     expect(open.files.top).toBe(open.tabs.top);
@@ -4179,11 +4177,12 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(labels).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
   });
 
-  it("pops out a group tab via Row 1 button and context menu, marks it away, focuses on left-list click, and returns it on restore/close (#1974)", async () => {
+  it("pops out a group tab via context menu, marks it away, focuses on left-list click, and returns it on restore/close (#1974, #2168)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib", "example-web");
     const popoutOpened = await mock("orca_popout_open", "tab-1");
-    await $(".orca-gpane-popout").click();
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("別ウィンドウで開く");
     const openedCalls = (await waitForCalls(popoutOpened, 1)) as { tab: { tab: string; content: { kind: string; groupId: string; groupName: string | null } } }[];
     expect(openedCalls[0].tab.content.kind).toBe("group");
     expect(openedCalls[0].tab.content.groupName).toBeNull();
@@ -4277,7 +4276,8 @@ describe("orca: the groups of the projects (A-58)", () => {
       await openOrca(all(), { project_groups: GROUPS });
       await open("example-app", "example-lib", "example-web");
       const opened = await mock("orca_popout_open", "tab-1");
-      await $(".orca-gpane-popout").click();
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
       const [first] = (await waitForCalls(opened)) as { tab: PopoutTab }[];
       expect(first.tab.content).toMatchObject({ kind: "group", groupName: null, color: null });
       const create = await mock("project_group_create", [...GROUPS, group("web-work", "teal", "example-web")]);

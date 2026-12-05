@@ -1027,7 +1027,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
   const page = (from: number, to: number, hasMore: boolean): OrcaCommitList => ({ commits: Array.from({ length: from - to + 1 }, (_, i) => commitOf(from - i)), hasMore, historyToken: "tok-1", historyChanged: false });
   const fileOf = (path: string, extra: Partial<OrcaCommitFile> = {}): OrcaCommitFile => ({ status: "modified", path, oldPath: null, added: 3, removed: 1, ...extra });
   const changedFiles = (files: OrcaCommitFile[], extra: Partial<OrcaCommitFiles> = {}): OrcaCommitFiles => ({ files, total: files.length, parentId: commitId(2), ...extra });
-  const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+  const paneMode = (label: string) => $(`#orca-rail [aria-label="${label}"]`);
   const commitRows = () => count("#orca-history-list .orca-commit");
   const commitRow = (n: number) => $(`#orca-history-list .orca-commit[data-id="${commitId(n)}"]`);
   const historyFile = (path: string) => $(`#orca-history-files .orca-hfile[data-path="${path}"]`);
@@ -1051,8 +1051,8 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
   it("has the buttons of the history, of the language server, of the database, of Jira, of Todo and of the files in the top row, and shows the files at the start without reading the history (A-27, A-34)", async () => {
     await openFiles(historyFixtures());
     await waitForCount("#orca-files-tree .orca-file", 4);
-    const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-files-bar > button")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
-    expect(bar).toEqual([["履歴", "false", true], ["言語サーバー", "false", true], ["データベース", "false", true], ["Jira", "false", true], ["Todo", "false", true], ["ファイル", "true", true]]);
+    const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-rail .orca-rail-btn")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
+    expect(bar).toEqual([["ファイル", "true", true], ["履歴", "false", true], ["言語サーバー", "false", true], ["データベース", "false", true], ["Jira", "false", true], ["Todo", "false", true]]);
     await expect($("#orca-files-tree")).toBeDisplayed();
     await expect($("#orca-history")).not.toBeDisplayed();
     await expect($("#orca-database")).not.toBeDisplayed();
@@ -2043,7 +2043,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await waitForCount("#orca-history-list .orca-commit", 3);
     await paneMode("履歴").click();
     await expect($("#orca-files")).not.toBeDisplayed();
-    await $('.orca-pane-tools .orca-pane-tool[data-mode="history"]').click();
+    await paneMode("履歴").click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-history")).toBeDisplayed();
     await expect($("#orca-files-tree")).not.toBeDisplayed();
@@ -2423,7 +2423,7 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await expect($("#orca-files-title")).toHaveText("example-api ・ main");
     expect(await waitForCalls(apiList)).toEqual([{ path: "/work/example-api", dir: "", environment: null, ignored: false }]);
     const favs = await mock("database_favorites", []);
-    await $("#orca-files-mode-database").click();
+    await $("#orca-rail-mode-database").click();
     expect(await waitForCalls(favs)).toEqual([{ environment: null, project: "proj_example-api" }]);
     await tabOf(claudeTab("example-app")).$(".orca-tab-btn").click();
     expect(await waitForCalls(favs, 2)).toContainEqual({ environment: null, project: "proj_example-app" });

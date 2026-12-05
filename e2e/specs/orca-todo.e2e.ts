@@ -7,7 +7,7 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     const base = todoData();
     return { ...base, tasks: base.tasks.map((t) => (t.id === "k1" ? { ...t, description: "\n  First line of it\nSecond line" } : t)) };
   };
-  const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+  const paneMode = (label: string) => $(`#orca-rail [aria-label="${label}"]`);
   async function openFiles(fixtures: Record<string, unknown> = {}) {
     await openOrca(orcaOverview(sample(), worktrees()), { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, todoist_load: data(), todoist_comments: [], ...fixtures });
     await selectProject("example-app");
@@ -47,8 +47,8 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     await openFiles();
     await expect(paneMode("Todo")).toHaveAttribute("aria-pressed", "false");
     await expect($("#orca-todo")).not.toBeDisplayed();
-    const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-files-bar > button")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
-    expect(bar.map((b) => b[0])).toEqual(["履歴", "言語サーバー", "データベース", "Jira", "Todo", "ファイル"]);
+    const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-rail .orca-rail-btn")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
+    expect(bar.map((b) => b[0])).toEqual(["ファイル", "履歴", "言語サーバー", "データベース", "Jira", "Todo"]);
     await paneMode("Todo").click();
     await expect(paneMode("Todo")).toHaveAttribute("aria-pressed", "true");
     await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "false");

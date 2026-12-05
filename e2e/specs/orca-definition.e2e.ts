@@ -103,7 +103,7 @@ describe("orca: definition (A-34)", () => {
   // The editor puts its selection in the page only while the page says the window has the focus (`claimFocus`, before the place is gone to).
   const caret = caretOffset;
 
-  const mode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+  const mode = (label: string) => $(`#orca-rail [aria-label="${label}"]`);
   const defRow = (n: number) => $(`.orca-definition .orca-def[data-index="${n}"]`);
   const lineTexts = (n: number) => textsOf(`.orca-definition .orca-def[data-index="${n}"] .orca-def-line`);
   const press = (n: number) =>
