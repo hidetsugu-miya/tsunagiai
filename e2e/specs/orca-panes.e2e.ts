@@ -3680,7 +3680,8 @@ describe("orca: the groups of the projects (A-58)", () => {
   const workBoxes = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-actives > *")].map((n) => {
-        const cards = [...n.querySelectorAll<HTMLElement>(".orca-active")].map((c) => [c.querySelector(".orca-active-title")!.textContent, c.querySelector(".orca-active-badge")?.textContent ?? null]);
+        // A card outside the boxes is the child itself, and a box holds its cards.
+        const cards = (n.classList.contains("orca-active") ? [n] : [...n.querySelectorAll<HTMLElement>(".orca-active")]).map((c) => [c.querySelector(".orca-active-title")!.textContent, c.querySelector(".orca-active-badge")?.textContent ?? null]);
         if (n.classList.contains("orca-active-group")) return { group: n.querySelector(".orca-active-group-name")!.textContent, color: n.dataset.groupColor, cards };
         if (n.classList.contains("orca-active-tab")) return { tab: n.querySelector(".orca-active-group-name")!.textContent, project: n.dataset.project, cards };
         return { other: n.classList.contains("orca-active-solo-head") ? n.textContent : cards[0][0] };
@@ -3981,10 +3982,11 @@ describe("orca: the groups of the projects (A-58)", () => {
   });
 
   it("adds a teammate-started project to the caller's group without changing selection (#1979)", async () => {
-    await openOrca(all(), { project_groups: GROUPS });
+    // The target (example-lib) is in no group: a target already in another group is left where it is (#2052).
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api")] });
     await open("example-app", "example-web");
     await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
-    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), group("bugfix", "purple")]);
+    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib")]);
     const selBefore = (await callsOf("orca_selection_set")).length;
     await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
     expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
