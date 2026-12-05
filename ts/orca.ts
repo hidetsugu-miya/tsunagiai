@@ -48,7 +48,8 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, openFolders, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
 import { closeGroupEdit, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
@@ -120,6 +121,7 @@ const makingGroupNames = new Set<string>();
 const closedGroupTabs = new Set<string>();
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
+let railApplied = false;
 // A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
 let workingOrder: string[] = [];
 let workingTarget: string | null = null;
@@ -1082,7 +1084,6 @@ function workHandlersFor(gpaneId: string) {
       focusPane(pane);
       void openStartMenu(anchor);
     },
-    paneTool: (pane: string, mode: FilesMode) => pressPaneTool(pane, mode),
     list: toggleList,
     focus: (pane: string) => focusPane(pane),
     move: (tab: string, pane: string, edge: import("./bindings/Edge").Edge) => {
@@ -1252,17 +1253,27 @@ function syncJira(items: WorkPane[] = visibleWorkPanes()) {
 
 const gitWorktrees = new Map<string, { project: string; target: string | null; path: string; label: string; gitBranch: string }>();
 const gitKey = (target: string | null, path: string) => `${target ?? ""}\n${path}`;
-let pickedWorktree: { project: string; tab: string; target: string | null; path: string; label: string } | null = null;
+const pickedWorktrees = new Map<string, { tab: string; path: string; label: string }>();
+
+function pickedWorktreeOf(environment: string | null, project: string, currentTab: string) {
+  const id = projectOptionId(environment, project);
+  const picked = pickedWorktrees.get(id);
+  if (picked === undefined) return null;
+  if (picked.tab !== currentTab) {
+    pickedWorktrees.delete(id);
+    return null;
+  }
+  return picked;
+}
 
 function filesWorktree(tabs: Tab[]): { path: string; label: string; environment: string | null; project: string } | null {
   const active = activeProject(tabs);
-  if (pickedWorktree !== null) {
-    if (active !== null && pickedWorktree.project === active.key && pickedWorktree.target === active.environment && pickedWorktree.tab === (selectedTab() ?? "")) {
-      return { path: pickedWorktree.path, label: pickedWorktree.label, environment: pickedWorktree.target, project: pickedWorktree.project };
-    }
-    pickedWorktree = null;
+  const currentTab = selectedTab() ?? "";
+  if (active !== null) {
+    const picked = pickedWorktreeOf(active.environment, active.key, currentTab);
+    if (picked !== null) return { path: picked.path, label: picked.label, environment: active.environment, project: active.key };
   }
-  const tab = tabOfId(tabs, selectedTab() ?? "");
+  const tab = tabOfId(tabs, currentTab);
   if (tab !== undefined && tab.path !== "") return { path: tab.path, label: tab.where, environment: tab.environment, project: tab.projectKey };
   if (tab !== undefined || active === null) return null;
   const main = mix.worktrees.find((w) => w.projectKey === active.key && placeOf(w) === active.environment && w.isMain);
@@ -1272,6 +1283,52 @@ function filesWorktree(tabs: Tab[]): { path: string; label: string; environment:
   return main === undefined ? null : { path: main.path, label: worktreeLabel(main), environment: placeOf(main), project: active.key };
 }
 
+function branchOfWorktree(target: string | null, path: string, label: string): string | null {
+  const listed = mix.worktrees.find((w) => w.path === path && placeOf(w) === target);
+  const git = listed !== undefined ? undefined : gitWorktrees.get(gitKey(target, path));
+  return listed !== undefined ? (listed.gitBranch !== "" && label === worktreeLabel(listed) ? listed.gitBranch : null) : git !== undefined && git.gitBranch !== "" && label === git.label ? git.gitBranch : null;
+}
+
+function filesGroupOptions(activeCtx: FilesContext | null): FilesProjectOption[] {
+  const members = activeGroupProjects();
+  if (members.length < 2) return [];
+  const currentTab = selectedTab() ?? "";
+  const options: FilesProjectOption[] = [];
+  for (const m of members) {
+    const id = projectOptionId(m.environment, m.key);
+    const proj = mix.projects.find((p) => p.key === m.key && placeOf(p) === m.environment);
+    const baseName = proj?.name ?? m.key;
+    const name = m.environment !== null ? `${baseName} (${m.environment})` : baseName;
+    const picked = pickedWorktreeOf(m.environment, m.key, currentTab);
+    if (picked !== null) {
+      const branch = branchOfWorktree(m.environment, picked.path, picked.label);
+      options.push({
+        id,
+        name,
+        context: { target: m.environment, path: picked.path, label: picked.label, project: m.key, branch },
+        opened: openedIn(m.environment, m.key, picked.path),
+      });
+      continue;
+    }
+    if (activeCtx !== null && activeCtx.target === m.environment && activeCtx.project === m.key) {
+      options.push({ id, name, context: activeCtx, opened: openedIn(m.environment, m.key, activeCtx.path) });
+      continue;
+    }
+    const wt =
+      mix.worktrees.find((w) => w.projectKey === m.key && placeOf(w) === m.environment && w.isMain) ??
+      mix.worktrees.find((w) => w.projectKey === m.key && placeOf(w) === m.environment);
+    if (wt === undefined) continue;
+    const label = worktreeLabel(wt);
+    options.push({
+      id,
+      name,
+      context: { target: m.environment, path: wt.path, label, project: m.key, branch: branchOfWorktree(m.environment, wt.path, label) },
+      opened: openedIn(m.environment, m.key, wt.path),
+    });
+  }
+  return options;
+}
+
 function drawFiles(tabs: Tab[]) {
   const active = activeProject(tabs);
   syncOrcaDatabasePlace(active === null ? null : { environment: active.environment, project: active.key });
@@ -1279,14 +1336,13 @@ function drawFiles(tabs: Tab[]) {
   const target = worktree?.environment ?? null;
   const project = worktree?.project ?? active?.key ?? "";
   // It is the git branch, not Orca's name of the worktree.
-  const listed = worktree === null ? undefined : mix.worktrees.find((w) => w.path === worktree.path && placeOf(w) === target);
-  const git = worktree === null || listed !== undefined ? undefined : gitWorktrees.get(gitKey(target, worktree.path));
-  const branch = listed !== undefined ? (listed.gitBranch !== "" && worktree?.label === worktreeLabel(listed) ? listed.gitBranch : null) : git !== undefined && git.gitBranch !== "" && worktree?.label === git.label ? git.gitBranch : null;
-  syncFiles(worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch }, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path));
+  const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
+  const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
+  syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
 }
 
-function openFile(relative: string) {
-  const worktree = projectKey === null ? null : filesWorktree(activeTabs());
+function openFile(relative: string, here?: FilesContext) {
+  const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
   if (worktree === null || view === null) return;
   started = null;
   const id = openEditorFile(worktree.environment, worktree.project, worktree.path, relative);
@@ -1439,8 +1495,8 @@ function openNewJiraTicket(boardId: number, sprintId: number | null) {
   draw();
 }
 
-function openDiff(relative: string, commit: DiffCommit | null = null) {
-  const worktree = projectKey === null ? null : filesWorktree(activeTabs());
+function openDiff(relative: string, commit: DiffCommit | null = null, here?: FilesContext) {
+  const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
   if (worktree === null || view === null) return;
   started = null;
   const id = openDiffTab(worktree.environment, worktree.project, worktree.path, relative, commit);
@@ -1864,9 +1920,36 @@ function saveSelection(selection: OrcaSelection | null) {
   void invoke("orca_selection_set", { selection }).catch((e) => logError("orca", e));
 }
 
+function persistSelectionNow() {
+  const customRail = !isDefaultRail();
+  if (projectKey === null && openProjects.length === 0 && !customRail) {
+    saveSelection(null);
+    return;
+  }
+  const rail = railLayout();
+  saveSelection({
+    kind: "project",
+    environment: projectKey === null ? null : projectPlace(projectKey),
+    projectKey,
+    openProjects,
+    ...(customRail ? { railTop: rail.top, railBottom: rail.bottom } : {}),
+  });
+}
+
 function persistSelection() {
-  if (projectKey === null && openProjects.length === 0) saveSelection(null);
-  else saveSelection({ kind: "project", environment: projectKey === null ? null : projectPlace(projectKey), projectKey, openProjects });
+  if (!railApplied) {
+    void readSavedSelection().then((saved) => {
+      if (!railApplied) {
+        railApplied = true;
+        if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+          setRailLayout(saved.railTop, saved.railBottom);
+        }
+      }
+      persistSelectionNow();
+    });
+    return;
+  }
+  persistSelectionNow();
 }
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
@@ -1882,11 +1965,14 @@ function readSavedSelection(): Promise<OrcaSelection | null> {
 }
 
 async function maybeRestoreSelection() {
-  if (selectionApplied || projectKey !== null) {
-    selectionApplied = true;
-    return;
-  }
+  if (selectionApplied && railApplied) return;
   const saved = await readSavedSelection();
+  if (!railApplied) {
+    railApplied = true;
+    if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+      setRailLayout(saved.railTop, saved.railBottom);
+    }
+  }
   if (selectionApplied || projectKey !== null) {
     selectionApplied = true;
     return;
@@ -2976,45 +3062,17 @@ function followLsp(launched: OrcaStarted, target: string | null) {
   reread(target);
 }
 
-const GROUP_MODES = new Set<FilesMode>(["database", "jira", "todo"]);
-
-function openFilesAndDraw(next: FilesMode) {
-  openFilesAs(next);
+function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
+  toggleRailMode(zone, next);
   draw();
-  document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
-}
-
-function pressGroupTool(next: FilesMode) {
-  if (filesShown() && filesMode() === next) {
-    closeFilesAndDraw(next);
-    return;
-  }
-  openFilesAndDraw(next);
-}
-
-function pressPaneTool(pane: string, next: FilesMode) {
-  const focused = currentLayout()?.focus ?? null;
-  const samePane = pane === "" || focused === null || focused === pane;
-  if (!samePane) focusPane(pane);
-  if (samePane && filesShown() && filesMode() === next) {
-    closeFilesAndDraw(next);
-    return;
-  }
-  openFilesAndDraw(next);
+  focusRail(next);
 }
 
 function closeFilesAndDraw(from: FilesMode) {
   if (!filesShown()) return;
   toggleFiles();
   draw();
-  if (GROUP_MODES.has(from)) {
-    document.querySelector<HTMLElement>(`#orca-group-tools .orca-group-tool[data-mode="${from}"]`)?.focus({ preventScroll: true });
-    return;
-  }
-  const target =
-    document.querySelector<HTMLElement>(`#orca-panes .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="${from}"]`) ??
-    document.querySelector<HTMLElement>(`#orca-panes .orca-pane .orca-pane-tool[data-mode="${from}"]`);
-  target?.focus({ preventScroll: true });
+  focusRail(from);
 }
 
 // The divider's ratio is kept, so the list opens at the width it had. The pressed button is hidden by it, so the focus goes on to the button that is shown now.
@@ -3094,6 +3152,7 @@ export function initOrca() {
   });
   initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
+  initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
@@ -3122,7 +3181,7 @@ export function initOrca() {
     active: () => currentScreen() === "orca",
     projectName: listedProjectName,
   });
-  initOrcaFiles({ open: (relative) => openFile(relative), diff: (relative) => openDiff(relative), commitDiff: openDiff, close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
+  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {
@@ -3138,7 +3197,7 @@ export function initOrca() {
       const name = mix.projects.find((p) => p.key === here.project && placeOf(p) === here.target)?.name ?? "";
       const label = listed !== undefined ? worktreeLabel(listed) : worktreeLabel({ repo: name, branch: worktree.name });
       if (listed === undefined) gitWorktrees.set(gitKey(here.target, worktree.path), { project: here.project, target: here.target, path: worktree.path, label, gitBranch: worktree.gitBranch });
-      pickedWorktree = { project: here.project, tab: selectedTab() ?? "", target: here.target, path: worktree.path, label };
+      pickedWorktrees.set(projectOptionId(here.target, here.project), { tab: selectedTab() ?? "", path: worktree.path, label });
       draw();
     },
     read: (here, read) => {
@@ -3163,6 +3222,18 @@ export function initOrca() {
         if (to !== null) movePopoutFiles(here.target, here.project, here.path, relative, to);
         if (release(to)) draw();
       };
+    },
+    onModesChange: syncRailPressed,
+  });
+  initOrcaRail({
+    press: (zone, mode) => pressRailTool(zone, mode),
+    reorder: (_layout, moved) => {
+      railApplied = true;
+      if (moved) {
+        moveRailMode(moved.mode, moved.from, moved.to);
+        draw();
+      }
+      persistSelection();
     },
   });
   let clock: number | null = null;
@@ -3210,11 +3281,6 @@ export function initOrca() {
     plus: openProjectMenu,
     edit: (tab, anchor) => openGroupEdit(tab, anchor, saveGroupEdit),
     menu: openGroupTabMenu,
-    popout: () => {
-      const gt = groupTabOfPane("p1");
-      if (gt !== null) void popOutGroupTab(gt);
-    },
-    groupTool: pressGroupTool,
     reorder: reorderGroupTab,
     popoutAt: (id, at) => {
       const gt = groupTabs().find((t) => t.id === id);

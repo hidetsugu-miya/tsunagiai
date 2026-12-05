@@ -29,22 +29,25 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
         <div id="orca-stash" hidden></div>
       <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="25" tabindex="0" hidden><span></span></div>
       <aside id="orca-files" aria-label="ファイル" hidden>
-        <div id="orca-files-bar" data-tauri-drag-region>
-          <button id="orca-files-mode-history" class="icon-btn orca-files-mode" type="button" aria-label="履歴" aria-pressed="false"></button>
-          <button id="orca-files-mode-server" class="icon-btn orca-files-mode" type="button" aria-label="言語サーバー" aria-pressed="false"></button>
-          <button id="orca-files-mode-database" class="icon-btn orca-files-mode" type="button" aria-label="データベース" aria-pressed="false"></button>
-          <button id="orca-files-mode-jira" class="icon-btn orca-files-mode" type="button" aria-label="Jira" aria-pressed="false"></button>
-          <button id="orca-files-mode-todo" class="icon-btn orca-files-mode" type="button" aria-label="Todo" aria-pressed="false"></button>
-          <button id="orca-files-mode-files" class="icon-btn orca-files-mode" type="button" aria-label="ファイル" aria-pressed="true"></button>
+        <div id="orca-files-top" class="orca-files-slot" hidden>
+          <header id="orca-files-head" class="orca-files-head">
+            <h2 id="orca-files-title" class="orca-files-title"></h2>
+          </header>
         </div>
-        <header id="orca-files-head">
-          <h2 id="orca-files-title"></h2>
-        </header>
+        <div id="orca-files-vsplit" class="split-bar" role="separator" aria-orientation="horizontal" aria-label="ツール欄の上下の割合" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" hidden><span></span></div>
+        <div id="orca-files-bottom" class="orca-files-slot" hidden>
+          <header id="orca-files-bottom-head" class="orca-files-head">
+            <h2 id="orca-files-bottom-title" class="orca-files-title"></h2>
+          </header>
+        </div>
+        <div id="orca-files-pool" hidden>
+        <div id="orca-files-panel" class="orca-files-panel">
         <div id="orca-drop" role="status" hidden>
           <div class="orca-drop-text"><span id="orca-drop-label"></span><span id="orca-drop-count"></span></div>
           <div class="orca-drop-bar"><i id="orca-drop-fill"></i></div>
         </div>
         <div id="orca-files-tree"></div>
+        </div>
         <div id="orca-history" hidden>
           <div id="orca-history-list"></div>
           <div id="orca-history-files"></div>
@@ -97,6 +100,11 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
             <div id="orca-lsp-cards"></div>
           </section>
         </div>
+        </div>
+      </aside>
+      <aside id="orca-rail" aria-label="ツール">
+        <div id="orca-rail-top" class="orca-rail-zone" data-zone="top"></div>
+        <div id="orca-rail-bottom" class="orca-rail-zone" data-zone="bottom"></div>
       </aside>
       </div>
       </div>

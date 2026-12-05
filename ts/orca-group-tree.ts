@@ -1,7 +1,6 @@
 import { $, tag } from "./dom.js";
-import { CLOSE_SVG, DATABASE_SVG, PLUS_SVG, POPOUT_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { CLOSE_SVG, PLUS_SVG, POPOUT_SVG } from "./icons.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
-import type { FilesMode } from "./orca-files.js";
 import { closeGroupEdit, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
 import { statusIcon } from "./orca-status.js";
 
@@ -18,8 +17,6 @@ export interface GroupTreeHandlers {
   plus: (anchor: Element) => void;
   edit: (tab: GroupTab, anchor: HTMLElement) => void;
   menu: (tab: GroupTab, anchor: HTMLElement) => void;
-  popout: () => void;
-  groupTool: (mode: FilesMode) => void;
   reorder: (tab: string, before: string | null) => void;
   popoutAt: (tab: string, at: PopoutPosition) => void;
 }
@@ -28,19 +25,12 @@ interface GroupPaneEl {
   el: HTMLElement;
   bar: HTMLElement;
   strip: HTMLElement;
-  popout: HTMLButtonElement;
   body: HTMLElement;
   panesHost: HTMLElement;
   drawn: string;
   lastTabs: GroupTab[];
   lastSelectedId: string | null;
 }
-
-const GROUP_TOOLS: [FilesMode, string, string, string][] = [
-  ["database", "orca-group-tool-database", "データベース", DATABASE_SVG],
-  ["jira", "orca-group-tool-jira", "Jira", TICKET_SVG],
-  ["todo", "orca-group-tool-todo", "Todo", TODO_SVG],
-];
 
 let pane: GroupPaneEl;
 let root: HTMLElement;
@@ -147,25 +137,7 @@ function newGroupPane(): GroupPaneEl {
   plus.innerHTML = PLUS_SVG;
   plus.onclick = () => handlers.plus(plus);
 
-  const popout = tag("button", "icon-btn orca-gpane-popout");
-  popout.type = "button";
-  popout.setAttribute("aria-label", "別ウィンドウで開く");
-  popout.innerHTML = POPOUT_SVG;
-  popout.onclick = () => handlers.popout();
-
-  const tools = tag("div", "orca-group-tools");
-  tools.id = "orca-group-tools";
-  for (const [mode, btnId, label, svg] of GROUP_TOOLS) {
-    const button = tag("button", "icon-btn orca-group-tool");
-    button.id = btnId;
-    button.type = "button";
-    button.dataset.mode = mode;
-    button.setAttribute("aria-label", label);
-    button.innerHTML = svg;
-    button.onclick = () => handlers.groupTool(mode);
-    tools.append(button);
-  }
-  bar.append(strip, plus, popout, tools);
+  bar.append(strip, plus);
 
   const body = tag("div", "orca-gpane-body");
   body.id = "orca-body";
@@ -179,11 +151,10 @@ function newGroupPane(): GroupPaneEl {
 
   strip.addEventListener("pointerdown", startTabDrag);
 
-  return { el, bar, strip, popout, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { el, bar, strip, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
 function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
-  p.popout.disabled = m.selected === null || m.tabs.length === 0;
 
   const tabs = m.tabs.map((t) => ({ ...t, selected: t.id === m.selected }));
   const next = JSON.stringify(tabs);
@@ -223,11 +194,12 @@ function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
   }
 }
 
-// Places `#orca-files-split` and `#orca-files` inside the group pane's `#orca-body`, so `#orca-ptabbar` spans above `#orca-files` and `#orca-files-bar` aligns with `.orca-tabbar`.
+// Places `#orca-files-split`, `#orca-files` and `#orca-rail` inside the group pane's `#orca-body`, so `#orca-ptabbar` spans above them.
 function placeFilesPane() {
   const split = $("orca-files-split");
   const files = $("orca-files");
-  if (files.parentElement !== pane.body) pane.body.append(split, files);
+  const rail = $("orca-rail");
+  if (files.parentElement !== pane.body || rail.parentElement !== pane.body) pane.body.append(split, files, rail);
 }
 
 export function drawGroupTree(model: GroupPaneModel): HTMLElement {

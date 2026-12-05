@@ -62,11 +62,11 @@ describe("orca", () => {
     expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
   });
 
-  it("makes the header of the list, the bar of a pane and the bar of the file pane a place to drag the window by", async () => {
+  it("makes the header of the list, the upper tab bar and the bar of a pane a place to drag the window by", async () => {
     await openOrca();
     await expect($("#orca-header")).toHaveAttribute("data-tauri-drag-region");
+    await expect($("#orca-ptabbar")).toHaveAttribute("data-tauri-drag-region");
     await expect($(".orca-tabbar")).toHaveAttribute("data-tauri-drag-region");
-    await expect($("#orca-files-bar")).toHaveAttribute("data-tauri-drag-region");
     await expect($("#orca-list-toggle")).not.toHaveAttribute("data-tauri-drag-region");
   });
 

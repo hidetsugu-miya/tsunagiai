@@ -1732,7 +1732,8 @@ describe("orca: the window of a tab (A-46)", () => {
       await selectProject("example-web");
       await selectProject("example-app");
       await mock("orca_popout_open", "tab-1");
-      await $(".orca-gpane-popout").click();
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
       await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
       const update = await mock("orca_popout_update", null);
       await mock("project_groups", [
@@ -1774,10 +1775,12 @@ describe("orca: the window of a tab (A-46)", () => {
       await openOrca(orcaOverview(sample(), ["example-app", "example-api", "example-web"].map((repo) => orcaWorktree(repo, "main"))), { project_groups: [] });
       await mock("orca_popout_open", "tab-1");
       for (const repo of ["example-web", "example-app"]) await selectProject(repo);
-      await $(".orca-gpane-popout").click();
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
       await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
       await selectProject("example-api");
-      await $(".orca-gpane-popout").click();
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
       await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
       const update = await mock("orca_popout_update", null);
       await mock("project_groups", [
@@ -1802,7 +1805,8 @@ describe("orca: the window of a tab (A-46)", () => {
       await openOrca(orcaOverview(sample(), ["example-app", "example-api", "example-web"].map((repo) => orcaWorktree(repo, "main"))), { project_groups: [] });
       await mock("orca_popout_open", "tab-1");
       for (const repo of ["example-web", "example-app"]) await selectProject(repo);
-      await $(".orca-gpane-popout").click();
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
       await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
       await selectProject("example-api");
       await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-api");

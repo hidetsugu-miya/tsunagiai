@@ -34,7 +34,7 @@ export interface GroupBarDrop {
 
 export interface TreeHandlers {
   plus: (anchor: Element, pane: string) => void;
-  paneTool: (pane: string, mode: FilesMode) => void;
+  paneTool?: (pane: string, mode: FilesMode) => void;
   list: () => void;
   focus: (pane: string) => void;
   move: (tab: string, pane: string, edge: Edge) => void;
@@ -126,14 +126,17 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const tools = tag("div", "orca-pane-tools");
     const title = tag("span", "orca-pane-title");
     tools.append(title);
-    for (const [mode, label, svg] of PANE_TOOLS) {
-      const button = tag("button", "icon-btn orca-pane-tool");
-      button.type = "button";
-      button.dataset.mode = mode;
-      button.setAttribute("aria-label", label);
-      button.innerHTML = svg;
-      button.onclick = () => handlers.paneTool(id, mode);
-      tools.append(button);
+    if (handlers.paneTool) {
+      const onPaneTool = handlers.paneTool;
+      for (const [mode, label, svg] of PANE_TOOLS) {
+        const button = tag("button", "icon-btn orca-pane-tool");
+        button.type = "button";
+        button.dataset.mode = mode;
+        button.setAttribute("aria-label", label);
+        button.innerHTML = svg;
+        button.onclick = () => onPaneTool(id, mode);
+        tools.append(button);
+      }
     }
     const empty = tag("p", "orca-empty feed-empty");
     empty.hidden = true;

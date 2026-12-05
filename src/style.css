@@ -1012,12 +1012,6 @@ button.status:hover { filter: brightness(.95); }
 .orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.orca-gpane-popout { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: auto; color: var(--ink-soft); }
-.orca-gpane-popout svg { width: var(--header-ic); height: var(--header-ic); }
-.orca-gpane-popout:disabled { opacity: .35; cursor: default; }
-.orca-group-tools { flex: none; display: flex; align-items: center; padding-right: 6px; }
-.orca-group-tool { flex: none; width: var(--header-btn); height: var(--header-btn); margin-left: 6px; color: var(--ink-soft); }
-.orca-group-tool svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
 .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { margin-bottom: -1px; border-color: var(--line); background: var(--bar); color: inherit; }
 .orca-ptab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
@@ -1329,11 +1323,23 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-panes .orca-term { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--term-bg); }
 /* A-18: --files-w is where the divider put it, 15% to 40% of the right side, `#orca-session`. */
 #orca-files { flex: none; width: clamp(15%, var(--files-w, 25%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
+#orca-files.dragging { user-select: none; -webkit-user-select: none; }
+#orca-files.dragging.dragging-row { cursor: row-resize; }
+.orca-files-slot { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+#orca-files[data-split="true"] #orca-files-top { flex: clamp(0.15, var(--files-top-h, 0.5), 0.85) 1 0; }
+#orca-files[data-split="true"] #orca-files-bottom { flex: calc(1 - clamp(0.15, var(--files-top-h, 0.5), 0.85)) 1 0; }
+#orca-files-vsplit { width: auto; height: 1px; cursor: row-resize; }
+#orca-files-vsplit::before { inset: -3px 0; }
+#orca-files-vsplit span { width: 32px; height: 3px; }
+.orca-files-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-files-bar { flex: none; display: flex; align-items: center; min-height: var(--header-h); box-sizing: border-box; padding-right: 6px; border-bottom: 1px solid var(--line); }
-#orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
-#orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
+#orca-files-head, .orca-files-head { flex: none; display: flex; align-items: center; gap: 4px; height: calc(32px * var(--fs)); box-sizing: border-box; padding: 0 12px; border-bottom: 1px solid var(--line); }
+#orca-files-title, .orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
-#orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+#orca-files-title > span, .orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.orca-files-proj { flex: 0 2 auto; min-width: 0; max-width: 65%; height: calc(22px * var(--fs)); box-sizing: border-box; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
+.orca-files-proj:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.orca-files-sep { flex: none; }
 /* A-25: the button cuts its own text with an ellipsis and is never replaced by one. */
 .orca-branch-btn { flex: 0 1 auto; min-width: 6ch; max-width: 100%; box-sizing: border-box; margin: 0 0 0 -4px; padding: 1px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font: inherit; font-weight: inherit; cursor: pointer; }
 .orca-branch-btn:hover, .orca-branch-btn[aria-expanded="true"], .orca-branch-btn:focus-visible { background: var(--soft); outline: none; }
@@ -1407,7 +1413,13 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-files-mode:first-child { margin-left: auto; }
 .orca-files-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-files-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-.menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"], .menu-todo-off .orca-group-tool[data-mode="todo"] { display: none; }
+#orca-rail { flex: none; width: 40px; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: 6px 0; border-left: 1px solid var(--line); background: var(--bar); }
+.orca-rail-zone { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; min-height: 28px; }
+#orca-rail-bottom { margin-top: auto; }
+.orca-rail-btn { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
+.orca-rail-btn svg { width: var(--header-ic); height: var(--header-ic); }
+.orca-rail-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
+.menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"], .menu-todo-off #orca-rail-mode-todo { display: none; }
 #orca-history { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
 #orca-history-list, #orca-history-files { min-height: 0; overflow: auto; padding: 4px 4px 8px; }
 #orca-history-files { border-top: 1px solid var(--line); }

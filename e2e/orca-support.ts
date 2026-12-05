@@ -89,7 +89,7 @@ export async function pickItem(label: string) {
 }
 
 const FILES_TOGGLE =
-  '#orca-body:has(#orca-files[hidden]) .orca-pane[data-focused="true"] .orca-pane-tool[data-mode="files"], #orca-body:has(#orca-files[hidden]):not(:has(.orca-pane[data-focused="true"])) .orca-pane .orca-pane-tool[data-mode="files"], #orca-files:not([hidden]) .orca-files-mode[aria-pressed="true"]';
+  '#orca-body:has(#orca-files[hidden]) #orca-rail-mode-files, #orca-body:has(#orca-files:not([hidden])) #orca-rail .orca-rail-btn[aria-pressed="true"]';
 export const filesToggle = () => $(FILES_TOGGLE);
 
 export const project = (name: string) => $(`//*[@id="orca-list"]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
@@ -521,7 +521,7 @@ export const commitOf = (n: number, subject = `Commit ${n}`): OrcaCommit => ({ i
 export const historyPage = (from: number, to: number, hasMore: boolean): OrcaCommitList => ({ commits: Array.from({ length: from - to + 1 }, (_, i) => commitOf(from - i)), hasMore, historyToken: "tok-1", historyChanged: false });
 export const historyFileOf = (path: string, extra: Partial<OrcaCommitFile> = {}): OrcaCommitFile => ({ status: "modified", path, oldPath: null, added: 3, removed: 1, ...extra });
 export const changedFiles = (files: OrcaCommitFile[], extra: Partial<OrcaCommitFiles> = {}): OrcaCommitFiles => ({ files, total: files.length, parentId: commitId(2), ...extra });
-export const paneMode = (label: string) => $(`#orca-files-bar [aria-label="${label}"]`);
+export const paneMode = (label: string) => $(`#orca-rail [aria-label="${label}"]`);
 export const historyFixtures = (extra: Record<string, unknown> = {}) => ({
   orca_git_history: historyPage(3, 1, false),
   orca_commit_files: changedFiles([historyFileOf("src/a.rs"), historyFileOf("b.md", { status: "added", added: 10, removed: 0 })]),

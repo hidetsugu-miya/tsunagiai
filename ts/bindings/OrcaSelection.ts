@@ -5,4 +5,12 @@ export type OrcaSelection = { "kind": "project", environment: string | null, pro
 /**
  * The tabs of the upper row (A-57). A file of an older version has none.
  */
-openProjects: Array<OrcaProjectRef>, };
+openProjects: Array<OrcaProjectRef>, 
+/**
+ * Tool modes placed in the upper zone of the right vertical rail (A-18). Absent in older files.
+ */
+railTop?: Array<string>, 
+/**
+ * Tool modes placed in the lower zone of the right vertical rail (A-18). Absent in older files.
+ */
+railBottom?: Array<string>, };

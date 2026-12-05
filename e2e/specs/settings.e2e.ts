@@ -279,7 +279,7 @@ describe("settings: Todoist", () => {
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
-    await $('#orca-files-bar [aria-label="Todo"]').click();
+    await $('#orca-rail [aria-label="Todo"]').click();
     await waitForCount("#orca-todo-list .orca-todo-row", 1);
 
     await $("#nav-settings").click();
