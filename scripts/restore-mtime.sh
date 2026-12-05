@@ -31,4 +31,20 @@ for raw in files:
     if ts_out:
         ts = int(ts_out)
         os.utime(path, (ts, ts))
+
+# tsunagiai-orca-fs/build.rs emits cargo:rerun-if-changed on src-tauri/lsp-plugin and its subdirectories.
+# Restore directory mtimes bottom-up so Cargo does not treat them as modified after checkout.
+lsp_root = "src-tauri/lsp-plugin"
+if os.path.isdir(lsp_root):
+    dirs = []
+    for dirpath, _, _ in os.walk(lsp_root):
+        dirs.append(dirpath)
+    for dirpath in sorted(dirs, key=lambda p: p.count(os.sep), reverse=True):
+        ts_out = subprocess.check_output(
+            ["git", "log", "-1", "--format=%ct", "--", dirpath],
+            text=True,
+        ).strip()
+        if ts_out:
+            ts = int(ts_out)
+            os.utime(dirpath, (ts, ts))
 EOF
