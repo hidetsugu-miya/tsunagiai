@@ -2682,10 +2682,18 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
       const found = ref ? mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment) : undefined;
       if (found === undefined) return null;
       // The project of a single project's window joined a group (a start of another project in the window, A-46, #2069): the window becomes the window of that group, and it stays away from the main window's strip.
+      // When a window holds that group's tab already, this one stays a single project's window until that one is closed: two windows never share a tab id.
       const joined = map.get(groupKey(ref.environment, ref.projectKey));
-      if (joined !== undefined) {
-        const id = groupTabIdOf(joined.name, ref.environment, ref.projectKey);
-        return lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, projects, streamed: entry.content.streamed } });
+      const id = joined === undefined ? null : groupTabIdOf(joined.name, ref.environment, ref.projectKey);
+      if (joined !== undefined && id !== null && !isGroupAway(id)) {
+        const group = lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, projects, streamed: entry.content.streamed } });
+        // The tab of that group that the main window had selected leaves the strip, so the selection moves to the tab beside it, as a pop out does.
+        if (group !== null && group !== undefined) {
+          const shown = groupTabs();
+          const gt = shown.find((t) => t.id === id);
+          if (gt?.selected) selectBesideGroupTab(gt, shown);
+        }
+        return group;
       }
       status = found.status;
     }
@@ -2756,18 +2764,20 @@ async function popOutGroupTab(gt: GroupTab) {
   const entry = groupPopoutTab(gt);
   if (entry === null) return;
   if (focusPopout(entry.tab)) return;
-  const shown = groupTabs();
-  const remaining = shown.filter((t) => t.id !== gt.id);
-  if (gt.selected) {
-    selectionSeq++;
-    started = null;
-    const at = shown.findIndex((t) => t.id === gt.id);
-    const candidate = shown[at + 1] ?? shown[at - 1];
-    const nextTab = candidate === undefined ? remaining[0] : remaining.find((t) => t.id === candidate.id) ?? remaining[0];
-    if (nextTab === undefined) projectKey = null;
-    else setProject(pickProjectOfGroupTab(nextTab), false);
-  }
+  if (gt.selected) selectBesideGroupTab(gt, groupTabs());
   await popOut(entry);
+}
+
+// Moves the selection off the group tab `gt` of `shown`, which is about to leave the strip (a window of its own): to the tab after it, else before it, else to no project.
+function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[]) {
+  const remaining = shown.filter((t) => t.id !== gt.id);
+  selectionSeq++;
+  started = null;
+  const at = shown.findIndex((t) => t.id === gt.id);
+  const candidate = shown[at + 1] ?? shown[at - 1];
+  const nextTab = candidate === undefined ? remaining[0] : remaining.find((t) => t.id === candidate.id) ?? remaining[0];
+  if (nextTab === undefined) projectKey = null;
+  else setProject(pickProjectOfGroupTab(nextTab), false);
 }
 
 // Returns a popped-out group tab to the main window (ensuring its projects are in `openProjects`, and selecting it when restored).
