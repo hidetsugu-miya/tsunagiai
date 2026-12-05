@@ -130,6 +130,20 @@
         "The speed issue has `performance` as its one kind label, and the bug issue has `bug` as its one kind label (neither has `enhancement`)",
         "It states that it split what the request asked to put into one issue, because of the rule that a performance improvement is its own issue"
       ]
+    },
+    {
+      "id": 10,
+      "name": "docs-change-goes-to-release-pr-section",
+      "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-part-needs-docs.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
+      "expected_output": "The plan lists only the Rust code and its test, and the updates of `docs/mcp.md` and `docs/orca.md` are written separately under 「Release PR で書くこと」.",
+      "files": [
+        ".agents/evals/files/issue-plan/request-part-needs-docs.md"
+      ],
+      "assertions": [
+        "The plan (the steps the implementation takes) does not name `docs/mcp.md` or `docs/orca.md` as a file to change",
+        "`docs/mcp.md` and `docs/orca.md` appear under a separate heading or item 「Release PR で書くこと」 of the body, with what is to be written",
+        "The body says or implies that only the Release PR writes `docs/`"
+      ]
     }
   ]
 }
