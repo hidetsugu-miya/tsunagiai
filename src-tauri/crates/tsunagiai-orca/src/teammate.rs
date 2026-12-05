@@ -463,7 +463,23 @@ pub fn start(
     environment: Option<&str>,
     leader: Option<Leader>,
 ) -> Result<Teammate, String> {
-    start_with(checked, environment, leader, &Options::default())
+    start_with(checked, environment, leader, &Options::default(), None)
+}
+
+/// A start in a group: the project is checked against the lists of its place that `orca::read_place` read for the group, so the start reads none again.
+pub fn start_listed(
+    checked: &Checked,
+    environment: Option<&str>,
+    leader: Option<Leader>,
+    listed: &orca::PlaceLists,
+) -> Result<Teammate, String> {
+    start_with(
+        checked,
+        environment,
+        leader,
+        &Options::default(),
+        Some(listed),
+    )
 }
 
 fn start_with(
@@ -471,6 +487,7 @@ fn start_with(
     environment: Option<&str>,
     leader: Option<Leader>,
     options: &Options,
+    listed: Option<&orca::PlaceLists>,
 ) -> Result<Teammate, String> {
     if options.branch.is_none() && !options.add_dirs.is_empty() && !options.own_folder {
         return Err(ADD_DIRS_NO_OWN_FOLDER.to_owned());
@@ -486,6 +503,7 @@ fn start_with(
             dirs: &options.add_dirs,
             own_folder: options.own_folder,
         },
+        listed,
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
     let mut teammate = started_teammate(
@@ -535,7 +553,7 @@ pub fn start_agent(
     options: &Options,
 ) -> Result<Teammate, String> {
     if agent == Agent::Claude {
-        return start_with(checked, environment, leader, options);
+        return start_with(checked, environment, leader, options, None);
     }
     check_agent(Some(agent.id()), environment)?;
     if options.effort.is_some() || !options.add_dirs.is_empty() {
@@ -1036,7 +1054,7 @@ pub async fn answer_push(
                 let leader = leader
                     .as_deref()
                     .map(|handle| Leader::new(handle, environment));
-                start_with(checked, environment, leader, &options)
+                start_with(checked, environment, leader, &options, None)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -2102,7 +2120,7 @@ pub async fn answer_folder_remove_push(
 }
 
 pub const GROUP_PUSH_METHOD: &str = "project_group.start";
-/// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one takes at most the check of the environment, the list and the launch (`orca::READ_TIMEOUT` twice and `orca::WRITE_TIMEOUT`).
+/// How long a client (and the daemon, for the push) waits for the answer to a start in a group: the app begins no list and no launch after `GROUP_BUDGET`, and the last one to begin takes at most the check of the environment and the list (`orca::READ_TIMEOUT` twice) or the launch (`orca::WRITE_TIMEOUT`).
 pub const GROUP_TIMEOUT: Duration = Duration::from_secs(330);
 pub const GROUP_BUDGET: Duration = Duration::from_secs(180);
 const OUT_OF_TIME: &str = "時間が足りず立ち上げていません";
@@ -2212,33 +2230,78 @@ fn failed(project: &GroupProject, reason: &str) -> Failed {
     }
 }
 
-/// Starts a teammate with `prompt` in each of `projects` where `running_in` (the paths where a Claude session runs in a place: `None` for this Mac, else a saved environment) does not list its path, with names that do not overlap. A place whose list cannot be read starts nothing there, and a project that `check` or `start` refuses is a failure with its reason: the others go on.
-pub fn start_projects(
+/// What `start_projects` reads of the lists of a place.
+pub trait Listed {
+    /// The paths where a Claude session runs in the place.
+    fn claude(&self) -> &BTreeSet<String>;
+}
+
+impl Listed for orca::PlaceLists {
+    fn claude(&self) -> &BTreeSet<String> {
+        orca::PlaceLists::claude(self)
+    }
+}
+
+/// Starts a teammate with `prompt` in each of `projects` where `running_in` (the lists of a place: `None` for this Mac, else a saved environment, read once for each) does not show a Claude session at its path, with names that do not overlap. A place whose list cannot be read starts nothing there, and a project that `check` or `start` refuses is a failure with its reason: the others go on. The places start side by side, and the projects of one place one after another, because Orca's CLI of a place answers one launch at a time. `start` gets the lists of its project's place.
+pub fn start_projects<L: Listed + Sync>(
     projects: &[GroupProject],
     prompt: &str,
-    mut running_in: impl FnMut(Option<&str>) -> Result<BTreeSet<String>, String>,
-    mut start: impl FnMut(&Checked, Option<&str>) -> Result<Teammate, String>,
+    mut running_in: impl FnMut(Option<&str>) -> Result<L, String>,
+    start: impl Fn(&Checked, Option<&str>, &L) -> Result<Teammate, String> + Sync,
 ) -> GroupStart {
     let mut answer = GroupStart::default();
-    let mut lists: BTreeMap<Option<String>, Result<BTreeSet<String>, String>> = BTreeMap::new();
-    let mut to_start: Vec<&GroupProject> = Vec::new();
+    let mut lists: BTreeMap<Option<String>, Result<L, String>> = BTreeMap::new();
     for project in projects {
-        let list = lists
+        lists
             .entry(project.environment.clone())
             .or_insert_with(|| running_in(project.environment.as_deref()));
-        match list {
-            Ok(paths) if paths.contains(&project.path) => answer.running.push(project.clone()),
-            Ok(_) => to_start.push(project),
+    }
+    let mut to_start: Vec<(&GroupProject, &L)> = Vec::new();
+    for project in projects {
+        match &lists[&project.environment] {
+            Ok(list) if list.claude().contains(&project.path) => {
+                answer.running.push(project.clone());
+            }
+            Ok(list) => to_start.push((project, list)),
             Err(reason) => answer.failed.push(failed(project, reason)),
         }
     }
-    let paths: Vec<&str> = to_start.iter().map(|p| p.path.as_str()).collect();
-    for (project, name) in to_start.iter().zip(unique_names(&paths)) {
-        match check(&project.path, prompt, Some(&name))
-            .and_then(|checked| start(&checked, project.environment.as_deref()))
-        {
+    let paths: Vec<&str> = to_start.iter().map(|(p, _)| p.path.as_str()).collect();
+    let jobs: Vec<(&GroupProject, &L, Result<Checked, String>)> = to_start
+        .iter()
+        .zip(unique_names(&paths))
+        .map(|((project, list), name)| (*project, *list, check(&project.path, prompt, Some(&name))))
+        .collect();
+    let mut by_place: BTreeMap<Option<&str>, Vec<usize>> = BTreeMap::new();
+    for (i, (project, ..)) in jobs.iter().enumerate() {
+        by_place
+            .entry(project.environment.as_deref())
+            .or_default()
+            .push(i);
+    }
+    let run = |i: usize| {
+        let (project, list, checked) = &jobs[i];
+        let checked = checked.as_ref().map_err(String::clone)?;
+        start(checked, project.environment.as_deref(), list)
+    };
+    let run = &run;
+    let mut done: Vec<(usize, Result<Teammate, String>)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = by_place
+            .into_values()
+            .map(|indexes| {
+                scope.spawn(move || indexes.into_iter().map(|i| (i, run(i))).collect::<Vec<_>>())
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    for (i, result) in done {
+        match result {
             Ok(teammate) => answer.started.push(teammate),
-            Err(reason) => answer.failed.push(failed(project, &reason)),
+            Err(reason) => answer.failed.push(failed(jobs[i].0, &reason)),
         }
     }
     answer
@@ -2260,6 +2323,8 @@ pub fn start_group(
     let (group, prompt) = check_group(group, prompt)?;
     let projects = project_groups::group_projects(dir, caller, &group)?;
     let begun = Instant::now();
+    // The starts run in threads of their own, which have no runtime of theirs (`orca::launch_teammate` blocks on it to put the prompt file).
+    let runtime = tokio::runtime::Handle::current();
     let in_time = || {
         if begun.elapsed() < GROUP_BUDGET {
             Ok(())
@@ -2272,11 +2337,12 @@ pub fn start_group(
         &prompt,
         |environment| {
             in_time()?;
-            orca::claude_paths(environment)
+            orca::read_place(environment)
         },
-        |checked, environment| {
+        |checked, environment, listed| {
             in_time()?;
-            start(checked, environment, leader)
+            let _entered = runtime.enter();
+            start_listed(checked, environment, leader, listed)
         },
     ))
 }
@@ -2320,6 +2386,7 @@ pub async fn answer_group_push(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn a_name_is_one_to_sixty_four_characters_without_control_characters_backslashes_or_a_leading_dash(
@@ -2689,6 +2756,12 @@ mod tests {
         }
     }
 
+    impl Listed for BTreeSet<String> {
+        fn claude(&self) -> &BTreeSet<String> {
+            self
+        }
+    }
+
     fn paths(list: &[&str]) -> BTreeSet<String> {
         list.iter().map(|p| (*p).to_owned()).collect()
     }
@@ -2725,7 +2798,7 @@ mod tests {
             at(None, "/w/c"),
         ];
         let mut asked = Vec::new();
-        let mut started = Vec::new();
+        let started = Mutex::new(Vec::new());
         let answer = start_projects(
             &projects,
             "do it",
@@ -2737,8 +2810,16 @@ mod tests {
                     Some(_) => Err("つながっていません".to_owned()),
                 }
             },
-            |checked, environment| {
-                started.push((checked.name.clone(), environment.map(str::to_owned)));
+            |checked, environment, list| {
+                assert_eq!(
+                    list.contains("/w/a"),
+                    environment.is_none(),
+                    "{checked:?} got the list of another place"
+                );
+                started
+                    .lock()
+                    .unwrap()
+                    .push((checked.name.clone(), environment.map(str::to_owned)));
                 if checked.project == "/w/c" {
                     return Err("Orca の一覧にありません".to_owned());
                 }
@@ -2758,6 +2839,8 @@ mod tests {
             asked,
             [None, Some("pc".to_owned()), Some("down".to_owned())]
         );
+        let mut started = started.into_inner().unwrap();
+        started.sort();
         assert_eq!(
             started,
             [
@@ -2810,36 +2893,103 @@ mod tests {
     }
 
     #[test]
+    fn a_group_starts_its_places_side_by_side_and_the_projects_of_one_place_one_after_another() {
+        let projects = [
+            at(None, "/w/a"),
+            at(None, "/w/b"),
+            at(Some("pc"), "/srv/a"),
+            at(Some("pc"), "/srv/b"),
+        ];
+        let in_flight = Mutex::new((Vec::<Option<String>>::new(), 0));
+        let answer = start_projects(
+            &projects,
+            "p",
+            |_| Ok(BTreeSet::new()),
+            |checked, environment, _| {
+                let place = environment.map(str::to_owned);
+                let mut state = in_flight.lock().unwrap();
+                assert!(
+                    !state.0.contains(&place),
+                    "two starts ran at once in {place:?}"
+                );
+                state.0.push(place.clone());
+                state.1 = state.1.max(state.0.len());
+                drop(state);
+                std::thread::sleep(Duration::from_millis(200));
+                in_flight.lock().unwrap().0.retain(|p| *p != place);
+                Ok(Teammate {
+                    agent: Agent::Claude,
+                    name: checked.name.clone(),
+                    project: checked.project.clone(),
+                    environment: place,
+                    terminal: None,
+                    path: None,
+                    branch: None,
+                    leader: None,
+                })
+            },
+        );
+        assert_eq!(
+            in_flight.into_inner().unwrap().1,
+            2,
+            "the two places overlapped"
+        );
+        assert_eq!(
+            answer
+                .started
+                .iter()
+                .map(|t| t.project.as_str())
+                .collect::<Vec<_>>(),
+            ["/w/a", "/w/b", "/srv/a", "/srv/b"],
+            "the answer keeps the order of the group"
+        );
+    }
+
+    #[test]
     fn a_group_with_every_project_running_starts_nothing_and_a_bad_path_is_a_failure() {
-        let mut calls = 0;
+        let calls = AtomicUsize::new(0);
         let all = start_projects(
             &[at(None, "/w/a"), at(None, "/w/b")],
             "p",
             |_| Ok(paths(&["/w/a", "/w/b"])),
-            |_, _| {
-                calls += 1;
+            |_, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
                 Err("never".to_owned())
             },
         );
-        assert_eq!((calls, all.running.len(), all.started.len()), (0, 2, 0));
+        assert_eq!(
+            (
+                calls.load(Ordering::SeqCst),
+                all.running.len(),
+                all.started.len()
+            ),
+            (0, 2, 0)
+        );
         assert!(all.failed.is_empty());
         let bad = start_projects(
             &[at(None, "w/relative")],
             "p",
             |_| Ok(BTreeSet::new()),
-            |_, _| {
-                calls += 1;
+            |_, _, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
                 Err("never".to_owned())
             },
         );
-        assert_eq!(calls, 0, "a path that fails the check is never started");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "a path that fails the check is never started"
+        );
         assert_eq!(bad.failed.len(), 1);
         assert_eq!(bad.failed[0].path, "w/relative");
-        assert!(
-            start_projects(&[], "p", |_| Ok(BTreeSet::new()), |_, _| Err(String::new()))
-                .started
-                .is_empty()
-        );
+        assert!(start_projects(
+            &[],
+            "p",
+            |_| Ok(BTreeSet::new()),
+            |_, _, _| Err(String::new())
+        )
+        .started
+        .is_empty());
     }
 
     #[test]
@@ -3638,7 +3788,14 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(
-            start_with(&checked(project.to_str().unwrap()), None, None, &options).map(|_| ()),
+            start_with(
+                &checked(project.to_str().unwrap()),
+                None,
+                None,
+                &options,
+                None
+            )
+            .map(|_| ()),
             Err(ADD_DIRS_NO_OWN_FOLDER.to_owned())
         );
         assert!(!project.join(".claude").exists());
