@@ -658,6 +658,22 @@ describe("orca: split panes (A-17)", () => {
     await expect(titleOf("p2")).toHaveText("zsh");
   });
 
+  it("names a session above its project when its row has a conversation name, and keeps the badge alone for a tab with none (A-57)", async () => {
+    const named = orcaOverview(
+      sample().map((r, i) => (i === 0 ? { ...r, conversation: "impl-api-server" } : r)),
+      worktrees(),
+      { terminals: [orcaTerminal("example-app", "zsh"), orcaTerminal("example-app", "bash")] },
+    );
+    await openSplit(named);
+    expect(await textsOf(".orca-tab[data-named] .orca-tab-name")).toEqual(["impl-api-server"]);
+    expect(await textsOf(".orca-tab[data-named] .orca-tab-sub")).toEqual(["example-app"]);
+    expect(await count(".orca-tab[data-named]")).toBe(1);
+    expect(await textsOf(".orca-pane .orca-tab-proj")).toEqual(["example-app", "example-app"]);
+    expect(await count(".orca-pane .orca-tab-title")).toBe(0);
+    await expect(tabOf(claude).$(".orca-tab-btn")).toHaveAttribute("title", "Write the docs");
+    await expect($('.orca-pane[data-pane="p1"] .orca-pane-title')).toHaveText("Write the docs");
+  });
+
   it("has only 「別ウィンドウで開く」 (A-46) in the menu of a tab that is alone in its pane: it cannot be split", async () => {
     await openSplit();
     await rightClick(zsh);

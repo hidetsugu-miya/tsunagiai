@@ -276,6 +276,8 @@ interface Tab {
   // The project this tab belongs to (its key and display name), so a persisted group tab can mix tabs of several projects in the lower row (A-58).
   projectKey: string;
   projectName: string;
+  // The name of a session (the first line of its conversation name; a teammate's is the one it was started with), which its tab shows above the project's name (A-57); absent for the rest, and for a session with no name.
+  name?: string;
   // A file outside the worktree that a definition named (A-34): the tab has a lock, and the file is read only. `gem` marks one that is a Ruby file.
   outside?: boolean;
   gem?: boolean;
@@ -342,11 +344,11 @@ function tabsOf(key: string, environment = projectPlace(key)): Tab[] {
       if (r.handle === null) continue;
       const fixed = fixedTitle(placeOf(r), r.handle);
       const ended = endedHandles.has(r.handle);
-      tabs.push({ id: plainTabId(r.handle), kind: "plain", status: ended ? "interrupted" : r.status, label: ended ? "終了" : STATUS_LABELS[r.status], ended, title: fixed ?? (r.line || "ターミナル"), titleKey: r.handle, fixed: fixed !== undefined, latest: null, handle: r.handle, path: r.path, where: worktreeLabel(r), environment: placeOf(r), projectKey: key, projectName });
+      tabs.push({ id: plainTabId(r.handle), kind: "plain", status: ended ? "interrupted" : r.status, label: ended ? "終了" : STATUS_LABELS[r.status], ended, title: fixed ?? (r.line || "ターミナル"), titleKey: r.handle, fixed: fixed !== undefined, latest: null, handle: r.handle, path: r.path, where: worktreeLabel(r), environment: placeOf(r), projectKey: key, projectName, name: r.conversation ?? undefined });
       continue;
     }
     const fixed = fixedTitle(placeOf(r), r.paneKey);
-    tabs.push({ id: claudeTabId(r.paneKey), kind: "claude", status: r.status, label: STATUS_LABELS[r.status], title: fixed ?? (r.line || "（題名なし）"), titleKey: r.paneKey, fixed: fixed !== undefined, latest: r.latest, handle: r.handle, path: r.path, where: worktreeLabel(r), environment: placeOf(r), projectKey: key, projectName });
+    tabs.push({ id: claudeTabId(r.paneKey), kind: "claude", status: r.status, label: STATUS_LABELS[r.status], title: fixed ?? (r.line || "（題名なし）"), titleKey: r.paneKey, fixed: fixed !== undefined, latest: r.latest, handle: r.handle, path: r.path, where: worktreeLabel(r), environment: placeOf(r), projectKey: key, projectName, name: r.conversation ?? undefined });
   }
   for (const t of mix.terminals) {
     if (t.projectKey !== key || placeOf(t) !== environment) continue;
@@ -1076,7 +1078,13 @@ function tabNode(t: Tab, selected: boolean) {
   if (titleBelow(t)) {
     // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
     select.title = t.title;
-    select.append(tag("span", "orca-tab-proj", t.projectName));
+    if (t.name === undefined) select.append(tag("span", "orca-tab-proj", t.projectName));
+    else {
+      wrap.dataset.named = "true";
+      const stack = tag("span", "orca-tab-stack");
+      stack.append(tag("span", "orca-tab-name", t.name), tag("span", "orca-tab-sub", t.projectName));
+      select.append(stack);
+    }
   } else select.append(tag("span", "orca-tab-title", t.title));
   if (t.kind === "definition") wrap.dataset.definition = "true";
   if (t.kind === "database") wrap.dataset.database = "true";

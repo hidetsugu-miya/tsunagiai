@@ -1409,6 +1409,18 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
 
+    it("names the session above its project in a group tab when the row has a conversation name (A-57)", async () => {
+      await openWindow(groupPopout(), {
+        ...claudeFixtures(),
+        orca_overview: orcaOverview([orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1", conversation: "impl-api-server" })], [orcaWorktree("example-app", "main")]),
+      });
+      await waitForCount("#popout-group .orca-tab", 1);
+      expect(await textsOf("#popout-group .orca-tab[data-named] .orca-tab-name")).toEqual(["impl-api-server"]);
+      expect(await textsOf("#popout-group .orca-tab[data-named] .orca-tab-sub")).toEqual(["example-app"]);
+      expect(await count("#popout-group .orca-tab-proj")).toBe(0);
+      await expect($("#popout-group .orca-tab-btn")).toHaveAttribute("title", "Build feature");
+    });
+
     it("streams the terminal of a place that streams, as the work pane does (#2004)", async () => {
       await openWindow(groupWith([null]), claudeFixtures());
       const [shown] = (await waitForCalls("orca_stream_terminal")) as { environment: string | null; handle: string }[];
