@@ -3,7 +3,8 @@ pub mod ai_usage;
 pub use tsunagiai_core::app_log;
 pub mod auth;
 pub use tsunagiai_mail::{
-    calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_send,
+    calendar, disk_cache, gmail, icloud, image_senders, mail, mail_address, mail_attach, mail_push,
+    mail_send,
 };
 pub mod claude;
 pub mod claude_auth;
@@ -681,6 +682,7 @@ pub fn run() {
             formation_remote::formation_consents,
             formation_remote::formation_consent,
             formation_remote::formation_consent_revoke,
+            formation_remote::formation_mail_set,
             set_badge
         ])
         .build(tauri::generate_context!())

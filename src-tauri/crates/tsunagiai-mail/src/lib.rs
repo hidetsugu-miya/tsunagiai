@@ -6,6 +6,7 @@ pub mod image_senders;
 pub mod mail;
 pub mod mail_address;
 pub mod mail_attach;
+pub mod mail_push;
 pub mod mail_send;
 
 pub(crate) use tsunagiai_core::{accounts, auth, images, keychain, markdown_patch};

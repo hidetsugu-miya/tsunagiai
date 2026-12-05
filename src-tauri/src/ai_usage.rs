@@ -2828,6 +2828,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         let pin = |version: &str| crate::formation_remote::Pin {
             key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".to_owned(),
             version: version.to_owned(),
+            mail: false,
         };
         crate::formation_remote::set_pin(&dir, "mac-studio", pin("0.90.0")).unwrap();
         crate::formation_remote::set_pin(&dir, "mac-mini", pin("0.90.0")).unwrap();

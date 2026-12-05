@@ -516,6 +516,8 @@ export interface Commands {
   formation_consent: { args: { environment: string }; result: FormationConsent };
   // A-33 (#893): takes the consent of `environment` back: stops the server on its PC, deletes what was put there and forgets its key. The answer is the consents that are left. An environment gone from Orca loses only its consent.
   formation_consent_revoke: { args: { environment: string }; result: FormationConsent[] };
+  // M-16 (#2103): turns the permission of the PC of `environment` to read mail through the app (「メールを読ませる」) on or off. An environment with no consent is refused. The answer is the consents as they are now.
+  formation_mail_set: { args: { environment: string; enabled: boolean }; result: FormationConsent[] };
   // A-17: the layout of the work pane of the project `project` of `environment` (null: this machine): the saved one, mended against the tabs the screen shows now (`tabs`), after `op` when there is one. Rust saves it.
   orca_panes: { args: { environment: string | null; project: string; tabs: string[]; away: string[]; handles: Record<string, string>; was: Record<string, string>; op: PaneOp | null }; result: PaneLayout };
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.

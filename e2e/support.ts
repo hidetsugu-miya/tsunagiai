@@ -868,7 +868,7 @@ function projectsOf(rows: OrcaRow[], worktrees: OrcaWorktree[], terminals: OrcaT
 }
 
 // A PC that the owner agreed to put tsunagiai-mcp on, as `formation_consents` and `formation_consent_revoke` answer it (A-33, #893).
-export const formationConsent = (environment: string, version = "1.2.3"): FormationConsent => ({ environment, version });
+export const formationConsent = (environment: string, version = "1.2.3"): FormationConsent => ({ environment, version, mail: false });
 
 // What `orca_overview` answers: a read that worked, this machine's, unless `extra` says another.
 export const orcaOverview = (rows: OrcaRow[], worktrees: OrcaWorktree[] = [], extra: Partial<OrcaOverview> = {}): OrcaOverview => ({
