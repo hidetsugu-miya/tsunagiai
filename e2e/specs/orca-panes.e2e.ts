@@ -2952,8 +2952,8 @@ describe("orca: project tabs (A-57)", () => {
   const cursorOn = () => browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].filter((r) => r.dataset.cursor === "true").map((r) => r.dataset.key), PICKER);
 
   it("opens a project from the plus, picking a row of the projects that are not open", async () => {
-    // The first draw asks for the group of example-web, which has a session, and an asked project is not asked again, so the mock is there before the screen is.
-    await openOrca(undefined, { project_group_create: [] });
+    // A group is asked only for a project with a path, so example-web gets a worktree here; the list's own draw asks for it and an asked project is not asked again, so the mock is there before the screen is.
+    await openOrca(orcaOverview(sample(), [...worktrees(), orcaWorktree("example-web", "main")]), { project_group_create: [] });
     await pickProject("example-app");
     await mock("orca_selection_set");
     await pressPlusOfTabs();
