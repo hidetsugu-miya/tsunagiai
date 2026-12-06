@@ -3,22 +3,27 @@ import { composing, partMatcher, tag } from "./dom.js";
 let menuEl: HTMLElement | null = null;
 let menuAnchor: Element | null = null;
 let menuOnOutside: (() => void) | null = null;
+let menuOnClose: (() => void) | null = null;
 let menuScrim: HTMLElement | null = null;
 
 export function closeMenu() {
+  const onClose = menuOnClose;
   menuEl?.remove();
   menuScrim?.remove();
   menuEl = null;
   menuScrim = null;
   menuOnOutside = null;
+  menuOnClose = null;
   menuAnchor?.removeAttribute("aria-expanded");
   menuAnchor = null;
+  onClose?.();
 }
 
-export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => void, point?: { x: number; y: number }, modal = false) {
+export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => void, point?: { x: number; y: number }, modal = false, onClose?: () => void) {
   closeMenu();
   menuEl = node;
   menuOnOutside = onOutside ?? null;
+  menuOnClose = onClose ?? null;
   menuAnchor = anchor;
   anchor.setAttribute("aria-expanded", "true");
   if (modal) {
@@ -187,12 +192,12 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
 
 export function initMenu() {
   document.addEventListener("pointerdown", (e) => {
-    // `.project-picker`: the modal of the plus of the Orca screen (ts/orca-project-picker.ts), which is shown with `showMenu` and is not a `.menu`; a press on the dimmed screen around it (`.menu-scrim`) closes it.
-    if (!menuEl || (e.target as Element).closest(".menu, .project-picker")) return;
+    // `.project-picker`: the modal of the plus of the Orca screen (ts/orca-project-picker.ts), which is shown with `showMenu` and is not a `.menu`; a press on the dimmed screen around it (`.menu-scrim`) closes it. `.project-label-pop` is opened from inside `.project-picker` (A-56).
+    if (!menuEl || (e.target as Element).closest(".menu, .project-picker, .project-label-pop")) return;
     const onOutside = menuOnOutside;
     closeMenu();
     onOutside?.();
   });
-  // An Escape that cancels IME conversion is the field's, not the menu's.
-  document.addEventListener("keydown", (e) => e.key === "Escape" && !composing(e) && closeMenu());
+  // An Escape that cancels IME conversion is the field's, not the menu's; while `.project-label-pop` is open, Escape closes only the label popup first.
+  document.addEventListener("keydown", (e) => e.key === "Escape" && !composing(e) && !document.querySelector(".project-label-pop") && closeMenu());
 }

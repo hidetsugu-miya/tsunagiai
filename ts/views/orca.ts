@@ -1,22 +1,8 @@
-import { FOLDER_PLUS_SVG, PROJECT_FOLDER_SVG } from "../icons.js";
-
 export const orcaHtml = `    <section id="orca" class="split-main" hidden>
       <div id="orca-body">
       <aside id="orca-list" aria-label="一覧">
         <header id="orca-header" data-tauri-drag-region></header>
-        <div id="orca-projects">
-          <div id="orca-projects-head">
-            <h2 class="orca-list-head">${PROJECT_FOLDER_SVG}<span id="orca-projects-title">作業中</span></h2>
-            <button id="orca-add" class="icon-btn" type="button" aria-label="プロジェクトを追加" aria-haspopup="dialog">
-              ${FOLDER_PLUS_SVG}
-            </button>
-          </div>
-        </div>
         <div id="orca-feed"></div>
-        <div id="orca-stopped" hidden>
-          <div id="orca-stopped-bar"></div>
-          <div id="orca-stopped-feed" hidden></div>
-        </div>
         <div id="orca-dock" hidden>
           <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
         </div>

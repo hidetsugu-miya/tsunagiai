@@ -5,7 +5,7 @@ import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { askScreen, callsOf, count, databaseRecords, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
-import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, project, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
+import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
   const lines = ["$ open", "docs: https://example.com/docs。続きを読む", "see (https://example.org/a)."];
@@ -607,19 +607,18 @@ describe("orca: split panes (A-17)", () => {
     await browser.waitUntil(async () => (await browser.execute(() => document.querySelector(".orca-split-node")?.getAttribute("data-direction"))) === "column", { timeoutMsg: "the column never drew" });
   });
 
-  it("puts the button that opens the list (A-23) in the strip of the pane at the left edge only: the first pane of a row, the top pane of a column", async () => {
+  it("shows the list toggle only in #orca-ptabbar when the list is closed, never in split pane tab bars (A-23)", async () => {
     await openSplit();
     await $("#orca-list-toggle").click();
-    await expect($('.orca-pane[data-pane="p1"] .list-toggle')).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p2"] .list-toggle')).not.toBeDisplayed();
-    await $('.orca-pane[data-pane="p1"] .list-toggle').click();
+    await expect($("#orca-ptab-list-toggle")).toBeDisplayed();
+    expect(await count(".orca-pane .list-toggle")).toBe(0);
+    await $("#orca-ptab-list-toggle").click();
     await expect($("#orca-list")).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p1"] .list-toggle')).not.toBeDisplayed();
+    await expect($("#orca-ptab-list-toggle")).not.toBeDisplayed();
     await openSplit(overview(), layout(column(pane("p1", [claude, bash]), row(pane("p2", [zsh]), pane("p3", [apiTab]))), "p1"));
     await $("#orca-list-toggle").click();
-    await expect($('.orca-pane[data-pane="p1"] .list-toggle')).toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p2"] .list-toggle')).not.toBeDisplayed();
-    await expect($('.orca-pane[data-pane="p3"] .list-toggle')).not.toBeDisplayed();
+    await expect($("#orca-ptab-list-toggle")).toBeDisplayed();
+    expect(await count(".orca-pane .list-toggle")).toBe(0);
   });
 
   it("names only the project in a session tab, and draws the message of each pane's selected tab in the row under its strip (A-57, #2005)", async () => {
@@ -2035,16 +2034,18 @@ describe("orca: this machine and a saved environment in one list (A-33)", () => 
 describe("orca: the label of a project (A-56)", () => {
   const labelOf = (repo: string, environment: string | null = null) => ({ environment, project: `proj_${repo}`, text: "本番", color: "orange" });
   const idleOverview = () => orcaOverview([], [orcaWorktree("example-app", "feat/a"), orcaWorktree("example-api", "main"), orcaWorktree("example-web", "dev"), orcaWorktree("example-lib", "feature/x")]);
-  const openStopped = async (overview = idleOverview(), fixtures: Record<string, unknown> = {}, expected = 4) => {
+  const openPicker = async (overview = idleOverview(), fixtures: Record<string, unknown> = {}, expected = 4, query = "example") => {
     await openOrca(overview, fixtures);
-    await $("#orca-stopped .orca-stopped-toggle").click();
-    await waitForCount("#orca-stopped-feed .orca-project", expected);
+    await $("#orca-ptabbar .orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue(query);
+    await waitForCount(".project-picker .orca-project", expected);
   };
-  const editButton = (repo: string) => $(`#orca-stopped-feed .orca-label-edit[data-label-project="proj_${repo}"]`);
+  const editButton = (repo: string) => $(`.project-picker .orca-label-edit[data-label-project="proj_${repo}"]`);
   const POP = ".project-label-pop";
   const marks = () =>
     browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>("#orca-stopped-feed .orca-project")].map((row) => [
+      [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].map((row) => [
         row.querySelector(".orca-project-name")!.textContent,
         row.querySelector<HTMLElement>(".project-label")?.textContent ?? null,
         row.querySelector<HTMLElement>(".project-label")?.dataset.color ?? null,
@@ -2053,41 +2054,41 @@ describe("orca: the label of a project (A-56)", () => {
     );
   // Opens the popup of a project. The E2E app has no pointer, so the button that the pointer shows is pressed in the page.
   const openEdit = async (repo: string) => {
-    await browser.execute((key) => document.querySelector<HTMLElement>(`#orca-stopped-feed .orca-label-edit[data-label-project="${key}"]`)!.click(), `proj_${repo}`);
+    await browser.execute((key) => document.querySelector<HTMLElement>(`.project-picker .orca-label-edit[data-label-project="${key}"]`)!.click(), `proj_${repo}`);
     await expect($(POP)).toBeDisplayed();
   };
-  const lines = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-stopped-feed .orca-project-name")].map((n) => n.textContent));
+  const lines = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project-name")].map((n) => n.textContent));
 
   it("draws the label after the name, a sibling of it, in its color, and nothing on a project with none", async () => {
-    await openStopped(idleOverview(), { project_labels: [labelOf("example-app")] });
+    await openPicker(idleOverview(), { project_labels: [labelOf("example-app")] });
     const drawn = await marks();
     const app = drawn.find((m) => m[0] === "example-app")!;
-    expect(app).toEqual(["example-app", "本番", "orange", ["orca-project-name", "project-label"]]);
+    expect(app).toEqual(["example-app", "本番", "orange", ["picker-check", "orca-project-name", "project-label"]]);
     expect(drawn.filter((m) => m[1] !== null)).toHaveLength(1);
     expect(await lines()).toContain("example-app");
   });
 
   it("draws the label before the chip of the environment, and the chip is unchanged", async () => {
-    await openStopped(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: "Studio", environments: ["Studio"], local: beside([], []) }), { project_labels: [labelOf("studio-1", "Studio")] }, 1);
-    expect(await marks()).toEqual([["studio-1", "本番", "orange", ["orca-project-name", "project-label", "orca-env"]]]);
-    await expect($("#orca-stopped-feed .orca-env")).toHaveText("Studio");
+    await openPicker(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: "Studio", environments: ["Studio"], local: beside([], []) }), { project_labels: [labelOf("studio-1", "Studio")] }, 1, "studio");
+    expect(await marks()).toEqual([["studio-1", "本番", "orange", ["picker-check", "orca-project-name", "project-label", "orca-env"]]]);
+    await expect($(".project-picker .orca-env")).toHaveText("Studio");
   });
 
   it("draws no label of another place or of another project key", async () => {
-    await openStopped(idleOverview(), { project_labels: [labelOf("example-app", "Studio"), labelOf("other")] });
+    await openPicker(idleOverview(), { project_labels: [labelOf("example-app", "Studio"), labelOf("other")] });
     expect((await marks()).filter((m) => m[1] !== null)).toEqual([]);
   });
 
   it("writes a failed read to the log and draws no label", async () => {
-    await openStopped(idleOverview(), { project_labels: rejects("project-labels.json を読めません") });
+    await openPicker(idleOverview(), { project_labels: rejects("project-labels.json を読めません") });
     expect((await marks()).filter((m) => m[1] !== null)).toEqual([]);
     expect(await logged()).toContainEqual({ level: "error", source: "orca", message: "project-labels.json を読めません" });
   });
 
   it("keeps the button out of the row's button, hidden until the pointer is on the row, and a press on it selects nothing", async () => {
-    await openStopped();
-    expect(await count("#orca-stopped-feed .orca-project .orca-label-edit")).toBe(0);
-    expect(await browser.execute(() => getComputedStyle(document.querySelector("#orca-stopped-feed .orca-label-edit")!).visibility)).toBe("hidden");
+    await openPicker();
+    expect(await count(".project-picker .orca-project .orca-label-edit")).toBe(0);
+    expect(await browser.execute(() => getComputedStyle(document.querySelector(".project-picker .orca-label-edit")!).visibility)).toBe("hidden");
     const shown = await browser.execute(() => {
       const found: string[] = [];
       for (const sheet of document.styleSheets)
@@ -2104,15 +2105,15 @@ describe("orca: the label of a project (A-56)", () => {
     for (const part of [":hover", ":focus-visible", 'aria-expanded="true"']) expect(roomed).toContain(part);
     await expect(editButton("example-app")).toHaveAttribute("aria-label", "ラベルを編集");
     await openEdit("example-app");
-    await expect(project("example-app")).toHaveAttribute("aria-pressed", "false");
+    await expect($('.project-picker .orca-project[data-key="proj_example-app"]')).toHaveAttribute("aria-checked", "false");
   });
 
   it("keeps the chip at the right end of the row while the button is hidden, and clear of the button while it is shown", async () => {
-    await openStopped(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: "Studio", environments: ["Studio"], local: beside([], []) }), {}, 1);
+    await openPicker(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: "Studio", environments: ["Studio"], local: beside([], []) }), {}, 1, "studio");
     const box = () =>
       browser.execute(() => {
         const r = (e: Element) => e.getBoundingClientRect();
-        return { rowRight: r(document.querySelector("#orca-stopped-feed .orca-project")!).right, chipRight: r(document.querySelector("#orca-stopped-feed .orca-env")!).right, buttonLeft: r(document.querySelector("#orca-stopped-feed .orca-label-edit")!).left };
+        return { rowRight: r(document.querySelector(".project-picker .orca-project")!).right, chipRight: r(document.querySelector(".project-picker .orca-env")!).right, buttonLeft: r(document.querySelector(".project-picker .orca-label-edit")!).left };
       });
     const hidden = await box();
     expect(hidden.rowRight - hidden.chipRight).toBeLessThan(16);
@@ -2125,11 +2126,11 @@ describe("orca: the label of a project (A-56)", () => {
   it("cuts the name and then the label when the list is narrow, so that the label, the chip and the button lie on none of one another and leave no row", async () => {
     const place = "Studio-production-pc";
     const long = { ...labelOf("studio-1", place), text: "あいうえおかきくけこさしすせそたちつてと" };
-    await openStopped(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: place, environments: [place], local: beside([], []) }), { project_labels: [long] }, 1);
-    await browser.execute(() => (document.querySelector<HTMLElement>("#orca-list")!.style.width = "260px"));
+    await openPicker(orcaOverview([], [orcaWorktree("studio-1", "main")], { target: place, environments: [place], local: beside([], []) }), { project_labels: [long] }, 1, "studio");
+    await browser.execute(() => (document.querySelector<HTMLElement>(".project-picker")!.style.width = "520px"));
     const box = () =>
       browser.execute(() => {
-        const r = (s: string) => document.querySelector(`#orca-stopped-feed ${s}`)!.getBoundingClientRect();
+        const r = (s: string) => document.querySelector(`.project-picker ${s}`)!.getBoundingClientRect();
         return { rowRight: r(".orca-project").right, nameRight: r(".orca-project-name").right, labelLeft: r(".project-label").left, labelRight: r(".project-label").right, chipLeft: r(".orca-env").left, chipRight: r(".orca-env").right, buttonLeft: r(".orca-label-edit").left };
       });
     const hidden = await box();
@@ -2143,7 +2144,7 @@ describe("orca: the label of a project (A-56)", () => {
   });
 
   it("saves the text and the color with the project's place and key, draws the label and closes the popup", async () => {
-    await openStopped();
+    await openPicker();
     const set = await mock("project_label_set", [labelOf("example-app")]);
     await openEdit("example-app");
     await expect($(`${POP} input`)).toHaveValue("");
@@ -2152,11 +2153,12 @@ describe("orca: the label of a project (A-56)", () => {
     await $(`${POP} .text-btn.primary`).click();
     expect(await waitForCalls(set)).toEqual([{ environment: null, project: "proj_example-app", text: "本番", color: "orange" }]);
     await waitForCount(POP, 0);
-    expect((await marks()).find((m) => m[0] === "example-app")).toEqual(["example-app", "本番", "orange", ["orca-project-name", "project-label"]]);
+    await expect($(".project-picker")).toBeDisplayed();
+    expect((await marks()).find((m) => m[0] === "example-app")).toEqual(["example-app", "本番", "orange", ["picker-check", "orca-project-name", "project-label"]]);
   });
 
   it("saves with Enter, and keeps the chosen color pressed", async () => {
-    await openStopped();
+    await openPicker();
     const set = await mock("project_label_set", [{ ...labelOf("example-api"), color: "blue" }]);
     await openEdit("example-api");
     await $(`${POP} .project-label-swatch[data-color="blue"]`).click();
@@ -2169,7 +2171,7 @@ describe("orca: the label of a project (A-56)", () => {
   });
 
   it("opens with the label's own text and color, and takes it away with the clear button", async () => {
-    await openStopped(idleOverview(), { project_labels: [labelOf("example-app")] });
+    await openPicker(idleOverview(), { project_labels: [labelOf("example-app")] });
     const set = await mock("project_label_set", []);
     await openEdit("example-app");
     await expect($(`${POP} input`)).toHaveValue("本番");
@@ -2181,13 +2183,13 @@ describe("orca: the label of a project (A-56)", () => {
   });
 
   it("offers no clear button for a project with no label", async () => {
-    await openStopped();
+    await openPicker();
     await openEdit("example-app");
     await expect($(`${POP} .text-btn.danger`)).toBeDisabled();
   });
 
   it("shows a failed save as a card, and keeps the popup and what was typed", async () => {
-    await openStopped();
+    await openPicker();
     const set = await mock("project_label_set", rejects("ラベルが正しくありません"));
     await openEdit("example-app");
     await $(`${POP} input`).setValue("あいう");
@@ -2200,21 +2202,23 @@ describe("orca: the label of a project (A-56)", () => {
     expect((await marks()).filter((m) => m[1] !== null)).toEqual([]);
   });
 
-  it("closes with Escape and with a press elsewhere, and writes nothing", async () => {
-    await openStopped();
+  it("closes only the label popup on Escape, keeps the picker open, and closes on a press elsewhere without writing", async () => {
+    await openPicker();
     const set = await mock("project_label_set", []);
     await openEdit("example-app");
     await browser.keys("Escape");
     await waitForCount(POP, 0);
+    await expect($(".project-picker")).toBeDisplayed();
     await openEdit("example-app");
     // WebDriver's element click sends no pointerdown, which is what closes a popup: the page's own press elsewhere.
-    await browser.execute(() => document.getElementById("orca-work")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
+    await browser.execute(() => document.querySelector(".project-picker .picker-chosen-head")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
     await waitForCount(POP, 0);
+    await expect($(".project-picker")).toBeDisplayed();
     expect(await callsOf(set)).toEqual([]);
   });
 
   it("closes when another screen is shown by a click that sends no press, and writes nothing", async () => {
-    await openStopped();
+    await openPicker();
     const set = await mock("project_label_set", []);
     await openEdit("example-app");
     // The sidebar's button is activated by the page itself, as Enter on it does: no pointerdown reaches the page (WebDriver's keys do not activate a focused button in this WebView).
@@ -2229,28 +2233,34 @@ describe("orca: the label of a project (A-56)", () => {
     const trees = () => [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "main")];
 
     it("keeps the popup and what was typed under the project's new button, and closes it when its row is gone", async () => {
-      await openStopped(orcaOverview([], trees(), studioOnly), {}, 2);
+      await openPicker(orcaOverview([], trees(), studioOnly), {}, 2, "studio");
       await openEdit("studio-1");
       await $(`${POP} input`).setValue("途中");
-      await waitForCalls("orca_stream_open");
-      await sendStream(streamList([], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "feat/x")]));
-      await browser.waitUntil(async () => (await textsOf("#orca-stopped-feed .orca-worktree-branch")).includes("feat/x"), { timeoutMsg: "the list was not drawn again" });
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>(".project-picker input")!;
+        input.value = "studio-1";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await waitForCount(".project-picker .orca-project", 1);
       await expect(editButton("studio-1")).toHaveAttribute("aria-expanded", "true");
       await expect($(POP)).toBeDisplayed();
       await expect($(`${POP} input`)).toHaveValue("途中");
       await expect($(`${POP} input`)).toBeFocused();
-      await sendStream(streamList([], [orcaWorktree("studio-2", "main")]));
-      await waitForCount("#orca-stopped-feed .orca-project", 1);
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>(".project-picker input")!;
+        input.value = "studio-2";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await waitForCount(".project-picker .orca-project", 1);
       await waitForCount(POP, 0);
     });
 
     it("puts the focus on a project's new edit button when the list is drawn again", async () => {
-      await openStopped(orcaOverview([], trees(), studioOnly), {}, 2);
-      await waitForCalls("orca_stream_open");
+      await openPicker(orcaOverview([], trees(), studioOnly), {}, 2, "studio");
       // The E2E app has no window focus, so :focus-visible does not apply and the button would be hidden (and lose the focus) once the inline visibility is gone: keep the old button visible while it holds the focus, and record the calls of focus() of the page.
       await browser.execute(() => {
         const w = window as unknown as { __oldButton: HTMLElement; __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[]; __focus: HTMLElement["focus"] };
-        const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
+        const button = document.querySelector<HTMLElement>('.project-picker .orca-label-edit[data-label-project="proj_studio-2"]')!;
         button.style.visibility = "visible";
         button.focus();
         w.__oldButton = button;
@@ -2263,11 +2273,15 @@ describe("orca: the label of a project (A-56)", () => {
         };
       });
       try {
-        await sendStream(streamList([], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "feat/x")]));
-        await browser.waitUntil(async () => (await textsOf("#orca-stopped-feed .orca-worktree-branch")).includes("feat/x"), { timeoutMsg: "the list was not drawn again" });
+        await browser.execute(() => {
+          const input = document.querySelector<HTMLInputElement>(".project-picker input")!;
+          input.value = "studio-2";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await waitForCount(".project-picker .orca-project", 1);
         const result = await browser.execute(() => {
           const w = window as unknown as { __focusCalls: { project: string | null; connected: boolean; replaced: boolean; inline: string }[] };
-          const button = document.querySelector<HTMLElement>('#orca-stopped-feed .orca-label-edit[data-label-project="proj_studio-2"]')!;
+          const button = document.querySelector<HTMLElement>('.project-picker .orca-label-edit[data-label-project="proj_studio-2"]')!;
           return { calls: w.__focusCalls.filter((c) => c.project === "proj_studio-2" && c.connected && c.replaced), inline: button.style.visibility };
         });
         expect(result.calls).toEqual([{ project: "proj_studio-2", connected: true, replaced: true, inline: "visible" }]);
@@ -2281,12 +2295,12 @@ describe("orca: the label of a project (A-56)", () => {
     });
 
     it("draws a label again when the labels change", async () => {
-      await openStopped(orcaOverview([], trees(), studioOnly), {}, 2);
+      await openPicker(orcaOverview([], trees(), studioOnly), {}, 2, "studio");
       await mock("project_label_set", [labelOf("studio-2", "Studio")]);
       await openEdit("studio-2");
       await $(`${POP} input`).setValue("本番");
       await $(`${POP} .text-btn.primary`).click();
-      await waitForCount("#orca-stopped-feed .project-label", 1);
+      await waitForCount(".project-picker .project-label", 1);
       expect((await marks()).map((m) => m[1])).toEqual([null, "本番"]);
     });
   });
@@ -2320,14 +2334,15 @@ describe("orca: the label of a project in the work (A-56)", () => {
 
 describe("orca: add a project (A-38)", () => {
   const HERE = "orca_project_add_here";
-  const add = () => $("#orca-add");
+  const plus = () => $("#orca-ptabbar .orca-pplus");
   const pop = () => $('.orca-add-pop[role="dialog"]');
   const pick = () => $(".orca-add-pop .orca-add-pick");
-  // The page's own press of the button (the driver's click focuses the button after the page's handler ran, which no real press does).
   async function press() {
+    await plus().click();
+    await expect($(".project-picker")).toBeDisplayed();
     await browser.execute(
       (id) => {
-        if (window.__e2e_once__(id)) document.getElementById("orca-add")!.click();
+        if (window.__e2e_once__(id)) document.querySelector<HTMLElement>(".project-picker-add")!.click();
       },
       onceId(),
     );
@@ -2346,20 +2361,17 @@ describe("orca: add a project (A-38)", () => {
     );
   const withNew = () => orcaOverview(sample(), [...worktrees(), orcaWorktree("example-new", "main")]);
 
-  it("has the button at the right end of the projects heading row, with a label, and opens the popup under it", async () => {
+  it("opens the popup from .project-picker-add inside the project picker, anchored to .orca-pplus", async () => {
     await openOrca();
-    await expect(add()).toHaveAttribute("aria-label", "プロジェクトを追加");
-    await expect(add()).toHaveAttribute("aria-haspopup", "dialog");
-    expect(await count("#orca-add svg")).toBe(1);
-    expect(await count("#orca-projects-head #orca-add")).toBe(1);
-    expect(await count("#orca-header #orca-add")).toBe(0);
+    await expect($("#orca-add")).not.toExist();
     await expect(pop()).not.toExist();
     await press();
+    await expect($(".project-picker")).not.toExist();
     await expect(pop()).toHaveAttribute("aria-label", "プロジェクトを追加");
-    await expect(add()).toHaveAttribute("aria-expanded", "true");
+    await expect(plus()).toHaveAttribute("aria-expanded", "true");
     const where = await browser.execute(() => {
       const p = document.querySelector(".orca-add-pop")!.getBoundingClientRect();
-      const b = document.getElementById("orca-add")!.getBoundingClientRect();
+      const b = document.querySelector("#orca-ptabbar .orca-pplus")!.getBoundingClientRect();
       return { belowButton: p.top >= b.bottom, inside: p.right <= innerWidth && p.left >= 0 };
     });
     expect(where).toEqual({ belowButton: true, inside: true });
@@ -2401,7 +2413,10 @@ describe("orca: add a project (A-38)", () => {
     expect(await callsOf(here)).toHaveLength(1);
     await expect(pop()).not.toExist();
     expect((await waitForCalls(read))[0]).toMatchObject({ scope: "full" });
-    await expect($("#orca-list .orca-stopped-toggle")).toHaveText("起動していない 1 件");
+    await plus().click();
+    await $(".project-picker input").setValue("example-new");
+    await expect($('.project-picker .orca-project[data-key="proj_example-new"]')).toBeDisplayed();
+    await browser.keys("Escape");
     await expect($(CARDS)).not.toExist();
   });
 
@@ -2665,7 +2680,7 @@ describe("orca: add a project (A-38)", () => {
       await close();
       await expect(dialog()).not.toExist();
       expect(await browser.execute(() => (document.getElementById("content") as HTMLElement).inert)).toBe(false);
-      expect(await browser.execute(() => document.activeElement?.id)).toBe("orca-add");
+      expect(await browser.execute(() => document.activeElement?.classList.contains("orca-pplus") ?? false)).toBe(true);
     }
     expect(await callsOf(added)).toEqual([]);
     await expect($(CARDS)).not.toExist();

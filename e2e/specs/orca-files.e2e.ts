@@ -1526,10 +1526,7 @@ describe("orca: files and editor (A-18)", () => {
       extra,
     );
 
-  const pickIdle = async () => {
-    await $("#orca-list .orca-stopped-toggle").click();
-    await selectProject("example-idle");
-  };
+  const pickIdle = () => selectProject("example-idle");
 
   it("shows the main worktree of the selected project when it has no tab, and the selected tab's worktree once a project with a tab is selected", async () => {
     await openOrca(withIdle(), { orca_terminal_read: ["$"], orca_files_list: root() });

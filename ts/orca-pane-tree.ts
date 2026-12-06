@@ -3,7 +3,6 @@ import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import { tag } from "./dom.js";
 import { BRANCH_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG } from "./icons.js";
-import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { FilesMode } from "./orca-files.js";
 import { MIN_SHARE } from "./orca-panes.js";
 
@@ -22,7 +21,6 @@ export interface PaneModel {
   terminal: boolean;
   editor: boolean;
   plusDisabled: boolean;
-  listOpen: boolean;
 }
 export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; direction: Direction; children: TreeModel[]; sizes: number[] };
 
@@ -35,7 +33,6 @@ export interface GroupBarDrop {
 export interface TreeHandlers {
   plus: (anchor: Element, pane: string) => void;
   paneTool?: (pane: string, mode: FilesMode) => void;
-  list: () => void;
   focus: (pane: string) => void;
   move: (tab: string, pane: string, edge: Edge) => void;
   reorder: (tab: string, pane: string, before: string | null) => void;
@@ -57,7 +54,6 @@ interface PaneEl {
   plus: HTMLButtonElement;
   tools: HTMLElement;
   title: HTMLElement;
-  list: HTMLButtonElement;
   empty: HTMLElement;
   host: HTMLElement;
   editor: HTMLElement;
@@ -121,8 +117,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     plus.setAttribute("aria-haspopup", "menu");
     plus.innerHTML = PLUS_SVG;
     plus.onclick = () => handlers.plus(plus, id);
-    const list = listToggle("プロジェクト一覧", () => handlers.list());
-    tabbar.append(list, strip, plus);
+    tabbar.append(strip, plus);
     const tools = tag("div", "orca-pane-tools");
     const title = tag("span", "orca-pane-title");
     tools.append(title);
@@ -165,10 +160,10 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       e.preventDefault();
       handlers.menu(tab, tab.dataset.tab!, id);
     });
-    return { el, tabbar, strip, plus, tools, title, list, empty, host: termHost, editor, key: null, tabCount: 0 };
+    return { el, tabbar, strip, plus, tools, title, empty, host: termHost, editor, key: null, tabCount: 0 };
   }
 
-  function drawPane(p: PaneEl, m: PaneModel, edge: boolean) {
+  function drawPane(p: PaneEl, m: PaneModel) {
     p.el.dataset.focused = String(m.focused);
     if (p.key !== m.key) {
       p.key = m.key;
@@ -184,8 +179,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     p.host.hidden = !m.terminal;
     p.editor.hidden = !m.editor;
     p.plus.disabled = m.plusDisabled;
-    p.list.hidden = !edge || m.listOpen;
-    drawListToggle(p.list, m.listOpen);
   }
 
   function build(tree: TreeModel): HTMLElement {
@@ -391,8 +384,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
         top.style.flexGrow = "";
         drawSizes(tree, top);
       }
-      const left = leftEdge(tree);
-      for (const m of models) drawPane(paneEls.get(m.id)!, m, m === left);
+      for (const m of models) drawPane(paneEls.get(m.id)!, m);
       return new Map(models.map((m) => [m.id, paneEls.get(m.id)!.host]));
     },
     editorHostOf(id: string) {

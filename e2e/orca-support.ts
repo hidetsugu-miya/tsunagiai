@@ -97,7 +97,7 @@ export const project = (name: string) => $(`//*[@id="orca-list"]//button[contain
 export async function selectProject(name: string) {
   const openTab = $(`//*[@id="orca-ptabs"]//div[contains(@class,"orca-ptab")][.//span[@class="orca-ptab-title"][. = "${name}"]]//button[contains(@class,"orca-ptab-btn")]`);
   const pickerItem = $(`//div[contains(@class,"project-picker")]//button[contains(@class,"orca-project")][.//span[@class="orca-project-name"][. = "${name}"]]`);
-  // One round trip: wait out a pending read of the list, then press the open tab, else the shown row of the stopped list, in the page (their handlers are `onclick`, and a repeated run presses the same tab again).
+  // One round trip: wait out a pending read of the list, then press the open tab in the page (its handler is `onclick`, and a repeated run presses the same tab again).
   let pressed = "pending";
   await browser.waitUntil(async () => {
     pressed = await browser.execute((title) => {
@@ -106,11 +106,6 @@ export async function selectProject(name: string) {
       const tab = named(document.querySelectorAll('#orca-ptabs div[class*="orca-ptab"]'), ".orca-ptab-title")?.querySelector<HTMLElement>('button[class*="orca-ptab-btn"]');
       if (tab) {
         tab.click();
-        return "pressed";
-      }
-      const row = named(document.querySelectorAll('#orca-stopped-feed button[class*="orca-project"]'), ".orca-project-name") as HTMLElement | undefined;
-      if (row && row.getClientRects().length > 0 && row.checkVisibility({ checkVisibilityCSS: true })) {
-        row.click();
         return "pressed";
       }
       return "none";
