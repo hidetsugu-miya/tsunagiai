@@ -3,6 +3,7 @@ import { composing, partMatcher, tag } from "./dom.js";
 import { AGENT_SVG, CHECK_SVG, CLAUDE_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SCRATCHPAD_SVG, SEARCH_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { closeMenu, showMenu } from "./menu.js";
 import type { GroupOf } from "./project-groups.js";
+import { closeLabelEdit, keepLabelEditFocus, labelEditButton, labelNode, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 
 export function groupDot(group: GroupOf) {
   const dot = tag("span", "orca-group-dot");
@@ -94,6 +95,7 @@ function kindButton(kind: Kind) {
 
 export interface PickerOptions {
   multiple?: boolean;
+  editableLabels?: boolean;
   groupName?: (first: string) => string;
   addProject?: () => void;
   worktreesOf?: (project: ProjectRow) => PickerWorktree[];
@@ -104,6 +106,7 @@ const idOf = (p: ProjectRow) => `${p.environment ?? ""}\n${p.key}`;
 
 export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: PickedProject[], groupName: string) => void, options: PickerOptions = {}) {
   const multiple = options.multiple === true;
+  const editableLabels = options.editableLabels === true;
   const groupNameOf = (first: ProjectRow) => options.groupName?.(first.name) ?? first.name;
   const pop = tag("div", "project-picker");
   pop.setAttribute("role", "menu");
@@ -327,13 +330,17 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     const re = partMatcher(input.value);
     shown = re === null ? [] : projects.filter((p) => re.test(p.name));
     clear.hidden = input.value === "";
+    const top = list.scrollTop;
+    const restoreLabelEdit = editableLabels ? keepLabelEditFocus() : () => {};
     if (projects.length === 0 || (re !== null && shown.length === 0)) {
       list.replaceChildren(tag("div", "feed-empty", projects.length === 0 ? "プロジェクトがありません" : "一致するプロジェクトがありません"));
+      if (editableLabels) syncLabelEdit();
       return;
     }
     list.replaceChildren(
       ...shown.map((project) => {
-        const row = projectButton(project, re);
+        const item = editableLabels ? { ...project, label: labelNode(project.environment, project.key) } : project;
+        const row = projectButton(item, re);
         if (multiple) {
           row.setAttribute("role", "menuitemcheckbox");
           row.prepend(tag("span", "picker-check"));
@@ -343,10 +350,16 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
           row.setAttribute("role", "menuitem");
           row.onclick = () => take([project]);
         }
-        return row;
+        if (!editableLabels) return row;
+        const wrap = tag("div", "orca-proj");
+        wrap.append(row, labelEditButton(project.environment, project.key));
+        return wrap;
       }),
     );
+    list.scrollTop = top;
     mark(false);
+    restoreLabelEdit();
+    if (editableLabels) syncLabelEdit();
   };
   input.oninput = () => {
     at = 0;
@@ -382,6 +395,10 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   };
   draw();
   drawChosen();
-  showMenu(anchor, pop, undefined, undefined, true);
+  const stopLabels = editableLabels ? onProjectLabelsChange(() => draw()) : null;
+  showMenu(anchor, pop, undefined, undefined, true, () => {
+    stopLabels?.();
+    if (editableLabels) closeLabelEdit();
+  });
   input.focus();
 }

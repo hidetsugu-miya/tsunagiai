@@ -93,7 +93,6 @@ function ensureTree(): PaneTreeInstance {
       focusPane(pane);
       host.toggleRightPane(mode);
     },
-    list: () => {},
     focus: (pane) => focusPane(pane),
     move: (tab, pane, edge) => runPaneOp({ kind: "move", tab, pane, edge }),
     reorder: (tab, pane, before) => {
@@ -624,7 +623,6 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): Tre
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
     editor: sel !== undefined && isDocument(sel),
     plusDisabled: plusOff(),
-    listOpen: true,
   };
   return { kind: "pane", pane };
 }
@@ -650,7 +648,6 @@ function draw() {
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
           editor: tabs[0] !== undefined && isDocument(tabs[0]),
           plusDisabled: plusOff(),
-          listOpen: true,
         },
       };
   hosts = wt.drawTree(model);

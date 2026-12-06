@@ -1,7 +1,7 @@
 
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
 import { boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, setClock, settle, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
-import { ANTIGRAVITY, antigravity, CLAUDE, claudeAgent, claudeTab, created, dragDivider, expectCount, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, PANE, pickItem, pickProject, plus, plusIn, pressed, pressPlus, project, projectTab, reply, reread, sample, SCRATCHPAD, screenText, select, selectedTab, selectProject, showAgain, stopped, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, working, worktrees } from "../orca-support";
+import { ANTIGRAVITY, antigravity, CLAUDE, claudeAgent, claudeTab, created, dragDivider, expectCount, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, PANE, pickItem, pickProject, plus, plusIn, pressed, pressPlus, projectTab, reply, reread, sample, SCRATCHPAD, screenText, select, selectedTab, selectProject, showAgain, stopped, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, working, worktrees } from "../orca-support";
 
 const startedRow = () => orcaRow("example-api", "main", "Write the docs", { paneKey: "tab_new:leaf_1", handle: "term_new" });
 const createdTerminal = () => orcaTerminal("example-api", "zsh", { handle: "term_new_sh" });
@@ -33,7 +33,8 @@ describe("orca", () => {
     expect(await marked()).toBe(true);
     await $("#nav-orca").click();
     await expect($("#orca")).toBeDisplayed();
-    await expect($("#orca-projects-title")).toHaveText("作業中");
+    await expect($("#orca-projects")).not.toExist();
+    await expect($("#orca-stopped")).not.toExist();
     await expect($("#orca-bell")).not.toExist();
     await expect($("#orca-search-open")).not.toExist();
     expect(await count("#orca-feed .orca-active")).toBe(3);
@@ -51,15 +52,15 @@ describe("orca", () => {
           last: last.id,
         };
       });
-    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", ...studio }));
     await showAgain();
     await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Orca is not running");
-    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "missing" }));
     await showAgain();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
-    expect(await absent()).toEqual({ gone: [], prev: "orca-stopped", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
   });
 
   it("makes the header of the list, the upper tab bar and the bar of a pane a place to drag the window by", async () => {
@@ -365,7 +366,7 @@ describe("orca", () => {
     expect(box.plusLeft).toBeGreaterThanOrEqual(box.tabsRight - 1);
     expect(box.plusRight).toBeLessThanOrEqual(box.barRight);
     const barOrder = await browser.execute(() => [...document.querySelector(".orca-tabbar")!.children].map((e) => e.className));
-    expect(barOrder).toEqual(["icon-btn list-toggle", "orca-tabs", "icon-btn orca-plus"]);
+    expect(barOrder).toEqual(["orca-tabs", "icon-btn orca-plus"]);
     expect(await count(".orca-tabs .orca-tab")).toBe(0);
     await expect($(".orca-term")).not.toBeDisplayed();
     await expect($(".orca-empty")).toHaveText("プロジェクトを選んでください");
@@ -1082,7 +1083,7 @@ describe("orca", () => {
 describe("orca: closing the list (A-23)", () => {
   const rect = (selector: string) => browser.execute((q) => {
     const r = document.querySelector(q)!.getBoundingClientRect();
-    return { left: r.left, right: r.right, width: r.width };
+    return { left: r.left, top: r.top, right: r.right, width: r.width };
   }, selector);
 
   it("has the button first in the header of the list, open", async () => {
@@ -1094,7 +1095,8 @@ describe("orca: closing the list (A-23)", () => {
     expect(await classOf("#orca-list-toggle")).toContain("icon-btn");
     const [toggle, header] = await Promise.all(["#orca-list-toggle", "#orca-header"].map(rect));
     expect(toggle.left - header.left).toBeLessThan(10);
-    await expect($(".orca-tabbar .list-toggle")).not.toBeDisplayed();
+    await expect($("#orca-ptab-list-toggle")).not.toBeDisplayed();
+    expect(await count(".orca-tabbar .list-toggle")).toBe(0);
   });
 
   it("closes the list with its divider, widens the work pane, and opens the list again at the width it had", async () => {
@@ -1102,28 +1104,30 @@ describe("orca: closing the list (A-23)", () => {
     await dragDivider(0.4);
     const before = await rect("#orca-list");
     expect(before.width / (await rect("#orca")).width).toBeCloseTo(0.4, 2);
-    const openLeft = (await rect("#orca-list-toggle")).left;
+    const openRect = await rect("#orca-list-toggle");
     await $("#orca-list-toggle").click();
     await expect($("#orca-list")).not.toBeDisplayed();
     await expect($("#orca-split")).not.toBeDisplayed();
     const [screen, work] = await Promise.all(["#orca", "#orca-work"].map(rect));
     expect(work.left).toBeCloseTo(screen.left, 0);
-    const closed = $(".orca-tabbar .list-toggle");
+    const closed = $("#orca-ptab-list-toggle");
     await expect(closed).toBeDisplayed();
     await expect(closed).toHaveAttribute("aria-expanded", "false");
     await expect(closed).toHaveAttribute("aria-label", "プロジェクト一覧");
-    const [button, tabs, bar] = await Promise.all([".orca-tabbar .list-toggle", ".orca-tabs", ".orca-tabbar"].map(rect));
+    const [button, tabs, bar] = await Promise.all(["#orca-ptab-list-toggle", "#orca-ptabs", "#orca-ptabbar"].map(rect));
     expect(button.left).toBeGreaterThanOrEqual(bar.left);
     expect(button.right).toBeLessThanOrEqual(tabs.left + 1);
-    expect(Math.abs(button.left - openLeft)).toBeLessThanOrEqual(1);
-    expect(await browser.execute(() => document.querySelector(".orca-tabbar")!.firstElementChild!.classList.contains("list-toggle"))).toBe(true);
+    expect(Math.abs(button.left - openRect.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(button.top - openRect.top)).toBeLessThanOrEqual(1);
+    expect(await browser.execute(() => document.querySelector("#orca-ptabbar")!.firstElementChild!.id)).toBe("orca-ptab-list-toggle");
+    expect(await count(".orca-tabbar .list-toggle")).toBe(0);
     await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
     await expect($("#sidebar")).toBeDisplayed();
     await closed.click();
     await expect($("#orca-list")).toBeDisplayed();
     await expect($("#orca-split")).toBeDisplayed();
     await expect($("#orca-list-toggle")).toHaveAttribute("aria-expanded", "true");
-    await expect($(".orca-tabbar .list-toggle")).not.toBeDisplayed();
+    await expect($("#orca-ptab-list-toggle")).not.toBeDisplayed();
     expect((await rect("#orca-list")).width).toBeCloseTo(before.width, 0);
     await expect($("#orca-split")).toHaveAttribute("aria-valuenow", "40");
   });
@@ -1144,14 +1148,14 @@ describe("orca: closing the list (A-23)", () => {
   it("gives the focus to the button that is shown after a press", async () => {
     await openOrca();
     await $("#orca-list-toggle").click();
-    await browser.execute(() => document.querySelector<HTMLElement>(".orca-tabbar .list-toggle")!.focus());
+    await browser.execute(() => document.querySelector<HTMLElement>("#orca-ptab-list-toggle")!.focus());
     // The harness's synthesized Enter does not run the default action of a button (the keydown and keyup come, the keypress does not), so the focused button is clicked, as the keyboard would.
     await browser.execute(() => (document.activeElement as HTMLElement).click());
     await expect($("#orca-list")).toBeDisplayed();
     expect(await browser.execute(() => document.activeElement?.id)).toBe("orca-list-toggle");
     await browser.execute(() => (document.activeElement as HTMLElement).click());
     await expect($("#orca-list")).not.toBeDisplayed();
-    expect(await browser.execute(() => document.activeElement?.classList.contains("list-toggle"))).toBe(true);
+    expect(await browser.execute(() => document.activeElement?.id)).toBe("orca-ptab-list-toggle");
     expect(await browser.execute(() => (document.activeElement as HTMLElement).offsetParent !== null)).toBe(true);
   });
 });
@@ -1215,112 +1219,14 @@ describe("orca: projects", () => {
       terminals: [orcaTerminal("example-app", "zsh")],
     });
 
-  const stoppedLink = () => $("#orca-list .orca-stopped-toggle");
-  const stoppedListed = () => browser.execute(() => [...document.querySelectorAll("#orca-stopped .orca-stopped-toggle, #orca-stopped-feed .orca-project-name")].map((n) => n.textContent));
-
-  it("leaves out the projects that are not running, and draws under the active sessions a link with their number", async () => {
+  it("holds only the header, active session feed and dock in #orca-list, with no #orca-projects or #orca-stopped", async () => {
     await openOrca(withTerminals());
     expect(await count("#orca-feed .orca-active")).toBe(4);
-    expect(await stoppedListed()).toEqual(["起動していない 1 件"]);
-    await expect(stoppedLink()).toHaveAttribute("aria-expanded", "false");
-    await expect($("#orca-list .orca-project[data-key=\"proj_example-idle\"]")).not.toExist();
-  });
-
-  it("opens the projects that are not running under the link, which then hides them, and keeps it through a read", async () => {
-    await openOrca(withTerminals(), timers({ orcaClock: 1000 }));
-    await stoppedLink().click();
-    await expect(stoppedLink()).toHaveAttribute("aria-expanded", "true");
-    expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
-    const overview = await mock("orca_overview", withTerminals());
-    await waitForCalls(overview);
-    await settle();
-    expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
-    await stoppedLink().click();
-    expect(await stoppedListed()).toEqual(["起動していない 1 件"]);
-  });
-
-  const boxes = () =>
-    browser.execute(() => {
-      const r = (id: string) => {
-        const { top, bottom, height } = document.getElementById(id)!.getBoundingClientRect();
-        return { top, bottom, height };
-      };
-      const region = document.getElementById("orca-stopped-feed")!;
-      return { list: r("orca-list"), feed: r("orca-feed"), bar: r("orca-stopped-bar"), stopped: r("orca-stopped"), region: r("orca-stopped-feed"), dock: r("orca-dock"), scrolls: region.scrollHeight > region.clientHeight };
-    });
-
-  it("fixes the link at the bottom of the list, under the active sessions, and opens the others under it while the active ones stay in view (A-8)", async () => {
-    await openOrca(withTerminals());
-    const closed = await boxes();
-    const closedBottom = closed.dock.height > 0 ? closed.dock.top : closed.list.bottom;
-    expect(closed.stopped.bottom).toBeLessThanOrEqual(closedBottom + 1);
-    expect(closed.stopped.bottom).toBeGreaterThan(closedBottom - 12);
-    expect(closed.bar.top).toBeGreaterThanOrEqual(closed.feed.bottom - 1);
-    await stoppedLink().click();
-    await expect($("#orca-stopped-feed")).toBeDisplayed();
-    const open = await boxes();
-    const openBottom = open.dock.height > 0 ? open.dock.top : open.list.bottom;
-    expect(open.stopped.bottom).toBeLessThanOrEqual(openBottom + 1);
-    expect(open.stopped.bottom).toBeGreaterThan(openBottom - 12);
-    expect(open.bar.top).toBeGreaterThanOrEqual(open.feed.bottom - 1);
-    expect(open.region.top).toBeGreaterThanOrEqual(open.bar.bottom - 1);
-    expect(await count("#orca-feed .orca-active")).toBe(4);
-    expect(await count("#orca-stopped-feed .orca-project")).toBe(1);
-  });
-
-  it("limits the opened region to half the height of the list, and scrolls it by itself", async () => {
-    const idle = Array.from({ length: 40 }, (_, i) => orcaWorktree(`example-idle-${String(i).padStart(2, "0")}`, "main"));
-    await openOrca(orcaOverview(sample(), [...worktrees(), ...idle]));
-    await expect(stoppedLink()).toHaveText("起動していない 40 件");
-    await stoppedLink().click();
-    const open = await boxes();
-    expect(open.stopped.height).toBeLessThanOrEqual(open.list.height / 2 + 1);
-    expect(open.scrolls).toBe(true);
-    expect(open.feed.height).toBeGreaterThan(0);
-    const moved = await browser.execute(() => {
-      const region = document.getElementById("orca-stopped-feed")!;
-      const feed = document.getElementById("orca-feed")!;
-      region.scrollTop = 120;
-      return { region: region.scrollTop, feed: feed.scrollTop };
-    });
-    expect(moved.region).toBeGreaterThan(0);
-    expect(moved.feed).toBe(0);
-    await stoppedLink().click();
-    await expect($("#orca-stopped-feed")).not.toBeDisplayed();
-  });
-
-  it("draws no link when every project is running, and only the link when none is", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()));
-    await expect(stoppedLink()).not.toExist();
+    expect(await browser.execute(() => [...document.getElementById("orca-list")!.children].map((e) => e.id))).toEqual(["orca-header", "orca-feed", "orca-dock"]);
+    await expect($("#orca-projects")).not.toExist();
+    await expect($("#orca-stopped")).not.toExist();
     await openOrca(orcaOverview([], [orcaWorktree("example-idle", "main"), orcaWorktree("example-rest", "main")]));
-    expect(await stoppedListed()).toEqual(["起動していない 2 件"]);
     await expect($("#orca-feed .feed-empty")).toHaveText("作業中のセッションがありません");
-  });
-
-  it("removes the selected project from the stopped list while it is selected", async () => {
-    await openOrca(withTerminals());
-    await stoppedLink().click();
-    await project("example-idle").click();
-    await expect(projectTab("example-idle")).toHaveAttribute("aria-selected", "true");
-    await expect(stoppedLink()).not.toExist();
-    await selectProject("example-lib");
-    expect(await stoppedListed()).toEqual(["起動していないものを隠す", "example-idle"]);
-  });
-
-  it("puts an icon at the left of the heading 「作業中」, and a line above the row of it", async () => {
-    await openOrca(withTerminals());
-    await expect($("#orca-projects-title")).toHaveText("作業中");
-    expect(await count("#orca-projects-head .orca-list-head svg")).toBe(1);
-    const look = await browser.execute(() => {
-      const projects = getComputedStyle(document.getElementById("orca-projects")!);
-      const icon = document.querySelector("#orca-projects-head .orca-list-head svg")!.getBoundingClientRect();
-      const head = document.querySelector("#orca-projects-head .orca-list-head")!.getBoundingClientRect();
-      return { line: projects.borderTopWidth, style: projects.borderTopStyle, iconLeft: icon.left, headLeft: head.left, iconWidth: icon.width };
-    });
-    expect(look.line).toBe("1px");
-    expect(look.style).toBe("solid");
-    expect(look.iconWidth).toBeGreaterThan(0);
-    expect(look.iconLeft).toBeLessThan(look.headLeft + 40);
   });
 
   it("does not draw the list again when only the time of activity of a project moved", async () => {
@@ -1411,8 +1317,7 @@ describe("orca: projects", () => {
 
   it("says a project has no session, with the tab strip empty", async () => {
     await openOrca(withTerminals());
-    await $("#orca-list .orca-stopped-toggle").click();
-    await project("example-idle").click();
+    await selectProject("example-idle");
     await expect($(".orca-empty")).toBeDisplayed();
     await expect($(".orca-empty")).toHaveText("セッションはありません");
     await expect($(".orca-tabs")).toBeDisplayed();
@@ -1466,12 +1371,11 @@ describe("orca: projects", () => {
       await openOrca(value, fixtures);
     };
 
-    it("always shows the work list with heading 「作業中」, the add button, and stopped projects below", async () => {
+    it("always shows the work list with no #orca-projects or #orca-stopped", async () => {
       await openOrca(read());
       await expect($("#nav-orca .nav-count")).toHaveText("1");
-      await expect($("#orca-projects-title")).toHaveText("作業中");
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-projects-head > *")].map((e) => e.id || e.className.split(" ")[0]))).toEqual(["orca-list-head", "orca-add"]);
-      await expect($("#orca-stopped")).toBeDisplayed();
+      await expect($("#orca-projects")).not.toExist();
+      await expect($("#orca-stopped")).not.toExist();
       expect(await count("#orca-feed .orca-project")).toBe(0);
       expect(await count("#orca-feed .orca-active")).toBe(5);
     });
@@ -1750,23 +1654,6 @@ describe("orca: projects", () => {
     });
   });
 
-  describe("the worktrees under a stopped project (A-8)", () => {
-    it("selects a project that has no session by its worktree's row, and says it has none", async () => {
-      await openOrca(orcaOverview([], [orcaWorktree("example-lib", "main")]));
-      await $("#orca-stopped .orca-stopped-toggle").click();
-      const row = $('#orca-stopped-feed .orca-worktree[data-worktree="/work/example-lib"]');
-      await expect(row).toHaveAttribute("aria-pressed", "false");
-      await row.click();
-      await expect(projectTab("example-lib")).toHaveAttribute("aria-selected", "true");
-      await expect($(".orca-empty")).toHaveText("セッションはありません");
-    });
-
-    it("draws the rows of the projects that are not running under their link", async () => {
-      await openOrca(orcaOverview([orcaRow("example-app", "main", "Write the docs")], [orcaWorktree("example-app", "main"), orcaWorktree("example-notes", "develop"), orcaWorktree("example-notes", "feat/n", { path: "/work/example-notes-n" })]));
-      await $("#orca-stopped .orca-stopped-toggle").click();
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-stopped-feed .orca-worktree")].map((r) => r.querySelector(".orca-worktree-branch")!.textContent))).toEqual(["develop", "feat/n"]);
-    });
-  });
   it("closes a session in Orca with its handle and the target, reads the list, and keeps the selection when another tab is closed", async () => {
     await openOrca(withTerminals());
     await selectProject("example-app");

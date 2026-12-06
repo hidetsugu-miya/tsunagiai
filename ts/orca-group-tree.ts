@@ -1,5 +1,6 @@
 import { $, tag } from "./dom.js";
 import { CLOSE_SVG, PLUS_SVG, POPOUT_SVG } from "./icons.js";
+import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { closeGroupEdit, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
 import { statusIcon } from "./orca-status.js";
@@ -9,12 +10,14 @@ const DRAG_PX = 5;
 export interface GroupPaneModel {
   tabs: GroupTab[];
   selected: string | null;
+  listOpen: boolean;
 }
 
 export interface GroupTreeHandlers {
   select: (tab: GroupTab) => void;
   close: (tab: GroupTab) => void;
   plus: (anchor: Element) => void;
+  list: () => void;
   edit: (tab: GroupTab, anchor: HTMLElement) => void;
   menu: (tab: GroupTab, anchor: HTMLElement) => void;
   reorder: (tab: string, before: string | null) => void;
@@ -24,6 +27,7 @@ export interface GroupTreeHandlers {
 interface GroupPaneEl {
   el: HTMLElement;
   bar: HTMLElement;
+  list: HTMLButtonElement;
   strip: HTMLElement;
   body: HTMLElement;
   panesHost: HTMLElement;
@@ -126,6 +130,8 @@ function newGroupPane(): GroupPaneEl {
   const bar = tag("div", "orca-gpane-bar");
   bar.id = "orca-ptabbar";
   bar.setAttribute("data-tauri-drag-region", "");
+  const list = listToggle("プロジェクト一覧", () => handlers.list());
+  list.id = "orca-ptab-list-toggle";
   const strip = tag("div", "orca-ptabs");
   strip.id = "orca-ptabs";
   strip.setAttribute("role", "tablist");
@@ -137,7 +143,7 @@ function newGroupPane(): GroupPaneEl {
   plus.innerHTML = PLUS_SVG;
   plus.onclick = () => handlers.plus(plus);
 
-  bar.append(strip, plus);
+  bar.append(list, strip, plus);
 
   const body = tag("div", "orca-gpane-body");
   body.id = "orca-body";
@@ -151,11 +157,12 @@ function newGroupPane(): GroupPaneEl {
 
   strip.addEventListener("pointerdown", startTabDrag);
 
-  return { el, bar, strip, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { el, bar, list, strip, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
 function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
-
+  p.list.hidden = m.listOpen;
+  drawListToggle(p.list, m.listOpen);
   const tabs = m.tabs.map((t) => ({ ...t, selected: t.id === m.selected }));
   const next = JSON.stringify(tabs);
   if (next !== p.drawn) {
@@ -297,5 +304,5 @@ export function initGroupTree(host: HTMLElement, on: GroupTreeHandlers) {
   handlers = on;
   pane = newGroupPane();
   root.replaceChildren(pane.el);
-  drawGroupTree({ tabs: [], selected: null });
+  drawGroupTree({ tabs: [], selected: null, listOpen: true });
 }

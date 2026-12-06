@@ -1251,9 +1251,6 @@ describe("orca: definition (A-34)", () => {
   async function openWithoutSession() {
     await openOrca(orcaOverview([], [orcaWorktree("example-app", "main")]), { orca_files_list: root(), orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, lsp_server_for: "ruby", ...timers({ orcaClock: 600000 }) });
     await mock("lsp_settings", rubyOnly());
-    // example-app is not running (A-8), so the list keeps it under the link: open the link unless it is open already, because pressing it again closes it.
-    const link = $("#orca-list .orca-stopped-toggle");
-    if ((await link.getAttribute("aria-expanded")) !== "true") await link.click();
     await selectProject("example-app");
     await filesToggle().click();
     await waitForCount("#orca-files-tree .orca-file", 2);

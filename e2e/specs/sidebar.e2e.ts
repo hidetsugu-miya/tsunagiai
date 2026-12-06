@@ -796,7 +796,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#orca-list-toggle").click();
     await expect(popup).not.toBeDisplayed();
     await expect(tileOf("claude:u1")).toHaveAttribute("aria-expanded", "false");
-    await $(".orca-tabbar .list-toggle").click();
+    await $("#orca-ptab-list-toggle").click();
     await tileOf("claude:u1").click();
     await expect(popup).toBeDisplayed();
     await $("#nav-todo").click();

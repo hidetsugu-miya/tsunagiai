@@ -112,7 +112,6 @@ export const FONT_SVG = icon("font", '<path d="M5 19L12 5l7 14M8 14h8"/>');
 export const UPDATE_SVG = icon("update", '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>');
 export const LOG_SVG = icon("log", '<path d="M5 6h14M5 12h14M5 18h9"/>');
 export const FOLDER_PLUS_SVG = icon("folder-plus", '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 10v6M9 13h6"/>');
-export const PROJECT_FOLDER_SVG = icon("project-folder", '<circle cx="12" cy="13" r="2"/><path d="M14 13h3M7 13h3"/><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2z"/>');
 export const BELL_SVG = icon("bell", '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>');
 export const SIDEBAR_RIGHT_SVG = icon("sidebar-right", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>');
 export const ASK_SVG = icon("ask", '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>');

@@ -36,8 +36,8 @@ import { currentScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
-import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker, projectButton } from "./orca-project-picker.js";
-import { keepLabelEditFocus, labelEditButton, labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
+import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker } from "./orca-project-picker.js";
+import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 import { todoState } from "./todo-data.js";
@@ -102,7 +102,6 @@ let lastTry = 0;
 let filesAt = Date.now();
 // In memory only, so the pane is open again when the app starts (A-23).
 let listOpen = true;
-let stoppedOpen = false;
 let editing: { id: string; value: string } | null = null;
 // A draw of the list moves this very element into the new row, so that the caret, the selection and the focus stay. `redrawing` is true while the list is being drawn: a blur then is the move and no cancel.
 let titleField: HTMLInputElement | null = null;
@@ -515,26 +514,6 @@ function readFailed(place: string | null) {
   return place === null && here?.state === "failed";
 }
 
-function worktreesOf(key: string, environment: string | null) {
-  const own = mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment && !w.archived);
-  return [...own.filter((w) => w.isMain), ...own.filter((w) => !w.isMain)];
-}
-
-const newestRow = (w: OrcaWorktree) => mix.rows.find((r) => r.path === w.path && placeOf(r) === placeOf(w) && r.paneKey !== null && rowTabId(r) !== null);
-
-let newestDrawn = null as Map<OrcaWorktree, OrcaRow | undefined> | null;
-const newestOf = (w: OrcaWorktree) => {
-  const drawn = newestDrawn;
-  return drawn?.has(w) ? drawn.get(w) : newestRow(w);
-};
-
-let pickedAt: { path: string; environment: string | null } | null = null;
-function findPickedAt() {
-  const id = selectedTab();
-  const tab = id === null || projectKey === null || pickedProject() === null ? undefined : activeTabs().find((x) => x.id === id);
-  pickedAt = tab === undefined || isDocument(tab) ? null : { path: tab.path, environment: tab.environment };
-}
-
 // `agent` comes from Orca (its `agentType`), so it is only ever an attribute.
 function agentIcon(agent: string | null | undefined) {
   const claude = agent === "claude";
@@ -551,28 +530,6 @@ function terminalIcon() {
   icon.setAttribute("aria-label", "ターミナル");
   icon.innerHTML = TERMINAL_SVG;
   return icon;
-}
-
-function worktreeNode(key: string, w: OrcaWorktree) {
-  const row = tag("button", "orca-worktree");
-  row.type = "button";
-  const rowKey = `worktree:${placeOf(w) ?? ""}:${w.path}`;
-  row.dataset.key = rowKey;
-  row.dataset.worktree = w.path;
-  row.setAttribute("aria-pressed", String(pickedAt !== null && pickedAt.path === w.path && pickedAt.environment === placeOf(w)));
-  const session = newestOf(w);
-  row.append(statusIcon(w.status), tag("span", "orca-worktree-branch", w.gitBranch || w.branch));
-  if (session !== undefined) row.append(agentIcon(session.agent));
-  row.onclick = () => (session === undefined ? selectProject(key) : selectSession(key, rowTabId(session)!));
-  row.oncontextmenu = (e) => {
-    e.preventDefault();
-    const now = newestRow(w);
-    const tab = now === undefined ? undefined : tabsOf(key, placeOf(w)).find((x) => x.id === rowTabId(now));
-    if (inActiveGroup(key, placeOf(w)) || tab === undefined || tab.handle === null) return;
-    openPeek(key, tab.id, rowKey);
-    syncPeek();
-  };
-  return row;
 }
 
 // The pencil of a row (A-8): it turns the title into a field. It is in the row's button, so its press does not reach the row.
@@ -847,24 +804,6 @@ async function loadTitles() {
   draw();
 }
 
-function projectNode(key: string, name: string, environment: string | null) {
-  const wrap = tag("div", "orca-proj");
-  const row = projectButton({ key, name, environment, group: groupOfProject(environment, key), label: labelNode(environment, key) }, null);
-  row.setAttribute("aria-pressed", String(key === pickedProject()));
-  row.onclick = () => selectProject(key);
-  row.oncontextmenu = (e) => {
-    e.preventDefault();
-    // Read at the press: the row is not drawn again when its first session changes.
-    const first = ownTabs(key, environment)[0];
-    if (inActiveGroup(key, environment) || first === undefined || first.handle === null) return;
-    openPeek(key, first.id, key);
-    syncPeek();
-  };
-  // The button of the label (A-56) is beside the row, not in it: a press on it selects nothing.
-  wrap.append(row, labelEditButton(environment, key), ...worktreesOf(key, environment).map((w) => worktreeNode(key, w)));
-  return wrap;
-}
-
 function emptyNode(text: string) {
   if (view === null) {
     const loadingRow = tag("div", "pending");
@@ -898,37 +837,6 @@ function projectRows(): OrcaProject[] {
 // The selected project is never one, so the row the work pane shows stays out of the stopped list.
 const isNotRunning = (p: OrcaProject) => p.status === "idle" && p.sessions === 0 && p.key !== pickedProject();
 
-const stoppedRows = () => (stoppedOpen ? projectRows().filter(isNotRunning) : []);
-
-const stoppedCount = () => mix.projects.filter(isNotRunning).length;
-
-function stoppedToggle(count: number) {
-  const button = tag("button", "orca-stopped-toggle");
-  button.type = "button";
-  button.dataset.key = "stopped-toggle";
-  button.setAttribute("aria-expanded", String(stoppedOpen));
-  button.innerHTML = CHEVRON_SVG;
-  button.append(stoppedOpen ? "起動していないものを隠す" : `起動していない ${count} 件`);
-  button.onclick = () => {
-    stoppedOpen = !stoppedOpen;
-    drawFeed();
-  };
-  return button;
-}
-
-function drawStopped() {
-  const count = stoppedCount();
-  const box = $("orca-stopped");
-  box.hidden = count === 0;
-  const list = $("orca-stopped-feed");
-  const rows = stoppedRows();
-  list.hidden = rows.length === 0;
-  const top = list.scrollTop;
-  $("orca-stopped-bar").replaceChildren(...(count === 0 ? [] : [stoppedToggle(count)]));
-  list.replaceChildren(...rows.map((r) => projectNode(r.key, r.name, placeOf(r))));
-  list.scrollTop = top;
-}
-
 // The rows are not made again and nothing is compared (a streamed list is read by no clock).
 function tickTimes(now = Date.now()) {
   for (const time of feed().querySelectorAll<HTMLElement>(".orca-active-time")) {
@@ -950,32 +858,20 @@ function drawTimes(sessions: Active[], now: number) {
 }
 
 function drawFeed() {
-  newestDrawn = stoppedOpen ? new Map(mix.worktrees.map((w) => [w, newestRow(w)])) : null;
-  try {
-    drawFeedNow();
-  } finally {
-    newestDrawn = null;
-  }
-}
-
-function drawFeedNow() {
   trackWorking();
-  findPickedAt();
   // Only what is drawn: a project's time of activity moves with the work and would redraw the list (and restart the working mark) for nothing.
   const rowOf = (p: OrcaProject) => [p.key, p.name, p.status, p.sessions, placeOf(p), labelKeyOf(placeOf(p), p.key), groupOfProject(placeOf(p), p.key)];
-  const worktreeOf = (w: OrcaWorktree) => [w.path, w.projectKey, placeOf(w), w.branch, w.gitBranch, w.status, w.archived, w.isMain, newestOf(w)?.agent ?? null, newestOf(w) !== undefined];
   // The time is not part of the key: it moves by the minute and is set in place (`drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
   ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), stoppedOpen ? mix.worktrees.map(worktreeOf) : null, pickedProject(), pickedAt, stoppedOpen, sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
   const top = box.scrollTop;
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
-  const restoreLabelEdit = keepLabelEditFocus();
   // The field of a title being typed is moved to its new row as it is (`titleInput`); what it selects is put back after the move.
   const field = titleField?.isConnected ? titleField : null;
   const selected = field === null ? null : { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection };
@@ -983,14 +879,11 @@ function drawFeedNow() {
   try {
     box.replaceChildren(...activeNodes(sessions, now));
     box.scrollTop = top;
-    drawStopped();
   } finally {
     redrawing = false;
   }
   if (focused) $("orca-list").querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (selected !== null && field?.isConnected) field.setSelectionRange(selected.start, selected.end, selected.direction ?? undefined);
-  restoreLabelEdit();
-  syncLabelEdit();
 }
 
 const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
@@ -1053,8 +946,8 @@ function emptyText(tabs: Tab[], tab: Tab | undefined, hasProject = projectKey !=
 }
 
 // A tab id the layout holds from before a terminal changed kind is taken as the tab with the same handle (`find`) until Rust's answer.
-function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, hideListToggle: boolean, hasProject: boolean): TreeModel {
-  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, hideListToggle, hasProject)), sizes: node.sizes };
+function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled: boolean, find: (id: string) => Tab | undefined, hasProject: boolean): TreeModel {
+  if (node.kind === "split") return { kind: "split", direction: node.direction, children: node.children.map((c) => treeOf(c, tabs, focus, plusDisabled, find, hasProject)), sizes: node.sizes };
   const mine = [...new Set(node.tabs.flatMap((id) => find(id) ?? []))];
   const dirty = dirtyIds();
   const selected = find(node.selected);
@@ -1069,7 +962,6 @@ function treeOf(node: PaneNode, tabs: Tab[], focus: string | null, plusDisabled:
     terminal: !!tab?.handle,
     editor: tab !== undefined && isDocument(tab),
     plusDisabled,
-    listOpen: hideListToggle,
   };
   return { kind: "pane", pane };
 }
@@ -1084,7 +976,6 @@ function workHandlersFor(gpaneId: string) {
       focusPane(pane);
       void openStartMenu(anchor);
     },
-    list: toggleList,
     focus: (pane: string) => focusPane(pane),
     move: (tab: string, pane: string, edge: import("./bindings/Edge").Edge) => {
       const gt = groupTabOfPane(gpaneId);
@@ -1118,7 +1009,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const gt = sel === null ? null : (byId.get(sel) ?? null);
   const gpaneId = "p1";
   visibleGroupPanes = [{ gpaneId, groupTab: gt, focused: true }];
-  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel });
+  const panesHost = drawGroupTree({ tabs: allTabs, selected: sel, listOpen });
   let workTree = workTrees.get(gpaneId);
   if (!workTree) {
     workTree = createPaneTree(panesHost, workHandlersFor(gpaneId));
@@ -1128,7 +1019,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   if (gt === null) {
     const empty: TreeModel = {
       kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, listOpen },
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled },
     };
     groupPaneHosts.set(gpaneId, workTree.drawTree(empty));
     return;
@@ -1139,9 +1030,9 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const layout = layoutOf(lk.environment, lk.project);
   const empty: TreeModel = {
     kind: "pane",
-    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, listOpen },
+    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled },
   };
-  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), listOpen, true) : empty;
+  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), true) : empty;
   groupPaneHosts.set(gpaneId, workTree.drawTree(model));
 }
 
@@ -2320,6 +2211,7 @@ function openProjectMenu(anchor: Element) {
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
   openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName, anchor), {
     multiple: true,
+    editableLabels: true,
     groupName: freeGroupName,
     worktreesOf: (p) => mix.worktrees.filter((w) => w.projectKey === p.key && placeOf(w) === p.environment).map((w) => ({ path: w.path, label: worktreeLabel(w) })),
     agentsOf: (p) => agentsOfPlace(p.environment),
@@ -3084,10 +2976,7 @@ function toggleList() {
   $("orca-split").hidden = !listOpen;
   drawListToggle($("orca-list-toggle"), listOpen);
   draw();
-  if (focused) {
-    const shown = [...document.querySelectorAll<HTMLElement>(".list-toggle")].find((b) => b.offsetParent !== null);
-    shown?.focus({ preventScroll: true });
-  }
+  if (focused) $(listOpen ? "orca-list-toggle" : "orca-ptab-list-toggle").focus({ preventScroll: true });
 }
 
 export function initOrca() {
@@ -3272,13 +3161,11 @@ export function initOrca() {
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
   $("orca-header").prepend(toggle);
-  const add = $("orca-add");
-  // The places are this Mac and the target when it is a saved environment: those are the lists the screen reads again after the add (A-33).
-  add.onclick = () => openAddProject(add, view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [], () => void load("full", true));
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
     close: closeGroupTab,
     plus: openProjectMenu,
+    list: toggleList,
     edit: (tab, anchor) => openGroupEdit(tab, anchor, saveGroupEdit),
     menu: openGroupTabMenu,
     reorder: reorderGroupTab,
