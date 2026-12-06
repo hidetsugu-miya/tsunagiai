@@ -641,9 +641,11 @@ function splitNode(input: HTMLElement, remember: (px: number) => void) {
     const end = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
       cancelAnimationFrame(frame);
-      flush();
       split.classList.remove("dragging");
-      if (height !== start) remember(height);
+      if (height !== start) {
+        flush();
+        remember(height);
+      }
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("pointerup", end, true);
       document.removeEventListener("pointercancel", end, true);
