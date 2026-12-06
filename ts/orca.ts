@@ -3029,8 +3029,24 @@ export function initOrca() {
     openTodo: openPopoutTodo,
     groupEdit: (entry, name, color) => void editPopoutGroup(entry, name, color),
     railSet: (top, bottom) => {
+      const prev = railLayout();
       railApplied = true;
       setRailLayout(top, bottom);
+      const next = railLayout();
+      let moved = false;
+      for (const mode of prev.top) {
+        if (next.bottom.includes(mode)) {
+          moveRailMode(mode, "top", "bottom");
+          moved = true;
+        }
+      }
+      for (const mode of prev.bottom) {
+        if (next.top.includes(mode)) {
+          moveRailMode(mode, "bottom", "top");
+          moved = true;
+        }
+      }
+      if (moved) draw();
       persistSelection();
     },
     lspChanged: ({ target, project }) => resolveServers(target, project),

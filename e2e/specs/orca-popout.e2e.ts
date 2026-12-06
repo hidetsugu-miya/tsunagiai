@@ -940,23 +940,24 @@ describe("orca: the window of a tab (A-46)", () => {
           environment: null,
           projectKey: "proj_example-app",
           openProjects: [],
-          railTop: ["files", "history", "server", "database", "jira"],
-          railBottom: ["todo"],
+          railTop: ["files", "server", "database", "jira", "todo"],
+          railBottom: ["history"],
         },
         orca_files_list: rootDir,
         orca_files_ignored: [],
         orca_files_changes: [],
-        todoist_cached: todoData(),
-        todoist_load: todoData(),
+        orca_git_history: { commits: [], hasMore: false, historyToken: "tok1" },
       });
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-bottom button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["todo"]);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-bottom button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history"]);
       await $("#orca-rail-mode-files").click();
-      await $("#orca-rail-mode-todo").click();
+      await $("#orca-rail-mode-history").click();
       await expect($("#orca-files-top")).toBeDisplayed();
       await expect($("#orca-files-bottom")).toBeDisplayed();
       await expect($("#orca-files-vsplit")).toBeDisplayed();
+      await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
+      await expect($("#orca-files-bottom-title")).toHaveText("example-app ・ feat/a");
       await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
-      await expect($("#orca-rail-mode-todo")).toHaveAttribute("aria-pressed", "true");
+      await expect($("#orca-rail-mode-history")).toHaveAttribute("aria-pressed", "true");
     });
 
     it("switches branch and picks worktree from the heading, notifying the main window", async () => {

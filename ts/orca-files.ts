@@ -207,6 +207,7 @@ function syncModes() {
   syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
   syncTodo(isModeOpen("todo"));
   drawDrop();
+  drawTitle();
   if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
 }
 

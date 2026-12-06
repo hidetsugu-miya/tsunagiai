@@ -811,13 +811,18 @@ export function groupOpenFiles(): Set<string> {
   return openedIn(ctx.target, ctx.project, ctx.path);
 }
 
-export function groupFilesOptions(activeCtx: FilesContext | null): FilesProjectOption[] {
+export function groupFilesOptions(activeCtx: FilesContext | null, picked?: Map<string, FilesContext>): FilesProjectOption[] {
   if (groupTab === null || groupTab.content.projects.length < 2) return [];
   const options: FilesProjectOption[] = [];
   for (const ref of groupTab.content.projects) {
     const id = projectOptionId(ref.environment, ref.projectKey);
     const baseName = projectNameOf(ref);
     const name = ref.environment !== null ? `${baseName} (${ref.environment})` : baseName;
+    const chosen = picked?.get(id);
+    if (chosen !== undefined) {
+      options.push({ id, name, context: chosen, opened: openedIn(ref.environment, ref.projectKey, chosen.path) });
+      continue;
+    }
     if (activeCtx !== null && activeCtx.target === ref.environment && activeCtx.project === ref.projectKey) {
       options.push({ id, name, context: activeCtx, opened: openedIn(ref.environment, ref.projectKey, activeCtx.path) });
       continue;

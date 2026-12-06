@@ -26,7 +26,7 @@ import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orc
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
@@ -43,7 +43,7 @@ import { orcaFilesHtml } from "./views/orca.js";
 const OWNER = "orca-popout";
 
 let current: PopoutTab | null = null;
-let pickedWorktree: FilesContext | null = null;
+const pickedWorktrees = new Map<string, FilesContext>();
 
 // `error-card.ts` is not loaded in this page, so a failure is written to the log and shown as a card here (A-28).
 function fail(e: unknown) {
@@ -195,12 +195,11 @@ function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
   if (tab!.content.kind === "group") {
     const ctx = groupFilesContext();
-    if (pickedWorktree !== null && ctx !== null && pickedWorktree.project === ctx.project && pickedWorktree.target === ctx.target) return pickedWorktree;
-    pickedWorktree = null;
-    return ctx;
+    if (ctx === null) return null;
+    return pickedWorktrees.get(projectOptionId(ctx.target, ctx.project)) ?? ctx;
   }
-  if (pickedWorktree !== null && pickedWorktree.project === tab!.project && pickedWorktree.target === tab!.environment) return pickedWorktree;
-  pickedWorktree = null;
+  const picked = pickedWorktrees.get(projectOptionId(tab!.environment, tab!.project));
+  if (picked !== undefined) return picked;
   if (tab!.files === null) return null;
   return { target: tab!.environment, path: tab!.files.path, label: tab!.files.label, project: tab!.project, branch: tab!.files.branch };
 }
@@ -248,7 +247,7 @@ function syncRightPane() {
       : current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path
         ? new Set([current.content.relative])
         : new Set<string>();
-  const options = current?.content.kind === "group" ? groupFilesOptions(ctx) : [];
+  const options = current?.content.kind === "group" ? groupFilesOptions(ctx, pickedWorktrees) : [];
   syncFiles(ctx, open, options);
   const place =
     current?.content.kind === "group"
@@ -445,10 +444,12 @@ async function init() {
     refreshJira: refreshOrcaJira,
     syncTodo: syncOrcaTodo,
     switched: (here, branch) => {
-      if (pickedWorktree !== null && pickedWorktree.path === here.path && pickedWorktree.target === here.target) {
+      const key = projectOptionId(here.target, here.project);
+      const existing = pickedWorktrees.get(key);
+      if (existing !== undefined && existing.path === here.path) {
         const end = here.branch === null ? "" : ` ・ ${here.branch}`;
         const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
-        pickedWorktree = { ...pickedWorktree, label: `${repo} ・ ${branch}`, branch };
+        pickedWorktrees.set(key, { ...existing, label: `${repo} ・ ${branch}`, branch });
         syncRightPane();
       }
       void invoke("orca_popout_branch_switched", { path: here.path, branch }).catch(fail);
@@ -457,7 +458,7 @@ async function init() {
       const end = here.branch === null ? "" : ` ・ ${here.branch}`;
       const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
       const label = worktree.name ? `${repo} ・ ${worktree.name}` : repo;
-      pickedWorktree = { target: here.target, path: worktree.path, label, project: here.project, branch: worktree.gitBranch || null };
+      pickedWorktrees.set(projectOptionId(here.target, here.project), { target: here.target, path: worktree.path, label, project: here.project, branch: worktree.gitBranch || null });
       syncRightPane();
       void invoke("orca_popout_worktree_picked", { path: worktree.path, name: worktree.name, gitBranch: worktree.gitBranch }).catch(fail);
     },
