@@ -119,6 +119,8 @@ const answers = {
   orca_titles: {},
   orca_selection_get: null,
   orca_selection_set: null,
+  orca_project_recent_get: [],
+  orca_project_recent_record: [],
   orca_destination: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: false },
   orca_terminal_read: [],
   orca_terminal_input: null,

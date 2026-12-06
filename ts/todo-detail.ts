@@ -1,11 +1,11 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
-import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, FLAG_SVG, FOLDER_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
+import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, DELETE_SVG, FLAG_SVG, FOLDER_SVG, LINK_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
-import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, todoState } from "./todo-data.js";
+import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, settleLocal, todoState } from "./todo-data.js";
 import { checkBox, descLine, gripOf, metaChip, openMailFromTodo } from "./todo-list.js";
 import { addReminder, createLabel, deleteReminder, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
 import { openTodoTab } from "./todo.js";
@@ -693,6 +693,67 @@ function parentDescPanel(parentId: string) {
   return panel;
 }
 
+// Todoist cannot undo a delete, so 削除 asks twice: the first press changes its label for 4 seconds, the second deletes.
+let armedDelete: { id: string; box: HTMLElement; timer: number } | null = null;
+
+function clearArmedDelete() {
+  if (!armedDelete) return;
+  clearTimeout(armedDelete.timer);
+  const { id, box } = armedDelete;
+  armedDelete = null;
+  if (box.dataset.task === id) {
+    const label = box.querySelector<HTMLElement>(".detail-actions button.danger span");
+    if (label) label.textContent = "削除";
+  }
+}
+
+function sideAction(icon: string, label: string) {
+  const b = tag("button", "field-value");
+  b.type = "button";
+  b.insertAdjacentHTML("beforeend", icon);
+  const text = tag("span", "", label);
+  b.append(text);
+  return { b, text };
+}
+
+function actionsField(box: HTMLElement, t: TaskItem) {
+  const wrap = tag("div", "detail-actions");
+  // An empty url (an old cache, an ID the backend refuses) has nothing to copy.
+  if (t.url) {
+    const copy = sideAction(LINK_SVG, "タスクのリンクをコピー");
+    copy.b.onclick = () => void copyText(t.url, "リンクをコピーしました");
+    wrap.append(copy.b);
+  }
+  if (t.description) {
+    const copy = sideAction(COPY_SVG, "説明をコピー");
+    copy.b.onclick = () => {
+      const text = todoState.taskById.get(t.id)?.description;
+      if (text) void copyText(text, "説明をコピーしました");
+    };
+    wrap.append(copy.b);
+  }
+  const armed = armedDelete?.id === t.id && armedDelete.box === box;
+  const del = sideAction(DELETE_SVG, armed ? "もう一度押すと削除" : "削除");
+  del.b.classList.add("danger");
+  del.b.onclick = () => {
+    if (armedDelete?.id !== t.id || armedDelete.box !== box) {
+      clearArmedDelete();
+      del.text.textContent = "もう一度押すと削除";
+      armedDelete = {
+        id: t.id,
+        box,
+        timer: window.setTimeout(() => clearArmedDelete(), 4000),
+      };
+      return;
+    }
+    clearArmedDelete();
+    // Gone from the list at once, and its tab with it; the reload after the call brings it back if Todoist refused.
+    todoCall("todoist_delete", { id: t.id }, null, () => settleLocal(t.id, null));
+  };
+  wrap.append(del.b);
+  return wrap;
+}
+
 export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCREEN) {
   const t = todoState.taskById.get(id);
   if (!t) return;
@@ -702,6 +763,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const caret = active.selectionStart;
   // The comments are fetched when this task was not the one shown: another task, or no detail at all.
   const fresh = !!box.hidden || box.dataset.task !== t.id;
+  if (fresh) clearArmedDelete();
   // What was typed into the subtask field of this task is not lost to the redraw.
   const typed = box.dataset.task === t.id ? box.querySelector<HTMLInputElement>('[data-field="sub"]')?.value ?? "" : "";
   box.hidden = false;
@@ -807,7 +869,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const main = tag("div", "detail-main");
   main.append(...parts);
   const side = tag("aside", "detail-side");
-  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t), remindersField(t));
+  side.append(projectField(t), dueField(t), priorityField(t), labelsField(t), remindersField(t), actionsField(box, t));
   box.replaceChildren(main, side);
   box.dataset.task = t.id;
   const area = box.querySelector<HTMLTextAreaElement>(".desc-edit");

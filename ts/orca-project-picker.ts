@@ -96,6 +96,7 @@ function kindButton(kind: Kind) {
 export interface PickerOptions {
   multiple?: boolean;
   editableLabels?: boolean;
+  recent?: ProjectRow[];
   groupName?: (first: string) => string;
   addProject?: () => void;
   worktreesOf?: (project: ProjectRow) => PickerWorktree[];
@@ -326,9 +327,11 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     });
     pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]));
   };
+  const recent = (options.recent ?? []).slice(0, 5);
   const draw = () => {
     const re = partMatcher(input.value);
-    shown = re === null ? [] : projects.filter((p) => re.test(p.name));
+    const showingRecent = re === null && recent.length > 0;
+    shown = re === null ? recent : projects.filter((p) => re.test(p.name));
     clear.hidden = input.value === "";
     const top = list.scrollTop;
     const restoreLabelEdit = editableLabels ? keepLabelEditFocus() : () => {};
@@ -337,7 +340,8 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       if (editableLabels) syncLabelEdit();
       return;
     }
-    list.replaceChildren(
+    const items: HTMLElement[] = showingRecent ? [tag("div", "picker-sec-head", "最近よく使うプロジェクト")] : [];
+    items.push(
       ...shown.map((project) => {
         const item = editableLabels ? { ...project, label: labelNode(project.environment, project.key) } : project;
         const row = projectButton(item, re);
@@ -356,6 +360,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
         return wrap;
       }),
     );
+    list.replaceChildren(...items);
     list.scrollTop = top;
     mark(false);
     restoreLabelEdit();

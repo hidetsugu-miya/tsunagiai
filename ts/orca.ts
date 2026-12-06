@@ -26,7 +26,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, EDIT_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -533,6 +533,14 @@ function terminalIcon() {
 }
 
 // The pencil of a row (A-8): it turns the title into a field. It is in the row's button, so its press does not reach the row.
+function startTitleEdit(t: Tab) {
+  editing = { id: t.id, value: t.title };
+  draw();
+  const input = $("orca-list").querySelector<HTMLInputElement>(`[data-key="${CSS.escape(`title:${t.id}`)}"]`);
+  input?.focus();
+  input?.select();
+}
+
 function editButton(t: Tab) {
   const edit = tag("button", "orca-active-edit", "✎");
   edit.type = "button";
@@ -540,13 +548,22 @@ function editButton(t: Tab) {
   edit.setAttribute("aria-label", "題名を変える");
   edit.onclick = (e) => {
     e.stopPropagation();
-    editing = { id: t.id, value: t.title };
-    draw();
-    const input = $("orca-list").querySelector<HTMLInputElement>(`[data-key="${CSS.escape(`title:${t.id}`)}"]`);
-    input?.focus();
-    input?.select();
+    startTitleEdit(t);
   };
   return edit;
+}
+
+function closeCardButton(t: Tab) {
+  const close = tag("button", "orca-active-close");
+  close.type = "button";
+  close.setAttribute("aria-label", "セッションを閉じる");
+  close.innerHTML = CLOSE_SVG;
+  close.disabled = closing.has(t.id);
+  close.onclick = (e) => {
+    e.stopPropagation();
+    void closeTab(t);
+  };
+  return close;
 }
 
 // Its keys and presses do not reach the row (the selection, the menu of the peek).
@@ -676,6 +693,7 @@ function activeNode(item: Active, now: number) {
   time.dataset.at = String(activeAt(item));
   time.dataset.done = activeStopped(item) ? "1" : "";
   head.append(time);
+  if (t.handle !== null) head.append(closeCardButton(t));
   row.append(head);
   if (r?.latest) row.append(tag("span", "orca-active-latest", r.latest));
   const foot = tag("span", "orca-active-foot");
@@ -688,12 +706,111 @@ function activeNode(item: Active, now: number) {
   row.onclick = () => selectSession(key, t.id);
   row.oncontextmenu = (e) => {
     e.preventDefault();
-    // A terminal is shown in one place at a time: the selected project's is in the work pane, and a session with no terminal has none to show.
-    if (inActiveGroup(key, t.environment) || (tabsOf(key, t.environment).find((x) => x.id === t.id)?.handle ?? null) === null) return;
-    openPeek(key, t.id, `tab:${t.id}`);
-    syncPeek();
+    openActiveCardMenu(item, row, { x: e.clientX, y: e.clientY });
   };
   return row;
+}
+
+function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; y: number }) {
+  const { tab: t } = item;
+  const key = t.projectKey;
+  const items: MenuItem[] = [];
+  // A terminal is shown in one place at a time: the selected project's is in the work pane, and a session with no terminal has none to show.
+  const canPeek = !inActiveGroup(key, t.environment) && (tabsOf(key, t.environment).find((x) => x.id === t.id)?.handle ?? null) !== null;
+  if (canPeek) {
+    items.push({
+      label: "プレビューで覗く",
+      color: "var(--accent)",
+      icon: MONITOR_SVG,
+      current: false,
+      pick: () => {
+        openPeek(key, t.id, `tab:${t.id}`);
+        syncPeek();
+      },
+    });
+  }
+  const entry = popoutTab(t, key);
+  if (entry !== null) {
+    items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTab(entry, t) });
+  }
+  if (t.titleKey !== undefined) {
+    items.push({ label: "タイトルを編集", color: "var(--accent)", icon: EDIT_SVG, current: false, pick: () => startTitleEdit(t) });
+  }
+  const grp = groupOfProject(t.environment, key);
+  const groupMembers = grp === null ? [] : mix.projects.filter((p) => groupOfProject(placeOf(p), p.key)?.name === grp.name);
+  const srcPath = grp?.path ?? projectPathOf(t.environment, key);
+  const canDetach = grp !== null && groupMembers.length >= 2 && srcPath !== null;
+  if (canDetach) {
+    items.push({
+      label: "グループから外す",
+      color: "var(--accent)",
+      icon: OUTDENT_SVG,
+      current: false,
+      divider: items.length > 0,
+      pick: () => void detachProjectFromGroup(grp.name, t.environment, key, srcPath, t.id),
+    });
+  }
+  if (t.handle !== null) {
+    items.push({
+      label: "セッションを閉じる",
+      color: "var(--accent)",
+      icon: CLOSE_SVG,
+      current: false,
+      danger: true,
+      divider: !canDetach && items.length > 0,
+      pick: () => void closeTab(t),
+    });
+  }
+  if (items.length > 0) openMenu(anchor, items, { at });
+}
+
+function openAddToGroupPicker(anchor: HTMLElement, group: GroupOf | null, tab: GroupTab | undefined) {
+  const already = new Set<string>();
+  if (group !== null) {
+    for (const p of mix.projects) {
+      if (groupOfProject(placeOf(p), p.key)?.name === group.name) already.add(groupKey(placeOf(p), p.key));
+    }
+  } else if (tab !== undefined) {
+    for (const p of tab.projects) already.add(groupKey(p.environment, p.key));
+  }
+  const rows = projectRows();
+  const candidates = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)]
+    .filter((p) => !already.has(groupKey(placeOf(p), p.key)))
+    .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
+  openProjectPicker(
+    anchor,
+    candidates,
+    ([picked]) => {
+      if (picked !== undefined) void addPickedProjectToGroup(group, tab, picked);
+    },
+    { multiple: false, editableLabels: true, recent: recentPickerRows(candidates) },
+  );
+}
+
+async function addPickedProjectToGroup(group: GroupOf | null, tab: GroupTab | undefined, picked: PickedProject) {
+  const path = projectPathOf(picked.environment, picked.key);
+  if (path === null) {
+    showFailure("orca", "プロジェクトのパスが見つかりません");
+    return;
+  }
+  try {
+    if (group !== null) {
+      await addProjectToGroup(group.name, { environment: picked.environment, path });
+    } else {
+      const base = tab?.projects[0];
+      const basePath = base ? projectPathOf(base.environment, base.key) : null;
+      const members: GroupProject[] = base && basePath ? [{ environment: base.environment, path: basePath }, { environment: picked.environment, path }] : [{ environment: picked.environment, path }];
+      await createProjectGroup(freeGroupName(tab?.name ?? picked.name), null, members);
+    }
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  recordRecentProject(picked.environment, picked.key);
+  if (!openProjects.some((o) => sameProject(o, picked.key, picked.environment))) {
+    openProjects = [...openProjects, { environment: picked.environment, projectKey: picked.key }];
+  }
+  selectProject(picked.key);
 }
 
 function activeNodes(sessions: Active[], now: number): HTMLElement[] {
@@ -756,7 +873,21 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
       }
       head.append(count);
     }
-    box.append(head, ...(folded ? [] : items.map((item) => activeNode(item, now))));
+    if (tab !== undefined) {
+      head.oncontextmenu = (e) => {
+        e.preventDefault();
+        openGroupTabMenu(tab, head);
+      };
+    }
+    const headRow = tag("div", "orca-active-group-row");
+    const addBtn = tag("button", "icon-btn orca-active-group-add");
+    addBtn.type = "button";
+    addBtn.setAttribute("aria-label", `${name} にプロジェクトを追加`);
+    addBtn.setAttribute("aria-haspopup", "menu");
+    addBtn.innerHTML = PLUS_SVG;
+    addBtn.onclick = () => openAddToGroupPicker(addBtn, group, tab);
+    headRow.append(head, addBtn);
+    box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now))));
     list.append(box);
   }
   if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
@@ -1957,7 +2088,40 @@ function persistSelection() {
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
 
+let recentProjects: OrcaProjectRef[] = [];
+let recentLoaded = false;
+
+function loadRecentProjects() {
+  if (recentLoaded) return;
+  recentLoaded = true;
+  invoke("orca_project_recent_get")
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca", e));
+}
+
+function recordRecentProject(environment: string | null, projectKey: string) {
+  invoke("orca_project_recent_record", { environment, projectKey })
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca", e));
+}
+
+function recentPickerRows(candidates: { key: string; name: string; environment: string | null; group: GroupOf | null; label: HTMLElement | null }[]) {
+  const byId = new Map(candidates.map((p) => [groupKey(p.environment, p.key), p]));
+  const picked: typeof candidates = [];
+  for (const ref of recentProjects) {
+    const hit = byId.get(groupKey(ref.environment, ref.projectKey));
+    if (hit !== undefined) picked.push(hit);
+    if (picked.length >= 5) break;
+  }
+  return picked;
+}
+
 function readSavedSelection(): Promise<OrcaSelection | null> {
+  loadRecentProjects();
   if (savedSelection === null) {
     savedSelection = invoke("orca_selection_get").catch((e) => {
       logError("orca", e);
@@ -2324,6 +2488,7 @@ function openProjectMenu(anchor: Element) {
   openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName, anchor), {
     multiple: true,
     editableLabels: true,
+    recent: recentPickerRows(projects),
     groupName: freeGroupName,
     worktreesOf: (p) => mix.worktrees.filter((w) => w.projectKey === p.key && placeOf(w) === p.environment).map((w) => ({ path: w.path, label: worktreeLabel(w) })),
     agentsOf: (p) => agentsOfPlace(p.environment),
@@ -2365,6 +2530,7 @@ function ensureGroups(sessions: Active[]) {
 
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {
   if (picked.length === 1) {
+    recordRecentProject(picked[0].environment, picked[0].key);
     selectProject(picked[0].key);
     await launchPicked(picked, anchor);
     return;
@@ -2384,6 +2550,7 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
     showFailure("orca", e);
     return;
   }
+  for (const p of picked) recordRecentProject(p.environment, p.key);
   openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
   selectProject(picked[0].key);
   await launchPicked(picked, anchor);
@@ -3286,7 +3453,15 @@ export function initOrca() {
   const toggle = listToggle("プロジェクト一覧", toggleList);
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
+  const listPlus = tag("button", "icon-btn");
+  listPlus.id = "orca-list-plus";
+  listPlus.type = "button";
+  listPlus.setAttribute("aria-label", "プロジェクトを開く");
+  listPlus.setAttribute("aria-haspopup", "menu");
+  listPlus.innerHTML = PLUS_SVG;
+  listPlus.onclick = () => openProjectMenu(listPlus);
   $("orca-header").prepend(toggle);
+  $("orca-header").append(listPlus);
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
     close: closeGroupTab,

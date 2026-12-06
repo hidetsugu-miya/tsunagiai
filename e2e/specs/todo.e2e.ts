@@ -135,10 +135,13 @@ describe("todo", () => {
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
-    await expect($("#todo-more")).not.toBeDisplayed();
+    expect(await count("#todo-more")).toBe(0);
     expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
-    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click({ button: "right" });
-    expect(await count(".menu")).toBe(0);
+    await browser.execute(() => {
+      document.querySelector("#todo-tabs .orca-tab.todo-tab-draft")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
+    await browser.keys("Escape");
   });
 
   it("puts 220px of details with the name and the description, and has no Claude pane", async () => {
@@ -276,12 +279,11 @@ describe("todo", () => {
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-list")).toBeDisplayed();
     expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report", "案: Reply to the vendor"]);
-    await expect($("#todo-more")).not.toBeDisplayed();
     await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Write report");
-    await expect($("#todo-more")).toBeDisplayed();
+    await expect($("#todo-detail .detail-actions")).toBeDisplayed();
     expect(await count("#todo-tabs .orca-tab")).toBe(1);
   });
 
@@ -1293,7 +1295,8 @@ describe("todo detail", () => {
     await $(ROWS).click();
     await expect($("#todo-detail .detail-side")).toBeDisplayed();
     expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
-    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日", "P4"]);
+    expect(await textsOf("#todo-detail .detail-side .field .field-value")).toEqual(["Work", "今日", "P4"]);
+    expect(await textsOf("#todo-detail .detail-side .detail-actions .field-value")).toEqual(["タスクのリンクをコピー", "削除"]);
     await expect($("#todo-detail .chip")).not.toExist();
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .field:nth-child(3) .priority-flag")!).color)).toBe("rgb(180, 185, 194)");
   });
@@ -1689,50 +1692,42 @@ describe("todo summary failure: the way to the Slack settings", () => {
   });
 });
 
-describe("todo detail menu", () => {
-  const more = "#todo-more";
-  const items = '.menu[role="menu"] button[role="menuitem"]';
-  const deleteItem = '.menu[role="menu"] button.danger';
+describe("todo detail side actions (#2213)", () => {
+  const actions = "#todo-detail .detail-side .detail-actions";
+  const items = `${actions} button`;
+  const deleteItem = `${actions} button.danger`;
 
   async function openReport(data = todoData()) {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await $(ROWS).click();
-    await expect($(more)).toBeDisplayed();
+    await expect($(actions)).toBeDisplayed();
   }
 
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
 
-  it("shows the 操作 button (three dots and the word) only in a task's detail, and the screen has no reload, disconnect or trash button", async () => {
+  it("shows actions in the detail right pane and has no #todo-more, reload, disconnect or trash header button", async () => {
     await openTodo();
-    await expect($(more)).not.toBeDisplayed();
-    await expect($(more)).toHaveAttribute("aria-label", "操作");
-    await expect($(more)).toHaveAttribute("aria-haspopup", "menu");
-    expect(await count("#todo-reload, #todo-disconnect, #todo-delete")).toBe(0);
+    expect(await count("#todo-more, #todo-reload, #todo-disconnect, #todo-delete")).toBe(0);
     await $(ROWS).click();
-    await expect($(more)).toBeDisplayed();
-    await expect($(more)).toHaveText("操作");
-    expect(await count(`${more} svg`)).toBe(1);
-    expect(await count(`${more} svg path`)).toBe(1);
+    await expect($(actions)).toBeDisplayed();
     const sizes = await browser.execute(() => {
       const h = (q: string) => document.querySelector(q)!.getBoundingClientRect().height;
       return [h("#todo-body > header"), h("#todo-tools")];
     });
     expect(sizes[0]).toBeLessThanOrEqual(46);
     expect(sizes[1]).toBe(sizes[0]);
-    await $(more).click();
-    await waitForCount(items, 2);
-    await expect($(more)).toHaveAttribute("aria-expanded", "true");
     await closeSelectedTab();
-    await expect($(more)).not.toBeDisplayed();
+    await expect($("#todo-detail")).not.toBeDisplayed();
   });
 
-  it("shows neither the button nor the old header buttons while the token form is up", async () => {
+  it("shows neither detail actions nor the old header buttons while the token form is up", async () => {
     await boot({ inbox: inbox(), todoist_load: null, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await expect($("#todo-token")).toBeDisplayed();
-    await expect($(more)).not.toBeDisplayed();
+    expect(await count("#todo-more")).toBe(0);
+    await expect($("#todo-detail")).not.toBeDisplayed();
   });
 
   it("says on a card that the token was not accepted, and keeps the form", async () => {
@@ -1747,21 +1742,17 @@ describe("todo detail menu", () => {
 
   it("lists タスクのリンクをコピー and then 削除, which is the dangerous one", async () => {
     await openReport();
-    await $(more).click();
-    await expect($('.menu[role="menu"]')).toBeDisplayed();
     expect(await textsOf(items)).toEqual(["タスクのリンクをコピー", "削除"]);
     await expect($(deleteItem)).toHaveText("削除");
     expect(await count(`${items} svg`)).toBe(2);
   });
 
-  it("copies the task's url, closes the menu and says so", async () => {
+  it("copies the task's url and says so", async () => {
     await openReport();
     await stubClipboard();
-    await $(more).click();
     await $(`${items}:first-child`).click();
     await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "nothing was copied" });
     expect(await copiedTexts()).toEqual(["https://app.todoist.com/app/task/k1"]);
-    await expect($(".menu")).not.toExist();
     await expect($(".toast")).toHaveText("リンクをコピーしました");
   });
 
@@ -1769,107 +1760,82 @@ describe("todo detail menu", () => {
     const data = todoData();
     data.tasks[0].url = "";
     await openReport(data);
-    await $(more).click();
     expect(await textsOf(items)).toEqual(["削除"]);
   });
 
   it("lists 説明をコピー between the link and 削除 when the task has a description, and copies its Markdown source", async () => {
     await openReport(withDescription());
     await stubClipboard();
-    await $(more).click();
     expect(await textsOf(items)).toEqual(["タスクのリンクをコピー", "説明をコピー", "削除"]);
     expect(await count(`${items} svg`)).toBe(3);
     await $(`${items}:nth-child(2)`).click();
     await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "nothing was copied" });
     expect(await copiedTexts()).toEqual([description]);
-    await expect($(".menu")).not.toExist();
     await expect($(".toast")).toHaveText("説明をコピーしました");
   });
 
-  it("shows the error and keeps the menu when the clipboard refuses the description", async () => {
+  it("shows the error when the clipboard refuses the description", async () => {
     await openReport(withDescription());
     await browser.execute(() => {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("denied")) } });
     });
-    await $(more).click();
     await $(`${items}:nth-child(2)`).click();
     await expect($(CARD)).toHaveText(expect.stringContaining("denied"));
-    await expect($(".menu")).toExist();
     await expect($(".toast")).not.toBeDisplayed();
   });
 
-  it("shows the error and keeps the menu when the clipboard refuses", async () => {
+  it("shows the error when the clipboard refuses", async () => {
     await openReport();
     await browser.execute(() => {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("denied")) } });
     });
-    await $(more).click();
     await $(`${items}:first-child`).click();
     await expect($(CARD)).toHaveText(expect.stringContaining("denied"));
-    await expect($(".menu")).toExist();
     await expect($(".toast")).not.toBeDisplayed();
   });
 
   it("deletes with two presses of 削除: the first only asks, the second calls todoist_delete with the id", async () => {
     await openReport();
     const del = await mock("todoist_delete", true);
-    await $(more).click();
     await $(deleteItem).click();
     await expect($(deleteItem)).toHaveText("もう一度押すと削除");
-    await expect($(".menu")).toExist();
     expect(await callsOf(del)).toEqual([]);
     await $(deleteItem).click();
     expect(await waitForCalls(del)).toEqual([{ id: "k1" }]);
-    await expect($(".menu")).not.toExist();
     await expect($("#todo-detail")).not.toBeDisplayed();
   });
 
-  it("calls nothing after one press, and closing the menu starts the question again", async () => {
+  it("calls nothing after one press, and reopening the tab starts the question again", async () => {
     await openReport();
     const del = await mock("todoist_delete", true);
-    await $(more).click();
     await $(deleteItem).click();
     await expect($(deleteItem)).toHaveText("もう一度押すと削除");
-    await browser.keys("Escape");
-    await expect($(".menu")).not.toExist();
-    await $(more).click();
+    await closeSelectedTab();
+    await $(ROWS).click();
     await expect($(deleteItem)).toHaveText("削除");
     await $(deleteItem).click();
     await expect($(deleteItem)).toHaveText("もう一度押すと削除");
     expect(await callsOf(del)).toEqual([]);
   });
 
-  it("closes the menu when the button is pressed again", async () => {
+  it("keeps the pending delete over a background redraw of the same task", async () => {
     await openReport();
-    await $(more).click();
-    await expect($(".menu")).toExist();
-    await $(more).click();
-    await expect($(".menu")).not.toExist();
-    await expect($(more)).not.toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("keeps the open menu and the pending delete over a background redraw of the same task", async () => {
-    await openReport();
-    await $(more).click();
     await $(deleteItem).click();
     const data = todoData();
     data.tasks[0].content = "Write report v2";
     await mock("todoist_load", data);
     await refreshNow();
     await expect($("#todo-detail .name")).toHaveValue("Write report v2");
-    await expect($(".menu")).toExist();
     await expect($(deleteItem)).toHaveText("もう一度押すと削除");
   });
 
-  it("closes the menu when a redraw finds the open task gone", async () => {
+  it("hides the detail when a redraw finds the open task gone", async () => {
     await openReport();
-    await $(more).click();
     const data = todoData();
     data.tasks.shift();
     await mock("todoist_load", data);
     await refreshNow();
     await expect($("#todo-detail")).not.toBeDisplayed();
-    await expect($(".menu")).not.toExist();
   });
 });
 
@@ -1972,12 +1938,11 @@ describe("todo detail description copy", () => {
     await expect($("#todo-detail .desc-edit")).toHaveValue(description);
   });
 
-  it("shows neither the icon nor the menu item for an empty description", async () => {
+  it("shows neither the icon nor the side action item for an empty description", async () => {
     await openReport(todoData());
     await expect($(".desc.empty")).toHaveText("説明を追加");
     expect(await count(copyButton)).toBe(0);
-    await $("#todo-more").click();
-    expect(await textsOf('.menu[role="menu"] button[role="menuitem"]')).toEqual(["タスクのリンクをコピー", "削除"]);
+    expect(await textsOf("#todo-detail .detail-actions button")).toEqual(["タスクのリンクをコピー", "削除"]);
   });
 });
 
@@ -4077,7 +4042,7 @@ describe("todo: tabs of task details (T-10)", () => {
     await expect($("#todo-tabs")).toHaveAttribute("role", "tablist");
     expect(await count(tabs)).toBe(0);
     await expect($("#todo-detail")).not.toBeDisplayed();
-    await expect($("#todo-more")).not.toBeDisplayed();
+    expect(await count("#todo-more")).toBe(0);
     expect(await count("#todo-tool-claude, #todo-claude, #todo-back")).toBe(0);
     await rowOf("Write report").click();
     await expect($("#todo-side")).toBeDisplayed();
@@ -4156,17 +4121,13 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
     expect(await selectedTitle()).toBe("Write report");
     expect(await nameOfDetail()).toBe("Write report");
-    await expect($("#todo-more")).toBeDisplayed();
+    await expect($("#todo-detail .detail-actions")).toBeDisplayed();
   });
 
-  it("puts the button of the selected tab at the right end of the row of tabs, and the detail has no way to hand the task to Orca", async () => {
+  it("has no #todo-more button in the tab bar and no way to hand the task to Orca", async () => {
     await openWork();
     await rowOf("Write report").click();
-    const [tools, strip, more] = await Promise.all(["#todo-tools", "#todo-tabs", "#todo-more"].map(rect));
-    expect(strip.right).toBeLessThanOrEqual(more.left);
-    expect(more.right).toBeLessThanOrEqual(tools.right);
-    expect(await browser.execute(() => document.querySelector("#todo-tools > #todo-more") !== null)).toBe(true);
-    expect(await count('#todo-orca-open, #todo-handoff, #todo-side [aria-label="Orca に渡す"]')).toBe(0);
+    expect(await count('#todo-more, #todo-orca-open, #todo-handoff, #todo-side [aria-label="Orca に渡す"]')).toBe(0);
   });
 
   it("selects a tab when it is pressed, and draws its detail", async () => {
@@ -4221,7 +4182,6 @@ describe("todo: tabs of task details (T-10)", () => {
     await expect($("#todo-split")).not.toBeDisplayed();
     await expect($("#todo")).toHaveElementClass("side-off");
     await expect($("#todo-detail")).not.toBeDisplayed();
-    await expect($("#todo-more")).not.toBeDisplayed();
     expect(await count(ROWS)).toBe(2);
   });
 
@@ -4250,9 +4210,8 @@ describe("todo: tabs of task details (T-10)", () => {
     await rowOf("Plan trip").click();
     await tabButton("Write report").click();
     await tabButton("Plan trip").click();
-    await $("#todo-more").click();
-    await $('.menu[role="menu"] button.danger').click();
-    await $('.menu[role="menu"] button.danger').click();
+    await $("#todo-detail .detail-actions button.danger").click();
+    await $("#todo-detail .detail-actions button.danger").click();
     expect(await waitForCalls(del)).toEqual([{ id: "k2" }]);
     expect(await tabTitles()).toEqual(["Write report"]);
     expect(await selectedTitle()).toBe("Write report");
@@ -4439,11 +4398,29 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     await pickItem("別ウィンドウで開く");
   }
 
-  it("opens a menu with one row on the right button of a tab", async () => {
+  it("opens a menu with popout and close actions on the right button of a tab (#2212)", async () => {
     await openTabs();
     await rightClick("k1");
-    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
-    expect(await count('.menu[role="menu"] svg')).toBe(1);
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く", "", "現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
+    expect(await count('.menu[role="menu"] svg')).toBe(4);
+    await pickItem("他のタブを閉じる");
+    expect(await tabTitles()).toEqual(["Write report"]);
+    await rightClick("k1");
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu[role="menu"] button')].map((b) => [b.textContent, b.disabled]))).toEqual([
+      ["別ウィンドウで開く", false],
+      ["現在のタブを閉じる", false],
+      ["他のタブを閉じる", true],
+      ["全部のタブを閉じる", false],
+    ]);
+    await pickItem("現在のタブを閉じる");
+    expect(await tabTitles()).toEqual([]);
+    await expect($("#todo-side")).not.toBeDisplayed();
+    await rowOf("Write report").click();
+    await rowOf("Plan trip").click();
+    await rightClick("k1");
+    await pickItem("全部のタブを閉じる");
+    expect(await tabTitles()).toEqual([]);
+    await expect($("#todo-side")).not.toBeDisplayed();
   });
 
   it("asks orca_popout_open for the task, takes the tab out of the strip, and selects its neighbour", async () => {

@@ -25,6 +25,7 @@ import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { ProjectGroup } from "./bindings/ProjectGroup";
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
@@ -615,6 +616,10 @@ export interface Commands {
   orca_selection_get: { args: undefined; result: OrcaSelection | null };
   // A-8 (#1786): saves the last selected project on the development screen, or clears it when `selection` is null.
   orca_selection_set: { args: { selection: OrcaSelection | null }; result: null };
+  // A-57 (#2211): recently and frequently opened projects (`orca-project-recent.json`), ranked highest first.
+  orca_project_recent_get: { args: undefined; result: OrcaProjectRef[] };
+  // A-57 (#2211): records one open/selection of a project and answers the updated ranked list.
+  orca_project_recent_record: { args: { environment: string | null; projectKey: string }; result: OrcaProjectRef[] };
   // A-25: switches the worktree at `path` to the local branch `name`, or to the remote one (`kind` "remote", `name` like `origin/feature/a`). Orca's refusal is the error's message; a `warning` comes with a switch that worked.
   orca_switch_branch: { args: { path: string; kind: "local" | "remote"; name: string; environment: string | null }; result: OrcaBranchSwitched };
   // A-44: stages (`orca_files_stage`), unstages (`orca_files_unstage`) or puts back as HEAD has them (`orca_files_revert`, which deletes a file that HEAD lacks, for good) the changes of `paths` (files and folders from the worktree; a folder is the changes under it). A path outside the worktree and the root are refused; Orca's refusal is the error's message.

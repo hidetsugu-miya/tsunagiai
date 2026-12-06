@@ -1,4 +1,4 @@
-import { callsOf, mock, orcaRow, orcaWorktree, sendStream, sendTerm, timers, waitForCalls } from "../support";
+import { callsOf, mock, orcaRow, orcaWorktree, sendStream, sendTerm, textsOf, timers, waitForCalls } from "../support";
 import { claudeTab, openOrca, orcaOverview, sample, selectedTab, selectProject, streamList, worktrees } from "../orca-support";
 
 const studioOnly = { target: "Studio", environments: ["Studio"] };
@@ -12,6 +12,14 @@ const rightClick = (repo: string) =>
     document.querySelector(`#orca-feed .orca-active[data-session="${session}"]`)!.dispatchEvent(event);
     return event.defaultPrevented;
   }, claudeTab(repo));
+
+const pickItem = (label: string) => $(`//div[contains(@class,"menu")]//button[normalize-space()="${label}"]`).click();
+
+async function peekViaMenu(repo: string) {
+  const prevented = await rightClick(repo);
+  await pickItem("プレビューで覗く");
+  return prevented;
+}
 
 const trees = () => [...worktrees(), orcaWorktree("example-lib", "feature/x")];
 
@@ -31,7 +39,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await mock("orca_terminal_read", ["$ claude", "> Fix the parser"]);
     await openList("example-api");
     await expect($("#orca-peek")).not.toBeDisplayed();
-    expect(await rightClick("example-api")).toBe(true);
+    expect(await peekViaMenu("example-api")).toBe(true);
     await expect($("#orca-peek")).toBeDisplayed();
     const icon = await browser.execute(() => {
       const i = document.querySelector<HTMLElement>("#orca-peek-head .orca-ic")!;
@@ -67,7 +75,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await mock("orca_terminal_read", ["$"]);
     const input = await mock("orca_terminal_input", null);
     await openList("example-api");
-    await rightClick("example-api");
+    await peekViaMenu("example-api");
     await browser.waitUntil(async () => (await peekText()).includes("$"), { timeoutMsg: "the screen of the session never showed in the modal" });
     await browser.keys(["c", "d"]);
     await browser.waitUntil(async () => (await callsOf(input)).map((c) => (c as { text: string }).text).join("") === "cd", { timeoutMsg: "the keys were not sent" });
@@ -78,7 +86,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await openStudio();
     await mock("orca_stream_input", null);
     await openList("example-app");
-    expect(await rightClick("example-app")).toBe(true);
+    expect(await peekViaMenu("example-app")).toBe(true);
     await expect($("#orca-peek")).toBeDisplayed();
     await expect($("#orca-peek-env")).toHaveText("Studio");
     expect(await $("#orca-peek-env").getAttribute("class")).toContain("orca-env");
@@ -92,16 +100,19 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     expect((await callsOf("orca_stream_input")).every((c) => (c as { handle: string }).handle === "term_example-app")).toBe(true);
   });
 
-  it("opens nothing on a session of the selected project, and nothing on a session with no terminal, and cancels the default menu for both", async () => {
+  it("omits プレビューで覗く on a session of the selected project and on a session with no terminal, and cancels the default menu for both (#2214)", async () => {
     const rows = [orcaRow("example-app", "feat/a", "Write the docs"), orcaRow("example-api", "main", "Fix the parser", { group: "waiting", handle: null })];
     await openOrca(orcaOverview(rows, worktrees()));
     await mock("orca_terminal_read", ["$"]);
     await selectProject("example-app");
     await expect(projectTabOf("example-app")).toHaveAttribute("aria-selected", "true");
     expect(await rightClick("example-app")).toBe(true);
+    expect(await textsOf('.menu[role="menu"] button')).not.toContain("プレビューで覗く");
+    await browser.keys("Escape");
     await openList("example-api");
     expect(await rightClick("example-api")).toBe(true);
-    await browser.pause(300);
+    expect(await textsOf('.menu[role="menu"] button')).not.toContain("プレビューで覗く");
+    await browser.keys("Escape");
     await expect($("#orca-peek")).not.toBeDisplayed();
     expect(await browser.execute(() => document.querySelectorAll("#orca-peek-term .orca-term-box").length)).toBe(0);
   });
@@ -113,7 +124,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await selectProject("example-app");
     await expect(selectedTab()).toHaveAttribute("title", expect.stringContaining("Write the docs"));
     await openList("example-api");
-    await rightClick("example-api");
+    await peekViaMenu("example-api");
     await expect($("#orca-peek")).toBeDisplayed();
     await browser.waitUntil(async () => (await callsOf("orca_terminal_read")).some((c) => (c as { handle: string }).handle === "term_example-api"), { timeoutMsg: "the terminal of the modal was never read" });
     await browser.keys(["Escape"]);
@@ -133,11 +144,11 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await mock("orca_terminal_read", ["$"]);
     await openList("example-api");
     await openList("example-lib");
-    await rightClick("example-api");
+    await peekViaMenu("example-api");
     await expect($("#orca-peek-project")).toHaveText("example-api");
     await $("#orca-peek-close").click();
     await expect($("#orca-peek")).not.toBeDisplayed();
-    await rightClick("example-lib");
+    await peekViaMenu("example-lib");
     await expect($("#orca-peek")).toBeDisplayed();
     await expect($("#orca-peek-project")).toHaveText("example-lib");
     await expect($("#orca-peek-title")).toHaveText("Opened the pull request.");
@@ -148,7 +159,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await openOrca(orcaOverview(sample(), worktrees()), timers({ orcaClock: 500, orcaMirror: 250 }));
     await mock("orca_terminal_read", ["$"]);
     await openList("example-api");
-    await rightClick("example-api");
+    await peekViaMenu("example-api");
     await expect($("#orca-peek")).toBeDisplayed();
     await mock(
       "orca_overview",
@@ -167,7 +178,7 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await openOrca();
     await mock("orca_terminal_read", ["$ claude", "> Fix the parser"]);
     await openList("example-api");
-    await rightClick("example-api");
+    await peekViaMenu("example-api");
     await expect($("#orca-peek")).toBeDisplayed();
     await expect(projectTabOf("example-api")).not.toExist();
     await $("#orca-peek-open").click();

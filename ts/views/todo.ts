@@ -1,4 +1,4 @@
-import { CLOSE_SVG, MORE_SVG, SEARCH_SVG } from "../icons.js";
+import { CLOSE_SVG, SEARCH_SVG } from "../icons.js";
 
 export const todoHtml = `    <section id="todo" class="split-main side-off" hidden>
       <aside id="projects"></aside>
@@ -34,10 +34,6 @@ export const todoHtml = `    <section id="todo" class="split-main side-off" hidd
         <div id="todo-side" hidden>
           <div id="todo-tools" data-tauri-drag-region="deep">
             <div id="todo-tabs" role="tablist" aria-label="開いているタスク"></div>
-            <button id="todo-more" class="text-btn" aria-label="操作" aria-haspopup="menu" hidden>
-              ${MORE_SVG}
-              <span>操作</span>
-            </button>
           </div>
           <div id="todo-pane">
             <section id="todo-detail" hidden></section>
