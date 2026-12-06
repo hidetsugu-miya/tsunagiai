@@ -1197,17 +1197,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-mark.interrupted { background: var(--agent-muted); }
 @media (prefers-reduced-motion: reduce) { .orca-mark.working { animation: none; } }
 .orca-project { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.project-picker .orca-project { gap: 6px; }
 .orca-project:hover { background: var(--hover); }
 .orca-project[aria-pressed="true"] { background: var(--soft); font-weight: 600; }
 .orca-project:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A-8: the selected worktree has the ground of the selected row, and then its project's heading has none. */
-.orca-proj:has(.orca-worktree[aria-pressed="true"]) > .orca-project[aria-pressed="true"] { background: transparent; }
-.orca-worktree { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px 0 22px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.orca-worktree:hover { background: var(--hover); }
-.orca-worktree[aria-pressed="true"] { background: var(--soft); }
-.orca-worktree:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.orca-worktree-branch { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; font-size: calc(12px * var(--fs)); }
 .orca-worktree-agent { flex: none; display: inline-flex; width: 15px; height: 15px; color: var(--muted); }
 .orca-worktree-agent.claude { color: var(--claude); }
 .orca-worktree-agent svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1232,6 +1226,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
 .orca-active-title-input:focus { outline: none; }
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
+.orca-project .orca-env { flex: 0 1 auto; min-width: 0; }
 /* A-56: the row keeps room at its right end for the button only while the button is shown, so that the button never lies on the chip of the environment. visibility keeps the button from taking a click while hidden. */
 :root { --label-green: #bfe5cf; --label-green-ink: #14573a; --label-blue: #dfeafc; --label-blue-ink: #174ea6; --label-orange: #ffe8d1; --label-orange-ink: #8a4200; --label-purple: #ece2f8; --label-purple-ink: #4a2a85; --label-red: #fdecea; --label-red-ink: #8c1d18; --label-gray: #e4e8e6; --label-gray-ink: #3d4a43; }
 .project-label[data-color="green"], .project-label-swatch[data-color="green"] { background: var(--label-green); color: var(--label-green-ink); }
