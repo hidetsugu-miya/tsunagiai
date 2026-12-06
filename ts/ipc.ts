@@ -25,6 +25,7 @@ import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
 import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { ProjectGroup } from "./bindings/ProjectGroup";
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";

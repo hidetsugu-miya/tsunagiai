@@ -694,12 +694,17 @@ function parentDescPanel(parentId: string) {
 }
 
 // Todoist cannot undo a delete, so 削除 asks twice: the first press changes its label for 4 seconds, the second deletes.
-let armedDelete: { id: string; timer: number } | null = null;
+let armedDelete: { id: string; box: HTMLElement; timer: number } | null = null;
 
 function clearArmedDelete() {
   if (!armedDelete) return;
   clearTimeout(armedDelete.timer);
+  const { id, box } = armedDelete;
   armedDelete = null;
+  if (box.dataset.task === id) {
+    const label = box.querySelector<HTMLElement>(".detail-actions button.danger span");
+    if (label) label.textContent = "削除";
+  }
 }
 
 function sideAction(icon: string, label: string) {
@@ -727,22 +732,17 @@ function actionsField(box: HTMLElement, t: TaskItem) {
     };
     wrap.append(copy.b);
   }
-  const armed = armedDelete?.id === t.id;
+  const armed = armedDelete?.id === t.id && armedDelete.box === box;
   const del = sideAction(DELETE_SVG, armed ? "もう一度押すと削除" : "削除");
   del.b.classList.add("danger");
   del.b.onclick = () => {
-    if (armedDelete?.id !== t.id) {
+    if (armedDelete?.id !== t.id || armedDelete.box !== box) {
       clearArmedDelete();
       del.text.textContent = "もう一度押すと削除";
       armedDelete = {
         id: t.id,
-        timer: window.setTimeout(() => {
-          armedDelete = null;
-          if (box.dataset.task === t.id) {
-            const label = box.querySelector<HTMLElement>(".detail-actions button.danger span");
-            if (label) label.textContent = "削除";
-          }
-        }, 4000),
+        box,
+        timer: window.setTimeout(() => clearArmedDelete(), 4000),
       };
       return;
     }

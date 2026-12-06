@@ -738,7 +738,7 @@ function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; 
   }
   const grp = groupOfProject(t.environment, key);
   const groupMembers = grp === null ? [] : mix.projects.filter((p) => groupOfProject(placeOf(p), p.key)?.name === grp.name);
-  const srcPath = projectPathOf(t.environment, key);
+  const srcPath = grp?.path ?? projectPathOf(t.environment, key);
   const canDetach = grp !== null && groupMembers.length >= 2 && srcPath !== null;
   if (canDetach) {
     items.push({
