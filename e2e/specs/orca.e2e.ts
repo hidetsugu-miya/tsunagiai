@@ -353,12 +353,12 @@ describe("orca", () => {
     expect(box.projectsHeight).toBe(44);
     expect(box.projectsTop).toBe(box.headerTop);
     expect(box.tabsTop).toBe(box.projectsBottom);
-    expect(box.buttons).toEqual([28]);
+    expect(box.buttons).toEqual([28, 28]);
     expect(await count("#orca-heading")).toBe(0);
     expect(await count("#orca-new")).toBe(0);
     expect(await count("#orca-refresh")).toBe(0);
     const order = await browser.execute(() => [...document.querySelectorAll("#orca-header button")].map((b) => b.id));
-    expect(order).toEqual(["orca-list-toggle"]);
+    expect(order).toEqual(["orca-list-toggle", "orca-list-plus"]);
     await expect($(".orca-plus")).toHaveAttribute("aria-label", "セッションを始める");
     await expect($(".orca-plus")).toHaveAttribute("aria-haspopup", "menu");
     await expect($(".orca-plus")).toBeDisabled();
@@ -1480,7 +1480,7 @@ describe("orca: projects", () => {
           const time = r(head.querySelector(".orca-active-time")!);
           return { parts: [...head.children].map((c) => c.className.split(" ")[0]), title: head.querySelector(".orca-active-title")!.textContent, sameLine: Math.abs(title.top - time.top) < 8, timeRight: time.right <= r(head).right, after: time.left >= title.right };
         }, tabId("example-app"));
-        expect(look).toEqual({ parts: ["orca-ic", "orca-active-title", "orca-active-edit", "orca-active-time"], title: "Write the docs", sameLine: true, timeRight: true, after: true });
+        expect(look).toEqual({ parts: ["orca-ic", "orca-active-title", "orca-active-edit", "orca-active-time", "orca-active-close"], title: "Write the docs", sameLine: true, timeRight: true, after: true });
       });
 
       // :hover and :focus never match in the E2E window (the window is hidden): the hidden state is the computed style, and the rule that shows the pencil is read from the stylesheet to say that the pointer or the focus in the row lifts it.

@@ -3900,6 +3900,42 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active-group", 0);
   });
 
+  it("supports left-pane plus, group add plus, group header menu, card close button and card context menu (#2214)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    // 1. Left pane header `+` opens the project picker modal.
+    await $("#orca-list-plus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($(".project-picker")).not.toExist();
+    // 2. Group header `+` adds a project to the group.
+    const added = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), GROUPS[1]]);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-add')!.click());
+    await expect($(".project-picker")).toBeDisplayed();
+    await $(".project-picker input").setValue("lib");
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    expect(await waitForCalls(added)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
+    // 3. Group header right-click opens the group menu.
+    await browser.execute(() => {
+      document.querySelector('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
+    await browser.keys("Escape");
+    // 4. Card right-click menu offers detach and close; card × closes the session.
+    await browser.execute((session) => {
+      document.querySelector(`#orca-feed .orca-active[data-session="${session}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    }, claudeTab("example-api"));
+    const menuItems = await textsOf('.menu[role="menu"] button');
+    expect(menuItems).toContain("グループから外す");
+    expect(menuItems).toContain("セッションを閉じる");
+    await browser.keys("Escape");
+    const closed = await mock("orca_close", null);
+    await browser.execute((session) => {
+      document.querySelector<HTMLElement>(`#orca-feed .orca-active[data-session="${session}"] .orca-active-close`)!.click();
+    }, claudeTab("example-api"));
+    expect(await waitForCalls(closed)).toEqual([{ handle: "term_example-api", environment: null }]);
+  });
+
   it("writes a failed read to the log and draws no group", async () => {
     await openOrca(all(), { project_groups: rejects("project-groups.json を読めません") });
     await open("example-app");

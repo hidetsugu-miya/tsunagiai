@@ -1044,7 +1044,12 @@ button.status:hover { filter: brightness(.95); }
 .orca-group-chip ~ .orca-env { margin-left: 0; }
 .orca-active-tab { --g: var(--tab-box-dot); --g-line: var(--tab-box-line); --g-bg: var(--tab-box-bg); --g-text: var(--tab-box-text); }
 .orca-active-group, .orca-active-tab { margin-bottom: 8px; padding: 4px; border: 1px solid var(--g-line); border-radius: 9px; background: var(--g-bg); }
-.orca-active-group-head { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; padding: 3px 6px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); text-align: left; cursor: pointer; }
+.orca-active-group-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.orca-active-group-head { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; box-sizing: border-box; padding: 3px 6px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 700; color: var(--g-text); text-align: left; cursor: pointer; }
+.orca-active-group-add { flex: none; width: 22px; height: 22px; visibility: hidden; color: var(--g-text); border-radius: 6px; }
+.orca-active-group-add svg { width: 13px; height: 13px; }
+.orca-active-group-row:hover .orca-active-group-add, .orca-active-group-row:focus-within .orca-active-group-add, .orca-active-group-add[aria-expanded="true"] { visibility: visible; }
+.orca-active-group-add:hover { background: var(--tab-box-hover); }
 .orca-active-group-head:hover { background: var(--tab-box-hover); }
 .orca-active-group-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-active-group-chevron { flex: none; display: inline-flex; color: var(--g-text); transform: rotate(90deg); }
@@ -1225,6 +1230,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-active:hover .orca-active-edit, .orca-active:focus-within .orca-active-edit { visibility: visible; }
 .orca-active-edit:hover { background: var(--soft); color: var(--accent-text); }
 .orca-active-edit:focus-visible { outline: 2px solid var(--accent); }
+.orca-active-close { flex: none; visibility: hidden; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.orca-active-close svg { width: 12px; height: 12px; }
+.orca-active:hover .orca-active-close, .orca-active:focus-within .orca-active-close { visibility: visible; }
+.orca-active-close:hover { background: var(--del-bg); color: var(--danger); }
+.orca-active-close:focus-visible { outline: 2px solid var(--accent); }
 .orca-active-title-input { flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); font: inherit; font-weight: 600; color: inherit; user-select: text; -webkit-user-select: text; }
 .orca-active-title-input:focus { outline: none; }
 .orca-env { flex: none; margin-left: auto; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--chip-line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: calc(11px * var(--fs)); font-weight: 400; line-height: 16px; }
