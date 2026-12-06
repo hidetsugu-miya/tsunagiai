@@ -2856,6 +2856,65 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
   });
 });
 
+describe("orca: AI opens an aws login terminal in a popout window (A-60)", () => {
+  const path = "/work/example-app";
+  const command = "aws login --profile dev --remote";
+  const handle = "term_aws";
+  const created = { paneKey: null, handle };
+  const withCreated = () => orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh", { handle })] });
+
+  it("creates the terminal, pops it out, and sends the command in order (retrying orca_terminal_input once)", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()));
+    await pickProject("example-app");
+    const [create, overview, popout, input] = await mocks({
+      orca_terminal_create: holds,
+      orca_overview: withCreated(),
+      orca_popout_open: holds,
+      orca_terminal_input: holds,
+    });
+
+    expect(await askScreen("write", "terminal-open", { path, command })).toEqual({ ok: true });
+
+    expect(await waitForCalls(create, 1)).toEqual([{ path, environment: null }]);
+    expect(await callsOf(popout)).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
+
+    await release(create, created);
+    const popoutCalls = await waitForCalls(popout, 1);
+    expect(popoutCalls).toMatchObject([{ tab: { tab: `term:${handle}`, project: "proj_example-app", environment: null, content: { kind: "terminal", handle, path } } }]);
+    expect(await callsOf(input)).toEqual([]);
+
+    await release(popout, "tab-1");
+    expect(await waitForCalls(input, 1)).toEqual([{ handle, text: `${command}\r` }]);
+
+    await release(input, rejects("まだ準備できていません"));
+    expect(await waitForCalls(input, 2)).toEqual([
+      { handle, text: `${command}\r` },
+      { handle, text: `${command}\r` },
+    ]);
+    await release(input, null);
+    await settle();
+    expect((await callsOf(overview)).length).toBeGreaterThanOrEqual(1);
+    expect(await count(CARD)).toBe(0);
+  });
+
+  it("refuses a disallowed command without calling create, popout, or input", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()));
+    await pickProject("example-app");
+    const [create, popout, input] = await mocks({
+      orca_terminal_create: created,
+      orca_popout_open: "tab-1",
+      orca_terminal_input: null,
+    });
+
+    expect(await askScreen("write", "terminal-open", { path, command: "rm -rf /" })).toEqual({ ok: false, error: "このコマンドは実行できません" });
+    expect(await askScreen("write", "terminal-open", { path, command: "aws login --profile dev; whoami --remote" })).toEqual({ ok: false, error: "このコマンドは実行できません" });
+    expect(await callsOf(create)).toEqual([]);
+    expect(await callsOf(popout)).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
+  });
+});
+
 describe("orca: the state of a dispatched child", () => {
   const CHILD_PATH = "/work/child-a";
   const OWN_PATH = "/work/example-app";
