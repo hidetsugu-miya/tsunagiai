@@ -1,7 +1,7 @@
 //! The query runs on a connection of its own to the same host and port (`execute`), never on the session of the screen: `USE`, `max_execution_time` and `START TRANSACTION READ ONLY` in one round trip, then the statement as a prepared statement (so that it is one statement, and its columns are known with their origin before a row comes), then `ROLLBACK` and the close.
 //! A result that was cut (the rows, or the size) leaves the rest of it unread, so the connection is dropped and not drained: the server rolls the read only transaction back when it goes.
 //! Each column of the result is looked up by its origin (`Column::origin`, the table and the column as MySQL gives them, whatever the alias): a column of a hidden table column shows `HIDDEN`; when the connection has any hidden column, a column that is no table column (an expression, or an origin that is not known) shows it too, because it can carry the value of one.
-//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH, no second SELECT and no UNION, EXCEPT or INTERSECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden, except the `COUNT(*)` / `COUNT(1)` items of a plain `SELECT … FROM …` (`plain_count_columns`, `show_count_columns`), the 12 standard columns of a tabular `EXPLAIN` (`is_tabular_explain`, `show_explain_columns`), and the DDL columns of `SHOW CREATE TABLE` (`is_show_create_table`, `show_create_table_columns`, whose text is not cut at 200 characters). On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
+//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH, no second SELECT and no UNION, EXCEPT or INTERSECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden, except the row-count items (`COUNT(*)` / `COUNT(1)`, conditional `SUM`/`COUNT` of `CASE`/`IF` returning only `0`/`1`/`NULL`, and single-column scalar count subqueries) of a `SELECT` or `WITH … SELECT` with no top-level set operation (`plain_count_columns`, `show_count_columns`), the 12 standard columns of a tabular `EXPLAIN` (`is_tabular_explain`, `show_explain_columns`), and the DDL columns of `SHOW CREATE TABLE` (`is_show_create_table`, `show_create_table_columns`, whose text is not cut at 200 characters). On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
 //! A statement whose prepare gives no column (SHOW CREATE TABLE, EXPLAIN and SHOW PROCESSLIST answer rows all the same) takes the columns, with their origin, from its first row (`read_only`), and they are looked up in the same way, except that no base table is asked about then (a stream is open), so a column of a base table is hidden there.
 //! A binary value that is valid UTF-8 is given as text (`answer_cell`): MySQL 8 answers the names of SHOW as binary.
 //! No push reads or writes the hidden columns: a PC that is paired asks `db.profiles` and `db.query` only (`DbPush`, #1730).
@@ -156,7 +156,7 @@ pub enum Source {
     Table { table: String, column: String },
     /// An expression, or an origin that is not known.
     Other,
-    /// A column explicitly allowed on a connection that hides columns: `COUNT(*)` / `COUNT(1)` in a plain SELECT, tabular `EXPLAIN`, or `SHOW CREATE TABLE`.
+    /// A column explicitly allowed on a connection that hides columns: row-count items (`COUNT(*)` / `COUNT(1)`, conditional `0`/`1`/`NULL` `SUM`/`COUNT`, scalar count subqueries), tabular `EXPLAIN`, or `SHOW CREATE TABLE`.
     Shown,
 }
 
@@ -324,6 +324,344 @@ fn skip_quoted_closed(bytes: &[u8], open: usize) -> Option<usize> {
     None
 }
 
+fn is_optional_alias_to_end(item: &str, from: usize) -> bool {
+    let bytes = item.as_bytes();
+    let mut i = skip_trivia(bytes, from);
+    if i == bytes.len() {
+        return true;
+    }
+    if let Some(end) = word_at(item, i, "AS") {
+        i = skip_trivia(bytes, end);
+    }
+    let after_alias = match bytes.get(i) {
+        Some(b'\'' | b'"' | b'\x60') => {
+            let Some(end) = skip_quoted_closed(bytes, i) else {
+                return false;
+            };
+            end
+        }
+        Some(&b) if is_word(b) => word_end(bytes, i),
+        _ => return false,
+    };
+    skip_trivia(bytes, after_alias) == bytes.len()
+}
+
+fn skip_balanced_parens(bytes: &[u8], open: usize) -> Option<usize> {
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut depth: usize = 1;
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'\x60' => i = skip_quoted_closed(bytes, i)?,
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+fn skip_with_clause(sql: &str, from: usize) -> Option<usize> {
+    let bytes = sql.as_bytes();
+    let mut i = word_at(sql, from, "WITH")?;
+    i = skip_trivia(bytes, i);
+    if let Some(end) = word_at(sql, i, "RECURSIVE") {
+        i = skip_trivia(bytes, end);
+    }
+    loop {
+        i = skip_identifier(bytes, i)?;
+        i = skip_trivia(bytes, i);
+        if bytes.get(i) == Some(&b'(') {
+            i = skip_balanced_parens(bytes, i)?;
+            i = skip_trivia(bytes, i);
+        }
+        i = word_at(sql, i, "AS")?;
+        i = skip_trivia(bytes, i);
+        i = skip_balanced_parens(bytes, i)?;
+        i = skip_trivia(bytes, i);
+        if bytes.get(i) == Some(&b',') {
+            i = skip_trivia(bytes, i + 1);
+        } else {
+            return Some(i);
+        }
+    }
+}
+
+/// Returns true if a top-level (depth 0) `UNION` / `EXCEPT` / `INTERSECT` appears from `from` onward, or if quotes/parentheses are unbalanced.
+fn has_top_level_set_op(sql: &str, from: usize) -> bool {
+    let bytes = sql.as_bytes();
+    let mut i = from;
+    let mut depth: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' | b'"' | b'\x60' => {
+                let Some(end) = skip_quoted_closed(bytes, i) else {
+                    return true;
+                };
+                i = end;
+            }
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                let Some(next) = depth.checked_sub(1) else {
+                    return true;
+                };
+                depth = next;
+                i += 1;
+            }
+            _ if depth == 0 && is_word(b) => {
+                let end = word_end(bytes, i);
+                let word = &sql[i..end];
+                if word.eq_ignore_ascii_case("UNION")
+                    || word.eq_ignore_ascii_case("EXCEPT")
+                    || word.eq_ignore_ascii_case("INTERSECT")
+                {
+                    return true;
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    depth != 0
+}
+
+fn is_zero_one_or_null(mut expr: &str) -> bool {
+    loop {
+        let bytes = expr.as_bytes();
+        let start = skip_trivia(bytes, 0);
+        expr = &expr[start..];
+        let bytes = expr.as_bytes();
+        if bytes.first() == Some(&b'(') {
+            let Some(end) = skip_balanced_parens(bytes, 0) else {
+                return false;
+            };
+            if skip_trivia(bytes, end) == bytes.len() {
+                expr = &expr[1..end - 1];
+                continue;
+            }
+            return false;
+        }
+        break;
+    }
+    let bytes = expr.as_bytes();
+    let end = word_end(bytes, 0);
+    let token = &expr[..end];
+    (token == "0" || token == "1" || token.eq_ignore_ascii_case("NULL"))
+        && skip_trivia(bytes, end) == bytes.len()
+}
+
+fn is_case_zero_one_or_null(expr: &str) -> bool {
+    enum CasePart {
+        Cond,
+        Then,
+        Else,
+    }
+    let bytes = expr.as_bytes();
+    let Some(i) = word_at(expr, skip_trivia(bytes, 0), "CASE") else {
+        return false;
+    };
+    let Some(mut i) = word_at(expr, skip_trivia(bytes, i), "WHEN") else {
+        return false;
+    };
+    let mut state = CasePart::Cond;
+    let mut part_start = i;
+    let mut paren_depth: usize = 0;
+    let mut case_depth: usize = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' | b'"' | b'\x60' => {
+                let Some(end) = skip_quoted_closed(bytes, i) else {
+                    return false;
+                };
+                i = end;
+            }
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            b'(' => {
+                paren_depth += 1;
+                i += 1;
+            }
+            b')' => {
+                let Some(next) = paren_depth.checked_sub(1) else {
+                    return false;
+                };
+                paren_depth = next;
+                i += 1;
+            }
+            _ if paren_depth == 0 && is_word(b) => {
+                let end = word_end(bytes, i);
+                let word = &expr[i..end];
+                if word.eq_ignore_ascii_case("CASE") {
+                    case_depth += 1;
+                } else if word.eq_ignore_ascii_case("END") {
+                    if case_depth > 0 {
+                        case_depth -= 1;
+                    } else {
+                        return matches!(state, CasePart::Then | CasePart::Else)
+                            && is_zero_one_or_null(&expr[part_start..i])
+                            && skip_trivia(bytes, end) == bytes.len();
+                    }
+                } else if case_depth == 0 {
+                    if word.eq_ignore_ascii_case("THEN") {
+                        if !matches!(state, CasePart::Cond)
+                            || skip_trivia(&bytes[part_start..i], 0) == i - part_start
+                        {
+                            return false;
+                        }
+                        state = CasePart::Then;
+                        part_start = end;
+                    } else if word.eq_ignore_ascii_case("WHEN") {
+                        if !matches!(state, CasePart::Then)
+                            || !is_zero_one_or_null(&expr[part_start..i])
+                        {
+                            return false;
+                        }
+                        state = CasePart::Cond;
+                        part_start = end;
+                    } else if word.eq_ignore_ascii_case("ELSE") {
+                        if !matches!(state, CasePart::Then)
+                            || !is_zero_one_or_null(&expr[part_start..i])
+                        {
+                            return false;
+                        }
+                        state = CasePart::Else;
+                        part_start = end;
+                    }
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+fn split_top_level_args(expr: &str) -> Option<Vec<&str>> {
+    let bytes = expr.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'\x60' => i = skip_quoted_closed(bytes, i)?,
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                i += 1;
+            }
+            b',' if depth == 0 => {
+                parts.push(&expr[start..i]);
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    parts.push(&expr[start..]);
+    Some(parts)
+}
+
+fn is_if_zero_one_or_null(expr: &str) -> bool {
+    let bytes = expr.as_bytes();
+    let Some(i) = word_at(expr, skip_trivia(bytes, 0), "IF") else {
+        return false;
+    };
+    if bytes.get(i) != Some(&b'(') {
+        return false;
+    }
+    let Some(end) = skip_balanced_parens(bytes, i) else {
+        return false;
+    };
+    if skip_trivia(bytes, end) != bytes.len() {
+        return false;
+    }
+    let Some(args) = split_top_level_args(&expr[i + 1..end - 1]) else {
+        return false;
+    };
+    let [cond, tval, fval] = args[..] else {
+        return false;
+    };
+    skip_trivia(cond.as_bytes(), 0) < cond.len()
+        && is_zero_one_or_null(tval)
+        && is_zero_one_or_null(fval)
+}
+
+fn is_conditional_count_item(item: &str) -> bool {
+    let bytes = item.as_bytes();
+    let start = skip_trivia(bytes, 0);
+    let Some(i) = word_at(item, start, "SUM").or_else(|| word_at(item, start, "COUNT")) else {
+        return false;
+    };
+    if bytes.get(i) != Some(&b'(') {
+        return false;
+    }
+    let Some(end) = skip_balanced_parens(bytes, i) else {
+        return false;
+    };
+    if !is_optional_alias_to_end(item, end) {
+        return false;
+    }
+    let inner = &item[i + 1..end - 1];
+    is_case_zero_one_or_null(inner) || is_if_zero_one_or_null(inner)
+}
+
 fn is_count_item(item: &str) -> bool {
     let bytes = item.as_bytes();
     let Some(i) = word_at(item, skip_trivia(bytes, 0), "COUNT") else {
@@ -342,24 +680,27 @@ fn is_count_item(item: &str) -> bool {
     if bytes.get(i) != Some(&b')') {
         return false;
     }
-    let mut i = skip_trivia(bytes, i + 1);
-    if i == bytes.len() {
-        return true;
+    is_optional_alias_to_end(item, i + 1)
+}
+
+const MAX_SCALAR_DEPTH: usize = 4;
+
+fn is_scalar_count_subquery(item: &str, depth: usize) -> bool {
+    if depth >= MAX_SCALAR_DEPTH {
+        return false;
     }
-    if let Some(end) = word_at(item, i, "AS") {
-        i = skip_trivia(bytes, end);
+    let bytes = item.as_bytes();
+    let start = skip_trivia(bytes, 0);
+    if bytes.get(start) != Some(&b'(') {
+        return false;
     }
-    let after_alias = match bytes.get(i) {
-        Some(b'\'' | b'"' | b'\x60') => {
-            let Some(end) = skip_quoted_closed(bytes, i) else {
-                return false;
-            };
-            end
-        }
-        Some(&b) if is_word(b) => word_end(bytes, i),
-        _ => return false,
+    let Some(end) = skip_balanced_parens(bytes, start) else {
+        return false;
     };
-    skip_trivia(bytes, after_alias) == bytes.len()
+    if !is_optional_alias_to_end(item, end) {
+        return false;
+    }
+    count_columns_inner(&item[start + 1..end - 1], depth + 1) == Some(vec![true])
 }
 
 /// Detects `*` or `qualifier.*` at depth 0 of a SELECT item, which expands to a variable number of columns and breaks item-to-column alignment.
@@ -405,18 +746,28 @@ fn has_wildcard(item: &str) -> bool {
     false
 }
 
-/// Returns a per-item mask of `COUNT(*)` / `COUNT(1)` items in a plain `SELECT … FROM …` statement.
-/// Compound statements, `PROCEDURE` (MySQL 5.7 `PROCEDURE ANALYSE()`), wildcards (`*` / `t.*`), and statements without a top-level `FROM` return `None`.
+/// Returns a per-item mask of row-count items in a `SELECT` or `WITH … SELECT` statement:
+/// `COUNT(*)` / `COUNT(1)`, conditional `SUM`/`COUNT` of `CASE`/`IF` returning only `0`/`1`/`NULL`, and single-column scalar count subqueries.
+/// Top-level `UNION`/`EXCEPT`/`INTERSECT`, `PROCEDURE` (MySQL 5.7 `PROCEDURE ANALYSE()`), and wildcards (`*` / `t.*`) return `None`.
 pub fn plain_count_columns(statement: &str) -> Option<Vec<bool>> {
-    if is_compound(statement) {
-        return None;
-    }
+    count_columns_inner(statement, 0)
+}
+
+fn count_columns_inner(statement: &str, scalar_depth: usize) -> Option<Vec<bool>> {
     let (words, _) = scan(statement);
     if words.iter().any(|w| w == "PROCEDURE") {
         return None;
     }
     let bytes = statement.as_bytes();
-    let mut i = word_at(statement, skip_trivia(bytes, 0), "SELECT")?;
+    let mut i = skip_trivia(bytes, 0);
+    if word_at(statement, i, "WITH").is_some() {
+        i = skip_with_clause(statement, i)?;
+    }
+    let select_pos = i;
+    i = word_at(statement, i, "SELECT")?;
+    if has_top_level_set_op(statement, select_pos) {
+        return None;
+    }
     i = skip_trivia(bytes, i);
     if let Some(end) = word_at(statement, i, "DISTINCT").or_else(|| word_at(statement, i, "ALL")) {
         i = skip_trivia(bytes, end);
@@ -464,7 +815,13 @@ pub fn plain_count_columns(statement: &str) -> Option<Vec<bool>> {
             _ => i += 1,
         }
     }
-    if !found_from || depth != 0 || items.is_empty() {
+    if depth != 0 {
+        return None;
+    }
+    if !found_from {
+        items.push(&statement[item_start..]);
+    }
+    if items.is_empty() {
         return None;
     }
     let mut flags = Vec::with_capacity(items.len());
@@ -472,7 +829,14 @@ pub fn plain_count_columns(statement: &str) -> Option<Vec<bool>> {
         if skip_trivia(item.as_bytes(), 0) == item.len() || has_wildcard(item) {
             return None;
         }
-        flags.push(is_count_item(item));
+        let is_count = if found_from {
+            is_count_item(item)
+                || is_conditional_count_item(item)
+                || is_scalar_count_subquery(item, scalar_depth)
+        } else {
+            is_scalar_count_subquery(item, scalar_depth)
+        };
+        flags.push(is_count);
     }
     flags.iter().any(|&f| f).then_some(flags)
 }
@@ -1465,14 +1829,32 @@ mod tests {
             "SELECT c . *, COUNT(*) FROM customers c",
             "SELECT , COUNT(*) FROM customers",
             "SELECT (status, COUNT(*) FROM customers",
-            "WITH c AS (SELECT email FROM customers) SELECT COUNT(*) FROM c",
-            "SELECT COUNT(*) FROM (SELECT email FROM customers) t",
-            "SELECT COUNT(*) FROM customers WHERE id IN (SELECT id FROM orders)",
             "SELECT COUNT(*) FROM customers UNION ALL TABLE customers",
             "SELECT COUNT(*) FROM customers UNION VALUES ROW(1)",
             "SELECT COUNT(*) FROM customers UNION SELECT email FROM customers",
             "SELECT COUNT(*) FROM customers EXCEPT TABLE customers",
             "SELECT COUNT(*) FROM customers INTERSECT TABLE customers",
+            "WITH c AS (SELECT id FROM customers) SELECT COUNT(*) FROM c UNION SELECT email FROM customers",
+            "SELECT (SELECT COUNT(*) FROM customers) UNION SELECT email FROM customers",
+            "SELECT (SELECT COUNT(*) FROM customers UNION SELECT email FROM customers) AS n",
+            "SELECT (SELECT email FROM customers LIMIT 1) AS n",
+            "SELECT (SELECT id, COUNT(*) FROM customers GROUP BY id LIMIT 1) AS n",
+            "SELECT (SELECT COUNT(*) FROM customers) + 1",
+            "SELECT SUM(CASE WHEN id > 0 THEN email ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN 1 ELSE email END) FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN 2 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN 1 + 0 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE email WHEN 'a' THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN 1 ELSE 0 END) OVER () FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN 1 ELSE 0 END) + 1 FROM customers",
+            "SELECT SUM(DISTINCT CASE WHEN id > 0 THEN 1 ELSE 0 END) FROM customers",
+            "SELECT COUNT(DISTINCT CASE WHEN id > 0 THEN 1 END) FROM customers",
+            "SELECT SUM(CASE WHEN THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(IF(id > 0, email, 0)) FROM customers",
+            "SELECT SUM(IF(id > 0, 1, 2)) FROM customers",
+            "SELECT SUM(IF(id > 0, 1)) FROM customers",
+            "SELECT SUM(IF(, 1, 0)) FROM customers",
+            "SELECT SUM(IF(id > 0, 1, 0)) OVER () FROM customers",
             "SELECT COUNT(*) FROM customers PROCEDURE ANALYSE()",
             "SELECT COUNT(*) FROM customers procedure analyse(1, 2)",
             "(SELECT COUNT(*) FROM customers)",
@@ -1485,6 +1867,54 @@ mod tests {
         ] {
             assert_eq!(plain_count_columns(sql), None, "{sql}");
         }
+    }
+
+    #[test]
+    fn compound_conditional_and_scalar_count_columns_are_marked() {
+        for sql in [
+            "WITH c AS (SELECT email FROM customers) SELECT COUNT(*) FROM c",
+            "WITH RECURSIVE c(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM c WHERE id < 3) SELECT COUNT(*) FROM c",
+            "WITH a AS (SELECT id FROM customers), b AS (SELECT customer_id FROM history) SELECT COUNT(1) AS n FROM a LEFT JOIN b ON b.customer_id = a.id",
+            "WITH ids AS (SELECT id FROM customers UNION SELECT customer_id FROM history) SELECT COUNT(*) FROM ids",
+            "SELECT COUNT(*) FROM (SELECT email FROM customers) t",
+            "SELECT COUNT(*) FROM customers WHERE id IN (SELECT id FROM orders)",
+            "SELECT COUNT(*) FROM customers c WHERE NOT EXISTS (SELECT 1 FROM history h WHERE h.customer_id = c.id)",
+            "SELECT SUM(CASE WHEN id > 0 THEN 1 ELSE 0 END) AS n FROM customers",
+            "SELECT SUM(CASE WHEN id > 0 THEN (1) WHEN id = 0 THEN 0 ELSE NULL END) FROM customers",
+            "SELECT COUNT(CASE WHEN id > 0 THEN 1 END) AS n FROM customers",
+            "SELECT SUM(CASE WHEN CASE WHEN email = 'a' THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(IF(id > 0, 1, 0)) AS n FROM customers",
+            "SELECT COUNT(IF(id > 0, 1, NULL)) FROM customers",
+            "SELECT (SELECT COUNT(*) FROM customers) AS n",
+            "SELECT (WITH c AS (SELECT id FROM customers) SELECT COUNT(*) FROM c) AS n",
+        ] {
+            assert_eq!(plain_count_columns(sql), Some(vec![true]), "{sql}");
+        }
+        assert_eq!(
+            plain_count_columns(
+                "WITH latest AS (SELECT customer_id, MAX(id) AS max_id FROM history GROUP BY customer_id) \
+                 SELECT \
+                   SUM(CASE WHEN l.max_id IS NULL THEN 1 ELSE 0 END) AS missing, \
+                   SUM(IF(h.status IS NOT NULL AND c.status <> h.status, 1, 0)) AS stale \
+                 FROM customers c LEFT JOIN latest l ON l.customer_id = c.id LEFT JOIN history h ON h.id = l.max_id"
+            ),
+            Some(vec![true, true])
+        );
+        assert_eq!(
+            plain_count_columns(
+                "SELECT \
+                   (SELECT COUNT(*) FROM customers c WHERE NOT EXISTS (SELECT 1 FROM history h WHERE h.customer_id = c.id)) AS missing, \
+                   (SELECT COUNT(*) FROM customers c JOIN history h ON h.customer_id = c.id WHERE c.status <> h.status) AS stale"
+            ),
+            Some(vec![true, true])
+        );
+        // Non-count columns in a compound statement stay false (and trusted() masks them as Source::Other).
+        assert_eq!(
+            plain_count_columns(
+                "WITH c AS (SELECT email AS status FROM customers) SELECT status, COUNT(*) FROM c GROUP BY status"
+            ),
+            Some(vec![false, true])
+        );
     }
 
     #[test]
