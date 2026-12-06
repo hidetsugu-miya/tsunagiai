@@ -499,7 +499,7 @@ fn is_case_zero_one_or_null(expr: &str) -> bool {
     let mut state = CasePart::Cond;
     let mut part_start = i;
     let mut paren_depth: usize = 0;
-    let mut case_depth: usize = 0;
+    let mut prev_non_trivia: Option<u8> = None;
     while i < bytes.len() {
         let b = bytes[i];
         match b {
@@ -507,6 +507,7 @@ fn is_case_zero_one_or_null(expr: &str) -> bool {
                 let Some(end) = skip_quoted_closed(bytes, i) else {
                     return false;
                 };
+                prev_non_trivia = Some(b);
                 i = end;
             }
             b'#' => i = skip_line(bytes, i),
@@ -518,8 +519,10 @@ fn is_case_zero_one_or_null(expr: &str) -> bool {
                 i = skip_line(bytes, i);
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            _ if b.is_ascii_whitespace() => i += 1,
             b'(' => {
                 paren_depth += 1;
+                prev_non_trivia = Some(b);
                 i += 1;
             }
             b')' => {
@@ -527,23 +530,20 @@ fn is_case_zero_one_or_null(expr: &str) -> bool {
                     return false;
                 };
                 paren_depth = next;
+                prev_non_trivia = Some(b);
                 i += 1;
             }
             _ if paren_depth == 0 && is_word(b) => {
                 let end = word_end(bytes, i);
                 let word = &expr[i..end];
-                if word.eq_ignore_ascii_case("CASE") {
-                    case_depth += 1;
-                } else if word.eq_ignore_ascii_case("END") {
-                    if case_depth > 0 {
-                        case_depth -= 1;
-                    } else {
+                if prev_non_trivia != Some(b'.') {
+                    if word.eq_ignore_ascii_case("CASE") {
+                        return false;
+                    } else if word.eq_ignore_ascii_case("END") {
                         return matches!(state, CasePart::Then | CasePart::Else)
                             && is_zero_one_or_null(&expr[part_start..i])
                             && skip_trivia(bytes, end) == bytes.len();
-                    }
-                } else if case_depth == 0 {
-                    if word.eq_ignore_ascii_case("THEN") {
+                    } else if word.eq_ignore_ascii_case("THEN") {
                         if !matches!(state, CasePart::Cond)
                             || skip_trivia(&bytes[part_start..i], 0) == i - part_start
                         {
@@ -569,9 +569,13 @@ fn is_case_zero_one_or_null(expr: &str) -> bool {
                         part_start = end;
                     }
                 }
+                prev_non_trivia = Some(b);
                 i = end;
             }
-            _ => i += 1,
+            _ => {
+                prev_non_trivia = Some(b);
+                i += 1;
+            }
         }
     }
     false
@@ -1850,6 +1854,8 @@ mod tests {
             "SELECT SUM(DISTINCT CASE WHEN id > 0 THEN 1 ELSE 0 END) FROM customers",
             "SELECT COUNT(DISTINCT CASE WHEN id > 0 THEN 1 END) FROM customers",
             "SELECT SUM(CASE WHEN THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN t.case = 1 THEN email ELSE 0 END + CASE WHEN t.end = 1 THEN 1 ELSE 0 END) FROM customers t",
+            "SELECT SUM(CASE WHEN CASE WHEN email = 'a' THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END) FROM customers",
             "SELECT SUM(IF(id > 0, email, 0)) FROM customers",
             "SELECT SUM(IF(id > 0, 1, 2)) FROM customers",
             "SELECT SUM(IF(id > 0, 1)) FROM customers",
@@ -1882,7 +1888,8 @@ mod tests {
             "SELECT SUM(CASE WHEN id > 0 THEN 1 ELSE 0 END) AS n FROM customers",
             "SELECT SUM(CASE WHEN id > 0 THEN (1) WHEN id = 0 THEN 0 ELSE NULL END) FROM customers",
             "SELECT COUNT(CASE WHEN id > 0 THEN 1 END) AS n FROM customers",
-            "SELECT SUM(CASE WHEN CASE WHEN email = 'a' THEN 1 ELSE 0 END = 1 THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN (CASE WHEN email = 'a' THEN 1 ELSE 0 END) = 1 THEN 1 ELSE 0 END) FROM customers",
+            "SELECT SUM(CASE WHEN t.end = 1 AND t.case = 0 THEN 1 ELSE 0 END) FROM customers t",
             "SELECT SUM(IF(id > 0, 1, 0)) AS n FROM customers",
             "SELECT COUNT(IF(id > 0, 1, NULL)) FROM customers",
             "SELECT (SELECT COUNT(*) FROM customers) AS n",
