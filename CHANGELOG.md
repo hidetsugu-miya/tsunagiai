@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.13
+
+A-48: 開発の画面の「AI 使用量」カードで、各アカウント行右端の `Today`（緑）と `Budget`（紫）のラベルを色分けピルバッジにし、フォントを 1 段階大きくした（#2198）。
+
 ## v0.115.12
 
 D-11: `db_query` の返却 JSON に含まれる `note` を、他の `tsunagiai-mcp` ツールと揃えたシンプルな英語にした（#2195）。
