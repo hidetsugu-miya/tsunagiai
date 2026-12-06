@@ -461,10 +461,6 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-body > header #todo-search .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
 #todo-body > header #todo-search .icon-btn svg { width: 13px; height: 13px; }
 #todo-list mark { background: transparent; color: var(--accent); font-weight: bold; }
-#todo-more { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: var(--header-btn); padding: 0 10px 0 8px; border-radius: calc(var(--header-btn) / 2); background: transparent; border-color: transparent; color: var(--ink-soft); }
-#todo-more svg { width: var(--header-ic); height: var(--header-ic); flex: none; stroke-width: 3; }
-#todo-more:hover:not(:disabled), #todo-more[aria-expanded="true"] { background: var(--hover); }
-#todo-more:focus-visible { outline: 2px solid var(--accent); }
 #todo-tools { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; }
 #todo-tools .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #todo-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
@@ -628,6 +624,9 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .field-label { margin-bottom: 4px; font-size: calc(12px * var(--fs)); font-weight: bold; color: var(--ink-subtle); }
 .field-value { display: flex; align-items: center; gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: var(--ink-body); text-align: left; cursor: pointer; }
 .field-value:hover { background: var(--surface); }
+.field-value.danger { color: var(--danger); }
+.field-value.danger:hover { background: var(--del-bg); }
+.detail-actions { padding: 10px 0 0; display: flex; flex-direction: column; gap: 2px; }
 .field-value svg { width: 16px; height: 16px; flex: none; }
 .field-value.over { color: var(--danger); }
 .field-value.clearable { padding-right: 30px; }

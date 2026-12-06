@@ -4,9 +4,9 @@ import type { TaskItem } from "./bindings/TaskItem";
 import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { pad2 } from "./format.js";
-import { CLOSE_SVG, COPY_SVG, DELETE_SVG, LINK_SVG, POPOUT_SVG } from "./icons.js";
+import { CLOSE_SVG, POPOUT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
+import { type MenuItem, openMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
@@ -16,12 +16,11 @@ import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
 import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices } from "./todo-comments.js";
-import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectOf, pruneTabs, recountTodo, searching, setTodoCount, settleLocal, todoState } from "./todo-data.js";
+import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
 import { renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
-import { cancelTodoReload, scheduleTodoReload, todoCall } from "./todo-write.js";
+import { cancelTodoReload, scheduleTodoReload } from "./todo-write.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
-import { copyText } from "./view.js";
 
 const TODO_REFRESH_MS = 10 * 1000;
 
@@ -113,8 +112,6 @@ export function todoMode(mode: "token" | "list") {
     unmountDraft();
     clearCommentNotices();
   }
-  // A redraw of the same task keeps its menu open; another task or another part closes it.
-  if (moreMenu && (mode !== "list" || todoState.selected !== moreMenu.id)) closeMoreMenu();
 }
 
 export function showTokenForm() {
@@ -222,7 +219,6 @@ function renderSide() {
   const draft = id !== null && isDraftTab(id);
   const isTask = id !== null && !draft;
   drawTabs();
-  $("todo-more").hidden = !isTask;
   const detail = $("todo-detail");
   if (isTask) {
     unmountDraft();
@@ -334,74 +330,6 @@ export async function loadTodo(quiet = false, withDone = true) {
     if (!quiet || ++quietFails === 3) logError("todo", e);
   }
   return false;
-}
-
-// Todoist cannot undo a delete, so 削除 asks twice: the first press changes its label, the second deletes.
-let moreMenu: { id: string; timer: number } | null = null;
-
-function closeMoreMenu() {
-  if (!moreMenu) return;
-  clearTimeout(moreMenu.timer);
-  moreMenu = null;
-  // The anchor is expanded only while this menu is the open one.
-  if ($("todo-more").hasAttribute("aria-expanded")) closeMenu();
-}
-
-function menuItem(icon: string, label: string) {
-  const b = tag("button");
-  b.setAttribute("role", "menuitem");
-  b.insertAdjacentHTML("beforeend", icon);
-  const text = tag("span", "", label);
-  b.append(text);
-  return { b, text };
-}
-
-function openMoreMenu() {
-  const id = todoState.selected;
-  if (!id || isDraftTab(id)) return;
-  const menu = tag("div", "menu");
-  menu.setAttribute("role", "menu");
-  const url = todoState.taskById.get(id)?.url;
-  // An empty url (an old cache, an ID the backend refuses) has nothing to copy.
-  if (url) {
-    const copy = menuItem(LINK_SVG, "タスクのリンクをコピー");
-    copy.b.onclick = async () => {
-      if (await copyText(url, "リンクをコピーしました")) closeMoreMenu();
-    };
-    menu.append(copy.b);
-  }
-  // Read when pressed: a refresh may have changed the description since the menu opened.
-  if (todoState.taskById.get(id)?.description) {
-    const copy = menuItem(COPY_SVG, "説明をコピー");
-    copy.b.onclick = async () => {
-      const text = todoState.taskById.get(id)?.description;
-      if (text && (await copyText(text, "説明をコピーしました"))) closeMoreMenu();
-    };
-    menu.append(copy.b);
-  }
-  const del = menuItem(DELETE_SVG, "削除");
-  del.b.classList.add("danger");
-  let asked = false;
-  del.b.onclick = () => {
-    if (!moreMenu) return;
-    if (!asked) {
-      asked = true;
-      del.text.textContent = "もう一度押すと削除";
-      moreMenu.timer = setTimeout(() => {
-        asked = false;
-        del.text.textContent = "削除";
-      }, 4000);
-      return;
-    }
-    closeMoreMenu();
-    // Gone from the list at once, and its tab with it; the reload after the call brings it back if Todoist refused.
-    todoCall("todoist_delete", { id }, null, () => settleLocal(id, null));
-  };
-  menu.append(del.b);
-  closeMoreMenu();
-  showMenu($("todo-more"), menu);
-  moreMenu = { id, timer: 0 };
-  menu.querySelector("button")!.focus();
 }
 
 // A fetch that answered first, a missing token (no kept content) or a failed read leaves everything to the fetch. The kept content carries no offline notice.
@@ -521,15 +449,6 @@ export function initTodo() {
   split = initSplit($("todo-work"), $("todo-split"), { min: SIDE_LEAST, max: SIDE_MOST, initial: SIDE_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: 0.5 } });
   split.lie(below);
   new ResizeObserver(layoutSide).observe($("todo"));
-  // The document's pointerdown closes an open menu before the click, so whether this press found it open is read before that.
-  let wasOpen = false;
-  $("todo-more").onpointerdown = () => (wasOpen = $("todo-more").hasAttribute("aria-expanded"));
-  $("todo-more").onclick = () => {
-    const was = wasOpen || $("todo-more").hasAttribute("aria-expanded");
-    wasOpen = false;
-    if (was) closeMoreMenu();
-    else openMoreMenu();
-  };
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-token-input");
