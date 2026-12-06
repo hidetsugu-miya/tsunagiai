@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.9
+
+D-11: 伏せる列がある接続の `db_query` で、単純な `SELECT … FROM …` に含まれる `COUNT(*)` / `COUNT(1)`（複数列・`GROUP BY` 併記・`DISTINCT`/`ALL` 対応。ワイルドカードや複合文は除く）、表形式の `EXPLAIN SELECT/WITH`（および `EXPLAIN FORMAT=TRADITIONAL`。`EXPLAIN ANALYZE` と `FORMAT=TREE/JSON` は伏せ字のまま）、および `SHOW CREATE TABLE`（DDL の 200 文字切り捨てなし）を伏せ字にせず返すようにした（#2180）。
+
 ## v0.115.8
 
 リリース CI: `Swatinem/rust-cache` フルヒット時に `-- --offline` を渡していたため crates.io インデックス不足でリリースビルドが失敗する不具合を直し、`v0.115.7` の変更を含めて配布できるようにした（#2177）。画面の見た目と動きは `v0.115.7` と変わらない。
