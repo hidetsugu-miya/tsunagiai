@@ -299,7 +299,7 @@ fn is_binary_type(type_name: &str) -> bool {
     )
 }
 
-pub fn cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
+fn cell_of_with_cut(type_name: &str, bytes: Option<&[u8]>, cut: bool) -> DatabaseCell {
     let Some(bytes) = bytes else {
         return cell(DatabaseCellKind::Null, "NULL".to_owned());
     };
@@ -317,10 +317,21 @@ pub fn cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
         (None, name) if is_binary_type(name) => binary_cell(bytes.len()),
         // JSON, ENUM, SET, CHAR, VARCHAR and the TEXT types are text; so is a type that is not known, when it is.
         (None, _) => match std::str::from_utf8(bytes) {
-            Ok(text) => cell(DatabaseCellKind::Text, cut_text(text)),
+            Ok(text) => cell(
+                DatabaseCellKind::Text,
+                if cut { cut_text(text) } else { text.to_owned() },
+            ),
             Err(_) => binary_cell(bytes.len()),
         },
     }
+}
+
+pub fn cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
+    cell_of_with_cut(type_name, bytes, true)
+}
+
+pub fn cell_of_uncut(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
+    cell_of_with_cut(type_name, bytes, false)
 }
 
 /// The number types, whose value in the text protocol is the digits as characters.
