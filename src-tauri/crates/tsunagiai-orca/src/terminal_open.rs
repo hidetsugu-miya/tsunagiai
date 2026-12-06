@@ -23,7 +23,7 @@ pub struct TerminalParams {
 }
 
 /// Validates the worktree path and the command before anything is sent or accepted.
-/// Only `aws login --profile {profile} --remote` is allowed, where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`.
+/// Only `aws login --profile {profile} --remote` is allowed, where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`, and does not start with `-`.
 pub fn check_terminal_open(path: &str, command: &str) -> Result<(), String> {
     if !path.starts_with('/')
         || path.len() > crate::orca_files::MAX_PATH
@@ -38,6 +38,7 @@ pub fn check_terminal_open(path: &str, command: &str) -> Result<(), String> {
         return Err(BAD_COMMAND.into());
     };
     if profile.is_empty()
+        || profile.starts_with('-')
         || !profile
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -116,6 +117,7 @@ mod tests {
         for bad_command in [
             "",
             "aws login --remote",
+            "aws login --profile -dev --remote",
             "aws login --profile --remote",
             "aws login --profile  --remote",
             "aws login --profile dev",
