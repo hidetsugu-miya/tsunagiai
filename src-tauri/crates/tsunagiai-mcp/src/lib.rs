@@ -1382,7 +1382,7 @@ impl Tsunagiai {
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn todoist_projects(&self) -> Result<String, String> {
-        let todo = todoist::read_now(self.auth.http())
+        let todo = todoist::read_now(&self.dir, self.auth.http())
             .await?
             .ok_or(TODOIST_TOKEN)?;
         todoist_answer("projects", todoist::projects_answer(&todo))
@@ -1393,7 +1393,7 @@ impl Tsunagiai {
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn todoist_tasks(&self) -> Result<String, String> {
-        let todo = todoist::read_now(self.auth.http())
+        let todo = todoist::read_now(&self.dir, self.auth.http())
             .await?
             .ok_or(TODOIST_TOKEN)?;
         todoist_answer("tasks", todoist::tasks_answer(&todo))
@@ -1408,6 +1408,7 @@ impl Tsunagiai {
         Parameters(a): Parameters<TodoistAddTaskArgs>,
     ) -> Result<String, String> {
         todoist::add_now(
+            &self.dir,
             self.auth.http(),
             &a.content,
             a.due.as_deref(),

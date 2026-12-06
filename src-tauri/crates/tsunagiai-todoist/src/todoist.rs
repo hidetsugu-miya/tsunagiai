@@ -30,8 +30,10 @@ const GMAIL_URL: &str = "https://mail.google.com/mail/u/";
 /// iCloud has no web page to point at, so the link is the app's own (M-13).
 const ICLOUD_LINK: &str = "tsunagiai://mail/";
 pub const TOKEN_USER: &str = "todoist";
+pub const CUSTOM_TOKEN_USER: &str = "custom";
 /// The token has a service of its own: under the Gmail accounts' one, a name from outside could reach it as an account.
 const TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.todoist";
+const SETTINGS_FILE: &str = "todo-settings.json";
 /// Todoist refuses a task name longer than this.
 const CONTENT_LIMIT: usize = 500;
 const PAGE_LIMIT: &str = "200";
@@ -188,8 +190,8 @@ impl SyncResponse {
 /// The active tasks, the projects, the personal labels and the reminders as the last sync left them.
 #[derive(Default)]
 struct SyncData {
-    /// The token the data was fetched with: another one means another account, whose data this is not.
-    owner: Option<String>,
+    /// The connection target the data was fetched with: another provider, endpoint or token means another connection, whose data this is not.
+    owner: Option<ActiveTarget>,
     sync_token: Option<String>,
     tasks: Vec<ApiTask>,
     projects: Vec<ApiProject>,
@@ -420,6 +422,103 @@ pub struct Todo {
 pub struct Offline {
     fetched_at: String,
     reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "lowercase")]
+pub enum TodoProvider {
+    #[default]
+    Todoist,
+    Custom,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct TodoConnectionState {
+    pub provider: TodoProvider,
+    pub todoist_connected: bool,
+    pub custom_connected: bool,
+    pub custom_endpoint: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct TodoSettings {
+    #[serde(default)]
+    provider: TodoProvider,
+    #[serde(default)]
+    custom_endpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveTarget {
+    provider: TodoProvider,
+    api_url: String,
+    token: String,
+}
+
+/// Validates and normalizes a custom Todoist-compatible API endpoint URL.
+/// Allows `https://` or loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`), with no userinfo, query or fragment.
+fn validate_custom_endpoint(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("エンドポイント URL を入力してください".into());
+    }
+    let url = Url::parse(trimmed).map_err(|_| "エンドポイント URL の形式が正しくありません")?;
+    let Some(host) = url.host() else {
+        return Err("エンドポイント URL にホスト名がありません".into());
+    };
+    match url.scheme() {
+        "https" => {}
+        "http" => {
+            let is_loopback = match host {
+                url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+                url::Host::Ipv4(ip) => ip.is_loopback(),
+                url::Host::Ipv6(ip) => ip.is_loopback(),
+            };
+            if !is_loopback {
+                return Err("http:// は localhost / 127.0.0.1 / [::1] のみ指定できます".into());
+            }
+        }
+        _ => {
+            return Err(
+                "エンドポイント URL は https://（ローカルは http://）で指定してください".into(),
+            );
+        }
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("エンドポイント URL にユーザー情報を含められません".into());
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("エンドポイント URL にクエリやフラグメントを含められません".into());
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// Falls back to Todoist with no custom endpoint when the file is missing, unreadable, invalid JSON, or holds an invalid provider/endpoint.
+fn load_settings(dir: &Path) -> TodoSettings {
+    let Ok(raw) = std::fs::read_to_string(dir.join(SETTINGS_FILE)) else {
+        return TodoSettings::default();
+    };
+    let Ok(mut settings) = serde_json::from_str::<TodoSettings>(&raw) else {
+        return TodoSettings::default();
+    };
+    if let Some(ep) = settings.custom_endpoint {
+        match validate_custom_endpoint(&ep) {
+            Ok(normalized) => settings.custom_endpoint = Some(normalized),
+            Err(_) => return TodoSettings::default(),
+        }
+    }
+    settings
+}
+
+fn save_settings(dir: &Path, settings: &TodoSettings) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    write_atomic(dir, SETTINGS_FILE, &text)
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -1304,6 +1403,7 @@ fn label_items(mut personal: Vec<ApiLabel>, tasks: &[ApiTask]) -> Vec<LabelItem>
 
 /// A subtask is a row of its own (with `parent` set), so a list can nest it and its detail can open.
 /// `completed` under an active task count as its done subtasks.
+#[cfg(test)]
 fn build_todo<Tz: TimeZone>(
     projects: Vec<ApiProject>,
     labels: Vec<ApiLabel>,
@@ -1312,6 +1412,29 @@ fn build_todo<Tz: TimeZone>(
     reminders: &[ApiReminder],
     today: NaiveDate,
     tz: &Tz,
+) -> Todo {
+    build_todo_for(
+        projects,
+        labels,
+        tasks,
+        completed,
+        reminders,
+        today,
+        tz,
+        TodoProvider::Todoist,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_todo_for<Tz: TimeZone>(
+    projects: Vec<ApiProject>,
+    labels: Vec<ApiLabel>,
+    tasks: Vec<ApiTask>,
+    completed: &[ApiTask],
+    reminders: &[ApiReminder],
+    today: NaiveDate,
+    tz: &Tz,
+    provider: TodoProvider,
 ) -> Todo {
     let projects = order_projects(projects);
     let by_id: HashMap<&str, &ApiTask> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
@@ -1378,7 +1501,11 @@ fn build_todo<Tz: TimeZone>(
             mail: mail_of(&t.description),
             due,
             parent,
-            url: task_web_url(&t.id).unwrap_or_default(),
+            url: if provider == TodoProvider::Todoist {
+                task_web_url(&t.id).unwrap_or_default()
+            } else {
+                String::new()
+            },
             labels: t.labels.clone(),
             reminders: by_task_reminders
                 .get(t.id.as_str())
@@ -1543,21 +1670,43 @@ fn search_todo(todo: &Todo, query: &str) -> Vec<TaskHit> {
         .collect()
 }
 
-/// What the commands keep in memory: the token, so the keychain is read once, and the last completed tasks, which a load after an operation reuses.
+#[derive(Default)]
+struct TokenCache {
+    todoist: Option<String>,
+    custom: Option<String>,
+}
+
+impl TokenCache {
+    fn get(&self, provider: TodoProvider) -> Option<&String> {
+        match provider {
+            TodoProvider::Todoist => self.todoist.as_ref(),
+            TodoProvider::Custom => self.custom.as_ref(),
+        }
+    }
+
+    fn set(&mut self, provider: TodoProvider, value: Option<String>) {
+        match provider {
+            TodoProvider::Todoist => self.todoist = value,
+            TodoProvider::Custom => self.custom = value,
+        }
+    }
+}
+
+/// What the commands keep in memory: the tokens per provider, so the keychain is read once, and the last completed tasks, which a load after an operation reuses.
 #[derive(Default)]
 pub struct TodoistState {
-    /// `None` means not loaded: the keychain is read. The lock is held across a read, a save and a disconnect, so they never interleave.
-    token: tokio::sync::Mutex<Option<String>>,
+    /// `None` per provider means not loaded: the keychain is read. The lock is held across a read, a save, a switch and a disconnect, so they never interleave.
+    tokens: tokio::sync::Mutex<TokenCache>,
     done: Mutex<Arc<Vec<ApiTask>>>,
     /// The projects (ID and name, in tree order) of the last load, so a summary reads them without waiting for `sync`. Empty until a load.
     projects: Mutex<Arc<Vec<(String, String)>>>,
     /// What the Sync API has told so far. A load holds the lock from its request to its end, so two loads never share a `sync_token`.
-    /// Taken before `token`, and never while `token` is held.
+    /// Taken before `tokens`, and never while `tokens` is held.
     sync: tokio::sync::Mutex<SyncData>,
-    /// The last saved or read cache, so an offline spell reads the file once. Touched only while `token` is locked, in order with a save and a disconnect.
+    /// The last saved or read cache, so an offline spell reads the file once. Touched only while `tokens` is locked, in order with a save, a switch and a disconnect.
     cache: Mutex<Option<CacheFile>>,
     /// What the last online load built, for `todoist_search`, so a search never waits for the lock of `sync` that a load holds across the network.
-    /// Set and cleared while `sync` is held, so it follows `sync`. `None` until a load, and after a disconnect.
+    /// Set and cleared while `sync` is held, so it follows `sync`. `None` until a load, and after a switch or disconnect.
     snapshot: Mutex<Option<Arc<Todo>>>,
 }
 
@@ -1566,18 +1715,58 @@ impl TodoistState {
         Arc::clone(&self.projects.lock().unwrap())
     }
 
-    /// The token: the copy in memory, else the keychain's (read off the async threads). `None` means none is stored.
-    async fn token(&self) -> Result<Option<String>, String> {
-        let mut cached = self.token.lock().await;
-        if cached.is_none() {
-            *cached = tokio::task::spawn_blocking(read_token)
-                .await
-                .map_err(|e| e.to_string())??;
+    /// The token for `provider`: the copy in memory, else the keychain's (read off the async threads). `None` means none is stored.
+    async fn token_for(&self, provider: TodoProvider) -> Result<Option<String>, String> {
+        let mut cached = self.tokens.lock().await;
+        if cached.get(provider).is_none() {
+            let loaded = tokio::task::spawn_blocking(move || match provider {
+                TodoProvider::Todoist => read_token(),
+                TodoProvider::Custom => read_custom_token(),
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            cached.set(provider, loaded);
         }
-        Ok(cached.clone())
+        Ok(cached.get(provider).cloned())
     }
 
-    /// The cache: the copy in memory, else the file's (read off the async threads). The caller holds the `token` lock.
+    /// Resolves the active `(provider, api_url, token)` from `todo-settings.json` and the keychain/in-memory cache.
+    async fn active_target(&self, dir: &Path) -> Result<Option<ActiveTarget>, String> {
+        let dir_bg = dir.to_path_buf();
+        let settings = tokio::task::spawn_blocking(move || load_settings(&dir_bg))
+            .await
+            .map_err(|e| e.to_string())?;
+        match settings.provider {
+            TodoProvider::Todoist => {
+                let Some(token) = self.token_for(TodoProvider::Todoist).await? else {
+                    return Ok(None);
+                };
+                Ok(Some(ActiveTarget {
+                    provider: TodoProvider::Todoist,
+                    api_url: API_URL.to_owned(),
+                    token,
+                }))
+            }
+            TodoProvider::Custom => {
+                let Some(api_url) = settings
+                    .custom_endpoint
+                    .and_then(|ep| validate_custom_endpoint(&ep).ok())
+                else {
+                    return Ok(None);
+                };
+                let Some(token) = self.token_for(TodoProvider::Custom).await? else {
+                    return Ok(None);
+                };
+                Ok(Some(ActiveTarget {
+                    provider: TodoProvider::Custom,
+                    api_url,
+                    token,
+                }))
+            }
+        }
+    }
+
+    /// The cache: the copy in memory, else the file's (read off the async threads). The caller holds the `tokens` lock.
     async fn cache(&self, dir: Result<PathBuf, String>) -> Result<Option<CacheFile>, String> {
         if let Some(cached) = self.cache.lock().unwrap().clone() {
             return Ok(Some(cached));
@@ -1590,9 +1779,239 @@ impl TodoistState {
         Ok(loaded)
     }
 
-    /// Forgets the copy in memory (a rejected token); the keychain keeps the stored one.
-    async fn forget_token(&self) {
-        *self.token.lock().await = None;
+    /// Forgets the copy in memory for `provider` (a rejected token); the keychain keeps the stored one.
+    async fn forget_token(&self, provider: TodoProvider) {
+        self.tokens.lock().await.set(provider, None);
+    }
+
+    /// Resets in-memory sync state (`SyncData`, `done`, `projects`, `snapshot`).
+    /// Must never be called while `tokens` is held (lock order: `sync` before `tokens`).
+    async fn clear_sync_state(&self) {
+        *self.done.lock().unwrap() = Arc::default();
+        *self.projects.lock().unwrap() = Arc::default();
+        let mut sync = self.sync.lock().await;
+        *sync = SyncData::default();
+        *self.snapshot.lock().unwrap() = None;
+    }
+
+    async fn connection_state_with(
+        &self,
+        dir: &Path,
+        read_todoist: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        read_custom: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+    ) -> Result<TodoConnectionState, String> {
+        let mut cached = self.tokens.lock().await;
+        let need_todoist = cached.todoist.is_none();
+        let need_custom = cached.custom.is_none();
+        let dir_bg = dir.to_path_buf();
+        let (settings, loaded_todoist, loaded_custom) = tokio::task::spawn_blocking(move || {
+            let settings = load_settings(&dir_bg);
+            let t = if need_todoist { read_todoist()? } else { None };
+            let c = if need_custom { read_custom()? } else { None };
+            Ok::<_, String>((settings, t, c))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if need_todoist {
+            cached.todoist = loaded_todoist;
+        }
+        if need_custom {
+            cached.custom = loaded_custom;
+        }
+        Ok(TodoConnectionState {
+            provider: settings.provider,
+            todoist_connected: cached.todoist.is_some(),
+            custom_connected: settings.custom_endpoint.is_some() && cached.custom.is_some(),
+            custom_endpoint: settings.custom_endpoint,
+        })
+    }
+
+    async fn connection_state(&self, dir: &Path) -> Result<TodoConnectionState, String> {
+        self.connection_state_with(dir, read_token, read_custom_token)
+            .await
+    }
+
+    async fn set_provider_with(
+        &self,
+        dir: &Path,
+        provider: TodoProvider,
+        read_todoist: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+        read_custom: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+    ) -> Result<TodoConnectionState, String> {
+        let mut cached = self.tokens.lock().await;
+        let need_todoist = cached.todoist.is_none();
+        let need_custom = cached.custom.is_none();
+        let dir_bg = dir.to_path_buf();
+        let (settings, loaded_todoist, loaded_custom) = tokio::task::spawn_blocking(move || {
+            let mut settings = load_settings(&dir_bg);
+            settings.provider = provider;
+            save_settings(&dir_bg, &settings)?;
+            remove_cache(&dir_bg)?;
+            let t = if need_todoist { read_todoist()? } else { None };
+            let c = if need_custom { read_custom()? } else { None };
+            Ok::<_, String>((settings, t, c))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if need_todoist {
+            cached.todoist = loaded_todoist;
+        }
+        if need_custom {
+            cached.custom = loaded_custom;
+        }
+        *self.cache.lock().unwrap() = None;
+        let conn = TodoConnectionState {
+            provider: settings.provider,
+            todoist_connected: cached.todoist.is_some(),
+            custom_connected: settings.custom_endpoint.is_some() && cached.custom.is_some(),
+            custom_endpoint: settings.custom_endpoint,
+        };
+        drop(cached);
+        self.clear_sync_state().await;
+        Ok(conn)
+    }
+
+    async fn save_custom_with(
+        &self,
+        dir: &Path,
+        endpoint: &str,
+        token: &str,
+        write_custom: impl FnOnce(&str) -> Result<(), String> + Send + 'static,
+        read_todoist: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+    ) -> Result<TodoConnectionState, String> {
+        let normalized = validate_custom_endpoint(endpoint)?;
+        let token = token.trim().to_owned();
+        if token.is_empty() {
+            return Err("トークンを入力してください".into());
+        }
+        let mut cached = self.tokens.lock().await;
+        let need_todoist = cached.todoist.is_none();
+        let dir_bg = dir.to_path_buf();
+        let stored_token = token.clone();
+        let (settings, loaded_todoist) = tokio::task::spawn_blocking(move || {
+            write_custom(&stored_token)?;
+            let mut settings = load_settings(&dir_bg);
+            settings.custom_endpoint = Some(normalized);
+            save_settings(&dir_bg, &settings)?;
+            if settings.provider == TodoProvider::Custom {
+                remove_cache(&dir_bg)?;
+            }
+            let t = if need_todoist { read_todoist()? } else { None };
+            Ok::<_, String>((settings, t))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        cached.custom = Some(token);
+        if need_todoist {
+            cached.todoist = loaded_todoist;
+        }
+        let is_active = settings.provider == TodoProvider::Custom;
+        if is_active {
+            *self.cache.lock().unwrap() = None;
+        }
+        let conn = TodoConnectionState {
+            provider: settings.provider,
+            todoist_connected: cached.todoist.is_some(),
+            custom_connected: settings.custom_endpoint.is_some() && cached.custom.is_some(),
+            custom_endpoint: settings.custom_endpoint,
+        };
+        drop(cached);
+        if is_active {
+            self.clear_sync_state().await;
+        }
+        Ok(conn)
+    }
+
+    async fn disconnect_provider_with(
+        &self,
+        dir: &Path,
+        provider: TodoProvider,
+        delete_provider: impl FnOnce(TodoProvider) -> Result<(), String> + Send + 'static,
+        read_other: impl FnOnce(TodoProvider) -> Result<Option<String>, String> + Send + 'static,
+    ) -> Result<TodoConnectionState, String> {
+        let mut cached = self.tokens.lock().await;
+        let other = match provider {
+            TodoProvider::Todoist => TodoProvider::Custom,
+            TodoProvider::Custom => TodoProvider::Todoist,
+        };
+        let need_other = cached.get(other).is_none();
+        let dir_bg = dir.to_path_buf();
+        let (settings, is_active, cleared, loaded_other) = tokio::task::spawn_blocking(move || {
+            let mut settings = load_settings(&dir_bg);
+            let is_active = settings.provider == provider;
+            let mut errors: Vec<Result<(), String>> = vec![delete_provider(provider)];
+            if provider == TodoProvider::Custom {
+                settings.custom_endpoint = None;
+                errors.push(save_settings(&dir_bg, &settings));
+            }
+            if is_active {
+                errors.push(remove_cache(&dir_bg));
+            }
+            let cleared = errors.into_iter().find_map(Result::err).map_or(Ok(()), Err);
+            let other_tok = if cleared.is_ok() && need_other {
+                read_other(other)
+            } else {
+                Ok(None)
+            };
+            (settings, is_active, cleared, other_tok)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        // Forgotten even when a delete failed: the next read then shows what the keychain really holds.
+        cached.set(provider, None);
+        if is_active {
+            *self.cache.lock().unwrap() = None;
+        }
+        let other_tok = match (cleared, loaded_other) {
+            (Err(e), _) => {
+                drop(cached);
+                if is_active {
+                    self.clear_sync_state().await;
+                }
+                return Err(e);
+            }
+            (Ok(()), Err(e)) => {
+                drop(cached);
+                if is_active {
+                    self.clear_sync_state().await;
+                }
+                return Err(e);
+            }
+            (Ok(()), Ok(tok)) => tok,
+        };
+        if need_other {
+            cached.set(other, other_tok);
+        }
+        let conn = TodoConnectionState {
+            provider: settings.provider,
+            todoist_connected: cached.todoist.is_some(),
+            custom_connected: settings.custom_endpoint.is_some() && cached.custom.is_some(),
+            custom_endpoint: settings.custom_endpoint,
+        };
+        drop(cached);
+        if is_active {
+            self.clear_sync_state().await;
+        }
+        Ok(conn)
+    }
+}
+
+async fn is_same_active_target(dir: &Path, tokens: &TokenCache, target: &ActiveTarget) -> bool {
+    let dir_bg = dir.to_path_buf();
+    let Ok(settings) = tokio::task::spawn_blocking(move || load_settings(&dir_bg)).await else {
+        return false;
+    };
+    if settings.provider != target.provider {
+        return false;
+    }
+    match target.provider {
+        TodoProvider::Todoist => {
+            target.api_url == API_URL && tokens.todoist.as_deref() == Some(target.token.as_str())
+        }
+        TodoProvider::Custom => {
+            settings.custom_endpoint.as_deref() == Some(target.api_url.as_str())
+                && tokens.custom.as_deref() == Some(target.token.as_str())
+        }
     }
 }
 
@@ -1624,18 +2043,24 @@ fn read_token() -> Result<Option<String>, String> {
     Ok(m.token)
 }
 
-/// The response body. `Ok(None)` means the token was rejected with 401.
-async fn send(
-    http: &reqwest::Client,
-    method: Method,
-    token: &str,
-    path: &str,
-    query: &[(&str, String)],
-    body: Option<&Value>,
-) -> Result<Option<String>, ApiError> {
-    send_at(http, API_URL, method, token, path, query, body).await
+fn read_custom_token() -> Result<Option<String>, String> {
+    keychain::read(TOKEN_SERVICE, CUSTOM_TOKEN_USER)
 }
 
+fn delete_provider_keychain(provider: TodoProvider) -> Result<(), String> {
+    match provider {
+        TodoProvider::Todoist => [
+            keychain::delete(TOKEN_SERVICE, TOKEN_USER),
+            keychain::delete(KEYRING_SERVICE, TOKEN_USER),
+        ]
+        .into_iter()
+        .find_map(Result::err)
+        .map_or(Ok(()), Err),
+        TodoProvider::Custom => keychain::delete(TOKEN_SERVICE, CUSTOM_TOKEN_USER),
+    }
+}
+
+/// The response body. `Ok(None)` means the token was rejected with 401.
 async fn send_at(
     http: &reqwest::Client,
     api_url: &str,
@@ -1681,6 +2106,7 @@ fn token_rejected() -> ApiError {
 
 async fn fetch_sync(
     http: &reqwest::Client,
+    api_url: &str,
     token: &str,
     sync_token: Option<&str>,
 ) -> Result<SyncResponse, ApiError> {
@@ -1690,7 +2116,7 @@ async fn fetch_sync(
         ("resource_types", SYNC_RESOURCES),
     ];
     let res = http
-        .post(format!("{API_URL}/sync"))
+        .post(format!("{api_url}/sync"))
         .bearer_auth(token)
         .form(&form)
         .send()
@@ -1710,6 +2136,7 @@ fn rejected(e: &ApiError) -> bool {
 /// A rejected token is an `Err` ([`rejected`]), so a join of fetches stops at once.
 async fn fetch_all<T: DeserializeOwned>(
     http: &reqwest::Client,
+    api_url: &str,
     token: &str,
     path: &str,
     query: Vec<(&'static str, String)>,
@@ -1721,7 +2148,7 @@ async fn fetch_all<T: DeserializeOwned>(
         let mut q = query.clone();
         q.push(("limit", PAGE_LIMIT.to_owned()));
         q.extend(cursor.map(|c| ("cursor", c)));
-        let Some(text) = send(http, Method::GET, token, path, &q, None).await? else {
+        let Some(text) = send_at(http, api_url, Method::GET, token, path, &q, None).await? else {
             return Err(token_rejected());
         };
         let page: Page<T> = parse(&text)?;
@@ -1735,17 +2162,6 @@ async fn fetch_all<T: DeserializeOwned>(
 }
 
 /// `Ok(None)` means Todoist rejected the token.
-async fn send_json(
-    http: &reqwest::Client,
-    token: &str,
-    command: &str,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> Result<Option<Value>, String> {
-    send_json_at(http, API_URL, token, command, method, path, body).await
-}
-
 async fn send_json_at(
     http: &reqwest::Client,
     api_url: &str,
@@ -1770,8 +2186,9 @@ async fn send_json_at(
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
-/// `Ok(None)` means a token is needed: none is stored, or Todoist rejected it.
+/// `Ok(None)` means a token is needed: none is stored, or the API rejected it.
 async fn request(
+    dir: &Path,
     auth: &Auth,
     state: &TodoistState,
     command: &str,
@@ -1779,16 +2196,25 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> Result<Option<Value>, String> {
-    let Some(token) = state
-        .token()
+    let Some(target) = state
+        .active_target(dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
         return Ok(None);
     };
-    let sent = send_json(auth.http(), &token, command, method, path, body).await?;
+    let sent = send_json_at(
+        auth.http(),
+        &target.api_url,
+        &target.token,
+        command,
+        method,
+        path,
+        body,
+    )
+    .await?;
     if sent.is_none() {
-        state.forget_token().await;
+        state.forget_token(target.provider).await;
     }
     Ok(sent)
 }
@@ -1802,8 +2228,9 @@ pub async fn todoist_load(
     with_done: bool,
 ) -> Result<Option<Todo>, String> {
     let command = "todoist_load";
-    let Some(token) = state
-        .token()
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -1811,9 +2238,9 @@ pub async fn todoist_load(
     };
     let http = auth.http();
     let mut sync = state.sync.lock().await;
-    if sync.owner.as_deref() != Some(token.as_str()) {
+    if sync.owner.as_ref() != Some(&target) {
         *sync = SyncData {
-            owner: Some(token.clone()),
+            owner: Some(target.clone()),
             ..SyncData::default()
         };
     }
@@ -1827,7 +2254,8 @@ pub async fn todoist_load(
         let query = vec![("since", since), ("until", until)];
         let fetched = fetch_all::<ApiTask>(
             http,
-            &token,
+            &target.api_url,
+            &target.token,
             "/tasks/completed/by_completion_date",
             query,
             MAX_DONE_PAGES,
@@ -1841,22 +2269,27 @@ pub async fn todoist_load(
     };
     // Awaited here, not spawned: a failure or a rejected token returns at once and drops the fetch still running.
     let joined = tokio::try_join!(
-        fetch_sync(http, &token, sync.sync_token.as_deref()),
+        fetch_sync(
+            http,
+            &target.api_url,
+            &target.token,
+            sync.sync_token.as_deref()
+        ),
         fetch_done,
     );
     let (res, done) = match joined {
         Ok(fetched) => fetched,
         Err(e) if rejected(&e) => {
             *sync = SyncData::default();
-            state.forget_token().await;
+            state.forget_token(target.provider).await;
             return Ok(None);
         }
         Err(e) => {
             let reason = log_failure(command, TOKEN_USER, e);
-            // A token saved since the fetch began belongs to another connection, whose cache this is not.
-            let current = state.token.lock().await;
-            let cached = if current.as_deref() == Some(token.as_str()) {
-                state.cache(config_dir(&app)).await?
+            // A token or provider changed since the fetch began belongs to another connection, whose cache this is not.
+            let current = state.tokens.lock().await;
+            let cached = if is_same_active_target(&dir, &current, &target).await {
+                state.cache(Ok(dir)).await?
             } else {
                 None
             };
@@ -1889,7 +2322,7 @@ pub async fn todoist_load(
             .map(|(p, _)| (p.id, p.name))
             .collect(),
     );
-    let todo = build_todo(
+    let todo = build_todo_for(
         sync.projects.clone(),
         sync.labels.clone(),
         sync.tasks.clone(),
@@ -1897,13 +2330,14 @@ pub async fn todoist_load(
         &sync.reminders,
         Local::now().date_naive(),
         &Local,
+        target.provider,
     );
     // `sync` is still held, so a disconnect cannot clear the snapshot before this sets it.
     *state.snapshot.lock().unwrap() = Some(Arc::new(todo.clone()));
-    // The token lock is held through the write: a disconnect in between would otherwise leave the cache behind.
-    let current = state.token.lock().await;
-    // Another token than the fetch used (disconnected, or connected again meanwhile): this content is not that connection's.
-    if current.as_deref() != Some(token.as_str()) {
+    // The tokens lock is held through the write: a switch or disconnect in between would otherwise leave the cache behind.
+    let current = state.tokens.lock().await;
+    // Another provider, endpoint or token than the fetch used (disconnected, switched, or connected again meanwhile): this content is not that connection's.
+    if !is_same_active_target(&dir, &current, &target).await {
         return Ok(Some(todo));
     }
     // Nothing changed and no completed tasks came in: the kept file and cache are still right, so the timed refresh writes nothing.
@@ -1914,11 +2348,10 @@ pub async fn todoist_load(
         }
         return Ok(Some(todo));
     }
-    let dir = config_dir(&app);
     let fetched_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
     // The write and its fsync run off the async threads; the todo goes along and comes back.
     let (todo, fetched_at, saved) = tokio::task::spawn_blocking(move || {
-        let saved = dir.and_then(|dir| save_cache(&dir, &todo, &fetched_at));
+        let saved = save_cache(&dir, &todo, &fetched_at);
         (todo, fetched_at, saved)
     })
     .await
@@ -1960,34 +2393,132 @@ pub async fn todoist_search(
     Ok(todo.map_or_else(Vec::new, |todo| search_todo(&todo, &query)))
 }
 
-/// Asks Todoist nothing, so a settings screen can show it at once.
+/// Asks the API nothing, so a settings screen can show it at once.
+/// Returns whether the currently active provider is connected.
 #[tauri::command]
-pub async fn todoist_connected(state: State<'_, TodoistState>) -> Result<bool, String> {
-    let token = state
-        .token()
+pub async fn todoist_connected(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+) -> Result<bool, String> {
+    let command = "todoist_connected";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .has_active_token(&dir)
         .await
-        .map_err(|e| log_failure("todoist_connected", TOKEN_USER, e))?;
-    Ok(token.is_some())
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+/// Returns the active provider, connection status of both Todoist and custom API, and saved custom endpoint.
+#[tauri::command]
+pub async fn todo_settings_get(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+) -> Result<TodoConnectionState, String> {
+    let command = "todo_settings_get";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .connection_state(&dir)
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+/// Switches the active provider in `todo-settings.json`, clears in-memory sync state and removes `todoist-cache.json`.
+#[tauri::command]
+pub async fn todo_set_provider(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+    provider: TodoProvider,
+) -> Result<TodoConnectionState, String> {
+    let command = "todo_set_provider";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .set_provider_with(&dir, provider, read_token, read_custom_token)
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+/// Validates and saves the custom API endpoint and token (stored separately in the keychain).
+#[tauri::command]
+pub async fn todo_save_custom(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+    endpoint: String,
+    token: String,
+) -> Result<TodoConnectionState, String> {
+    let command = "todo_save_custom";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .save_custom_with(
+            &dir,
+            &endpoint,
+            &token,
+            |tok| keychain::write(TOKEN_SERVICE, CUSTOM_TOKEN_USER, tok),
+            read_token,
+        )
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+/// Disconnects the specified provider, clearing its keychain entry (and customEndpoint for Custom).
+/// Resets sync state and cache only if the disconnected provider is currently active.
+#[tauri::command]
+pub async fn todo_disconnect_provider(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+    provider: TodoProvider,
+) -> Result<TodoConnectionState, String> {
+    let command = "todo_disconnect_provider";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .disconnect_provider_with(
+            &dir,
+            provider,
+            delete_provider_keychain,
+            |other| match other {
+                TodoProvider::Todoist => read_token(),
+                TodoProvider::Custom => read_custom_token(),
+            },
+        )
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
 /// It is never logged or returned.
 #[tauri::command]
 pub async fn todoist_save_token(
+    app: AppHandle,
     state: State<'_, TodoistState>,
     token: String,
 ) -> Result<(), String> {
+    let command = "todoist_save_token";
     let token = token.trim().to_owned();
     if token.is_empty() {
         return Err("トークンを入力してください".into());
     }
-    let mut cached = state.token.lock().await;
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let mut cached = state.tokens.lock().await;
     let stored = token.clone();
-    tokio::task::spawn_blocking(move || keychain::write(TOKEN_SERVICE, TOKEN_USER, &stored))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r)
-        .map_err(|e| log_failure("todoist_save_token", TOKEN_USER, e))?;
-    *cached = Some(token);
+    let dir_bg = dir.clone();
+    let is_active = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        keychain::write(TOKEN_SERVICE, TOKEN_USER, &stored)?;
+        let active = load_settings(&dir_bg).provider == TodoProvider::Todoist;
+        if active {
+            remove_cache(&dir_bg)?;
+        }
+        Ok(active)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+    .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    cached.todoist = Some(token);
+    if is_active {
+        *state.cache.lock().unwrap() = None;
+    }
+    drop(cached);
+    if is_active {
+        state.clear_sync_state().await;
+    }
     Ok(())
 }
 
@@ -1997,40 +2528,28 @@ pub async fn todoist_disconnect(
     app: AppHandle,
     state: State<'_, TodoistState>,
 ) -> Result<(), String> {
-    let dir = config_dir(&app);
-    let mut cached = state.token.lock().await;
-    let cleared = tokio::task::spawn_blocking(move || {
-        // All three run even when one fails, so a failed keychain delete does not leave the cache behind.
-        [
-            keychain::delete(TOKEN_SERVICE, TOKEN_USER),
-            keychain::delete(KEYRING_SERVICE, TOKEN_USER),
-            dir.and_then(|dir| remove_cache(&dir)),
-        ]
-        .into_iter()
-        .find_map(Result::err)
-        .map_or(Ok(()), Err)
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|r| r);
-    // Forgotten even when a delete failed: the next read then shows what the keychain really holds.
-    *cached = None;
-    *state.done.lock().unwrap() = Arc::default();
-    *state.projects.lock().unwrap() = Arc::default();
-    *state.cache.lock().unwrap() = None;
-    // `sync` is never waited for while `token` is held: a load holds the one and wants the other.
-    drop(cached);
-    let mut sync = state.sync.lock().await;
-    *sync = SyncData::default();
-    *state.snapshot.lock().unwrap() = None;
-    drop(sync);
-    cleared.map_err(|e| log_failure("todoist_disconnect", TOKEN_USER, e))
+    let command = "todoist_disconnect";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    state
+        .disconnect_provider_with(
+            &dir,
+            TodoProvider::Todoist,
+            delete_provider_keychain,
+            |other| match other {
+                TodoProvider::Todoist => read_token(),
+                TodoProvider::Custom => read_custom_token(),
+            },
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
 /// `Some(false)` means the task was created but the move or the due date failed (logged, a rejected token included), so it stays as Quick Add left it;
 /// the caller must not retry. `None` means a token is needed and nothing was created.
 #[tauri::command]
 pub async fn todoist_add(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     text: String,
@@ -2038,12 +2557,14 @@ pub async fn todoist_add(
     today: bool,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let text = text.trim();
     if text.is_empty() {
         return Err("タスクの内容を入力してください".into());
     }
     let body = json!({ "text": text });
     let Some(created) = request(
+        &dir,
         &auth,
         &state,
         command,
@@ -2056,17 +2577,18 @@ pub async fn todoist_add(
         return Ok(None);
     };
     if let Some(id) = task_to_move(&created, project_id.as_deref()) {
-        let result = move_task(&auth, &state, command, &id, project_id.as_deref()).await;
+        let result = move_task(&dir, &auth, &state, command, &id, project_id.as_deref()).await;
         return Ok(Some(moved(result)));
     }
     if let Some(id) = task_without_due(&created).filter(|_| today) {
-        let result = set_due_today(&auth, &state, command, &id).await;
+        let result = set_due_today(&dir, &auth, &state, command, &id).await;
         return Ok(Some(moved(result)));
     }
     Ok(Some(true))
 }
 
 async fn set_due_today(
+    dir: &Path,
     auth: &Auth,
     state: &TodoistState,
     command: &str,
@@ -2075,7 +2597,7 @@ async fn set_due_today(
     let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = update_body(None, None, Some("today"), None, None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(auth, state, command, Method::POST, &url, Some(body)).await?;
+    let done = request(dir, auth, state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
 }
 
@@ -2086,6 +2608,7 @@ fn moved(result: Result<Option<bool>, String>) -> bool {
 }
 
 async fn move_task(
+    dir: &Path,
     auth: &Auth,
     state: &TodoistState,
     command: &str,
@@ -2094,26 +2617,37 @@ async fn move_task(
 ) -> Result<Option<bool>, String> {
     let url = task_api_url(id, Some("move")).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = json!({ "project_id": project_id });
-    let done = request(auth, state, command, Method::POST, &url, Some(body)).await?;
+    let done = request(dir, auth, state, command, Method::POST, &url, Some(body)).await?;
     // `true`, not `()`: `Some(())` reaches JS as null, the same as `None` (a token is needed).
     Ok(done.map(|_| true))
 }
 
 #[tauri::command]
 pub async fn todoist_add_subtask(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     parent_id: String,
     content: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add_subtask";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     task_api_url(&parent_id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let content = content.trim();
     if content.is_empty() {
         return Err("サブタスクの名前を入力してください".into());
     }
     let body = json!({ "content": content, "parent_id": parent_id });
-    let done = request(&auth, &state, command, Method::POST, "/tasks", Some(body)).await?;
+    let done = request(
+        &dir,
+        &auth,
+        &state,
+        command,
+        Method::POST,
+        "/tasks",
+        Some(body),
+    )
+    .await?;
     Ok(done.map(|_| true))
 }
 
@@ -2127,8 +2661,8 @@ pub async fn todoist_task_from_mail(
     subject: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_task_from_mail";
-    let accounts = config_dir(&app)
-        .and_then(|dir| accounts::load_accounts(&dir))
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let accounts = accounts::load_accounts(&dir)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
         .unwrap_or_default();
     let url = mail_url(&accounts, &account, &thread_id)
@@ -2140,14 +2674,23 @@ pub async fn todoist_task_from_mail(
         subject
     };
     let body = json!({ "content": content, "description": url });
-    let done = request(&auth, &state, command, Method::POST, "/tasks", Some(body)).await?;
+    let done = request(
+        &dir,
+        &auth,
+        &state,
+        command,
+        Method::POST,
+        "/tasks",
+        Some(body),
+    )
+    .await?;
     Ok(done.map(|_| true))
 }
 
 /// `None` means a token is needed and nothing was read. The thread's messages (a long one in several calls) and the names of the projects are sent to Anthropic through Claude Code.
 impl TodoistState {
-    pub async fn has_token(&self) -> Result<bool, String> {
-        Ok(self.token().await?.is_some())
+    pub async fn has_active_token(&self, dir: &Path) -> Result<bool, String> {
+        Ok(self.active_target(dir).await?.is_some())
     }
 
     pub fn cached_projects(&self) -> Arc<Vec<(String, String)>> {
@@ -2160,6 +2703,7 @@ impl TodoistState {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn todoist_add_from_slack(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     url: String,
@@ -2170,6 +2714,7 @@ pub async fn todoist_add_from_slack(
     today: bool,
 ) -> Result<Option<String>, String> {
     let command = "todoist_add_from_slack";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     if let Some(id) = &project_id {
         valid_id(id, "プロジェクト ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
     }
@@ -2177,15 +2722,26 @@ pub async fn todoist_add_from_slack(
     slack::check_message_url(url).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = slack_task_body(&content, &description, &due, project_id.as_deref(), today)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let created = request(&auth, &state, command, Method::POST, "/tasks", Some(body)).await?;
+    let created = request(
+        &dir,
+        &auth,
+        &state,
+        command,
+        Method::POST,
+        "/tasks",
+        Some(body),
+    )
+    .await?;
     Ok(created.map(|_| content.trim().to_owned()))
 }
 
 /// Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// and `project_id` the ID of one of `projects` (none for the inbox). Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tool of `tsunagiai-mcp` (`add_now`) both create a task here.
+#[allow(clippy::too_many_arguments)]
 async fn add_task(
     http: &reqwest::Client,
+    api_url: &str,
     token: &str,
     command: &str,
     content: &str,
@@ -2195,7 +2751,16 @@ async fn add_task(
 ) -> Result<Option<bool>, String> {
     let body = proposal_task_body(content, due, project_id, projects)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let created = send_json(http, token, command, Method::POST, "/tasks", Some(body)).await?;
+    let created = send_json_at(
+        http,
+        api_url,
+        token,
+        command,
+        Method::POST,
+        "/tasks",
+        Some(body),
+    )
+    .await?;
     Ok(created.map(|_| true))
 }
 
@@ -2204,6 +2769,7 @@ async fn add_task(
 /// `None` means a token is needed and nothing was created; the screen reloads the list afterwards, as for any change.
 #[tauri::command]
 pub async fn todoist_add_task(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     content: String,
@@ -2211,8 +2777,9 @@ pub async fn todoist_add_task(
     project_id: Option<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add_task";
-    let Some(token) = state
-        .token()
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -2220,7 +2787,8 @@ pub async fn todoist_add_task(
     };
     let created = add_task(
         auth.http(),
-        &token,
+        &target.api_url,
+        &target.token,
         command,
         &content,
         due.as_deref(),
@@ -2229,33 +2797,58 @@ pub async fn todoist_add_task(
     )
     .await?;
     if created.is_none() {
-        state.forget_token().await;
+        state.forget_token(target.provider).await;
     }
     Ok(created)
 }
 
 /// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means not connected.
-async fn stored_token(command: &str) -> Result<Option<String>, String> {
-    tokio::task::spawn_blocking(read_token)
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| log_failure(command, TOKEN_USER, e))
+async fn stored_target(dir: &Path, command: &str) -> Result<Option<ActiveTarget>, String> {
+    let dir_bg = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<Option<ActiveTarget>, String> {
+        let settings = load_settings(&dir_bg);
+        match settings.provider {
+            TodoProvider::Todoist => Ok(read_token()?.map(|token| ActiveTarget {
+                provider: TodoProvider::Todoist,
+                api_url: API_URL.to_owned(),
+                token,
+            })),
+            TodoProvider::Custom => {
+                let Some(api_url) = settings
+                    .custom_endpoint
+                    .and_then(|ep| validate_custom_endpoint(&ep).ok())
+                else {
+                    return Ok(None);
+                };
+                Ok(read_custom_token()?.map(|token| ActiveTarget {
+                    provider: TodoProvider::Custom,
+                    api_url,
+                    token,
+                }))
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
-/// Kept nowhere. `None` means Todoist rejected the token.
+/// Kept nowhere. `None` means the API rejected the token.
 async fn read_with(
     http: &reqwest::Client,
+    api_url: &str,
     token: &str,
+    provider: TodoProvider,
     command: &str,
 ) -> Result<Option<Todo>, String> {
-    let res = match fetch_sync(http, token, None).await {
+    let res = match fetch_sync(http, api_url, token, None).await {
         Ok(res) => res,
         Err(e) if rejected(&e) => return Ok(None),
         Err(e) => return Err(log_failure(command, TOKEN_USER, e)),
     };
     let mut sync = SyncData::default();
     apply_sync(&mut sync, &mut Vec::new(), res);
-    Ok(Some(build_todo(
+    Ok(Some(build_todo_for(
         sync.projects,
         sync.labels,
         sync.tasks,
@@ -2263,16 +2856,24 @@ async fn read_with(
         &sync.reminders,
         Local::now().date_naive(),
         &Local,
+        provider,
     )))
 }
 
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means a token is needed: none is stored, or Todoist rejected it.
-pub async fn read_now(http: &reqwest::Client) -> Result<Option<Todo>, String> {
+/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means a token is needed: none is stored, or the API rejected it.
+pub async fn read_now(dir: &Path, http: &reqwest::Client) -> Result<Option<Todo>, String> {
     let command = "todoist_read";
-    let Some(token) = stored_token(command).await? else {
+    let Some(target) = stored_target(dir, command).await? else {
         return Ok(None);
     };
-    read_with(http, &token, command).await
+    read_with(
+        http,
+        &target.api_url,
+        &target.token,
+        target.provider,
+        command,
+    )
+    .await
 }
 
 fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
@@ -2283,27 +2884,46 @@ fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
 }
 
 /// For a caller that holds no `TodoistState` (`tsunagiai-mcp`), checking the values as `todoist_add_task` does.
-/// The projects are those Todoist has now, read only when a project is named. `None` means a token is needed and nothing was created.
+/// The projects are those the active provider has now, read only when a project is named. `None` means a token is needed and nothing was created.
 pub async fn add_now(
+    dir: &Path,
     http: &reqwest::Client,
     content: &str,
     due: Option<&str>,
     project_id: Option<&str>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add_task";
-    let Some(token) = stored_token(command).await? else {
+    let Some(target) = stored_target(dir, command).await? else {
         return Ok(None);
     };
     let named = project_id.is_some_and(|p| !p.trim().is_empty());
     let projects = if named {
-        match read_with(http, &token, command).await? {
+        match read_with(
+            http,
+            &target.api_url,
+            &target.token,
+            target.provider,
+            command,
+        )
+        .await?
+        {
             Some(todo) => listed_projects(&todo),
             None => return Ok(None),
         }
     } else {
         Vec::new()
     };
-    add_task(http, &token, command, content, due, project_id, &projects).await
+    add_task(
+        http,
+        &target.api_url,
+        &target.token,
+        command,
+        content,
+        due,
+        project_id,
+        &projects,
+    )
+    .await
 }
 
 pub fn projects_answer(todo: &Todo) -> Value {
@@ -2332,15 +2952,17 @@ pub fn tasks_answer(todo: &Todo) -> Value {
 
 #[tauri::command]
 pub async fn todoist_set_done(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
     done: bool,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_set_done";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let action = if done { "close" } else { "reopen" };
     let url = task_api_url(&id, Some(action)).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let sent = request(&auth, &state, command, Method::POST, &url, None).await?;
+    let sent = request(&dir, &auth, &state, command, Method::POST, &url, None).await?;
     Ok(sent.map(|_| true))
 }
 
@@ -2348,6 +2970,7 @@ pub async fn todoist_set_done(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn todoist_update(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
@@ -2358,6 +2981,7 @@ pub async fn todoist_update(
     priority: Option<u8>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_update";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = update_body(
         content.as_deref(),
@@ -2367,7 +2991,7 @@ pub async fn todoist_update(
         priority,
     )
     .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::POST, &url, Some(body)).await?;
+    let done = request(&dir, &auth, &state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
 }
 
@@ -2394,6 +3018,7 @@ fn label_name(name: &str) -> Result<&str, String> {
 /// The label stays created when the update fails; the screen's reload shows what Todoist has.
 #[tauri::command]
 pub async fn todoist_create_label(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
@@ -2401,11 +3026,13 @@ pub async fn todoist_create_label(
     labels: Vec<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_create_label";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let name = label_name(&name).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = update_body(None, None, None, Some(&labels), None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = request(
+        &dir,
         &auth,
         &state,
         command,
@@ -2417,38 +3044,44 @@ pub async fn todoist_create_label(
     if created.is_none() {
         return Ok(None);
     }
-    let done = request(&auth, &state, command, Method::POST, &url, Some(body)).await?;
+    let done = request(&dir, &auth, &state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
 }
 
 #[tauri::command]
 pub async fn todoist_move(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
     project_id: String,
 ) -> Result<Option<bool>, String> {
-    move_task(&auth, &state, "todoist_move", &id, Some(&project_id)).await
+    let command = "todoist_move";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    move_task(&dir, &auth, &state, command, &id, Some(&project_id)).await
 }
 
 /// Todoist refuses a parent that is below the task, or a tree that would be too deep.
 #[tauri::command]
 pub async fn todoist_move_under(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
     parent_id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_move_under";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let (url, body) =
         move_under_request(&id, &parent_id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::POST, &url, Some(body)).await?;
+    let done = request(&dir, &auth, &state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
 }
 
 /// The siblings are those of the last load; the screen draws the place from the same load. A failure after the move leaves the task last: the reload shows it.
 #[tauri::command]
 pub async fn todoist_place(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
@@ -2457,8 +3090,9 @@ pub async fn todoist_place(
     before_id: Option<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_place";
-    let Some(token) = state
-        .token()
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -2466,8 +3100,8 @@ pub async fn todoist_place(
     };
     let placement = {
         let sync = state.sync.lock().await;
-        // The tasks of another account are no tasks of this one.
-        let tasks: &[ApiTask] = if sync.owner.as_deref() == Some(token.as_str()) {
+        // The tasks of another account or provider are no tasks of this one.
+        let tasks: &[ApiTask] = if sync.owner.as_ref() == Some(&target) {
             &sync.tasks
         } else {
             &[]
@@ -2484,14 +3118,14 @@ pub async fn todoist_place(
     if let Some(body) = placement.move_body {
         let url =
             task_api_url(&id, Some("move")).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-        if request(&auth, &state, command, Method::POST, &url, Some(body))
+        if request(&dir, &auth, &state, command, Method::POST, &url, Some(body))
             .await?
             .is_none()
         {
             return Ok(None);
         }
     }
-    sync_command(&auth, &state, command, |uuid| {
+    sync_command(&dir, &auth, &state, command, |uuid| {
         task_order_commands(&id, &placement.order_key, uuid)
     })
     .await
@@ -2500,53 +3134,61 @@ pub async fn todoist_place(
 /// Todoist cannot undo it, so the screen asks twice.
 #[tauri::command]
 pub async fn todoist_delete(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_delete";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = task_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::DELETE, &url, None).await?;
+    let done = request(&dir, &auth, &state, command, Method::DELETE, &url, None).await?;
     Ok(done.map(|_| true))
 }
 
 /// Todoist keeps its tasks, and its sub-projects go with it; the next sync drops them from the list (T-8).
 #[tauri::command]
 pub async fn todoist_archive_project(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_archive_project";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url =
         project_api_url(&id, Some("archive")).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::POST, &url, None).await?;
+    let done = request(&dir, &auth, &state, command, Method::POST, &url, None).await?;
     Ok(done.map(|_| true))
 }
 
 /// Todoist cannot undo it, so the screen asks first (T-8).
 #[tauri::command]
 pub async fn todoist_delete_project(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_delete_project";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = project_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::DELETE, &url, None).await?;
+    let done = request(&dir, &auth, &state, command, Method::DELETE, &url, None).await?;
     Ok(done.map(|_| true))
 }
 
 /// Todoist refuses a parent that is below the project, or a tree that would be too deep; its refusal is the error.
 #[tauri::command]
 pub async fn todoist_move_project(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
     parent_id: Option<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_move_project";
-    sync_command(&auth, &state, command, |uuid| {
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    sync_command(&dir, &auth, &state, command, |uuid| {
         project_move_commands(&id, parent_id.as_deref(), uuid)
     })
     .await
@@ -2554,6 +3196,7 @@ pub async fn todoist_move_project(
 
 #[tauri::command]
 pub async fn todoist_add_reminder(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     item_id: String,
@@ -2562,10 +3205,11 @@ pub async fn todoist_add_reminder(
     due_date: Option<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add_reminder";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let mut random = [0_u8; 16];
     getrandom::fill(&mut random).map_err(|e| log_failure(command, TOKEN_USER, e.to_string()))?;
     let temp_id = uuid_v4(random);
-    sync_command(&auth, &state, command, |uuid| {
+    sync_command(&dir, &auth, &state, command, |uuid| {
         reminder_add_commands(
             &item_id,
             &kind,
@@ -2580,12 +3224,14 @@ pub async fn todoist_add_reminder(
 
 #[tauri::command]
 pub async fn todoist_delete_reminder(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_delete_reminder";
-    sync_command(&auth, &state, command, |uuid| {
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    sync_command(&dir, &auth, &state, command, |uuid| {
         reminder_delete_commands(&id, uuid)
     })
     .await
@@ -2593,6 +3239,7 @@ pub async fn todoist_delete_reminder(
 
 /// `Ok(None)` means a token is needed.
 async fn sync_command(
+    dir: &Path,
     auth: &Auth,
     state: &TodoistState,
     command: &str,
@@ -2602,8 +3249,8 @@ async fn sync_command(
     getrandom::fill(&mut random).map_err(|e| log_failure(command, TOKEN_USER, e.to_string()))?;
     let uuid = uuid_v4(random);
     let commands = build(&uuid).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(token) = state
-        .token()
+    let Some(target) = state
+        .active_target(dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -2612,8 +3259,8 @@ async fn sync_command(
     // The Sync API reads a form, and `commands` is JSON text inside it.
     let res = auth
         .http()
-        .post(format!("{API_URL}/sync"))
-        .bearer_auth(&token)
+        .post(format!("{}/sync", target.api_url))
+        .bearer_auth(&target.token)
         .form(&[("commands", commands)])
         .send()
         .await
@@ -2622,7 +3269,7 @@ async fn sync_command(
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let Some(text) = sent else {
-        state.forget_token().await;
+        state.forget_token(target.provider).await;
         return Ok(None);
     };
     check_sync_status(&text, &uuid).map_err(|e| log_failure(command, TOKEN_USER, e))?;
@@ -2832,16 +3479,6 @@ async fn get_json<T: DeserializeOwned>(
 }
 
 /// A failure is logged and leaves those names out; the comments still show, their authors as "不明".
-async fn comment_names(
-    http: &reqwest::Client,
-    token: &str,
-    command: &str,
-    comments: &[ApiComment],
-    project_id: Option<&str>,
-) -> HashMap<String, String> {
-    comment_names_at(http, API_URL, token, command, comments, project_id).await
-}
-
 async fn comment_names_at(
     http: &reqwest::Client,
     api_url: &str,
@@ -2858,6 +3495,7 @@ async fn comment_names_at(
     let collaborators = match project_id.filter(|_| wanted) {
         Some(id) => fetch_all::<ApiCollaborator>(
             http,
+            api_url,
             token,
             &format!("/projects/{id}/collaborators"),
             Vec::new(),
@@ -2874,16 +3512,18 @@ async fn comment_names_at(
 /// `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_comments(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     task_id: String,
     project_id: String,
 ) -> Result<Option<Vec<Comment>>, String> {
     let command = "todoist_comments";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     valid_id(&task_id, "タスク ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
     valid_id(&project_id, "プロジェクト ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(token) = state
-        .token()
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -2891,7 +3531,8 @@ pub async fn todoist_comments(
     };
     let fetched = fetch_all::<ApiComment>(
         auth.http(),
-        &token,
+        &target.api_url,
+        &target.token,
         "/comments",
         vec![("task_id", task_id)],
         MAX_COMMENT_PAGES,
@@ -2900,7 +3541,7 @@ pub async fn todoist_comments(
     let comments = match fetched {
         Ok(all) => live_comments(all),
         Err(e) if rejected(&e) => {
-            state.forget_token().await;
+            state.forget_token(target.provider).await;
             return Ok(None);
         }
         Err(e) => return Err(log_failure(command, TOKEN_USER, e)),
@@ -2909,7 +3550,15 @@ pub async fn todoist_comments(
     if comments.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let names = comment_names(auth.http(), &token, command, &comments, Some(&project_id)).await;
+    let names = comment_names_at(
+        auth.http(),
+        &target.api_url,
+        &target.token,
+        command,
+        &comments,
+        Some(&project_id),
+    )
+    .await;
     Ok(Some(
         comments
             .iter()
@@ -2921,11 +3570,13 @@ pub async fn todoist_comments(
 /// The name goes to Todoist as a field too, so that a Japanese name survives. `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_upload(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Option<Value>, String> {
     let command = "todoist_upload";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let header = request
         .headers()
         .get(FILE_NAME_HEADER)
@@ -2933,8 +3584,8 @@ pub async fn todoist_upload(
     let (name, bytes) = upload_parts(header, request.body())
         .map(|(name, bytes)| (name, bytes.to_vec()))
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(token) = state
-        .token()
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
@@ -2948,8 +3599,8 @@ pub async fn todoist_upload(
         );
     let res = auth
         .http()
-        .post(format!("{API_URL}/uploads"))
-        .bearer_auth(&token)
+        .post(format!("{}/uploads", target.api_url))
+        .bearer_auth(&target.token)
         .multipart(form)
         .timeout(UPLOAD_TIMEOUT)
         .send()
@@ -2959,7 +3610,7 @@ pub async fn todoist_upload(
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
-        state.forget_token().await;
+        state.forget_token(target.provider).await;
         return Ok(None);
     };
     parse(&text)
@@ -2970,6 +3621,7 @@ pub async fn todoist_upload(
 /// `None` means a token is needed and nothing was added.
 #[tauri::command]
 pub async fn todoist_add_comment(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     task_id: String,
@@ -2977,12 +3629,21 @@ pub async fn todoist_add_comment(
     attachment: Option<Value>,
 ) -> Result<Option<Comment>, String> {
     let command = "todoist_add_comment";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     valid_id(&task_id, "タスク ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = comment_body(&task_id, &content, attachment.as_ref())
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(created) = request(
-        &auth,
-        &state,
+    let Some(target) = state
+        .active_target(&dir)
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))?
+    else {
+        return Ok(None);
+    };
+    let Some(created) = send_json_at(
+        auth.http(),
+        &target.api_url,
+        &target.token,
         command,
         Method::POST,
         "/comments",
@@ -2990,6 +3651,7 @@ pub async fn todoist_add_comment(
     )
     .await?
     else {
+        state.forget_token(target.provider).await;
         return Ok(None);
     };
     let created: ApiComment = serde_json::from_value(created).map_err(|e| {
@@ -3000,19 +3662,15 @@ pub async fn todoist_add_comment(
         )
     })?;
     // The comment is the user's own, so only the user is looked up.
-    let names = match state.token().await {
-        Ok(Some(token)) => {
-            comment_names(
-                auth.http(),
-                &token,
-                command,
-                std::slice::from_ref(&created),
-                None,
-            )
-            .await
-        }
-        _ => HashMap::new(),
-    };
+    let names = comment_names_at(
+        auth.http(),
+        &target.api_url,
+        &target.token,
+        command,
+        std::slice::from_ref(&created),
+        None,
+    )
+    .await;
     Ok(Some(comment_of(&Local, &created, &names)))
 }
 
@@ -3054,24 +3712,35 @@ async fn update_comment<Tz: TimeZone>(
 /// `None` means a token is needed and nothing was updated.
 #[tauri::command]
 pub async fn todoist_update_comment(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
     content: String,
 ) -> Result<Option<Comment>, String> {
     let command = "todoist_update_comment";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = comment_api_url(&id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = update_comment_body(&content).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(token) = state
-        .token()
+    let Some(target) = state
+        .active_target(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     else {
         return Ok(None);
     };
-    let updated = update_comment(auth.http(), API_URL, &token, command, &Local, &url, body).await?;
+    let updated = update_comment(
+        auth.http(),
+        &target.api_url,
+        &target.token,
+        command,
+        &Local,
+        &url,
+        body,
+    )
+    .await?;
     if updated.is_none() {
-        state.forget_token().await;
+        state.forget_token(target.provider).await;
     }
     Ok(updated)
 }
@@ -3080,19 +3749,29 @@ pub async fn todoist_update_comment(
 /// Todoist's refusal comes back as the error. `None` means a token is needed.
 #[tauri::command]
 pub async fn todoist_delete_comment(
+    app: AppHandle,
     auth: State<'_, Auth>,
     state: State<'_, TodoistState>,
     id: String,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_delete_comment";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let url = comment_api_url(&id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let done = request(&auth, &state, command, Method::DELETE, &url, None).await?;
+    let done = request(&dir, &auth, &state, command, Method::DELETE, &url, None).await?;
     Ok(done.map(|_| true))
+}
+
+fn open_task_url(dir: &Path, id: &str) -> Result<String, String> {
+    if load_settings(dir).provider != TodoProvider::Todoist {
+        return Err("Todoist に接続しているときのみ開けます".into());
+    }
+    task_web_url(id)
 }
 
 #[tauri::command]
 pub fn todoist_open(app: AppHandle, id: String) -> Result<(), String> {
-    let url = task_web_url(&id).map_err(|e| log_failure("todoist_open", TOKEN_USER, e))?;
+    let dir = config_dir(&app).map_err(|e| log_failure("todoist_open", TOKEN_USER, e))?;
+    let url = open_task_url(&dir, &id).map_err(|e| log_failure("todoist_open", TOKEN_USER, e))?;
     app.opener().open_url(url, None::<&str>).map_err(|e| {
         log_failure(
             "todoist_open",
@@ -5588,6 +6267,7 @@ mod tests {
             async move {
                 add_task(
                     &http,
+                    API_URL,
                     "t",
                     "todoist_add_task",
                     &content,
@@ -6015,5 +6695,399 @@ mod tests {
                 "args": { "id": "r123" },
             }])
         );
+    }
+
+    #[test]
+    fn custom_endpoint_validation_accepts_https_and_loopback_http_and_strips_trailing_slash() {
+        assert_eq!(
+            validate_custom_endpoint("  https://example.com/api/v1/  ").unwrap(),
+            "https://example.com/api/v1"
+        );
+        assert_eq!(
+            validate_custom_endpoint("https://example.com/").unwrap(),
+            "https://example.com"
+        );
+        assert_eq!(
+            validate_custom_endpoint("https://example.com").unwrap(),
+            "https://example.com"
+        );
+        assert_eq!(
+            validate_custom_endpoint("https://example.com/api/v1///").unwrap(),
+            "https://example.com/api/v1"
+        );
+        assert_eq!(
+            validate_custom_endpoint("http://localhost:8080/api/v1/").unwrap(),
+            "http://localhost:8080/api/v1"
+        );
+        assert_eq!(
+            validate_custom_endpoint("http://LOCALHOST/").unwrap(),
+            "http://localhost"
+        );
+        assert_eq!(
+            validate_custom_endpoint("http://127.0.0.1:3000/v1/").unwrap(),
+            "http://127.0.0.1:3000/v1"
+        );
+        assert_eq!(
+            validate_custom_endpoint("http://[::1]:3000/v1/").unwrap(),
+            "http://[::1]:3000/v1"
+        );
+    }
+
+    #[test]
+    fn custom_endpoint_validation_rejects_invalid_urls() {
+        for bad in [
+            "",
+            "   ",
+            "not-a-url",
+            "http://example.com/api/v1",
+            "http://192.168.1.10/api/v1",
+            "ftp://example.com/api/v1",
+            "file:///tmp/todo",
+            "javascript:alert(1)",
+            "https://user:pass@example.com/api/v1",
+            "https://user@example.com/api/v1",
+            "https://example.com/api/v1?foo=bar",
+            "https://example.com/api/v1?",
+            "https://example.com/api/v1#frag",
+            "https://example.com/api/v1#",
+        ] {
+            assert!(
+                validate_custom_endpoint(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn todo_settings_round_trip_and_fallback_on_missing_or_corrupt() {
+        let dir = temp_dir("settings-roundtrip");
+        // Missing file falls back to Todoist + None.
+        assert_eq!(load_settings(&dir), TodoSettings::default());
+
+        let saved = TodoSettings {
+            provider: TodoProvider::Custom,
+            custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+        };
+        save_settings(&dir, &saved).unwrap();
+        assert_eq!(load_settings(&dir), saved);
+
+        // Corrupt JSON falls back to default.
+        std::fs::write(dir.join(SETTINGS_FILE), "{not json").unwrap();
+        assert_eq!(load_settings(&dir), TodoSettings::default());
+
+        // Unknown provider falls back to default.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"provider":"unknown","customEndpoint":"https://todo.example.com"}"#,
+        )
+        .unwrap();
+        assert_eq!(load_settings(&dir), TodoSettings::default());
+
+        // Invalid customEndpoint falls back to default.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"provider":"custom","customEndpoint":"http://example.com/insecure"}"#,
+        )
+        .unwrap();
+        assert_eq!(load_settings(&dir), TodoSettings::default());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_provider_omits_task_web_url_and_refuses_open() {
+        let dir = temp_dir("open-url");
+        let built_todoist = build_todo_for(
+            vec![],
+            vec![],
+            vec![task(json!({"id": "t1", "content": "A"}))],
+            &[],
+            &[],
+            date("2026-10-29"),
+            &jst(),
+            TodoProvider::Todoist,
+        );
+        assert_eq!(
+            built_todoist.tasks[0].url,
+            "https://app.todoist.com/app/task/t1"
+        );
+
+        let built_custom = build_todo_for(
+            vec![],
+            vec![],
+            vec![task(json!({"id": "t1", "content": "A"}))],
+            &[],
+            &[],
+            date("2026-10-29"),
+            &jst(),
+            TodoProvider::Custom,
+        );
+        assert_eq!(built_custom.tasks[0].url, "");
+
+        assert_eq!(
+            open_task_url(&dir, "t1").unwrap(),
+            "https://app.todoist.com/app/task/t1"
+        );
+        save_settings(
+            &dir,
+            &TodoSettings {
+                provider: TodoProvider::Custom,
+                custom_endpoint: Some("https://todo.example.com".into()),
+            },
+        )
+        .unwrap();
+        assert!(open_task_url(&dir, "t1").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn seed_sync_state(state: &TodoistState, dir: &Path) {
+        let sample = todo(vec![task(json!({"id": "k1", "content": "seeded"}))], vec![]);
+        save_cache(dir, &sample, "2026-10-29T00:00:00Z").unwrap();
+        *state.cache.lock().unwrap() = Some(CacheFile {
+            fetched_at: "2026-10-29T00:00:00Z".into(),
+            todo: sample.clone(),
+        });
+        *state.done.lock().unwrap() = Arc::new(vec![task(json!({"id": "d1", "content": "done"}))]);
+        *state.projects.lock().unwrap() = Arc::new(vec![("p1".into(), "Work".into())]);
+        let mut sync = state.sync.lock().await;
+        sync.sync_token = Some("st1".into());
+        sync.tasks = vec![task(json!({"id": "k1", "content": "seeded"}))];
+        *state.snapshot.lock().unwrap() = Some(Arc::new(sample));
+    }
+
+    #[tokio::test]
+    async fn set_provider_preserves_endpoint_and_resets_sync_state_and_cache() {
+        let dir = temp_dir("set-provider");
+        let state = TodoistState::default();
+        save_settings(
+            &dir,
+            &TodoSettings {
+                provider: TodoProvider::Todoist,
+                custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+            },
+        )
+        .unwrap();
+        seed_sync_state(&state, &dir).await;
+
+        let conn = state
+            .set_provider_with(
+                &dir,
+                TodoProvider::Custom,
+                || Ok(Some("t-tok".into())),
+                || Ok(Some("c-tok".into())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            conn,
+            TodoConnectionState {
+                provider: TodoProvider::Custom,
+                todoist_connected: true,
+                custom_connected: true,
+                custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+            }
+        );
+        assert!(!dir.join(CACHE_FILE).exists());
+        assert!(state.cache.lock().unwrap().is_none());
+        assert!(state.done.lock().unwrap().is_empty());
+        assert!(state.projects.lock().unwrap().is_empty());
+        assert!(state.snapshot.lock().unwrap().is_none());
+        assert!(state.sync.lock().await.sync_token.is_none());
+        assert!(state.sync.lock().await.tasks.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn disconnect_inactive_provider_keeps_cache_and_sync_state_while_active_clears_them() {
+        let dir = temp_dir("disconnect-provider");
+        let state = TodoistState::default();
+        save_settings(
+            &dir,
+            &TodoSettings {
+                provider: TodoProvider::Todoist,
+                custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+            },
+        )
+        .unwrap();
+        {
+            let mut tokens = state.tokens.lock().await;
+            tokens.todoist = Some("t-tok".into());
+            tokens.custom = Some("c-tok".into());
+        }
+        seed_sync_state(&state, &dir).await;
+
+        // Disconnecting Custom while Todoist is active keeps cache and sync state intact.
+        let conn = state
+            .disconnect_provider_with(&dir, TodoProvider::Custom, |_| Ok(()), |_| Ok(None))
+            .await
+            .unwrap();
+        assert_eq!(
+            conn,
+            TodoConnectionState {
+                provider: TodoProvider::Todoist,
+                todoist_connected: true,
+                custom_connected: false,
+                custom_endpoint: None,
+            }
+        );
+        assert!(dir.join(CACHE_FILE).exists());
+        assert!(state.cache.lock().unwrap().is_some());
+        assert!(!state.done.lock().unwrap().is_empty());
+        assert!(state.snapshot.lock().unwrap().is_some());
+        assert_eq!(state.sync.lock().await.sync_token.as_deref(), Some("st1"));
+        assert!(state.tokens.lock().await.custom.is_none());
+        assert_eq!(state.tokens.lock().await.todoist.as_deref(), Some("t-tok"));
+
+        // Disconnecting the active Todoist provider clears cache and sync state.
+        let conn = state
+            .disconnect_provider_with(&dir, TodoProvider::Todoist, |_| Ok(()), |_| Ok(None))
+            .await
+            .unwrap();
+        assert_eq!(
+            conn,
+            TodoConnectionState {
+                provider: TodoProvider::Todoist,
+                todoist_connected: false,
+                custom_connected: false,
+                custom_endpoint: None,
+            }
+        );
+        assert!(!dir.join(CACHE_FILE).exists());
+        assert!(state.cache.lock().unwrap().is_none());
+        assert!(state.done.lock().unwrap().is_empty());
+        assert!(state.projects.lock().unwrap().is_empty());
+        assert!(state.snapshot.lock().unwrap().is_none());
+        assert!(state.sync.lock().await.sync_token.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn save_custom_resets_cache_only_when_custom_is_active() {
+        let dir = temp_dir("save-custom");
+        let state = TodoistState::default();
+        seed_sync_state(&state, &dir).await;
+
+        // Active provider is Todoist: saving custom endpoint/token preserves Todoist cache.
+        let conn = state
+            .save_custom_with(
+                &dir,
+                "https://todo.example.com/api/v1/",
+                "custom-secret",
+                |_| Ok(()),
+                || Ok(Some("t-tok".into())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            conn,
+            TodoConnectionState {
+                provider: TodoProvider::Todoist,
+                todoist_connected: true,
+                custom_connected: true,
+                custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+            }
+        );
+        assert!(dir.join(CACHE_FILE).exists());
+        assert!(state.snapshot.lock().unwrap().is_some());
+
+        // Switch to Custom, re-seed cache, then save new custom settings: cache & sync state reset.
+        save_settings(
+            &dir,
+            &TodoSettings {
+                provider: TodoProvider::Custom,
+                custom_endpoint: Some("https://todo.example.com/api/v1".into()),
+            },
+        )
+        .unwrap();
+        seed_sync_state(&state, &dir).await;
+        let conn = state
+            .save_custom_with(
+                &dir,
+                "http://127.0.0.1:8080/api/v1/",
+                "custom-secret-2",
+                |_| Ok(()),
+                || Ok(Some("t-tok".into())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            conn,
+            TodoConnectionState {
+                provider: TodoProvider::Custom,
+                todoist_connected: true,
+                custom_connected: true,
+                custom_endpoint: Some("http://127.0.0.1:8080/api/v1".into()),
+            }
+        );
+        assert!(!dir.join(CACHE_FILE).exists());
+        assert!(state.snapshot.lock().unwrap().is_none());
+        assert!(state.sync.lock().await.sync_token.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn custom_endpoint_serves_sync_and_add_task_requests() {
+        let sync_body = json!({
+            "sync_token": "custom-sync-1",
+            "full_sync": true,
+            "projects": [{"id": "p1", "name": "Custom Inbox", "color": "blue", "inbox_project": true, "child_order": 1}],
+            "labels": [],
+            "reminders": [],
+            "items": [{"id": "t1", "project_id": "p1", "content": "Custom task", "priority": 4, "child_order": 1}]
+        })
+        .to_string();
+        let created_body = json!({"id": "t2", "content": "Added task"}).to_string();
+        let (api_url, seen) = serve_api(vec![
+            http_response("200 OK", &sync_body),
+            http_response("200 OK", &created_body),
+        ])
+        .await;
+        let normalized = validate_custom_endpoint(&format!("{api_url}/")).unwrap();
+        let http = reqwest::Client::new();
+
+        let todo = read_with(
+            &http,
+            &normalized,
+            "custom-tok",
+            TodoProvider::Custom,
+            "todoist_read",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(todo.projects.len(), 1);
+        assert_eq!(todo.projects[0].name, "Custom Inbox");
+        assert_eq!(todo.tasks.len(), 1);
+        assert_eq!(todo.tasks[0].content, "Custom task");
+        assert_eq!(todo.tasks[0].url, "");
+
+        let added = add_task(
+            &http,
+            &normalized,
+            "custom-tok",
+            "todoist_add_task",
+            "Added task",
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(added, Some(true));
+
+        let requests = seen.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("POST /api/v1/sync HTTP/1.1\r\n"));
+        assert!(requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer custom-tok\r\n"));
+        assert!(requests[1].starts_with("POST /api/v1/tasks HTTP/1.1\r\n"));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer custom-tok\r\n"));
     }
 }

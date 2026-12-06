@@ -18,14 +18,14 @@ pub async fn todoist_summarize_slack(
     url: String,
 ) -> Result<Option<Summary>, String> {
     let command = "todoist_summarize_slack";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     if !state
-        .has_token()
+        .has_active_token(&dir)
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?
     {
         return Ok(None);
     }
-    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let thread = slack::message_context(&dir, auth.http(), &slack_state, url.trim())
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
