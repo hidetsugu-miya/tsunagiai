@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.14
+
+D-11: 伏せる列がある接続の `db_query` で、トップレベルの `UNION` / `EXCEPT` / `INTERSECT` を含まない `SELECT` または `WITH … SELECT` の件数項目——`COUNT(*)` / `COUNT(1)`（CTE・派生テーブル・副問い合わせを含む文にも対応）、`0` / `1` / `NULL` のみを返す条件付き集計（`SUM` / `COUNT` の検索 `CASE` または 3 引数 `IF`）、および件数 1 列のみを返すスカラー副問い合わせ——を伏せ字にせず返すようにした（複合文の通常列や `COUNT(col)`・トップレベル集合演算は引き続き伏せる）（#2201）。
+
 ## v0.115.13
 
 A-48: 開発の画面の「AI 使用量」カードで、各アカウント行右端の `Today`（緑）と `Budget`（紫）のラベルを色分けピルバッジにし、フォントを 1 段階大きくした（#2198）。
