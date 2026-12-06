@@ -583,7 +583,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
           row: [...tile.querySelector<HTMLElement>(".ai-row")!.children].map((c) => c.className),
           rowWhen: tile.querySelector(".ai-row > .ai-reset")?.textContent ?? null,
           rowPct: tile.querySelector(".ai-row > .ai-pct")?.textContent ?? null,
-          stat: stat ? { label: stat.querySelector(".ai-stat-label")!.textContent, pct: stat.querySelector(".ai-pct")!.textContent, pctClasses: [...stat.querySelector(".ai-pct")!.classList] } : null,
+          stat: stat ? { label: stat.querySelector(".ai-stat-label")!.textContent, labelClasses: [...stat.querySelector(".ai-stat-label")!.classList], pct: stat.querySelector(".ai-pct")!.textContent, pctClasses: [...stat.querySelector(".ai-pct")!.classList] } : null,
           chips: [...box.querySelectorAll(".ai-detail .ai-profiles > .ai-profile")].map((c) => c.textContent),
           chipRows: box.querySelectorAll(".ai-profiles").length,
           subs: [...box.querySelectorAll<HTMLElement>(".ai-detail .ai-sub")].map((sub) => ({
@@ -1080,10 +1080,10 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     });
     await waitForCount(".ai-tile", 7);
     expect((await lines()).map((t) => [t.key, t.stat, t.row])).toEqual([
-      ["claude:u1", { label: "Today", pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] }, ["ai-icon", "ai-name", "ai-stat"]],
-      ["claude:u2", { label: "Today", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }, ["ai-icon", "ai-name", "ai-stat"]],
-      ["claude:u3", { label: "Today", pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] }, ["ai-icon", "ai-name", "ai-stat"]],
-      ["claude:u4", { label: "Budget", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u1", { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "12%", pctClasses: ["ai-pct", "ai-level-intact"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u2", { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u3", { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] }, ["ai-icon", "ai-name", "ai-stat"]],
+      ["claude:u4", { label: "Budget", labelClasses: ["ai-stat-label", "ai-stat-budget"], pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["claude:u5", null, ["ai-icon", "ai-name"]],
       ["claude:u6", null, ["ai-icon", "ai-name"]],
       ["antigravity", null, ["ai-icon", "ai-name"]],
@@ -1201,7 +1201,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await start({ ai_usage_all: usageAll([], antigravity({ dayBudget: { today: 8, todayLevel: "cutting", reserve: 16, reserveLevel: "low" } })) });
     await waitForCount(".ai-tile", 1);
     const [row] = await lines();
-    expect([row.row, row.rowWhen, row.rowPct, row.stat]).toEqual([["ai-icon", "ai-name", "ai-stat"], null, null, { label: "Today", pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }]);
+    expect([row.row, row.rowWhen, row.rowPct, row.stat]).toEqual([["ai-icon", "ai-name", "ai-stat"], null, null, { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "8%", pctClasses: ["ai-pct", "ai-level-cutting"] }]);
     await tileOf("antigravity").click();
     expect(await popupRows()).toEqual([["Today", "8%"], ["Budget", "16%"], ["Week", "46%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
   });
@@ -1210,7 +1210,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await start({ ai_usage_all: usageAll([], antigravity({ dayBudget: { today: 0, todayLevel: "out", reserve: -4, reserveLevel: "out" } })) });
     await waitForCount(".ai-tile", 1);
     const [row] = await lines();
-    expect(row.stat).toEqual({ label: "Budget", pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] });
+    expect(row.stat).toEqual({ label: "Budget", labelClasses: ["ai-stat-label", "ai-stat-budget"], pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] });
   });
 
   it("opens and closes the lines of Antigravity with its own button, apart from its popup", async () => {
