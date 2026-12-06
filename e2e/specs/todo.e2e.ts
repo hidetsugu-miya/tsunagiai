@@ -1,4 +1,4 @@
-import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, todoSettings, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
 import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
@@ -1738,6 +1738,25 @@ describe("todo detail side actions (#2213)", () => {
     await $("#todo-token button").click();
     await waitForCard("トークンを確認できませんでした");
     await expect($("#todo-token")).toBeDisplayed();
+  });
+
+  it("shows endpoint URL and API key fields on the Todo screen when カスタム API is active, and saves with todo_save_custom", async () => {
+    await boot({ inbox: inbox(), todo_settings_get: todoSettings({ provider: "custom" }), todoist_load: null, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await expect($("#todo-token")).toBeDisplayed();
+    await expect($("#todo-custom-endpoint-input")).toBeDisplayed();
+    await expect($("#todo-token-input")).toHaveAttribute("placeholder", "API キー");
+    const [saveCustom, load] = await mocks({
+      todo_save_custom: todoSettings({ provider: "custom", customConnected: true, customEndpoint: "https://todo.example.com/api/v1" }),
+      todoist_load: todoData(),
+    });
+    await $("#todo-custom-endpoint-input").setValue("https://todo.example.com/api/v1");
+    await $("#todo-token-input").setValue("custom-secret-key");
+    await $("#todo-token button").click();
+    expect(await waitForCalls(saveCustom)).toEqual([{ endpoint: "https://todo.example.com/api/v1", token: "custom-secret-key" }]);
+    await waitForCalls(load);
+    await expect($("#todo-token")).not.toBeDisplayed();
+    await expect($("#todo-list")).toBeDisplayed();
   });
 
   it("lists タスクのリンクをコピー and then 削除, which is the dangerous one", async () => {

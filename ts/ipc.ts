@@ -132,7 +132,9 @@ import type { TimelineMessage } from "./bindings/TimelineMessage";
 import type { ThreadDetail } from "./bindings/ThreadDetail";
 import type { ThreadRefresh } from "./bindings/ThreadRefresh";
 import type { Todo } from "./bindings/Todo";
+import type { TodoConnectionState } from "./bindings/TodoConnectionState";
 import type { TodoPrompt } from "./bindings/TodoPrompt";
+import type { TodoProvider } from "./bindings/TodoProvider";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
 import type { UpdateMode } from "./bindings/UpdateMode";
 import type { Week } from "./bindings/Week";
@@ -203,10 +205,15 @@ export interface Commands {
   // null: a token is needed.
   todoist_load: { args: { withDone: boolean }; result: Todo | null };
   todoist_cached: { args: undefined; result: Todo | null };
-  // Whether a token is stored; asks Todoist nothing.
+  // Whether the active provider has a stored token; asks nothing of the server.
   todoist_connected: { args: undefined; result: boolean };
   todoist_save_token: { args: { token: string }; result: null };
   todoist_disconnect: { args: undefined; result: null };
+  // T-1 (#2216): active Todo provider and per-provider connection state; asks nothing of the server.
+  todo_settings_get: { args: undefined; result: TodoConnectionState };
+  todo_set_provider: { args: { provider: TodoProvider }; result: TodoConnectionState };
+  todo_save_custom: { args: { endpoint: string; token: string }; result: TodoConnectionState };
+  todo_disconnect_provider: { args: { provider: TodoProvider }; result: TodoConnectionState };
   // T-9: the open tasks whose name, description or labels hold every word of `query`, in the order of the last load, with where the words hit; asks Todoist nothing. Empty for a query with no word.
   todoist_search: { args: { query: string }; result: TaskHit[] };
   todoist_add: { args: { text: string; projectId?: string | null; today: boolean }; result: boolean | null };

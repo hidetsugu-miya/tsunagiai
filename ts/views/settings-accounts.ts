@@ -41,16 +41,30 @@ export const settingsAccountsHtml = `      <section id="settings-panel-google" c
       <section id="settings-panel-todoist" class="card" role="tabpanel" aria-labelledby="settings-tab-todoist" hidden>
         <div class="card-head">
           <h2>
-            <span class="logo todoist">${CHECK_SVG}</span>Todoist
+            <span class="logo todoist">${CHECK_SVG}</span>Todo
           </h2>
-          <button id="todoist-help" class="icon-btn" type="button" data-hint aria-label="Todoist の接続方法" aria-expanded="false">
+          <button id="todoist-help" class="icon-btn" type="button" data-hint aria-label="Todo の接続方法" aria-expanded="false">
             ${HELP_SVG}
           </button>
+        </div>
+        <div class="item">
+          <div class="who">
+            <div class="item-name">接続先</div>
+          </div>
+          <div class="todo-provider-picks" role="group" aria-label="接続先">
+            <button id="todo-provider-todoist" type="button" class="text-btn" aria-pressed="true">Todoist</button>
+            <button id="todo-provider-custom" type="button" class="text-btn" aria-pressed="false">カスタム API</button>
+          </div>
         </div>
         <div id="todoist-items"></div>
         <form id="todoist-add" class="card-add" hidden>
           <input id="todoist-token-input" type="password" autocomplete="off" aria-label="Todoist の API トークン" placeholder="API トークン">
           <button id="todoist-add-button" class="text-btn primary">追加</button>
+        </form>
+        <form id="todoist-custom-add" class="card-add" hidden>
+          <input id="todoist-custom-endpoint-input" type="url" autocomplete="off" aria-label="カスタム API のエンドポイント URL" placeholder="エンドポイント URL">
+          <input id="todoist-custom-token-input" type="password" autocomplete="off" aria-label="カスタム API の API キー" placeholder="API キー">
+          <button id="todoist-custom-add-button" class="text-btn primary">追加</button>
         </form>
       </section>`;
 
