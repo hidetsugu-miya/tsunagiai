@@ -32,6 +32,7 @@ pub mod orca_titles;
 pub mod project_groups;
 pub mod screen_bridge;
 pub mod teammate;
+pub mod terminal_open;
 
 #[cfg(test)]
 const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ts/bindings/");

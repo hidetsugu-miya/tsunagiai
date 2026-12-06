@@ -43,6 +43,7 @@ pub const RULES: Rules = Rules {
         "slack-thread",
         "mail-draft",
         "preview-open",
+        "terminal-open",
     ],
     changes: &["todo", "calendar", "calendar-shown", "project-groups"],
     wait: Duration::from_secs(5),
@@ -298,8 +299,9 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
-            // Only the app names the environment of a request to open a preview: it knows it from the connection a push came through (A-45).
-            if target == crate::orca_preview::OPEN_TARGET
+            // Only the app names the environment of a request to open a preview or terminal: it knows it from the connection a push came through (A-45, A-60).
+            if (target == crate::orca_preview::OPEN_TARGET
+                || target == crate::terminal_open::OPEN_TARGET)
                 && fields.contains_key(crate::orca_preview::OPEN_ENVIRONMENT)
             {
                 return Err(format!(
@@ -321,6 +323,20 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
                         "欄 {name} の文は {MAX_TEXT} 文字までです（{length} 文字）"
                     ));
                 }
+            }
+            if target == crate::terminal_open::OPEN_TARGET {
+                for name in fields.keys() {
+                    if name != "path" && name != "command" {
+                        return Err(format!("欄 {name} は書き込めません"));
+                    }
+                }
+                let path = fields
+                    .get("path")
+                    .ok_or_else(|| "path と command が必要です".to_owned())?;
+                let command = fields
+                    .get("command")
+                    .ok_or_else(|| "path と command が必要です".to_owned())?;
+                crate::terminal_open::check_terminal_open(path, command)?;
             }
             Ok(())
         }
@@ -1000,6 +1016,7 @@ mod tests {
                 "slack-thread",
                 "mail-draft",
                 "preview-open",
+                "terminal-open",
             ]
         );
         assert!(check(
@@ -1020,6 +1037,56 @@ mod tests {
             &RULES
         )
         .is_err());
+        assert!(check(
+            &write(
+                "terminal-open",
+                &[
+                    ("path", "/w"),
+                    ("command", "aws login --profile dev --remote")
+                ]
+            ),
+            &RULES
+        )
+        .is_ok());
+        // The environment of a request to open a terminal is the app's to name, not a client's (A-60).
+        assert!(check(
+            &write(
+                "terminal-open",
+                &[
+                    ("path", "/w"),
+                    ("command", "aws login --profile dev --remote"),
+                    ("environment", "pc")
+                ]
+            ),
+            &RULES
+        )
+        .is_err());
+        // Unknown fields, missing path/command, and disallowed paths or commands are rejected for terminal-open.
+        for bad in [
+            write(
+                "terminal-open",
+                &[
+                    ("path", "/w"),
+                    ("command", "aws login --profile dev --remote"),
+                    ("extra", "1"),
+                ],
+            ),
+            write("terminal-open", &[("path", "/w")]),
+            write(
+                "terminal-open",
+                &[("command", "aws login --profile dev --remote")],
+            ),
+            write(
+                "terminal-open",
+                &[
+                    ("path", "relative"),
+                    ("command", "aws login --profile dev --remote"),
+                ],
+            ),
+            write("terminal-open", &[("path", "/w"), ("command", "rm -rf /")]),
+        ] {
+            assert!(check(&bad, &RULES).is_err(), "{bad:?}");
+        }
         assert!(check(&read("calendar-slots"), &RULES).is_ok());
         assert!(check(&write("calendar-slots", &[("slot1", "a/b")]), &RULES).is_ok());
         assert!(check(
