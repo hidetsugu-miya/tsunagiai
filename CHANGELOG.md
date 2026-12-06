@@ -3,6 +3,14 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.115.10
+
+D-6 / A-43: SQL 実行時のエディタと Output を 1 枚の枠に統合し、初期比率をエディタ 60% / Output 40%（Output を下寄り）にした。開発の画面の SQL タブでもデータベースの画面のクエリタブと同じく、中央のつまみ付き水平スプリッタのドラッグや矢印キーで高さを変えられる（#2189）。
+
+A-18 / A-48 / A-57: プロジェクト選択モーダルの最大幅を 820px から 880px に広げて「すべて」欄の 4 チップを 1 行に収め（#2185）、開発の画面下部のリソースフッターの高さ・文字・アイコンを少し大きくし（#2186）、右端ツールレールのアイコンを 1 段階大きくした（レール幅は 40px のまま、#2187）。
+
+リリース CI: `rust-cache.yml` の `shared-key` からソースハッシュを外し、外部依存キャッシュが毎回ミスしないようにした（#2184）。
+
 ## v0.115.9
 
 D-11: 伏せる列がある接続の `db_query` で、単純な `SELECT … FROM …` に含まれる `COUNT(*)` / `COUNT(1)`（複数列・`GROUP BY` 併記・`DISTINCT`/`ALL` 対応。ワイルドカードや複合文は除く）、表形式の `EXPLAIN SELECT/WITH`（および `EXPLAIN FORMAT=TRADITIONAL`。`EXPLAIN ANALYZE` と `FORMAT=TREE/JSON` は伏せ字のまま）、および `SHOW CREATE TABLE`（DDL の 200 文字切り捨てなし）を伏せ字にせず返すようにした（#2180）。
