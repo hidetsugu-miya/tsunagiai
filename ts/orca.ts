@@ -1827,6 +1827,35 @@ function persistSelectionNow() {
   });
 }
 
+function persistRailOnly() {
+  if (selectionApplied) {
+    persistSelection();
+    return;
+  }
+  void readSavedSelection().then((saved) => {
+    if (selectionApplied) {
+      persistSelection();
+      return;
+    }
+    const customRail = !isDefaultRail();
+    const env = saved?.environment ?? null;
+    const key = saved?.projectKey ?? null;
+    const opens = saved?.openProjects ?? [];
+    if (key === null && opens.length === 0 && !customRail) {
+      saveSelection(null);
+      return;
+    }
+    const rail = railLayout();
+    saveSelection({
+      kind: "project",
+      environment: env,
+      projectKey: key,
+      openProjects: opens,
+      ...(customRail ? { railTop: rail.top, railBottom: rail.bottom } : {}),
+    });
+  });
+}
+
 function persistSelection() {
   if (!railApplied) {
     void readSavedSelection().then((saved) => {
@@ -3047,7 +3076,7 @@ export function initOrca() {
         }
       }
       if (moved) draw();
-      persistSelection();
+      persistRailOnly();
     },
     lspChanged: ({ target, project }) => resolveServers(target, project),
     lspStarted: followLsp,

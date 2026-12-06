@@ -795,6 +795,10 @@ export function groupFilesContext(): FilesContext | null {
   };
 }
 
+export function groupActiveTabId(): string | null {
+  return activeTab()?.id ?? null;
+}
+
 export function groupActivePlace(): { environment: string | null; project: string } | null {
   const ref = activeRef();
   if (ref !== null) return { environment: ref.environment, project: ref.projectKey };
