@@ -1,4 +1,4 @@
-import { callsOf, mock, orcaRow, orcaWorktree, pickItem, sendStream, sendTerm, textsOf, timers, waitForCalls } from "../support";
+import { callsOf, mock, orcaRow, orcaWorktree, sendStream, sendTerm, textsOf, timers, waitForCalls } from "../support";
 import { claudeTab, openOrca, orcaOverview, sample, selectedTab, selectProject, streamList, worktrees } from "../orca-support";
 
 const studioOnly = { target: "Studio", environments: ["Studio"] };
@@ -12,6 +12,8 @@ const rightClick = (repo: string) =>
     document.querySelector(`#orca-feed .orca-active[data-session="${session}"]`)!.dispatchEvent(event);
     return event.defaultPrevented;
   }, claudeTab(repo));
+
+const pickItem = (label: string) => $(`//div[contains(@class,"menu")]//button[normalize-space()="${label}"]`).click();
 
 async function peekViaMenu(repo: string) {
   const prevented = await rightClick(repo);

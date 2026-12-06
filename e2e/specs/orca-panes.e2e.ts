@@ -3158,7 +3158,7 @@ describe("orca: project tabs (A-57)", () => {
   });
 
   it("shows up to 5 recent unopened projects when empty, hides the heading while searching, keeps fixed height, and records opens (#2211)", async () => {
-    const extraProjects = ["p1", "p2", "p3", "p4", "p5", "p6"].map((name) => ({ key: `proj_${name}`, name, repoCount: 1, worktreeCount: 1, activeCount: 0, status: "idle" as const, updatedAt: 0 }));
+    const extraProjects = ["p1", "p2", "p3", "p4", "p5", "p6"].map((name) => ({ key: `proj_${name}`, name, status: "idle" as const, sessions: 0, atMs: 0 }));
     const data = orcaOverview(sample(), worktrees());
     data.projects.push(...extraProjects);
     const recorded = await mock("orca_project_recent_record", []);

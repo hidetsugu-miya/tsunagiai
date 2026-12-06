@@ -137,7 +137,9 @@ describe("todo", () => {
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
     expect(await count("#todo-more")).toBe(0);
     expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
-    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click({ button: "right" });
+    await browser.execute(() => {
+      document.querySelector("#todo-tabs .orca-tab.todo-tab-draft")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
     expect(await textsOf('.menu[role="menu"] button')).toEqual(["現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
     await browser.keys("Escape");
   });
@@ -1293,7 +1295,8 @@ describe("todo detail", () => {
     await $(ROWS).click();
     await expect($("#todo-detail .detail-side")).toBeDisplayed();
     expect(await textsOf("#todo-detail .detail-side .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
-    expect(await textsOf("#todo-detail .detail-side .field-value")).toEqual(["Work", "今日", "P4"]);
+    expect(await textsOf("#todo-detail .detail-side .field .field-value")).toEqual(["Work", "今日", "P4"]);
+    expect(await textsOf("#todo-detail .detail-side .detail-actions .field-value")).toEqual(["タスクのリンクをコピー", "削除"]);
     await expect($("#todo-detail .chip")).not.toExist();
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#todo-detail .field:nth-child(3) .priority-flag")!).color)).toBe("rgb(180, 185, 194)");
   });

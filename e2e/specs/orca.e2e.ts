@@ -1452,6 +1452,7 @@ describe("orca: projects", () => {
         return event.defaultPrevented;
       }, tabId("example-api"));
       expect(cancelled).toBe(true);
+      await $('//div[contains(@class,"menu")]//button[normalize-space()="プレビューで覗く"]').click();
       await expect($("#orca-peek")).toBeDisplayed();
       await expect($("#orca-peek-project")).toHaveText("example-api");
       await expect($("#orca-peek-title")).toHaveText("どちらにしますか？");
