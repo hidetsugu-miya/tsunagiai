@@ -1957,7 +1957,40 @@ function persistSelection() {
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
 
+let recentProjects: OrcaProjectRef[] = [];
+let recentLoaded = false;
+
+function loadRecentProjects() {
+  if (recentLoaded) return;
+  recentLoaded = true;
+  invoke("orca_project_recent_get")
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca", e));
+}
+
+function recordRecentProject(environment: string | null, projectKey: string) {
+  invoke("orca_project_recent_record", { environment, projectKey })
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca", e));
+}
+
+function recentPickerRows(candidates: { key: string; name: string; environment: string | null; group: GroupOf | null; label: HTMLElement | null }[]) {
+  const byId = new Map(candidates.map((p) => [groupKey(p.environment, p.key), p]));
+  const picked: typeof candidates = [];
+  for (const ref of recentProjects) {
+    const hit = byId.get(groupKey(ref.environment, ref.projectKey));
+    if (hit !== undefined) picked.push(hit);
+    if (picked.length >= 5) break;
+  }
+  return picked;
+}
+
 function readSavedSelection(): Promise<OrcaSelection | null> {
+  loadRecentProjects();
   if (savedSelection === null) {
     savedSelection = invoke("orca_selection_get").catch((e) => {
       logError("orca", e);
@@ -2324,6 +2357,7 @@ function openProjectMenu(anchor: Element) {
   openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName, anchor), {
     multiple: true,
     editableLabels: true,
+    recent: recentPickerRows(projects),
     groupName: freeGroupName,
     worktreesOf: (p) => mix.worktrees.filter((w) => w.projectKey === p.key && placeOf(w) === p.environment).map((w) => ({ path: w.path, label: worktreeLabel(w) })),
     agentsOf: (p) => agentsOfPlace(p.environment),
@@ -2365,6 +2399,7 @@ function ensureGroups(sessions: Active[]) {
 
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {
   if (picked.length === 1) {
+    recordRecentProject(picked[0].environment, picked[0].key);
     selectProject(picked[0].key);
     await launchPicked(picked, anchor);
     return;
@@ -2384,6 +2419,7 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
     showFailure("orca", e);
     return;
   }
+  for (const p of picked) recordRecentProject(p.environment, p.key);
   openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
   selectProject(picked[0].key);
   await launchPicked(picked, anchor);

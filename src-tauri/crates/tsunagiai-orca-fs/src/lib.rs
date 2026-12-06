@@ -12,6 +12,7 @@ pub mod orca_language;
 pub mod orca_link;
 pub mod orca_pairing;
 pub mod orca_panes;
+pub mod orca_project_recent;
 pub mod orca_selection;
 pub mod orca_theme;
 pub mod project_labels;

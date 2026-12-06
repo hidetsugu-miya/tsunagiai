@@ -18,8 +18,8 @@ pub use tsunagiai_orca::{
 };
 pub use tsunagiai_orca_fs::{
     fonts, formation_assets, formation_image, mcp_skills, orca_diff, orca_e2ee, orca_handoff,
-    orca_icon, orca_language, orca_link, orca_pairing, orca_panes, orca_selection, orca_theme,
-    project_labels, ssh,
+    orca_icon, orca_language, orca_link, orca_pairing, orca_panes, orca_project_recent,
+    orca_selection, orca_theme, project_labels, ssh,
 };
 pub use tsunagiai_slack::{sentry, slack};
 
@@ -622,6 +622,8 @@ pub fn run() {
             orca_titles::orca_titles_forget,
             orca_selection::orca_selection_get,
             orca_selection::orca_selection_set,
+            orca_project_recent::orca_project_recent_get,
+            orca_project_recent::orca_project_recent_record,
             app_log::log_write,
             app_log::log_read,
             app_log::log_open_folder,

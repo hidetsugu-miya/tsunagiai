@@ -3157,6 +3157,30 @@ describe("orca: project tabs (A-57)", () => {
     expect(await place()).toEqual(before);
   });
 
+  it("shows up to 5 recent unopened projects when empty, hides the heading while searching, keeps fixed height, and records opens (#2211)", async () => {
+    const extraProjects = ["p1", "p2", "p3", "p4", "p5", "p6"].map((name) => ({ key: `proj_${name}`, name, repoCount: 1, worktreeCount: 1, activeCount: 0, status: "idle" as const, updatedAt: 0 }));
+    const data = orcaOverview(sample(), worktrees());
+    data.projects.push(...extraProjects);
+    const recorded = await mock("orca_project_recent_record", []);
+    await openOrca(data, {
+      orca_project_recent_get: ["p1", "p2", "p3", "p4", "p5", "p6"].map((name) => ({ environment: null, projectKey: `proj_${name}` })),
+    });
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    const hBefore = await browser.execute((picker) => Math.round(document.querySelector(picker)!.getBoundingClientRect().height), PICKER);
+    expect(hBefore).toBeGreaterThanOrEqual(400);
+    await expect($(`${PICKER} .picker-sec-head`)).toHaveText("最近よく使うプロジェクト");
+    expect(await textsOf(`${PICKER} .orca-project-name`)).toEqual(["p1", "p2", "p3", "p4", "p5"]);
+    await $(`${PICKER} input`).setValue("p6");
+    expect(await count(`${PICKER} .picker-sec-head`)).toBe(0);
+    expect(await textsOf(`${PICKER} .orca-project-name`)).toEqual(["p6"]);
+    const hAfter = await browser.execute((picker) => Math.round(document.querySelector(picker)!.getBoundingClientRect().height), PICKER);
+    expect(hAfter).toBe(hBefore);
+    await $(`${PICKER} .orca-project[data-key="proj_p6"]`).click();
+    await $(`${PICKER} .picker-open`).click();
+    expect(await waitForCalls(recorded)).toEqual([{ environment: null, projectKey: "proj_p6" }]);
+  });
+
   it("closes with a press on the dimmed screen around the modal, and not with a press inside it", async () => {
     await openOrca();
     await pickProject("example-app");
