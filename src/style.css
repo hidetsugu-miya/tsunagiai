@@ -1392,11 +1392,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-files-mode:first-child { margin-left: auto; }
 .orca-files-mode svg { width: var(--header-ic); height: var(--header-ic); }
 .orca-files-mode[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-#orca-rail { flex: none; width: 40px; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: 6px 0; border-left: 1px solid var(--line); background: var(--bar); }
-.orca-rail-zone { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; min-height: 28px; }
+#orca-rail { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: 6px 0; border-left: 1px solid var(--line); background: var(--bar); }
+.orca-rail-zone { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; min-height: 34px; }
 #orca-rail-bottom { margin-top: auto; }
-.orca-rail-btn { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
-.orca-rail-btn svg { width: var(--header-ic); height: var(--header-ic); }
+.orca-rail-btn { flex: none; width: 34px; height: 34px; color: var(--ink-soft); }
+.orca-rail-btn svg { width: 20px; height: 20px; }
 .orca-rail-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .menu-todo-off #orca-files-mode-todo, .menu-todo-off .orca-tab-mode[data-mode="todo"], .menu-todo-off #orca-rail-mode-todo { display: none; }
 #orca-history { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
