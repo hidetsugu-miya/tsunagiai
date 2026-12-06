@@ -2,8 +2,7 @@
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import { tag } from "./dom.js";
-import { BRANCH_SVG, FOLDER_SVG, PLUS_SVG, SERVER_SVG } from "./icons.js";
-import type { FilesMode } from "./orca-files.js";
+import { PLUS_SVG } from "./icons.js";
 import { MIN_SHARE } from "./orca-panes.js";
 
 const EDGE_SHARE = 0.25;
@@ -32,7 +31,6 @@ export interface GroupBarDrop {
 
 export interface TreeHandlers {
   plus: (anchor: Element, pane: string) => void;
-  paneTool?: (pane: string, mode: FilesMode) => void;
   focus: (pane: string) => void;
   move: (tab: string, pane: string, edge: Edge) => void;
   reorder: (tab: string, pane: string, before: string | null) => void;
@@ -76,12 +74,6 @@ function leftEdge(tree: TreeModel): PaneModel {
   return tree.kind === "pane" ? tree.pane : leftEdge(tree.children[0]);
 }
 
-const PANE_TOOLS: [FilesMode, string, string][] = [
-  ["history", "履歴", BRANCH_SVG],
-  ["files", "ファイル", FOLDER_SVG],
-  ["server", "言語サーバー", SERVER_SVG],
-];
-
 export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneTreeInstance {
   const paneEls = new Map<string, PaneEl>();
   const root = host;
@@ -121,18 +113,6 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const tools = tag("div", "orca-pane-tools");
     const title = tag("span", "orca-pane-title");
     tools.append(title);
-    if (handlers.paneTool) {
-      const onPaneTool = handlers.paneTool;
-      for (const [mode, label, svg] of PANE_TOOLS) {
-        const button = tag("button", "icon-btn orca-pane-tool");
-        button.type = "button";
-        button.dataset.mode = mode;
-        button.setAttribute("aria-label", label);
-        button.innerHTML = svg;
-        button.onclick = () => onPaneTool(id, mode);
-        tools.append(button);
-      }
-    }
     const empty = tag("p", "orca-empty feed-empty");
     empty.hidden = true;
     const termHost = tag("div", "orca-term");
@@ -140,19 +120,10 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const editor = tag("div", "orca-edit-host");
     editor.hidden = true;
     el.append(tabbar, tools, empty, termHost, editor);
-    const inTools = (e: Event) => e.target instanceof Element && e.target.closest(".orca-pane-tools") !== null;
-    // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves), except its tool buttons (whose click handler focuses the pane and toggles the tool).
-    el.addEventListener(
-      "pointerdown",
-      (e) => {
-        if (!inTools(e)) handlers.focus(id);
-      },
-      true,
-    );
-    // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane), except its tool buttons.
-    el.addEventListener("focusin", (e) => {
-      if (!inTools(e)) handlers.focus(id);
-    });
+    // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves).
+    el.addEventListener("pointerdown", () => handlers.focus(id), true);
+    // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane).
+    el.addEventListener("focusin", () => handlers.focus(id));
     strip.addEventListener("pointerdown", (e) => startDrag(e, id));
     strip.addEventListener("contextmenu", (e) => {
       const tab = (e.target as Element).closest<HTMLElement>("[data-tab]");

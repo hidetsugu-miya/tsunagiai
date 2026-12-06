@@ -100,7 +100,9 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-label", "最前面に固定");
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
-    expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history", "server", "database", "jira", "todo", "files"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
+    expect(await count("#popout-modes")).toBe(0);
+    expect(await count("#orca-files-bar")).toBe(0);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
     expect(await count(".orca-tabs")).toBe(0);
   });
@@ -884,21 +886,20 @@ describe("orca: the window of a tab (A-46)", () => {
       total: 2,
     };
 
-    it("toggles the 6 icons between the header and the right pane (plan 1), lists files, opens file/diff in main, deletes and takes file drops", async () => {
+    it("toggles the 6 icons on the right rail, lists files, opens file/diff in main, deletes and takes file drops", async () => {
       await openWindow(shell, {
         orca_terminal_read: ["$"],
         orca_files_list: rootDir,
         orca_files_ignored: [],
         orca_files_changes: [],
       });
-      await expect($("#popout-modes")).toBeDisplayed();
+      await expect($("#orca-rail")).toBeDisplayed();
       await expect($("#orca-files")).not.toBeDisplayed();
 
-      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await $("#orca-rail-mode-files").click();
       await expect($("#orca-files")).toBeDisplayed();
       await expect($("#orca-files-split")).toBeDisplayed();
-      await expect($("#popout-modes")).not.toBeDisplayed();
-      await expect($("#popout-sep")).not.toBeDisplayed();
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
       await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
       await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
 
@@ -925,11 +926,38 @@ describe("orca: the window of a tab (A-46)", () => {
       await $(".pop").$("button=削除").click();
       expect(await waitForCalls(deleted)).toEqual([{ path: "/work/example-app", deleted: [{ relative: "README.md", folder: false }] }]);
 
-      await $("#orca-files-mode-files").click();
+      await $("#orca-rail-mode-files").click();
       await expect($("#orca-files")).not.toBeDisplayed();
       await expect($("#orca-files-split")).not.toBeDisplayed();
-      await expect($("#popout-modes")).toBeDisplayed();
-      await expect($("#popout-sep")).toBeDisplayed();
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("loads saved rail zones from orca_selection_get and splits top and bottom tool slots (#2192)", async () => {
+      await openWindow(shell, {
+        orca_terminal_read: ["$"],
+        orca_selection_get: {
+          kind: "project",
+          environment: null,
+          projectKey: "proj_example-app",
+          openProjects: [],
+          railTop: ["files", "server", "database", "jira", "todo"],
+          railBottom: ["history"],
+        },
+        orca_files_list: rootDir,
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        orca_git_history: { commits: [], hasMore: false, historyToken: "tok1" },
+      });
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-bottom button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history"]);
+      await $("#orca-rail-mode-files").click();
+      await $("#orca-rail-mode-history").click();
+      await expect($("#orca-files-top")).toBeDisplayed();
+      await expect($("#orca-files-bottom")).toBeDisplayed();
+      await expect($("#orca-files-vsplit")).toBeDisplayed();
+      await expect($("#orca-files-title")).toHaveText("example-app ・ feat/a");
+      await expect($("#orca-files-bottom-title")).toHaveText("example-app ・ feat/a");
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
+      await expect($("#orca-rail-mode-history")).toHaveAttribute("aria-pressed", "true");
     });
 
     it("switches branch and picks worktree from the heading, notifying the main window", async () => {
@@ -949,7 +977,7 @@ describe("orca: the window of a tab (A-46)", () => {
         ],
         orca_switch_branch: { branch: "feat/x", warning: null },
       });
-      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await $("#orca-rail-mode-files").click();
       await expect($(".orca-branch-btn")).toBeDisplayed();
 
       const switched = await mock("orca_popout_branch_switched", null);
@@ -988,7 +1016,7 @@ describe("orca: the window of a tab (A-46)", () => {
         lsp_launches: [{ method: "host", service: null, command: "rust-analyzer", mount: null, candidates: [] }],
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="history"]').click();
+      await $("#orca-rail-mode-history").click();
       await expect($("#orca-history")).toBeDisplayed();
       await waitForCount("#orca-history-list .orca-commit", 1);
       await $("#orca-history-list .orca-commit").click();
@@ -1003,7 +1031,7 @@ describe("orca: the window of a tab (A-46)", () => {
         },
       ]);
 
-      await $("#orca-files-mode-server").click();
+      await $("#orca-rail-mode-server").click();
       await expect($("#orca-server")).toBeDisplayed();
       await waitForCount('.orca-lsp-card[data-name="rust"]', 1);
       await expect($('.orca-lsp-card[data-name="rust"] .orca-lsp-state')).toHaveText("動作中");
@@ -1038,7 +1066,7 @@ describe("orca: the window of a tab (A-46)", () => {
         lsp_claude_start: { paneKey: "p9:l9", handle: "term_lsp" },
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="server"]').click();
+      await $("#orca-rail-mode-server").click();
       await waitForCount('.orca-lsp-card[data-name="ruby"] .orca-lsp-use', 1);
 
       const lspChanged = await mock("orca_popout_lsp_changed", null);
@@ -1062,7 +1090,7 @@ describe("orca: the window of a tab (A-46)", () => {
         database_disconnect: null,
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="database"]').click();
+      await $("#orca-rail-mode-database").click();
       await expect($("#orca-database")).toBeDisplayed();
       await expect($("#orca-files-head")).not.toBeDisplayed();
       await waitForCount('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]', 1);
@@ -1098,7 +1126,7 @@ describe("orca: the window of a tab (A-46)", () => {
         jira_backlog: jiraIssues([]),
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="jira"]').click();
+      await $("#orca-rail-mode-jira").click();
       await expect($("#orca-jira")).toBeDisplayed();
       await expect($("#orca-files-head")).not.toBeDisplayed();
       await waitForCount('#orca-jira-list .orca-jira-issue[data-key="APP-101"]', 1);
@@ -1119,7 +1147,7 @@ describe("orca: the window of a tab (A-46)", () => {
         todoist_load: todoData(),
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="todo"]').click();
+      await $("#orca-rail-mode-todo").click();
       await expect($("#orca-todo")).toBeDisplayed();
       await expect($("#orca-files-head")).not.toBeDisplayed();
       await waitForCount('#orca-todo-list .orca-todo-row[data-id="k1"]', 1);
@@ -1166,9 +1194,9 @@ describe("orca: the window of a tab (A-46)", () => {
         },
       });
 
-      await expect($('#popout-modes .orca-tab-mode[data-mode="todo"]')).not.toBeDisplayed();
-      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
-      await expect($("#orca-files-mode-todo")).not.toBeDisplayed();
+      await expect($("#orca-rail-mode-todo")).not.toBeDisplayed();
+      await $("#orca-rail-mode-files").click();
+      await expect($("#orca-rail-mode-todo")).not.toBeDisplayed();
       expect(await callsOf("todoist_cached")).toEqual([]);
       expect(await callsOf("todoist_load")).toEqual([]);
     });
@@ -1182,7 +1210,7 @@ describe("orca: the window of a tab (A-46)", () => {
         ...timers({ orcaClock: 500 }),
       });
 
-      await $('#popout-modes .orca-tab-mode[data-mode="files"]').click();
+      await $("#orca-rail-mode-files").click();
       await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
       await waitForCalls("orca_files_changes");
 
@@ -1249,7 +1277,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       await expect($("#popout-todo")).not.toBeDisplayed();
-      await expect($("#popout-modes")).not.toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
       await expect($("#orca-files")).not.toBeDisplayed();
       await expect($("#popout-name")).toHaveText("First unread");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
@@ -1365,18 +1393,17 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       await expect($("#popout-name")).toHaveText("feature-dev");
-      expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["database", "jira", "todo"]);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
       await waitForCount("#popout-group .orca-tab", 2);
       expect(await textsOf("#popout-group .orca-tab-proj")).toEqual(["example-app", "example-app"]);
       expect(await count("#popout-group .orca-tab-title")).toBe(0);
       expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#popout-group .orca-tab-btn")].map((b) => b.title))).toEqual(["Build feature", "zsh"]);
       await expect($("#popout-group .orca-pane-tools .orca-pane-title")).toHaveText("Build feature");
       expect(await count("#popout-group .orca-plus")).toBe(1);
-      expect(await browser.execute(() => [...document.querySelectorAll("#popout-group .orca-pane-tools button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["history", "files", "server"]);
-      await $('#popout-modes button[data-mode="todo"]').click();
+      expect(await count("#popout-group .orca-pane-tools button")).toBe(0);
+      await $("#orca-rail-mode-todo").click();
       await expect($("#orca-files")).toBeDisplayed();
-      await expect($("#orca-files-mode-todo")).toHaveAttribute("aria-pressed", "true");
-      expect(await browser.execute(() => [...document.querySelectorAll("#popout-modes button")].some((b) => b.hasAttribute("aria-pressed")))).toBe(false);
+      await expect($("#orca-rail-mode-todo")).toHaveAttribute("aria-pressed", "true");
       const pin = await mock("orca_popout_pin", null);
       await $("#popout-pin").click();
       expect(await waitForCalls(pin)).toEqual([{ pinned: true }]);

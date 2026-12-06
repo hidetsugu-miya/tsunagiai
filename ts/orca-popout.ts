@@ -33,6 +33,7 @@ export interface PopoutHost {
   openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
   openTodo: (entry: PopoutTab, id: string) => void;
   groupEdit: (entry: PopoutTab, name: string, color: string) => void;
+  railSet: (top: string[], bottom: string[]) => void;
   lspChanged: (place: { target: string | null; project: string }) => void;
   lspStarted: (launched: OrcaStarted, target: string | null) => void;
   failed: (e: unknown) => void;
@@ -76,6 +77,7 @@ let host: PopoutHost = {
   openJiraNew: () => {},
   openTodo: () => {},
   groupEdit: () => {},
+  railSet: () => {},
   lspChanged: () => {},
   lspStarted: () => {},
   failed: () => {},
@@ -261,6 +263,10 @@ async function act(action: PopoutAction) {
   }
   if (action.kind === "lspStarted") {
     if (entry !== undefined) host.lspStarted(action.launched, action.target);
+    return;
+  }
+  if (action.kind === "railSet") {
+    if (entry !== undefined) host.railSet(action.top, action.bottom);
     return;
   }
   if (entry !== undefined && action.kind === "close" && entry.content.kind !== "file" && !(await host.close(entry.project, entry.tab))) return;

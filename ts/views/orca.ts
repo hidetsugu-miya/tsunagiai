@@ -1,19 +1,4 @@
-export const orcaHtml = `    <section id="orca" class="split-main" hidden>
-      <div id="orca-body">
-      <aside id="orca-list" aria-label="一覧">
-        <header id="orca-header" data-tauri-drag-region></header>
-        <div id="orca-feed"></div>
-        <div id="orca-dock" hidden>
-          <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
-        </div>
-      </aside>
-      <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
-      <div id="orca-session" class="split-main">
-        <div id="orca-gpanes-row">
-          <div id="orca-gpanes"></div>
-        </div>
-        <div id="orca-stash" hidden></div>
-      <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="25" tabindex="0" hidden><span></span></div>
+export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="ファイル欄の幅" aria-valuemin="15" aria-valuemax="40" aria-valuenow="25" tabindex="0" hidden><span></span></div>
       <aside id="orca-files" aria-label="ファイル" hidden>
         <div id="orca-files-top" class="orca-files-slot" hidden>
           <header id="orca-files-head" class="orca-files-head">
@@ -91,7 +76,24 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
       <aside id="orca-rail" aria-label="ツール">
         <div id="orca-rail-top" class="orca-rail-zone" data-zone="top"></div>
         <div id="orca-rail-bottom" class="orca-rail-zone" data-zone="bottom"></div>
+      </aside>`;
+
+export const orcaHtml = `    <section id="orca" class="split-main" hidden>
+      <div id="orca-body">
+      <aside id="orca-list" aria-label="一覧">
+        <header id="orca-header" data-tauri-drag-region></header>
+        <div id="orca-feed"></div>
+        <div id="orca-dock" hidden>
+          <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
+        </div>
       </aside>
+      <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
+      <div id="orca-session" class="split-main">
+        <div id="orca-gpanes-row">
+          <div id="orca-gpanes"></div>
+        </div>
+        <div id="orca-stash" hidden></div>
+${orcaFilesHtml}
       </div>
       </div>
       <footer id="orca-footer" hidden><div id="orca-resources" role="group" aria-label="リソース" hidden></div></footer>

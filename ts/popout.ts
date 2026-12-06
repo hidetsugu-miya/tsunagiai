@@ -10,7 +10,7 @@ import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { initHint } from "./hint.js";
-import { BRANCH_SVG, CLOSE_SVG, DATABASE_SVG, EDIT_SVG, fillIcons, FOLDER_SVG, SERVER_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { CLOSE_SVG, EDIT_SVG, fillIcons } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { initMenu, openMenu } from "./menu.js";
 import { applyMenu, everyScreenOn, screenOn } from "./menu-state.js";
@@ -26,36 +26,36 @@ import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orc
 import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { type FilesContext, type FilesMode, filesMode, filesShown, initOrcaFiles, openFilesAs, refreshFiles, rereadChanges, syncFiles, toggleFiles, treeWatch } from "./orca-files.js";
+import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
+import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { showMail } from "./mail-window.js";
-import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupFilesContext, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { todoState } from "./todo-data.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { orcaFilesHtml } from "./views/orca.js";
 
 const OWNER = "orca-popout";
-const MODES: readonly [FilesMode, string, string][] = [
-  ["history", "履歴", BRANCH_SVG],
-  ["server", "言語サーバー", SERVER_SVG],
-  ["database", "データベース", DATABASE_SVG],
-  ["jira", "Jira", TICKET_SVG],
-  ["todo", "Todo", TODO_SVG],
-  ["files", "ファイル", FOLDER_SVG],
-];
-
-const GROUP_MODES: readonly [FilesMode, string, string][] = [
-  ["database", "データベース", DATABASE_SVG],
-  ["jira", "Jira", TICKET_SVG],
-  ["todo", "Todo", TODO_SVG],
-];
 
 let current: PopoutTab | null = null;
-let pickedWorktree: FilesContext | null = null;
+const pickedWorktrees = new Map<string, { tab: string; ctx: FilesContext }>();
+
+const activeTabKey = () => (current?.content.kind === "group" ? (groupActiveTabId() ?? "") : (current?.tab ?? ""));
+
+function activePickedWorktrees(): Map<string, FilesContext> {
+  const tabKey = activeTabKey();
+  const out = new Map<string, FilesContext>();
+  for (const [id, entry] of pickedWorktrees) {
+    if (entry.tab === tabKey) out.set(id, entry.ctx);
+    else pickedWorktrees.delete(id);
+  }
+  return out;
+}
 
 // `error-card.ts` is not loaded in this page, so a failure is written to the log and shown as a card here (A-28).
 function fail(e: unknown) {
@@ -116,10 +116,6 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
     showBody("group");
     showGroup(tab, {
       fail,
-      toggleRightPane: (mode) => {
-        if (filesShown() && filesMode() === mode) closeRightPane(mode);
-        else openRightPane(mode);
-      },
       syncRightPane: () => syncRightPane(),
     });
   },
@@ -209,57 +205,16 @@ const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind
 
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
+  const pickedMap = activePickedWorktrees();
   if (tab!.content.kind === "group") {
     const ctx = groupFilesContext();
-    if (pickedWorktree !== null && ctx !== null && pickedWorktree.project === ctx.project && pickedWorktree.target === ctx.target) return pickedWorktree;
-    pickedWorktree = null;
-    return ctx;
+    if (ctx === null) return null;
+    return pickedMap.get(projectOptionId(ctx.target, ctx.project)) ?? ctx;
   }
-  if (pickedWorktree !== null && pickedWorktree.project === tab!.project && pickedWorktree.target === tab!.environment) return pickedWorktree;
-  pickedWorktree = null;
+  const picked = pickedMap.get(projectOptionId(tab!.environment, tab!.project));
+  if (picked !== undefined) return picked;
   if (tab!.files === null) return null;
   return { target: tab!.environment, path: tab!.files.path, label: tab!.files.label, project: tab!.project, branch: tab!.files.branch };
-}
-
-let modeSetKind: "all" | "group" | null = null;
-
-function drawModeButtons() {
-  const box = $("popout-modes");
-  const sep = $("popout-sep");
-  if (!hasRightPane(current)) {
-    box.replaceChildren();
-    modeSetKind = null;
-    box.hidden = true;
-    sep.hidden = true;
-    if (filesShown()) toggleFiles();
-    return;
-  }
-  const isGroup = current!.content.kind === "group";
-  const wantKind = isGroup ? "group" : "all";
-  if (modeSetKind !== wantKind || box.childElementCount === 0) {
-    modeSetKind = wantKind;
-    box.replaceChildren();
-    for (const [mode, label, svg] of isGroup ? GROUP_MODES : MODES) {
-      const button = tag("button", "icon-btn orca-tab-mode");
-      button.type = "button";
-      button.dataset.mode = mode;
-      button.setAttribute("aria-label", label);
-      button.innerHTML = svg;
-      button.onclick = () => {
-        if (isGroup && filesShown() && filesMode() === mode) closeRightPane(mode);
-        else openRightPane(mode);
-      };
-      box.append(button);
-    }
-  }
-  const open = filesShown();
-  if (isGroup) {
-    box.hidden = false;
-    sep.hidden = false;
-  } else {
-    box.hidden = open;
-    sep.hidden = open;
-  }
 }
 
 let popoutTodoSeq = 0;
@@ -295,7 +250,9 @@ async function loadPopoutTodo(cachedOnly: boolean) {
 }
 
 function syncRightPane() {
-  drawModeButtons();
+  const show = hasRightPane(current);
+  $("orca-rail").hidden = !show;
+  if (!show && filesShown()) toggleFiles();
   const ctx = filesContextOf(current);
   const open =
     current?.content.kind === "group"
@@ -303,27 +260,15 @@ function syncRightPane() {
       : current?.content.kind === "file" && current.content.server === null && ctx !== null && current.content.path === ctx.path
         ? new Set([current.content.relative])
         : new Set<string>();
-  syncFiles(ctx, open);
+  const options = current?.content.kind === "group" ? groupFilesOptions(ctx, activePickedWorktrees()) : [];
+  syncFiles(ctx, open, options);
   const place =
     current?.content.kind === "group"
       ? groupActivePlace()
-      : hasRightPane(current)
+      : show
         ? { environment: current!.environment, project: current!.project }
         : null;
   syncOrcaDatabasePlace(place);
-}
-
-function openRightPane(next: FilesMode) {
-  openFilesAs(next);
-  drawModeButtons();
-  document.getElementById(`orca-files-mode-${next}`)?.focus({ preventScroll: true });
-}
-
-function closeRightPane(from: FilesMode) {
-  if (!filesShown()) return;
-  toggleFiles();
-  drawModeButtons();
-  document.querySelector<HTMLElement>(`#popout-modes .orca-tab-mode[data-mode="${from}"]`)?.focus({ preventScroll: true });
 }
 
 // The dot of the group's color before the title, as the tab of the main window has it (A-58): neutral for a single project's window that is no group yet.
@@ -403,13 +348,15 @@ async function restore() {
 }
 
 async function init() {
+  $("popout-body").insertAdjacentHTML("beforeend", orcaFilesHtml);
   fillIcons();
   initToast();
   initTooltip();
   initMenu();
   initHint();
   initFileDrops();
-  initSplit(document.body, $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.22, property: "--files-w" });
+  initSplit($("popout-body"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
+  initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
   initOrcaTerminal(
     fail,
     (source, uri) => void openTerminalLink(source, uri).catch(fail),
@@ -478,25 +425,24 @@ async function init() {
     load: () => void loadPopoutTodo(false),
   });
   initOrcaFiles({
-    open: (relative) => {
-      const ctx = filesContextOf(current);
+    open: (relative, here) => {
+      const ctx = here ?? filesContextOf(current);
       if (ctx === null) return;
-      if (current?.content.kind === "group") return openGroupFile(ctx.path, relative);
+      if (current?.content.kind === "group") return openGroupFile(ctx.path, relative, ctx);
       void invoke("orca_popout_open_file", { path: ctx.path, relative }).catch(fail);
     },
-    diff: (relative) => {
-      const ctx = filesContextOf(current);
+    diff: (relative, here) => {
+      const ctx = here ?? filesContextOf(current);
       if (ctx === null) return;
-      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, null);
+      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, null, ctx);
       void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit: null }).catch(fail);
     },
-    commitDiff: (relative, commit) => {
-      const ctx = filesContextOf(current);
+    commitDiff: (relative, commit, here) => {
+      const ctx = here ?? filesContextOf(current);
       if (ctx === null) return;
-      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, commit);
+      if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, commit, ctx);
       void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
     },
-    close: closeRightPane,
     syncDatabase: syncOrcaDatabase,
     syncJira: (visible, place) =>
       syncOrcaJira(
@@ -511,10 +457,12 @@ async function init() {
     refreshJira: refreshOrcaJira,
     syncTodo: syncOrcaTodo,
     switched: (here, branch) => {
-      if (pickedWorktree !== null && pickedWorktree.path === here.path && pickedWorktree.target === here.target) {
+      const key = projectOptionId(here.target, here.project);
+      const existing = pickedWorktrees.get(key);
+      if (existing !== undefined && existing.tab === activeTabKey() && existing.ctx.path === here.path) {
         const end = here.branch === null ? "" : ` ・ ${here.branch}`;
         const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
-        pickedWorktree = { ...pickedWorktree, label: `${repo} ・ ${branch}`, branch };
+        pickedWorktrees.set(key, { tab: existing.tab, ctx: { ...existing.ctx, label: `${repo} ・ ${branch}`, branch } });
         syncRightPane();
       }
       void invoke("orca_popout_branch_switched", { path: here.path, branch }).catch(fail);
@@ -523,7 +471,7 @@ async function init() {
       const end = here.branch === null ? "" : ` ・ ${here.branch}`;
       const repo = end !== "" && here.label.endsWith(end) ? here.label.slice(0, here.label.length - end.length) : here.label.split(" ・ ")[0];
       const label = worktree.name ? `${repo} ・ ${worktree.name}` : repo;
-      pickedWorktree = { target: here.target, path: worktree.path, label, project: here.project, branch: worktree.gitBranch || null };
+      pickedWorktrees.set(projectOptionId(here.target, here.project), { tab: activeTabKey(), ctx: { target: here.target, path: worktree.path, label, project: here.project, branch: worktree.gitBranch || null } });
       syncRightPane();
       void invoke("orca_popout_worktree_picked", { path: worktree.path, name: worktree.name, gitBranch: worktree.gitBranch }).catch(fail);
     },
@@ -560,6 +508,17 @@ async function init() {
         }
         if (to !== null) void invoke("orca_popout_file_moved", { path: here.path, from, to }).catch(fail);
       };
+    },
+    onModesChange: syncRailPressed,
+  });
+  initOrcaRail({
+    press: (zone, mode) => {
+      toggleRailMode(zone, mode);
+      focusRail(mode);
+    },
+    reorder: (layout, moved) => {
+      if (moved) moveRailMode(moved.mode, moved.from, moved.to);
+      void invoke("orca_popout_rail_set", { top: layout.top, bottom: layout.bottom }).catch(fail);
     },
   });
   initDefinition({
@@ -639,10 +598,20 @@ async function init() {
     draw(page.tab);
     if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   };
-  await invoke("side_menu_settings").then(
-    (settings) => applyMenu(settings.items),
-    () => applyMenu(everyScreenOn()),
-  );
+  await Promise.all([
+    invoke("side_menu_settings").then(
+      (settings) => applyMenu(settings.items),
+      () => applyMenu(everyScreenOn()),
+    ),
+    invoke("orca_selection_get").then(
+      (saved) => {
+        if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+          setRailLayout(saved.railTop, saved.railBottom);
+        }
+      },
+      () => {},
+    ),
+  ]);
   try {
     await drawLook();
   } catch (e) {
