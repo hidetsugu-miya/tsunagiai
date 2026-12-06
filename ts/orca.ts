@@ -1344,6 +1344,89 @@ registerDraftTarget("preview-open", {
   write: openPreview,
 });
 
+const TERMINAL_COMMAND = /^aws login --profile [A-Za-z0-9_][A-Za-z0-9_-]* --remote$/;
+const TERMINAL_PATH_MAX = 4096;
+const TERMINAL_WAIT_MS = 10_000;
+const TERMINAL_POLL_MS = 200;
+
+const hasControlChar = (s: string) => {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+};
+
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+// The request is data from outside, so path and command are checked again here before creating a terminal or sending keys (A-60).
+function openTerminal(fields: Fields) {
+  const [path, command, environment] = [fields.path ?? "", fields.command ?? "", fields.environment || null];
+  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
+  if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
+  if (!path.startsWith("/") || path.length > TERMINAL_PATH_MAX || hasControlChar(path)) {
+    throw new Error("フォルダのパスが正しくありません");
+  }
+  if (!TERMINAL_COMMAND.test(command)) {
+    throw new Error("このコマンドは実行できません");
+  }
+  if (environment !== null && hasControlChar(environment)) {
+    throw new Error("環境名が正しくありません");
+  }
+  void openCheckedTerminal(path, command, environment).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
+}
+
+async function refreshPlace(environment: string | null) {
+  if (streaming() && environment === null) await loadHere(true);
+  else await refreshOrca(true);
+}
+
+async function openCheckedTerminal(path: string, command: string, environment: string | null) {
+  const findWorktree = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
+  let worktree = findWorktree();
+  if (worktree === undefined) {
+    await refreshPlace(environment);
+    worktree = findWorktree();
+  }
+  if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
+  const launched = await invoke("orca_terminal_create", { path, environment });
+  const handle = launched.handle?.trim() ?? "";
+  if (handle === "") throw new Error("開いたターミナルのハンドルを取得できませんでした");
+  const findTab = () => tabsOf(worktree.projectKey, environment).find((t) => t.handle === handle);
+  let tab = findTab();
+  const tabDeadline = Date.now() + TERMINAL_WAIT_MS;
+  while (tab === undefined && Date.now() < tabDeadline) {
+    await refreshPlace(environment);
+    tab = findTab();
+    if (tab !== undefined) break;
+    await sleep(TERMINAL_POLL_MS);
+  }
+  if (tab === undefined) throw new Error("開いたターミナルが一覧に現れませんでした");
+  const entry = popoutTab(tab, worktree.projectKey);
+  if (entry === null) throw new Error("開いたターミナルを別ウィンドウにできませんでした");
+  await popOutTab(entry, tab);
+  if (!isAway(tab.id)) return;
+  const inputArgs = environment === null ? { handle, text: `${command}\r` } : { handle, text: `${command}\r`, environment };
+  const inputDeadline = Date.now() + TERMINAL_WAIT_MS;
+  while (true) {
+    try {
+      await invoke("orca_terminal_input", inputArgs);
+      return;
+    } catch (e) {
+      if (!isAway(tab.id)) return;
+      if (Date.now() >= inputDeadline) throw e;
+      await sleep(TERMINAL_POLL_MS);
+    }
+  }
+}
+
+registerDraftTarget("terminal-open", {
+  names: ["path", "command", "environment"],
+  isOpen: () => true,
+  read: () => ({ path: "", command: "", environment: "" }),
+  write: openTerminal,
+});
+
 function openDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
   const active = activeProject(activeTabs());
   if (active === null || view === null) return;

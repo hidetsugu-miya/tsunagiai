@@ -28,7 +28,7 @@ use crate::{
         Client, PushHandler, PushRequest, STOPPED_LINE,
     },
     identity::IDENTIFIER,
-    keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview,
+    keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview, terminal_open,
 };
 
 pub const KEYCHAIN_SERVICE: &str = "jp.mysis.tsunagiai.formation";
@@ -1111,13 +1111,16 @@ impl Subscriptions {
 
 const REFUSED_PUSH: &str = "アプリはこの依頼を受けられません";
 
-/// The reason it is refused quotes nothing of the request: what the PC sent is data (A-45).
+/// The reason it is refused quotes nothing of the request: what the PC sent is data (A-45, A-60).
 fn screen_of_push(
     request: &PushRequest,
     environment: &str,
 ) -> Result<(&'static str, crate::screen_bridge::Fields), String> {
     if let Some(result) = orca_preview::open_fields_of_push(request, environment) {
         return result.map(|fields| (orca_preview::OPEN_TARGET, fields));
+    }
+    if let Some(result) = terminal_open::terminal_fields_of_push(request, environment) {
+        return result.map(|fields| (terminal_open::OPEN_TARGET, fields));
     }
     Err(REFUSED_PUSH.to_owned())
 }
@@ -3107,6 +3110,50 @@ mod tests {
                 ])
             )
         );
+    }
+
+    #[test]
+    fn screen_of_push_handles_terminal_open_and_rejects_bad_requests() {
+        let term = PushRequest {
+            method: "terminal.open".to_owned(),
+            params: serde_json::json!({
+                "path": "/w/app",
+                "command": "aws login --profile dev --remote",
+            }),
+        };
+        assert_eq!(
+            screen_of_push(&term, "pc-a").unwrap(),
+            (
+                "terminal-open",
+                BTreeMap::from([
+                    (
+                        "command".to_owned(),
+                        "aws login --profile dev --remote".to_owned()
+                    ),
+                    ("environment".to_owned(), "pc-a".to_owned()),
+                    ("path".to_owned(), "/w/app".to_owned()),
+                ])
+            )
+        );
+        let bad_term = PushRequest {
+            method: "terminal.open".to_owned(),
+            params: serde_json::json!({
+                "path": "/w/app",
+                "command": "echo secret-word",
+            }),
+        };
+        let term_err = screen_of_push(&bad_term, "pc-a").unwrap_err();
+        assert!(!term_err.contains("secret-word"), "{term_err}");
+        let spoofed_env = PushRequest {
+            method: "terminal.open".to_owned(),
+            params: serde_json::json!({
+                "path": "/w/app",
+                "command": "aws login --profile dev --remote",
+                "environment": "other-pc",
+            }),
+        };
+        let env_err = screen_of_push(&spoofed_env, "pc-a").unwrap_err();
+        assert!(!env_err.contains("other-pc"), "{env_err}");
     }
 
     #[test]
