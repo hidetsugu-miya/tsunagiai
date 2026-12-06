@@ -2881,7 +2881,7 @@ describe("orca: AI opens an aws login terminal in a popout window (A-60)", () =>
 
     await release(create, created);
     const popoutCalls = await waitForCalls(popout, 1);
-    expect(popoutCalls).toMatchObject([{ tab: { tab: `term:${handle}`, project: "proj_example-app", environment: null, content: { kind: "terminal", handle, path } } }]);
+    expect(popoutCalls).toMatchObject([{ tab: { tab: `orca:${handle}`, project: "proj_example-app", environment: null, content: { kind: "terminal", handle, path } } }]);
     expect(await callsOf(input)).toEqual([]);
 
     await release(popout, "tab-1");
@@ -2909,6 +2909,7 @@ describe("orca: AI opens an aws login terminal in a popout window (A-60)", () =>
 
     expect(await askScreen("write", "terminal-open", { path, command: "rm -rf /" })).toEqual({ ok: false, error: "このコマンドは実行できません" });
     expect(await askScreen("write", "terminal-open", { path, command: "aws login --profile dev; whoami --remote" })).toEqual({ ok: false, error: "このコマンドは実行できません" });
+    expect(await askScreen("write", "terminal-open", { path, command: "aws login --profile -dev --remote" })).toEqual({ ok: false, error: "このコマンドは実行できません" });
     expect(await callsOf(create)).toEqual([]);
     expect(await callsOf(popout)).toEqual([]);
     expect(await callsOf(input)).toEqual([]);

@@ -1344,7 +1344,7 @@ registerDraftTarget("preview-open", {
   write: openPreview,
 });
 
-const TERMINAL_COMMAND = /^aws login --profile [A-Za-z0-9_-]+ --remote$/;
+const TERMINAL_COMMAND = /^aws login --profile [A-Za-z0-9_][A-Za-z0-9_-]* --remote$/;
 const TERMINAL_PATH_MAX = 4096;
 const TERMINAL_WAIT_MS = 10_000;
 const TERMINAL_POLL_MS = 200;
@@ -1376,11 +1376,16 @@ function openTerminal(fields: Fields) {
   void openCheckedTerminal(path, command, environment).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
+async function refreshPlace(environment: string | null) {
+  if (streaming() && environment === null) await loadHere(true);
+  else await refreshOrca(true);
+}
+
 async function openCheckedTerminal(path: string, command: string, environment: string | null) {
   const findWorktree = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
   let worktree = findWorktree();
   if (worktree === undefined) {
-    await refreshOrca(true);
+    await refreshPlace(environment);
     worktree = findWorktree();
   }
   if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
@@ -1391,7 +1396,7 @@ async function openCheckedTerminal(path: string, command: string, environment: s
   let tab = findTab();
   const tabDeadline = Date.now() + TERMINAL_WAIT_MS;
   while (tab === undefined && Date.now() < tabDeadline) {
-    await refreshOrca(true);
+    await refreshPlace(environment);
     tab = findTab();
     if (tab !== undefined) break;
     await sleep(TERMINAL_POLL_MS);
