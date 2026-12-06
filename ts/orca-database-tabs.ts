@@ -136,7 +136,7 @@ function create(target: string | null, project: string, profile: { id: string; n
     title: table === null ? `SQL · ${database} · ${profile.name}` : `${table} · ${profile.name}`,
     records: null,
     structure: null,
-    sql: { text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false },
+    sql: { text: "", loading: false, error: null, data: null, tab: 0, ran: null, exporting: false, outputOpen: false, height: null },
     wantFocus: false,
     el,
     actions: {
@@ -165,6 +165,9 @@ function create(target: string | null, project: string, profile: { id: string; n
       closeSqlOutput: () => {
         t.sql.outputOpen = false;
         draw(t);
+      },
+      sqlHeight: (px) => {
+        t.sql.height = px;
       },
     },
   };

@@ -35,6 +35,7 @@ export interface SqlState {
   ran: string | null;
   exporting: boolean;
   outputOpen: boolean;
+  height?: number | null;
 }
 
 export const hasOutput = (run: DatabaseSqlRun): boolean => run.results.length > 0 || run.error === null;
@@ -110,7 +111,7 @@ export interface EditActions {
   revert: () => void;
 }
 
-export type TabActions = Pick<WorkActions, "page" | "pageInput" | "tab" | "sqlText" | "runSql" | "sqlTab" | "sqlCsv" | "closeSqlOutput"> & { edit?: EditActions };
+export type TabActions = Pick<WorkActions, "page" | "pageInput" | "tab" | "sqlText" | "runSql" | "sqlTab" | "sqlCsv" | "closeSqlOutput"> & { sqlHeight?: (px: number) => void; edit?: EditActions };
 
 const TABS = [
   { id: "records", label: "レコード" },
@@ -591,11 +592,19 @@ function sqlResultNode(sql: SqlState, sizes: string, actions: TabActions, target
   return output;
 }
 
+function applySqlHeight(input: HTMLElement, outputOpen: boolean, height: number | null) {
+  const sized = outputOpen && height !== null;
+  input.classList.toggle("database-sql-sized", sized);
+  input.style.height = sized ? `${height}px` : "";
+}
+
 function sqlNode(boxHost: HTMLElement, sql: SqlState, actions: TabActions, sizes: string, at: SqlTarget) {
   const box = tag("div", "database-records database-sql");
   const entry = sqlEntryForBox(boxHost, sql, actions);
-  box.append(sqlToolbar(entry, sql, actions), sqlField(entry, sql, actions, at));
-  if (sql.outputOpen) box.append(sqlResultNode(sql, sizes, actions, at.database ? `MySQL · ${at.database}` : undefined));
+  const input = sqlField(entry, sql, actions, at);
+  applySqlHeight(input, sql.outputOpen, sql.height ?? null);
+  box.append(sqlToolbar(entry, sql, actions), input);
+  if (sql.outputOpen) box.append(splitNode(input, (px) => actions.sqlHeight?.(px)), sqlResultNode(sql, sizes, actions, at.database ? `MySQL · ${at.database}` : undefined));
   return box;
 }
 
@@ -614,12 +623,14 @@ function splitNode(input: HTMLElement, remember: (px: number) => void) {
   split.onpointerdown = (down) => {
     if (down.button !== 0) return;
     down.preventDefault();
+    split.classList.add("dragging");
     const pointer = down.pointerId;
     const start = input.getBoundingClientRect().height;
     let height = start;
     let frame = 0;
     const flush = () => {
       frame = 0;
+      input.classList.add("database-sql-sized");
       input.style.height = `${height}px`;
     };
     const move = (e: PointerEvent) => {
@@ -630,8 +641,11 @@ function splitNode(input: HTMLElement, remember: (px: number) => void) {
     const end = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
       cancelAnimationFrame(frame);
-      flush();
-      if (height !== start) remember(height);
+      split.classList.remove("dragging");
+      if (height !== start) {
+        flush();
+        remember(height);
+      }
       document.removeEventListener("pointermove", move, true);
       document.removeEventListener("pointerup", end, true);
       document.removeEventListener("pointercancel", end, true);
@@ -644,6 +658,7 @@ function splitNode(input: HTMLElement, remember: (px: number) => void) {
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
     e.preventDefault();
     const height = clamp(input.getBoundingClientRect().height + (e.key === "ArrowDown" ? SPLIT_STEP : -SPLIT_STEP));
+    input.classList.add("database-sql-sized");
     input.style.height = `${height}px`;
     remember(height);
   };
@@ -673,7 +688,7 @@ function queryNode(query: QueryState, actions: WorkActions) {
   ];
   const bar = sqlToolbar(entry, query.sql, actions, targets);
   const input = sqlField(entry, query.sql, actions, { connection: query.connection, database: query.database });
-  input.style.height = query.height === null || !query.sql.outputOpen ? "" : `${query.height}px`;
+  applySqlHeight(input, query.sql.outputOpen, query.height);
   box.append(bar, input);
   if (query.sql.outputOpen) box.append(splitNode(input, actions.queryHeight), sqlResultNode(query.sql, ["query", query.key, "sql"].join("\0"), actions, query.database ? `MySQL · ${query.database}` : undefined));
   return box;

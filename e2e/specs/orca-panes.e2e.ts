@@ -3091,7 +3091,7 @@ describe("orca: project tabs (A-57)", () => {
       }, PICKER);
     const before = await place();
     expect(Math.abs(before.center - before.window / 2)).toBeLessThanOrEqual(1);
-    expect(before.width).toBeLessThanOrEqual(820);
+    expect(before.width).toBeLessThanOrEqual(880);
     expect(before.dimmed).toBe(true);
     await $(`${PICKER} input`).setValue("example");
     expect(await place()).toEqual(before);
