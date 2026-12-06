@@ -48,7 +48,7 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
@@ -2960,13 +2960,6 @@ function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
   focusRail(next);
 }
 
-function closeFilesAndDraw(from: FilesMode) {
-  if (!filesShown()) return;
-  toggleFiles();
-  draw();
-  focusRail(from);
-}
-
 // The divider's ratio is kept, so the list opens at the width it had. The pressed button is hidden by it, so the focus goes on to the button that is shown now.
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
@@ -3035,6 +3028,11 @@ export function initOrca() {
     openJiraNew: openPopoutJiraNew,
     openTodo: openPopoutTodo,
     groupEdit: (entry, name, color) => void editPopoutGroup(entry, name, color),
+    railSet: (top, bottom) => {
+      railApplied = true;
+      setRailLayout(top, bottom);
+      persistSelection();
+    },
     lspChanged: ({ target, project }) => resolveServers(target, project),
     lspStarted: followLsp,
     failed: (e) => showFailure("orca", e),
@@ -3070,7 +3068,7 @@ export function initOrca() {
     active: () => currentScreen() === "orca",
     projectName: listedProjectName,
   });
-  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), close: closeFilesAndDraw, syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
+  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {

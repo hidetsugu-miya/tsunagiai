@@ -18,7 +18,7 @@ import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTab
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
-import type { FilesContext, FilesMode } from "./orca-files.js";
+import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
 import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -32,7 +32,6 @@ const OWNER = "orca-popout";
 
 export interface GroupWindowHost {
   fail: (e: unknown) => void;
-  toggleRightPane: (mode: FilesMode) => void;
   syncRightPane: () => void;
 }
 
@@ -58,7 +57,7 @@ const placeOf = (item: { environment?: string | null }) => item.environment ?? n
 const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
 
 let groupTab: (PopoutTab & { content: { kind: "group" } }) | null = null;
-let host: GroupWindowHost = { fail: () => {}, toggleRightPane: () => {}, syncRightPane: () => {} };
+let host: GroupWindowHost = { fail: () => {}, syncRightPane: () => {} };
 let tree: PaneTreeInstance | null = null;
 let hosts = new Map<string, HTMLElement>();
 let rows: OrcaRow[] = [];
@@ -88,10 +87,6 @@ function ensureTree(): PaneTreeInstance {
     plus: (anchor, pane) => {
       focusPane(pane);
       void openStartMenu(anchor);
-    },
-    paneTool: (pane, mode) => {
-      focusPane(pane);
-      host.toggleRightPane(mode);
     },
     focus: (pane) => focusPane(pane),
     move: (tab, pane, edge) => runPaneOp({ kind: "move", tab, pane, edge }),
@@ -806,14 +801,41 @@ export function groupActivePlace(): { environment: string | null; project: strin
   return groupTab === null ? null : { environment: groupTab.environment, project: groupTab.project };
 }
 
+function openedIn(target: string | null, project: string, path: string): Set<string> {
+  return new Set(filesOf(target, project).filter((f) => !f.outside && f.path === path).map((f) => f.relative));
+}
+
 export function groupOpenFiles(): Set<string> {
   const ctx = groupFilesContext();
   if (ctx === null) return new Set();
-  return new Set(filesOf(ctx.target, ctx.project).filter((f) => !f.outside && f.path === ctx.path).map((f) => f.relative));
+  return openedIn(ctx.target, ctx.project, ctx.path);
 }
 
-export function openGroupFile(path: string, relative: string) {
-  openGroupFileAt(path, relative, groupActivePlace());
+export function groupFilesOptions(activeCtx: FilesContext | null): FilesProjectOption[] {
+  if (groupTab === null || groupTab.content.projects.length < 2) return [];
+  const options: FilesProjectOption[] = [];
+  for (const ref of groupTab.content.projects) {
+    const id = projectOptionId(ref.environment, ref.projectKey);
+    const baseName = projectNameOf(ref);
+    const name = ref.environment !== null ? `${baseName} (${ref.environment})` : baseName;
+    if (activeCtx !== null && activeCtx.target === ref.environment && activeCtx.project === ref.projectKey) {
+      options.push({ id, name, context: activeCtx, opened: openedIn(ref.environment, ref.projectKey, activeCtx.path) });
+      continue;
+    }
+    const wt = mainWorktreeOf(ref);
+    if (wt === undefined) continue;
+    options.push({
+      id,
+      name,
+      context: { target: ref.environment, path: wt.path, label: worktreeLabel(wt), project: ref.projectKey, branch: wt.gitBranch || null },
+      opened: openedIn(ref.environment, ref.projectKey, wt.path),
+    });
+  }
+  return options;
+}
+
+export function openGroupFile(path: string, relative: string, here?: FilesContext) {
+  openGroupFileAt(path, relative, here ? { environment: here.target, project: here.project } : groupActivePlace());
 }
 
 function openGroupFileAt(path: string, relative: string, place: { environment: string | null; project: string } | null): string | null {
@@ -823,8 +845,8 @@ function openGroupFileAt(path: string, relative: string, place: { environment: s
   return id;
 }
 
-export function openGroupDiff(path: string, relative: string, commit: DiffCommit | null) {
-  const place = groupActivePlace();
+export function openGroupDiff(path: string, relative: string, commit: DiffCommit | null, here?: FilesContext) {
+  const place = here ? { environment: here.target, project: here.project } : groupActivePlace();
   if (place === null) return;
   const id = openDiff(place.environment, place.project, path, relative, commit);
   selectTab(id);

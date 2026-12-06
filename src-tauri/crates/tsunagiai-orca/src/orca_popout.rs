@@ -314,6 +314,12 @@ pub enum PopoutAction {
         name: String,
         color: String,
     },
+    /// The custom order of the right vertical tool rail after a drag in a popout window (A-18, A-46).
+    RailSet {
+        tab: String,
+        top: Vec<String>,
+        bottom: Vec<String>,
+    },
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -963,6 +969,32 @@ impl Table {
         })
     }
 
+    /// Validates the tool-rail zones from a development-screen popout window (A-18, A-46).
+    fn rail_set_of(
+        &self,
+        label: &str,
+        top: Vec<String>,
+        bottom: Vec<String>,
+    ) -> Result<PopoutAction, String> {
+        const RAIL_MODES: [&str; 6] = ["files", "history", "server", "database", "jira", "todo"];
+        let slot = self.dev_slot(label)?;
+        let mut seen = [false; RAIL_MODES.len()];
+        for mode in top.iter().chain(bottom.iter()) {
+            let Some(index) = RAIL_MODES.iter().position(|known| known == mode) else {
+                return Err("ツールの並びが正しくありません".into());
+            };
+            if seen[index] {
+                return Err("ツールの並びが重複しています".into());
+            }
+            seen[index] = true;
+        }
+        Ok(PopoutAction::RailSet {
+            tab: slot.tab.tab.clone(),
+            top,
+            bottom,
+        })
+    }
+
     fn lsp_changed_of(
         &self,
         label: &str,
@@ -1598,6 +1630,20 @@ pub fn orca_popout_group_edit(
         return Err("このウィンドウは知らせられません".into());
     }
     let action = state.table().group_edit_of(window.label(), &name, color);
+    tell_screen(&state, action)
+}
+
+#[tauri::command]
+pub fn orca_popout_rail_set(
+    window: WebviewWindow,
+    state: State<'_, Popouts>,
+    top: Vec<String>,
+    bottom: Vec<String>,
+) -> Result<(), String> {
+    if !is_popout(window.label()) {
+        return Err("このウィンドウは知らせられません".into());
+    }
+    let action = state.table().rail_set_of(window.label(), top, bottom);
     tell_screen(&state, action)
 }
 
@@ -3106,6 +3152,42 @@ mod tests {
             .is_err());
         assert!(table
             .group_edit_of("tab-99", "renamed", "blue".into())
+            .is_err());
+    }
+
+    #[test]
+    fn rail_set_validates_modes_and_window_kind() {
+        let mut table = Table::default();
+        let (shell, _) = table.open(tab("orca:t1", "t1")).unwrap();
+        let (todo, _) = table.open(todo_tab("task1")).unwrap();
+        let (mail, _) = table.open(mail_tab("user@example.com", "m1")).unwrap();
+
+        assert_eq!(
+            table.rail_set_of(
+                &shell,
+                vec!["files".into(), "database".into()],
+                vec!["todo".into()],
+            ),
+            Ok(PopoutAction::RailSet {
+                tab: "orca:t1".into(),
+                top: vec!["files".into(), "database".into()],
+                bottom: vec!["todo".into()],
+            })
+        );
+        assert!(table
+            .rail_set_of(&shell, vec!["unknown".into()], vec![])
+            .is_err());
+        assert!(table
+            .rail_set_of(&shell, vec!["files".into()], vec!["files".into()])
+            .is_err());
+        assert!(table
+            .rail_set_of(&todo, vec!["files".into()], vec![])
+            .is_err());
+        assert!(table
+            .rail_set_of(&mail, vec!["files".into()], vec![])
+            .is_err());
+        assert!(table
+            .rail_set_of("tab-99", vec!["files".into()], vec![])
             .is_err());
     }
 }

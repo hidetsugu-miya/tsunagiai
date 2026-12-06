@@ -532,6 +532,7 @@ pub fn run() {
             orca_popout::orca_popout_open_jira_new,
             orca_popout::orca_popout_open_todo,
             orca_popout::orca_popout_group_edit,
+            orca_popout::orca_popout_rail_set,
             orca_popout::orca_popout_lsp_changed,
             orca_popout::orca_popout_lsp_started,
             orca_popout::orca_popout_close,
