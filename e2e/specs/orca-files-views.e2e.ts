@@ -1549,10 +1549,19 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await waitForCalls("database_sql");
     await expect($(".orca-database-tab .database-range")).toHaveText("1 行 / 3 ms");
     expect(await fills()).toBe(false);
+    await expect($(".orca-database-tab .database-query-split")).toBeDisplayed();
+    const before = await browser.execute(() => ({
+      field: Math.round(document.querySelector(".orca-database-tab .database-sql-text")!.getBoundingClientRect().height),
+      output: Math.round(document.querySelector(".orca-database-tab .database-output")!.getBoundingClientRect().height),
+    }));
+    expect(before.field).toBeGreaterThan(before.output);
+    await browser.action("pointer").move({ origin: $(".orca-database-tab .database-query-split") }).down().move({ origin: "pointer", x: 0, y: -40 }).up().perform();
+    const afterDrag = await browser.execute(() => Math.round(document.querySelector(".orca-database-tab .database-sql-text")!.getBoundingClientRect().height));
+    expect(Math.abs(afterDrag - (before.field - 40))).toBeLessThanOrEqual(4);
     const close = $('.orca-database-tab [data-key="close-output"]');
     await expect(close).toHaveAttribute("aria-label", "Output を閉じる");
     await close.click();
-    expect(await count(".orca-database-tab .database-output")).toBe(0);
+    expect(await count(".orca-database-tab .database-output, .orca-database-tab .database-query-split")).toBe(0);
     expect(await fills()).toBe(true);
     expect(await callsOf("database_sql")).toHaveLength(1);
     await mock("database_sql", databaseSqlRun([], "列が見つかりません (1054): Unknown column 'x' in 'field list'"));

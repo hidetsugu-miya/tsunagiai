@@ -3621,14 +3621,18 @@ describe("database: tree", () => {
         expect(await fieldFillsPane()).toBe(true);
       });
 
-      it("opens the Output and the line on a run, with the field at its own height", async () => {
+      it("opens the Output and the line on a run, with the field taller than the Output at first (60/40 split)", async () => {
         await openQuery();
         await mock("database_sql", result);
         await runText();
         await expect(range()).toHaveText("2 行 / 12 ms");
         await expect(split()).toBeDisplayed();
         expect(await fieldFillsPane()).toBe(false);
-        expect(await fieldHeight()).toBeLessThan(300);
+        const heights = await browser.execute(() => ({
+          field: Math.round(document.querySelector("#database-work .database-sql-text")!.getBoundingClientRect().height),
+          output: Math.round(document.querySelector("#database-work .database-output")!.getBoundingClientRect().height),
+        }));
+        expect(heights.field).toBeGreaterThan(heights.output);
       });
 
       it("closes with the button at the right of its header, keeps the result for the next run, and gives the pane back to the field", async () => {
