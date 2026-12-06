@@ -1,7 +1,7 @@
 //! The query runs on a connection of its own to the same host and port (`execute`), never on the session of the screen: `USE`, `max_execution_time` and `START TRANSACTION READ ONLY` in one round trip, then the statement as a prepared statement (so that it is one statement, and its columns are known with their origin before a row comes), then `ROLLBACK` and the close.
 //! A result that was cut (the rows, or the size) leaves the rest of it unread, so the connection is dropped and not drained: the server rolls the read only transaction back when it goes.
 //! Each column of the result is looked up by its origin (`Column::origin`, the table and the column as MySQL gives them, whatever the alias): a column of a hidden table column shows `HIDDEN`; when the connection has any hidden column, a column that is no table column (an expression, or an origin that is not known) shows it too, because it can carry the value of one.
-//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH, no second SELECT and no UNION, EXCEPT or INTERSECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden, except the one column of a plain count (`SELECT COUNT(*) FROM …`, `is_plain_count`, `show_lone_count`), which is a number of rows and no value of a column. On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
+//! The origin tells the truth only for a column read straight from a base table: through a view, a derived table or a CTE it names the table the value came from under another name. So, when the connection has any hidden column, `trusted` keeps the origin of a column only in a statement that has no WITH, no second SELECT and no UNION, EXCEPT or INTERSECT (`is_compound`), and only when it is a column of one of the tables of `information_schema` that SHOW and DESC answer from (`SHOWN_METADATA`; every other table of `information_schema`, `performance_schema`, `mysql` and `sys` is hidden, because a list of those that hold statements cannot be complete), or a column of a base table (`information_schema.TABLES`, asked in one statement in the same read only transaction); every other column is hidden, except the `COUNT(*)` / `COUNT(1)` items of a plain `SELECT … FROM …` (`plain_count_columns`, `show_count_columns`), the 12 standard columns of a tabular `EXPLAIN` (`is_tabular_explain`, `show_explain_columns`), and the DDL columns of `SHOW CREATE TABLE` (`is_show_create_table`, `show_create_table_columns`, whose text is not cut at 200 characters). On such a connection an error of MySQL goes back as its number and fixed words only (`sql::masked_failure`).
 //! A statement whose prepare gives no column (SHOW CREATE TABLE, EXPLAIN and SHOW PROCESSLIST answer rows all the same) takes the columns, with their origin, from its first row (`read_only`), and they are looked up in the same way, except that no base table is asked about then (a stream is open), so a column of a base table is hidden there.
 //! A binary value that is valid UTF-8 is given as text (`answer_cell`): MySQL 8 answers the names of SHOW as binary.
 //! No push reads or writes the hidden columns: a PC that is paired asks `db.profiles` and `db.query` only (`DbPush`, #1730).
@@ -26,7 +26,7 @@ use super::{
     masks::{self, MaskedColumn},
     mysql::{self, Endpoint},
     open_saved,
-    records::{cell_of, cut_text, DatabaseCell, DatabaseCellKind},
+    records::{cell_of, cell_of_uncut, cut_text, DatabaseCell, DatabaseCellKind},
     saved_login,
     script::Scripts,
     session::Sessions,
@@ -156,8 +156,8 @@ pub enum Source {
     Table { table: String, column: String },
     /// An expression, or an origin that is not known.
     Other,
-    /// The one column of a plain count (`show_lone_count`): a number of rows, shown on a connection that hides a column.
-    Count,
+    /// A column explicitly allowed on a connection that hides columns: `COUNT(*)` / `COUNT(1)` in a plain SELECT, tabular `EXPLAIN`, or `SHOW CREATE TABLE`.
+    Shown,
 }
 
 pub fn source(origin: &ColumnOrigin) -> Source {
@@ -298,62 +298,331 @@ fn word_at(sql: &str, from: usize, expected: &str) -> Option<usize> {
     sql[from..end].eq_ignore_ascii_case(expected).then_some(end)
 }
 
-/// It has no `PROCEDURE`, because `PROCEDURE ANALYSE()` of MySQL 5.7 adds columns. When it is in doubt it is not a plain count, and the column stays hidden.
-pub fn is_plain_count(statement: &str) -> bool {
-    if is_compound(statement) {
-        return false;
+fn skip_space(bytes: &[u8], mut from: usize) -> usize {
+    while bytes.get(from).is_some_and(u8::is_ascii_whitespace) {
+        from += 1;
     }
-    let (words, _) = scan(statement);
-    if words.iter().any(|w| w == "PROCEDURE") {
-        return false;
-    }
-    let bytes = statement.as_bytes();
-    let skip_space = |mut from: usize| {
-        while bytes.get(from).is_some_and(u8::is_ascii_whitespace) {
-            from += 1;
+    from
+}
+
+fn skip_quoted_closed(bytes: &[u8], open: usize) -> Option<usize> {
+    let quote = *bytes.get(open)?;
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if quote != b'`' => i += 2,
+            b if b == quote => {
+                if quote == b'`' && bytes.get(i + 1) == Some(&b'`') {
+                    i += 2;
+                } else {
+                    return Some(i + 1);
+                }
+            }
+            _ => i += 1,
         }
-        from
-    };
-    let Some(i) = word_at(statement, skip_trivia(bytes, 0), "SELECT") else {
-        return false;
-    };
-    let Some(i) = word_at(statement, skip_trivia(bytes, i), "COUNT") else {
+    }
+    None
+}
+
+fn is_count_item(item: &str) -> bool {
+    let bytes = item.as_bytes();
+    let Some(i) = word_at(item, skip_trivia(bytes, 0), "COUNT") else {
         return false;
     };
     if bytes.get(i) != Some(&b'(') {
         return false;
     }
-    let i = skip_space(i + 1);
-    if bytes.get(i) != Some(&b'*') {
-        return false;
-    }
-    let i = skip_space(i + 1);
+    let i = skip_space(bytes, i + 1);
+    let i = match bytes.get(i) {
+        Some(b'*') => i + 1,
+        Some(b'1') if !bytes.get(i + 1).is_some_and(|&b| is_word(b)) => i + 1,
+        _ => return false,
+    };
+    let i = skip_space(bytes, i);
     if bytes.get(i) != Some(&b')') {
         return false;
     }
     let mut i = skip_trivia(bytes, i + 1);
-    if word_at(statement, i, "FROM").is_some() {
+    if i == bytes.len() {
         return true;
     }
-    if let Some(end) = word_at(statement, i, "AS") {
+    if let Some(end) = word_at(item, i, "AS") {
         i = skip_trivia(bytes, end);
     }
     let after_alias = match bytes.get(i) {
-        Some(b'\'' | b'"' | b'\x60') => skip_quoted(bytes, i),
+        Some(b'\'' | b'"' | b'\x60') => {
+            let Some(end) = skip_quoted_closed(bytes, i) else {
+                return false;
+            };
+            end
+        }
         Some(&b) if is_word(b) => word_end(bytes, i),
         _ => return false,
     };
-    word_at(statement, skip_trivia(bytes, after_alias), "FROM").is_some()
+    skip_trivia(bytes, after_alias) == bytes.len()
 }
 
-/// It is shown only when MySQL prepared exactly that one column, and it was no table column; `PROCEDURE ANALYSE()` and the like make rows with more columns than the prepare tells, and those stay as they are.
-fn show_lone_count(columns: Vec<(String, Source)>, plain_count: bool) -> Vec<(String, Source)> {
-    match columns.as_slice() {
-        [(_, Source::Other)] if plain_count => columns
+/// Detects `*` or `qualifier.*` at depth 0 of a SELECT item, which expands to a variable number of columns and breaks item-to-column alignment.
+fn has_wildcard(item: &str) -> bool {
+    let bytes = item.as_bytes();
+    let mut i = skip_trivia(bytes, 0);
+    let mut depth: usize = 0;
+    let mut prev_non_trivia: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' | b'"' | b'\x60' => {
+                i = skip_quoted(bytes, i);
+                prev_non_trivia = Some(b);
+            }
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            _ if b.is_ascii_whitespace() => i += 1,
+            b'(' => {
+                depth += 1;
+                prev_non_trivia = Some(b);
+                i += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                prev_non_trivia = Some(b);
+                i += 1;
+            }
+            b'*' if depth == 0 && matches!(prev_non_trivia, None | Some(b'.')) => return true,
+            _ => {
+                prev_non_trivia = Some(b);
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+/// Returns a per-item mask of `COUNT(*)` / `COUNT(1)` items in a plain `SELECT … FROM …` statement.
+/// Compound statements, `PROCEDURE` (MySQL 5.7 `PROCEDURE ANALYSE()`), wildcards (`*` / `t.*`), and statements without a top-level `FROM` return `None`.
+pub fn plain_count_columns(statement: &str) -> Option<Vec<bool>> {
+    if is_compound(statement) {
+        return None;
+    }
+    let (words, _) = scan(statement);
+    if words.iter().any(|w| w == "PROCEDURE") {
+        return None;
+    }
+    let bytes = statement.as_bytes();
+    let mut i = word_at(statement, skip_trivia(bytes, 0), "SELECT")?;
+    i = skip_trivia(bytes, i);
+    if let Some(end) = word_at(statement, i, "DISTINCT").or_else(|| word_at(statement, i, "ALL")) {
+        i = skip_trivia(bytes, end);
+    }
+    let mut items = Vec::new();
+    let mut item_start = i;
+    let mut depth: usize = 0;
+    let mut found_from = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' | b'"' | b'\x60' => {
+                i = skip_quoted_closed(bytes, i)?;
+            }
+            b'#' => i = skip_line(bytes, i),
+            b'-' if bytes.get(i + 1) == Some(&b'-')
+                && bytes
+                    .get(i + 2)
+                    .is_none_or(|c| c.is_ascii_whitespace() || c.is_ascii_control()) =>
+            {
+                i = skip_line(bytes, i);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block(bytes, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                i += 1;
+            }
+            b',' if depth == 0 => {
+                items.push(&statement[item_start..i]);
+                i += 1;
+                item_start = i;
+            }
+            _ if depth == 0 && is_word(b) => {
+                if word_at(statement, i, "FROM").is_some() {
+                    items.push(&statement[item_start..i]);
+                    found_from = true;
+                    break;
+                }
+                i = word_end(bytes, i);
+            }
+            _ => i += 1,
+        }
+    }
+    if !found_from || depth != 0 || items.is_empty() {
+        return None;
+    }
+    let mut flags = Vec::with_capacity(items.len());
+    for item in items {
+        if skip_trivia(item.as_bytes(), 0) == item.len() || has_wildcard(item) {
+            return None;
+        }
+        flags.push(is_count_item(item));
+    }
+    flags.iter().any(|&f| f).then_some(flags)
+}
+
+/// Marks only `Source::Other` columns that align with `COUNT(*)` / `COUNT(1)` items when the prepared column count matches the parsed SELECT list.
+fn show_count_columns(
+    columns: Vec<(String, Source)>,
+    flags: Option<&[bool]>,
+) -> Vec<(String, Source)> {
+    let Some(flags) = flags else {
+        return columns;
+    };
+    if flags.len() != columns.len() {
+        return columns;
+    }
+    columns
+        .into_iter()
+        .zip(flags)
+        .map(|((name, source), &is_count)| {
+            if is_count && source == Source::Other {
+                (name, Source::Shown)
+            } else {
+                (name, source)
+            }
+        })
+        .collect()
+}
+
+/// Tabular `EXPLAIN` (without `ANALYZE` or `FORMAT=TREE/JSON`): its 12 standard columns never carry constant-propagated values of masked columns.
+pub fn is_tabular_explain(statement: &str) -> bool {
+    let (words, _) = scan(statement);
+    if words.iter().any(|w| w == "PROCEDURE") {
+        return false;
+    }
+    let bytes = statement.as_bytes();
+    let Some(i) = word_at(statement, skip_trivia(bytes, 0), "EXPLAIN") else {
+        return false;
+    };
+    let mut i = skip_trivia(bytes, i);
+    if let Some(end) = word_at(statement, i, "FORMAT") {
+        let eq = skip_trivia(bytes, end);
+        if bytes.get(eq) != Some(&b'=') {
+            return false;
+        }
+        let Some(end) = word_at(statement, skip_trivia(bytes, eq + 1), "TRADITIONAL") else {
+            return false;
+        };
+        i = skip_trivia(bytes, end);
+    }
+    word_at(statement, i, "SELECT").is_some() || word_at(statement, i, "WITH").is_some()
+}
+
+const EXPLAIN_COLUMNS: [&str; 12] = [
+    "id",
+    "select_type",
+    "table",
+    "partitions",
+    "type",
+    "possible_keys",
+    "key",
+    "key_len",
+    "ref",
+    "rows",
+    "filtered",
+    "extra",
+];
+
+fn show_explain_columns(
+    columns: Vec<(String, Source)>,
+    tabular_explain: bool,
+) -> Vec<(String, Source)> {
+    if !tabular_explain || columns.is_empty() {
+        return columns;
+    }
+    let all_explain = columns.iter().all(|(name, source)| {
+        *source == Source::Other && EXPLAIN_COLUMNS.contains(&name.to_ascii_lowercase().as_str())
+    });
+    if all_explain {
+        columns
             .into_iter()
-            .map(|(name, _)| (name, Source::Count))
-            .collect(),
-        _ => columns,
+            .map(|(name, _)| (name, Source::Shown))
+            .collect()
+    } else {
+        columns
+    }
+}
+
+fn skip_identifier(bytes: &[u8], from: usize) -> Option<usize> {
+    match bytes.get(from) {
+        Some(b'\x60') => {
+            let end = skip_quoted_closed(bytes, from)?;
+            (end > from + 2).then_some(end)
+        }
+        Some(&b) if is_word(b) => Some(word_end(bytes, from)),
+        _ => None,
+    }
+}
+
+/// `SHOW CREATE TABLE tbl` or `SHOW CREATE TABLE db.tbl` (backtick-quoted identifiers allowed).
+pub fn is_show_create_table(statement: &str) -> bool {
+    let bytes = statement.as_bytes();
+    let Some(i) = word_at(statement, skip_trivia(bytes, 0), "SHOW") else {
+        return false;
+    };
+    let Some(i) = word_at(statement, skip_trivia(bytes, i), "CREATE") else {
+        return false;
+    };
+    let Some(i) = word_at(statement, skip_trivia(bytes, i), "TABLE") else {
+        return false;
+    };
+    let Some(mut i) = skip_identifier(bytes, skip_trivia(bytes, i)) else {
+        return false;
+    };
+    let next = skip_trivia(bytes, i);
+    if bytes.get(next) == Some(&b'.') {
+        let Some(end) = skip_identifier(bytes, skip_trivia(bytes, next + 1)) else {
+            return false;
+        };
+        i = end;
+    }
+    skip_trivia(bytes, i) == bytes.len()
+}
+
+const SHOW_CREATE_TABLE_COLUMNS: [&str; 6] = [
+    "table",
+    "create table",
+    "view",
+    "create view",
+    "character_set_client",
+    "collation_connection",
+];
+
+fn show_create_table_columns(
+    columns: Vec<(String, Source)>,
+    show_create: bool,
+) -> Vec<(String, Source)> {
+    if !show_create || columns.is_empty() {
+        return columns;
+    }
+    let all_ddl = columns.iter().all(|(name, source)| {
+        *source == Source::Other
+            && SHOW_CREATE_TABLE_COLUMNS.contains(&name.to_ascii_lowercase().as_str())
+    });
+    if all_ddl {
+        columns
+            .into_iter()
+            .map(|(name, _)| (name, Source::Shown))
+            .collect()
+    } else {
+        columns
     }
 }
 
@@ -365,8 +634,12 @@ fn row_columns(row: &MySqlRow) -> Vec<(String, Source)> {
 }
 
 /// Binary which is valid UTF-8 is its text, because MySQL 8 gives the names of SHOW as binary. A BIT and a type that is not a binary string are left as they are.
-pub fn answer_cell(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
-    let cell = cell_of(type_name, bytes);
+fn answer_cell_with_cut(type_name: &str, bytes: Option<&[u8]>, cut: bool) -> DatabaseCell {
+    let cell = if cut {
+        cell_of(type_name, bytes)
+    } else {
+        cell_of_uncut(type_name, bytes)
+    };
     let binary_string = matches!(
         type_name,
         "BINARY" | "VARBINARY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB"
@@ -374,19 +647,23 @@ pub fn answer_cell(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     match (cell.kind, bytes.map(std::str::from_utf8)) {
         (DatabaseCellKind::Binary, Some(Ok(text))) if binary_string => DatabaseCell {
             kind: DatabaseCellKind::Text,
-            text: cut_text(text),
+            text: if cut { cut_text(text) } else { text.to_owned() },
         },
         _ => cell,
     }
 }
 
-fn answer_cells(row: &MySqlRow) -> Vec<DatabaseCell> {
+pub fn answer_cell(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
+    answer_cell_with_cut(type_name, bytes, true)
+}
+
+fn answer_cells(row: &MySqlRow, cut: bool) -> Vec<DatabaseCell> {
     row.columns()
         .iter()
         .enumerate()
         .map(|(i, column)| {
             let bytes = row.try_get_unchecked::<&[u8], _>(i).ok();
-            answer_cell(column.type_info().name(), bytes)
+            answer_cell_with_cut(column.type_info().name(), bytes, cut)
         })
         .collect()
 }
@@ -443,7 +720,7 @@ pub fn is_hidden(source: &Source, masks: &[MaskedColumn]) -> bool {
     match source {
         Source::Table { table, column } => masks.iter().any(|m| same_column(m, table, column)),
         Source::Other => true,
-        Source::Count => false,
+        Source::Shown => false,
     }
 }
 
@@ -559,7 +836,9 @@ async fn read_only(
         .map(|c| (c.name().to_owned(), source(&c.origin())))
         .collect();
     let compound = is_compound(statement);
-    let plain_count = is_plain_count(statement);
+    let count_flags = plain_count_columns(statement);
+    let tabular_explain = is_tabular_explain(statement);
+    let show_create = is_show_create_table(statement);
     // Only a connection that hides a column needs to know what the origins are worth.
     let columns = if masks.is_empty() {
         columns
@@ -570,10 +849,10 @@ async fn read_only(
         } else {
             base_tables(&mut *connection, &tables_to_check(&columns, database)).await?
         };
-        show_lone_count(
-            trust_columns(columns, masks, compound, &bases, database),
-            plain_count,
-        )
+        let columns = trust_columns(columns, masks, compound, &bases, database);
+        let columns = show_count_columns(columns, count_flags.as_deref());
+        let columns = show_explain_columns(columns, tabular_explain);
+        show_create_table_columns(columns, show_create)
     };
     // SHOW CREATE TABLE, EXPLAIN and SHOW PROCESSLIST are prepared with no column but answer rows that have some: their columns come from the first row, and no base table is asked about while the rows stream.
     let mut builder = (!columns.is_empty()).then(|| Builder::new(&columns, masks, max));
@@ -589,9 +868,11 @@ async fn read_only(
                     &HashSet::new(),
                     database,
                 );
+                let columns = show_explain_columns(columns, tabular_explain);
+                let columns = show_create_table_columns(columns, show_create);
                 Builder::new(&columns, masks, max)
             });
-            if answer.push(answer_cells(&row)) == Push::Full {
+            if answer.push(answer_cells(&row, !show_create)) == Push::Full {
                 drained = false;
                 break;
             }
@@ -1088,11 +1369,13 @@ mod tests {
     }
 
     #[test]
-    fn a_select_of_count_star_alone_is_a_plain_count() {
+    fn plain_count_columns_marks_count_star_and_count_one_items() {
         for sql in [
             "SELECT COUNT(*) FROM customers",
             "select count(*) from customers",
             "  \n\tSelect Count( * ) From customers",
+            "SELECT COUNT(1) FROM customers",
+            "SELECT COUNT( 1 ) AS n FROM customers",
             "SELECT COUNT(*) AS n FROM customers",
             "SELECT COUNT(*) n FROM customers",
             "SELECT COUNT(*) AS \x60total count\x60 FROM customers",
@@ -1107,9 +1390,47 @@ mod tests {
             "-- count\nSELECT /* all */ COUNT(*) /* of */ FROM customers",
             "# count\nSELECT COUNT(*) FROM customers",
             "SELECT COUNT(*) FROM customers WHERE name = 'UNION' AND note = 'PROCEDURE'",
+            "SELECT DISTINCT COUNT(*) FROM customers",
+            "SELECT ALL COUNT(1) FROM customers",
         ] {
-            assert!(is_plain_count(sql), "{sql}");
+            assert_eq!(plain_count_columns(sql), Some(vec![true]), "{sql}");
         }
+        assert_eq!(
+            plain_count_columns("SELECT status, COUNT(*) FROM customers GROUP BY status"),
+            Some(vec![false, true])
+        );
+        assert_eq!(
+            plain_count_columns(
+                "SELECT status, COUNT(*) AS cnt, COUNT(1) cnt1 FROM customers GROUP BY status"
+            ),
+            Some(vec![false, true, true])
+        );
+        assert_eq!(
+            plain_count_columns("SELECT COUNT(*), MAX(email) FROM customers"),
+            Some(vec![true, false])
+        );
+        assert_eq!(
+            plain_count_columns("SELECT MAX(email), COUNT(*) FROM customers"),
+            Some(vec![false, true])
+        );
+        assert_eq!(
+            plain_count_columns("SELECT 1 AS \x60COUNT(*)\x60, COUNT(*) FROM customers"),
+            Some(vec![false, true])
+        );
+        assert_eq!(
+            plain_count_columns(
+                "SELECT COALESCE(status, 'none'), COUNT(*) FROM customers GROUP BY 1"
+            ),
+            Some(vec![false, true])
+        );
+        assert_eq!(
+            plain_count_columns("SELECT DISTINCT status, COUNT(*) FROM customers GROUP BY status"),
+            Some(vec![false, true])
+        );
+        assert_eq!(
+            plain_count_columns("SELECT price * qty, COUNT(*) FROM orders GROUP BY 1"),
+            Some(vec![false, true])
+        );
     }
 
     #[test]
@@ -1118,11 +1439,10 @@ mod tests {
             "SELECT COUNT(email) FROM customers",
             "SELECT COUNT(DISTINCT email) FROM customers",
             "SELECT COUNT(DISTINCT *) FROM customers",
+            "SELECT COUNT(10) FROM customers",
+            "SELECT COUNT(1 + 1) FROM customers",
             "SELECT COUNT(*) + LENGTH(MAX(email)) FROM customers",
             "SELECT COUNT(*) + 1 FROM customers",
-            "SELECT COUNT(*), MAX(email) FROM customers",
-            "SELECT id, COUNT(*) FROM customers GROUP BY id",
-            "SELECT MAX(email), COUNT(*) FROM customers",
             "SELECT COUNT(*) OVER () FROM customers",
             "SELECT COUNT(*) OVER w FROM customers WINDOW w AS ()",
             "SELECT COUNT (*) FROM customers",
@@ -1130,16 +1450,18 @@ mod tests {
             "SELECT MAX(email) AS \x60COUNT(*)\x60 FROM customers",
             "SELECT MAX(email) AS 'COUNT(*)' FROM customers",
             "SELECT MAX(email) FROM customers WHERE 'COUNT(*)' = 'a'",
-            "SELECT 1 AS \x60COUNT(*)\x60, COUNT(*) FROM customers",
-            "SELECT DISTINCT COUNT(*) FROM customers",
             "SELECT SQL_NO_CACHE COUNT(*) FROM customers",
             "SELECT COUNT(*)",
             "SELECT COUNT(*) AS n",
-            "SELECT COUNT(*) AS n, email FROM customers",
             "SELECT COUNT(*) AS n m FROM customers",
             "SELECT COUNT(*) 'a' 'b' FROM customers",
             "SELECT COUNT(*) AS 'n FROM customers",
             "SELECT COUNT(*) AS FROM customers",
+            "SELECT *, COUNT(*) FROM customers",
+            "SELECT c.*, COUNT(*) FROM customers c",
+            "SELECT c . *, COUNT(*) FROM customers c",
+            "SELECT , COUNT(*) FROM customers",
+            "SELECT (status, COUNT(*) FROM customers",
             "WITH c AS (SELECT email FROM customers) SELECT COUNT(*) FROM c",
             "SELECT COUNT(*) FROM (SELECT email FROM customers) t",
             "SELECT COUNT(*) FROM customers WHERE id IN (SELECT id FROM orders)",
@@ -1158,46 +1480,193 @@ mod tests {
             "EXPLAIN SELECT COUNT(*) FROM customers",
             "",
         ] {
-            assert!(!is_plain_count(sql), "{sql}");
+            assert_eq!(plain_count_columns(sql), None, "{sql}");
         }
     }
 
     #[test]
-    fn the_one_column_of_a_plain_count_is_shown_and_no_other_column_is() {
+    fn show_count_columns_marks_only_aligned_count_other_columns() {
         let one = columns(&[("COUNT(*)", Source::Other)]);
-        let shown = show_lone_count(one.clone(), true);
-        assert_eq!(shown, columns(&[("COUNT(*)", Source::Count)]));
-        assert_eq!(show_lone_count(one.clone(), false), one);
-        let two = columns(&[("a", Source::Other), ("b", Source::Other)]);
-        assert_eq!(show_lone_count(two.clone(), true), two);
-        assert_eq!(show_lone_count(Vec::new(), true), Vec::new());
+        assert_eq!(
+            show_count_columns(one.clone(), Some(&[true])),
+            columns(&[("COUNT(*)", Source::Shown)])
+        );
+        assert_eq!(show_count_columns(one.clone(), None), one);
+        let grouped = columns(&[
+            ("status", table("shop.customers", "status")),
+            ("cnt", Source::Other),
+            ("m", Source::Other),
+        ]);
+        assert_eq!(
+            show_count_columns(grouped.clone(), Some(&[false, true, false])),
+            columns(&[
+                ("status", table("shop.customers", "status")),
+                ("cnt", Source::Shown),
+                ("m", Source::Other),
+            ])
+        );
+        // Column count mismatch leaves every column unchanged.
+        assert_eq!(
+            show_count_columns(grouped.clone(), Some(&[true, true])),
+            grouped
+        );
+        assert_eq!(show_count_columns(Vec::new(), Some(&[true])), Vec::new());
         let table_column = columns(&[("e", table("shop.customers", "email"))]);
-        assert_eq!(show_lone_count(table_column.clone(), true), table_column);
+        assert_eq!(
+            show_count_columns(table_column.clone(), Some(&[true])),
+            table_column
+        );
     }
 
     #[test]
     fn a_plain_count_shows_its_number_on_a_connection_that_hides_a_column() {
         let masks = [mask("shop", "customers", "email")];
-        assert!(!is_hidden(&Source::Count, &masks));
-        assert!(!is_hidden(&Source::Count, &[]));
-        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), true);
+        assert!(!is_hidden(&Source::Shown, &masks));
+        assert!(!is_hidden(&Source::Shown, &[]));
+        let cols = show_count_columns(
+            columns(&[
+                ("status", table("shop.customers", "status")),
+                ("email", table("shop.customers", "email")),
+                ("cnt", Source::Other),
+                ("m", Source::Other),
+            ]),
+            Some(&[false, false, true, false]),
+        );
         let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
-        builder.push(vec![text("1234")]);
+        builder.push(vec![
+            text("active"),
+            text("a@example.com"),
+            text("1234"),
+            text("secret"),
+        ]);
         let answer = builder.finish();
-        assert!(answer.masked.is_empty());
-        assert_eq!(answer.rows, vec![vec![Some("1234".into())]]);
-        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), false);
-        let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
-        builder.push(vec![text("1234")]);
-        let answer = builder.finish();
-        assert_eq!(answer.masked, ["COUNT(*)"]);
-        assert_eq!(answer.rows, vec![vec![Some(HIDDEN.into())]]);
-        let cols = show_lone_count(columns(&[("COUNT(*)", Source::Other)]), true);
+        assert_eq!(answer.masked, ["email", "m"]);
+        assert_eq!(
+            answer.rows,
+            vec![vec![
+                Some("active".into()),
+                Some(HIDDEN.into()),
+                Some("1234".into()),
+                Some(HIDDEN.into()),
+            ]]
+        );
+        let cols = show_count_columns(columns(&[("COUNT(*)", Source::Other)]), Some(&[true]));
         let mut builder = Builder::new(&cols, &masks, ANSWER_MAX);
         builder.push(vec![text("1234"), text("a@example.com")]);
         assert_eq!(
             builder.finish().rows,
             vec![vec![Some("1234".into()), Some(HIDDEN.into())]]
+        );
+    }
+
+    #[test]
+    fn tabular_explain_is_allowed_and_analyze_or_tree_or_json_stay_hidden() {
+        for sql in [
+            "EXPLAIN SELECT * FROM customers",
+            "explain select c2.id from customers c1 join customers c2 on c2.status = c1.email where c1.id = 1",
+            "/* plan */ EXPLAIN WITH c AS (SELECT * FROM customers) SELECT * FROM c",
+            "EXPLAIN FORMAT=TRADITIONAL SELECT * FROM customers",
+            "EXPLAIN FORMAT = traditional WITH c AS (SELECT 1) SELECT * FROM c",
+            "EXPLAIN SELECT id FROM customers UNION SELECT id FROM orders",
+        ] {
+            assert!(is_tabular_explain(sql), "{sql}");
+        }
+        for sql in [
+            "EXPLAIN ANALYZE SELECT * FROM customers",
+            "EXPLAIN FORMAT=TREE SELECT * FROM customers",
+            "EXPLAIN FORMAT=JSON SELECT * FROM customers",
+            "EXPLAIN FORMAT = json SELECT * FROM customers",
+            "EXPLAIN FOR CONNECTION 1",
+            "EXPLAIN customers",
+            "EXPLAIN INSERT INTO customers VALUES (1)",
+            "EXPLAIN SELECT * FROM customers PROCEDURE ANALYSE()",
+            "SELECT * FROM customers",
+            "",
+        ] {
+            assert!(!is_tabular_explain(sql), "{sql}");
+        }
+        let explain_cols = columns(&[
+            ("id", Source::Other),
+            ("select_type", Source::Other),
+            ("table", Source::Other),
+            ("partitions", Source::Other),
+            ("type", Source::Other),
+            ("possible_keys", Source::Other),
+            ("key", Source::Other),
+            ("key_len", Source::Other),
+            ("ref", Source::Other),
+            ("rows", Source::Other),
+            ("filtered", Source::Other),
+            ("Extra", Source::Other),
+        ]);
+        assert!(show_explain_columns(explain_cols.clone(), true)
+            .iter()
+            .all(|(_, s)| *s == Source::Shown));
+        assert_eq!(
+            show_explain_columns(explain_cols, false)[0].1,
+            Source::Other
+        );
+        let tree_col = columns(&[("EXPLAIN", Source::Other)]);
+        assert_eq!(show_explain_columns(tree_col.clone(), true), tree_col);
+    }
+
+    #[test]
+    fn show_create_table_is_allowed_and_not_cut_at_200_chars() {
+        for sql in [
+            "SHOW CREATE TABLE customers",
+            "show create table shop.customers",
+            "SHOW CREATE TABLE \x60customers\x60",
+            "SHOW CREATE TABLE \x60shop\x60.\x60customers\x60",
+            "SHOW CREATE TABLE \x60a``b\x60",
+            "/* ddl */ SHOW CREATE TABLE customers -- end",
+        ] {
+            assert!(is_show_create_table(sql), "{sql}");
+        }
+        for sql in [
+            "SHOW CREATE VIEW v",
+            "SHOW CREATE DATABASE shop",
+            "SHOW CREATE TABLE",
+            "SHOW CREATE TABLE customers extra",
+            "SHOW CREATE TABLE shop.",
+            "SHOW CREATE TABLE \x60unclosed",
+            "SHOW CREATE TABLE \x60\x60",
+            "SHOW TABLES",
+            "",
+        ] {
+            assert!(!is_show_create_table(sql), "{sql}");
+        }
+        let ddl_cols = columns(&[("Table", Source::Other), ("Create Table", Source::Other)]);
+        assert!(show_create_table_columns(ddl_cols.clone(), true)
+            .iter()
+            .all(|(_, s)| *s == Source::Shown));
+        assert_eq!(
+            show_create_table_columns(ddl_cols, false)[0].1,
+            Source::Other
+        );
+        let view_cols = columns(&[
+            ("View", Source::Other),
+            ("Create View", Source::Other),
+            ("character_set_client", Source::Other),
+            ("collation_connection", Source::Other),
+        ]);
+        assert!(show_create_table_columns(view_cols, true)
+            .iter()
+            .all(|(_, s)| *s == Source::Shown));
+        let other = columns(&[("Info", Source::Other)]);
+        assert_eq!(show_create_table_columns(other.clone(), true), other);
+
+        let long = "a".repeat(300);
+        assert_eq!(
+            answer_cell_with_cut("VARCHAR", Some(long.as_bytes()), false).text,
+            long
+        );
+        assert_eq!(
+            answer_cell_with_cut("BLOB", Some(long.as_bytes()), false).text,
+            long
+        );
+        assert_eq!(
+            answer_cell("VARCHAR", Some(long.as_bytes())).text,
+            format!("{}…", "a".repeat(200))
         );
     }
 
