@@ -54,14 +54,13 @@ jobs:
             rustup toolchain uninstall "$toolchain"
           done
       # A real restore, not lookup-only: GitHub's docs do not say that a lookup counts as use, and a use is what keeps the cache from the 7-day eviction.
-      # On an exact hit nothing is built and nothing is saved; the version of the package is not in the key, so a Release PR merge ends here.
+      # shared-key stays fixed so dependency artifacts stay cached across workspace source edits; workspace crates use the incremental cache below.
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml', 'src-tauri/crates/**/*.json', 'src-tauri/lsp-plugin/**', 'src-tauri/skills/**', 'src-tauri/tauri.conf.json') }}
+          shared-key: release
           prefix-key: v1-rust
-          cache-workspace-crates: true
       # Incremental compilation artifacts for CARGO_INCREMENTAL=1 are cached separately because Swatinem/rust-cache cleans target/release/incremental.
       # Placed after rust-cache so its post-step saves incremental/ before rust-cache cleans it.
       - id: inc-cache

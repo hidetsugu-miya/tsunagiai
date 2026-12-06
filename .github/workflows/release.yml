@@ -118,13 +118,13 @@ jobs:
             rustup toolchain uninstall "$toolchain"
           done
       # Only restores the cache that rust-cache.yml made on main: a tag's own cache cannot be read by the next tag.
+      # shared-key stays fixed so changing workspace sources never breaks dependency cache hits; workspace crates use the incremental cache below.
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          shared-key: release-${{ hashFiles('src-tauri/crates/**/*.rs', 'src-tauri/crates/**/Cargo.toml', 'src-tauri/crates/**/*.json', 'src-tauri/lsp-plugin/**', 'src-tauri/skills/**', 'src-tauri/tauri.conf.json') }}
+          shared-key: release
           prefix-key: v1-rust
-          cache-workspace-crates: true
           save-if: false
       - name: Restore incremental cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
