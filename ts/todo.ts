@@ -6,7 +6,7 @@ import { $, tag } from "./dom.js";
 import { pad2 } from "./format.js";
 import { CLOSE_SVG, COPY_SVG, DELETE_SVG, LINK_SVG, POPOUT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { closeMenu, openMenu, showMenu } from "./menu.js";
+import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
@@ -145,6 +145,34 @@ export function openTodoTab(id: string) {
   renderTodo();
 }
 
+function closeOneTab(id: string) {
+  if (isDraftTab(id)) {
+    if (!draftSaving(id)) discardDraft(id);
+    return;
+  }
+  closeTab(id);
+  renderTodo();
+}
+
+function closeOtherTabs(keepId: string) {
+  for (const id of [...todoState.tabs]) {
+    if (id === keepId) continue;
+    if (isDraftTab(id)) {
+      if (!draftSaving(id)) discardDraft(id);
+    } else closeTab(id);
+  }
+  renderTodo();
+}
+
+function closeAllTabs() {
+  for (const id of [...todoState.tabs]) {
+    if (isDraftTab(id)) {
+      if (!draftSaving(id)) discardDraft(id);
+    } else closeTab(id);
+  }
+  renderTodo();
+}
+
 function drawTabs() {
   const focused = document.activeElement?.closest<HTMLElement>("#todo-tabs [data-tab]")?.dataset.tab;
   const nodes = todoState.tabs.map((id) => {
@@ -167,20 +195,20 @@ function drawTabs() {
     close.setAttribute("aria-label", "閉じる");
     close.innerHTML = CLOSE_SVG;
     if (draft) close.disabled = draftSaving(id);
-    close.onclick = () => {
-      if (draft) discardDraft(id);
-      else {
-        closeTab(id);
-        renderTodo();
-      }
-    };
+    close.onclick = () => closeOneTab(id);
     wrap.append(select, close);
-    if (!draft) {
-      wrap.oncontextmenu = (e) => {
-        e.preventDefault();
-        openMenu(select, [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }]);
-      };
-    }
+    wrap.oncontextmenu = (e) => {
+      e.preventDefault();
+      const canClose = (tabId: string) => !isDraftTab(tabId) || !draftSaving(tabId);
+      const items: MenuItem[] = [];
+      if (!draft) items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) });
+      items.push(
+        { label: "現在のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !canClose(id), divider: !draft, pick: () => closeOneTab(id) },
+        { label: "他のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some((other) => other !== id && canClose(other)), pick: () => closeOtherTabs(id) },
+        { label: "全部のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some(canClose), pick: () => closeAllTabs() },
+      );
+      openMenu(select, items);
+    };
     return wrap;
   });
   $("todo-tabs").replaceChildren(...nodes);

@@ -4439,11 +4439,29 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     await pickItem("別ウィンドウで開く");
   }
 
-  it("opens a menu with one row on the right button of a tab", async () => {
+  it("opens a menu with popout and close actions on the right button of a tab (#2212)", async () => {
     await openTabs();
     await rightClick("k1");
-    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
-    expect(await count('.menu[role="menu"] svg')).toBe(1);
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く", "", "現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
+    expect(await count('.menu[role="menu"] svg')).toBe(4);
+    await pickItem("他のタブを閉じる");
+    expect(await tabTitles()).toEqual(["Write report"]);
+    await rightClick("k1");
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu[role="menu"] button')].map((b) => [b.textContent, b.disabled]))).toEqual([
+      ["別ウィンドウで開く", false],
+      ["現在のタブを閉じる", false],
+      ["他のタブを閉じる", true],
+      ["全部のタブを閉じる", false],
+    ]);
+    await pickItem("現在のタブを閉じる");
+    expect(await tabTitles()).toEqual([]);
+    await expect($("#todo-side")).not.toBeDisplayed();
+    await rowOf("Write report").click();
+    await rowOf("Plan trip").click();
+    await rightClick("k1");
+    await pickItem("全部のタブを閉じる");
+    expect(await tabTitles()).toEqual([]);
+    await expect($("#todo-side")).not.toBeDisplayed();
   });
 
   it("asks orca_popout_open for the task, takes the tab out of the strip, and selects its neighbour", async () => {
