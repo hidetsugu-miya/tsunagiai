@@ -121,7 +121,7 @@ const panelIdOf = (m: FilesMode) => (m === "files" ? "orca-files-panel" : `orca-
 
 export const filesShown = () => topMode !== null || bottomMode !== null;
 
-function syncContainerVisibility() {
+export function syncContainerVisibility() {
   const open = filesShown();
   shown = open;
   $("orca-files").hidden = !open;

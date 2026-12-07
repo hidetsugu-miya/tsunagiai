@@ -51,7 +51,7 @@ export function initSplit(main: HTMLElement, split: HTMLElement, { side = "right
     main.classList.add("dragging");
     main.classList.toggle("dragging-row", vertical);
     // The box is read once; the writes of a drag are gathered into one per animation frame.
-    const box = main.getBoundingClientRect();
+    const box = (split.parentElement ?? main).getBoundingClientRect();
     let pending: number | null = null;
     let frame = 0;
     const flush = () => {

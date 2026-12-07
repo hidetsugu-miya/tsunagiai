@@ -15,7 +15,7 @@ import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { closeLabelEdit } from "./project-labels.js";
-import { afterScreenShown, isDatabaseMounted, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
+import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
@@ -60,6 +60,30 @@ export function showNewMailScreen() {
   syncWorkspaceScreen("new-mail");
 }
 
+export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+  if (kind === "calendar") {
+    closeDetail();
+    closeCreate();
+    hideCalendarClaude();
+  } else if (kind === "todo") {
+    clearTodoNotices();
+  } else if (kind === "database") {
+    closeDatabaseForm();
+  } else if (kind === "slack") {
+    hideThreadClaude();
+  }
+}
+
+export function confirmCloseDatabase(anchor: HTMLElement, onDiscard: () => void): boolean {
+  const gathered = databaseChanges();
+  if (gathered <= 0) return false;
+  confirmDiscardChanges(anchor, gathered, () => {
+    discardDatabaseChanges();
+    onDiscard();
+  });
+  return true;
+}
+
 // Lightweight focus sync when switching between already-visible split panes: updates current screen & nav highlight without resetting sub-views (e.g. #new-mail, #slack-thread) or prompting DB discard.
 export function focusScreen(name: Screen) {
   screen = name === "mail" && !$("new-mail").hidden ? "new-mail" : name;
@@ -70,7 +94,7 @@ export function focusScreen(name: Screen) {
 export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) {
   // The changes that the records tab gathered and did not send go when the database screen is actually hidden, so it asks first (D-10).
   const dbStaysVisible = name !== "settings" && isDatabaseMounted(name);
-  const gathered = screen === "database" && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
+  const gathered = !$("database").hidden && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
   if (gathered > 0) {
     confirmDiscardChanges($(`nav-${name}`), gathered, () => {
       discardDatabaseChanges();
@@ -93,7 +117,7 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
   syncAppListToggle();
   closeUsagePopup();
   syncWorkspaceScreen(name);
-  if (name !== "orca") {
+  if (name !== "orca" && !isDevPaneVisible()) {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();
     pauseLsp();

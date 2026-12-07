@@ -186,6 +186,7 @@ function newGroupPane(id: GroupPaneId): GroupPaneEl {
   const el = tag("div", "orca-gpane");
   el.dataset.gpane = id;
   el.addEventListener("pointerdown", () => handlers.focusPane(id), true);
+  el.addEventListener("focusin", () => handlers.focusPane(id));
 
   const bar = tag("div", "orca-gpane-bar");
   if (isPrimary) bar.id = "orca-ptabbar";

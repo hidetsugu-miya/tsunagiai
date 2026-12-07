@@ -88,7 +88,7 @@ async function send() {
     // The text stays when the account must log in again.
     if (done === null) return applySync(sender, { kind: "needsLogin" });
     toast("送信しました");
-    if (seq === openCount && currentScreen() === "new-mail") leave();
+    if (seq === openCount && !$("mail-screen").hidden && !$("new-mail").hidden) leave();
   } catch (e) {
     showFailure("mail-compose", e);
   } finally {
@@ -100,7 +100,7 @@ async function send() {
 const side: DraftSide = {
   undoId: "new-mail-undo",
   rootId: "new-mail",
-  isOpen: () => currentScreen() === "new-mail",
+  isOpen: () => !$("mail-screen").hidden && !$("new-mail").hidden,
   read: () => ({
     to: recipients.mailboxes("to").join(", "),
     cc: recipients.mailboxes("cc").join(", "),
@@ -121,7 +121,7 @@ const side: DraftSide = {
 export function initMailCompose() {
   addDraftSide(side);
   initMailClaude();
-  setMailKey(() => (currentScreen() === "new-mail" ? `new:${openCount}` : null));
+  setMailKey(() => (!$("mail-screen").hidden && !$("new-mail").hidden ? `new:${openCount}` : null));
   recipients.init();
   attachments = mailAttachments($("new-mail"), $("new-mail-attach"), $<HTMLButtonElement>("new-mail-attach-open"), "mail-compose", () => account);
   $("mail-compose").onclick = openCompose;

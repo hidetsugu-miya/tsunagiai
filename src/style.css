@@ -1816,7 +1816,7 @@ body#popout { flex-direction: column; overflow: hidden; }
 .orca-tab-ghost-icon svg { display: block; width: 14px; height: 14px; }
 .orca-tab-ghost-title { overflow: hidden; text-overflow: ellipsis; }
 body.orca-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
+body.orca-dragging iframe, .orca-panes[data-resizing] .orca-edit-preview iframe { pointer-events: none; }
 .orca-dest-pop { width: 320px; max-height: calc(100vh - 32px); padding: 8px; gap: 8px; }
 .orca-dest-pop input { box-sizing: border-box; width: 100%; height: 32px; padding: 6px 8px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; }
 .orca-dest-pop input:focus { outline: 2px solid var(--accent); border-color: transparent; }

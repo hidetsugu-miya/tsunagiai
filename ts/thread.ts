@@ -55,7 +55,7 @@ function setBelow(on: boolean) {
 }
 
 export function layoutMailSide() {
-  if (currentScreen() === "new-mail") {
+  if (!$("mail-screen").hidden && !$("new-mail").hidden) {
     setBelow(false);
     return;
   }

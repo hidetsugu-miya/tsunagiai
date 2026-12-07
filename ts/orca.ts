@@ -32,7 +32,7 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { confirmCloseDraft } from "./hint.js";
-import { currentScreen, focusScreen, setScreen } from "./nav.js";
+import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
@@ -48,7 +48,7 @@ import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePla
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
-import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncContainerVisibility, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn } from "./orca-group-tree.js";
@@ -149,6 +149,7 @@ let feedKey = "";
 
 const feed = () => $("orca-feed");
 const devPaneVisible = () => !$("orca").hidden && $("orca").dataset.devVisible === "true";
+export const isDevPaneVisible = devPaneVisible;
 const listShown = () => currentScreen() === "orca" || devPaneVisible();
 const shown = () => listShown();
 const pickedProject = () => projectKey;
@@ -878,7 +879,7 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
     if (tab !== undefined) {
       head.oncontextmenu = (e) => {
         e.preventDefault();
-        openGroupTabMenu(tab, head);
+        openGroupTabMenu(tab, head, rightTabIds.includes(tab.id) ? "p2" : "p1");
       };
     }
     const headRow = tag("div", "orca-active-group-row");
@@ -1210,6 +1211,7 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
   const content = $("content");
   for (const [kind, rootId] of Object.entries(FEATURE_ROOT_ID) as [FeatureTabKind, string][]) {
     const el = $(rootId);
+    const wasHidden = el.hidden;
     const host = mounted.get(kind);
     if (host) {
       if (el.parentElement !== host) host.append(el);
@@ -1224,6 +1226,7 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
     } else {
       if (el.parentElement !== content) content.append(el);
       el.hidden = true;
+      if (!wasHidden) cleanupFeature(kind);
     }
   }
   setVisibleFeatures(mounted.keys());
@@ -1234,12 +1237,15 @@ export function isDatabaseMounted(nextScreen: import("./nav.js").Screen): boolea
   const dbId = featureTabId("database");
   const nextId = nextScreen === "orca" ? null : featureTabId(nextScreen as FeatureTabKind);
   const inRight = rightTabIds.includes(dbId);
+  const hasRightDev = rightTabIds.some((id) => !id.startsWith("feat:"));
   if (inRight) {
     if (rightSelectedId !== dbId) return false;
-    if (nextId === null) return !rightTabIds.some((id) => !id.startsWith("feat:"));
+    if (nextId === null) return !hasRightDev;
     return !rightTabIds.includes(nextId);
   }
-  return leftSelectedId === dbId && nextId !== null && rightTabIds.includes(nextId);
+  if (leftSelectedId !== dbId) return false;
+  if (nextId === null) return hasRightDev;
+  return rightTabIds.includes(nextId);
 }
 
 let pendingDevRedrawAfterShow = false;
@@ -1271,7 +1277,7 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     if (curDev !== null && rightSet.has(curDev)) {
       rightSelectedId = curDev;
       focusedGroupPane = "p2";
-    } else if (rightDevs.length > 0 && (focusedGroupPane === "p2" || (leftIsFeature && leftDevs.length === 0))) {
+    } else if (rightDevs.length > 0 && (focusedGroupPane === "p2" || leftIsFeature)) {
       const target = rightDevs.find((t) => t.id === rightSelectedId) ?? rightDevs[0];
       rightSelectedId = target.id;
       focusedGroupPane = "p2";
@@ -1409,6 +1415,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   if (devPaneForFiles !== null) {
     placeFilesPaneIn(devPaneForFiles);
     $("orca-rail").hidden = false;
+    syncContainerVisibility();
   } else {
     $("orca-files-split").hidden = true;
     $("orca-files").hidden = true;
@@ -1447,7 +1454,8 @@ function syncTerminal(tabs: Tab[] = activeTabs(), items: WorkPane[] = visibleWor
     }
   }
   if (placements.length === 0) return hideTerminals();
-  showTerminals(placements, tabOfId(tabs, selectedTab() ?? "")?.handle ?? null);
+  const focusHandle = currentScreen() === "orca" ? (tabOfId(tabs, selectedTab() ?? "")?.handle ?? null) : null;
+  showTerminals(placements, focusHandle);
 }
 
 function syncEditor(items: WorkPane[] = visibleWorkPanes()) {
@@ -2570,6 +2578,15 @@ function syncFocusedScreen(wasVisible?: Set<FeatureTabKind>) {
 
 function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
   if (tab.feature !== undefined) {
+    // If the feature is already mounted and visible in a split pane, focus it without resetting sub-views (#new-mail, #slack-thread).
+    if (!$(FEATURE_ROOT_ID[tab.feature]).hidden) {
+      focusedGroupPane = paneId;
+      if (paneId === "p2") rightSelectedId = tab.id;
+      else leftSelectedId = tab.id;
+      drawGroupPanes(allUnifiedTabs());
+      focusScreen(tab.feature);
+      return;
+    }
     // Let setScreen() run DB discard confirmation before updating selected tab state in syncWorkspaceScreen().
     setScreen(tab.feature);
     return;
@@ -2580,8 +2597,13 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     else leftSelectedId = tab.id;
     selectProject(pickProjectOfGroupTab(tab));
   };
-  if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
-  else apply();
+  if (currentScreen() !== "orca") {
+    if (paneId === "p2") {
+      focusedGroupPane = "p2";
+      rightSelectedId = tab.id;
+    }
+    setScreen("orca", undefined, apply);
+  } else apply();
 }
 
 function splitRightGroupTab(tabId: string) {
@@ -2601,6 +2623,10 @@ function splitRightGroupTab(tabId: string) {
 }
 
 function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
+  if (tab.feature === "database") {
+    const anchor = document.querySelector<HTMLElement>(`.orca-ptab[data-group-tab="${CSS.escape(tab.id)}"]`) ?? $("nav-database");
+    if (confirmCloseDatabase(anchor, () => closeGroupTab(tab, _paneId))) return;
+  }
   const wasVisible = visibleFeatureSnapshot();
   const shown = allUnifiedTabs();
   const wasInRight = rightTabIds.includes(tab.id);
@@ -3254,9 +3280,17 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
         const group = lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, color: null, projects, streamed: entry.content.streamed } });
         // The tab of that group that the main window had selected leaves the strip, so the selection moves to the tab beside it, as a pop out does.
         if (group !== null && group !== undefined) {
-          const shown = groupTabs();
+          const wasVisible = visibleFeatureSnapshot();
+          const shown = allUnifiedTabs();
           const gt = shown.find((t) => t.id === id);
-          if (gt?.selected) selectBesideGroupTab(gt, shown);
+          const inRight = rightTabIds.includes(id);
+          const wasSelected = inRight ? rightSelectedId === id : leftSelectedId === id;
+          if (inRight) rightTabIds = rightTabIds.filter((x) => x !== id);
+          if (gt && wasSelected) {
+            selectBesideGroupTab(gt, shown, inRight);
+            drawGroupPanes(allUnifiedTabs());
+            syncFocusedScreen(wasVisible);
+          }
         }
         return group;
       }
@@ -3754,7 +3788,7 @@ export function initOrca() {
   initOrcaTodo({
     open: openTodoTask,
     changed: draw,
-    active: () => currentScreen() === "orca",
+    active: devPaneVisible,
     load: (withDone) => void loadTodo(false, withDone),
   });
   initPopout({
@@ -3831,7 +3865,7 @@ export function initOrca() {
   initOrcaJira({
     open: openJiraIssue,
     create: openNewJiraTicket,
-    active: () => currentScreen() === "orca",
+    active: devPaneVisible,
     projectName: listedProjectName,
   });
   initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
