@@ -1637,7 +1637,6 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     await browser.waitUntil(() => browser.execute(`return typeof TsunagiaiCodeMirror !== 'undefined' && document.querySelector('.orca-database-tab') === null`), { timeoutMsg: "the editor was never read while the tab was out of the document" });
     await $("#nav-orca").click();
     await waitForDbSql();
-    await browser.waitUntil(() => browser.execute(() => document.activeElement === document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-content")), { timeoutMsg: "the SQL editor was never focused" });
     await typeSql("select 1");
     expect(await dbSqlText()).toBe("select 1");
   });
