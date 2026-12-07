@@ -267,6 +267,35 @@ describe("sidebar", () => {
     await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（既読 1 件）");
   });
 
+  it("supports quick actions on #left-mail-cards and #left-slack-cards without nested buttons (#2236)", async () => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(unreadSlack(2)), claude_status: claudeReady });
+    await waitForCount("#left-mail-cards .left-item-card", 2);
+    await waitForCount("#left-slack-cards .left-item-card", 2);
+    expect(await browser.execute(() => document.querySelectorAll("#left-nav button button").length)).toBe(0);
+
+    const setRead = await mock("set_read", true);
+    await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-mail-cards .left-mail-read")!.click());
+    expect(await waitForCalls(setRead)).toEqual([{ account: "me@example.com", id: "t1", read: true }]);
+    await waitForCount("#left-mail-cards .left-item-card", 1);
+    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).toHaveText("1");
+    await expect($("#nav-mail .nav-count-read")).toHaveText("2");
+
+    const archive = await mock("archive", true);
+    await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-mail-cards .left-mail-archive")!.click());
+    expect(await waitForCalls(archive)).toEqual([{ account: "me@example.com", id: "t2" }]);
+    await waitForCount("#left-mail-cards .left-item-card", 0);
+
+    const markSlack = await mock("slack_mark_read", null);
+    await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-slack-cards .left-slack-read")!.click());
+    expect((await waitForCalls(markSlack)).length).toBe(1);
+    await waitForCount("#left-slack-cards .left-item-card", 1);
+
+    const watchSlack = await mock("slack_watch", null);
+    await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-slack-cards .left-slack-watch")!.click());
+    expect((await waitForCalls(watchSlack)).length).toBe(1);
+    await waitForCount("#left-slack-cards .left-item-card", 0);
+  });
+
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#nav-settings svg")).toHaveAttribute("data-svg", "settings");
