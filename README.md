@@ -59,7 +59,7 @@ Slack のスレッドは、開いたまま横のペインに指示を書きま�
   <tr>
     <td width="50%" valign="top">
       <strong>Todo</strong><br />
-      Todoist やカスタム API（Todoist API v1 互換）のタスクを、期限が来たものから順に。タスクは右のタブで開き、別ウィンドウにも出せます。<br /><br />
+      Todoist やカスタム API（Todoist API v1 互換）のタスクを、期限が来たものから順に。タスクは下のタブで開き、別ウィンドウにも出せます。<br /><br />
       <img src="docs/assets/readme/todo.png" alt="今日のタスクの一覧" />
     </td>
     <td width="50%" valign="top">
