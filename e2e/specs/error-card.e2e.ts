@@ -1,4 +1,4 @@
-import { account, boot, CARD, CARDS, checked, claudeMissing, count, inbox, logged, mock, onceId, rejects, rowOf, slackLoad, textsOf, WARN_CARDS, waitForCalls, waitForCount, waitForLog, weekOfToday } from "../support";
+import { account, boot, CARD, CARDS, checked, claudeMissing, count, inbox, logged, mock, onceId, openMail, rejects, rowOf, slackLoad, textsOf, WARN_CARDS, waitForCalls, waitForCount, waitForLog, weekOfToday } from "../support";
 
 async function archive(subject: string) {
   const row = rowOf("unread-threads", subject);
@@ -8,7 +8,7 @@ async function archive(subject: string) {
 
 describe("the failure cards", () => {
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -88,7 +88,7 @@ describe("the failure cards", () => {
   });
 
   it("opens the Log tab of the settings with ログを見る, and leaves the card", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, log_read: [] });
+    await openMail({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, log_read: [] });
     await waitForCount("#unread-threads li", 2);
     await mock("archive", rejects("Gmail が断りました"));
     await archive("First unread");

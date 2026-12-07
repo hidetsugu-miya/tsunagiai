@@ -924,8 +924,7 @@ describe("orca", () => {
   });
 
   it("says the command is missing, and does not read again by the clock", async () => {
-    await boot({ inbox: inbox(), ...timers({ orcaClock: 250 }) });
-    await $("#nav-orca").click();
+    await boot({ inbox: inbox(), orca_overview: orcaOverview([], [], { state: "missing" }), ...timers({ orcaClock: 250 }) });
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
     await expect($(".orca-plus")).toBeDisabled();
     const before = (await callsOf("orca_overview")).length;
@@ -966,8 +965,7 @@ describe("orca", () => {
   });
 
   it("draws the missing command as a card of the warning color, once for both places, and takes it off with the screen", async () => {
-    await boot({ inbox: inbox() });
-    await $("#nav-orca").click();
+    await boot({ inbox: inbox(), orca_overview: orcaOverview([], [], { state: "missing" }) });
     await waitForCard("orca コマンドが見つかりません");
     expect(await count(CARDS)).toBe(1);
     expect(await count(WARN_CARDS)).toBe(1);
@@ -1055,7 +1053,7 @@ describe("orca", () => {
   it("reads everything when the screen is shown, and the clock only the agents of this machine", async () => {
     await openOrca();
     const scopes = async () => (await callsOf("orca_overview")).map((c) => (c as { scope: string }).scope);
-    expect(await scopes()).toEqual(["full", "full"]);
+    expect(await scopes()).toEqual(["full"]);
     const overview = await mock("orca_overview", orcaOverview(sample(), worktrees()));
     expect(await waitForCalls(overview)).toEqual([{ scope: "screen", target: null }]);
     await showAgain();

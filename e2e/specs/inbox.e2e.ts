@@ -1,4 +1,4 @@
-import { account, boot, callsOf, holds, icloudAccount, icloudInbox, inbox, isoDate, mock, onceId, pressUndo, rejects, release, rowOf, setClock, textsOf, thread, threadDetail, waitForCalls, waitForCount, CARD, CARDS, WARN_CARDS, count, logged, waitForCard, waitForLog } from "../support";
+import { account, openMail, callsOf, holds, icloudAccount, icloudInbox, inbox, isoDate, mock, onceId, pressUndo, rejects, release, rowOf, setClock, textsOf, thread, threadDetail, waitForCalls, waitForCount, CARD, CARDS, WARN_CARDS, count, logged, waitForCard, waitForLog } from "../support";
 
 const syncRound = () =>
   browser.execute((id) => {
@@ -21,7 +21,7 @@ const clockAfter = (ms: number) => {
 
 describe("inbox", () => {
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -104,7 +104,7 @@ describe("inbox", () => {
 
   it("fixes the header above the list: it stays where it is while the list scrolls", async () => {
     const many = Array.from({ length: 30 }, (_, i) => thread(`m${i}`, `Thread ${i}`, true));
-    await boot({ inbox: inbox(many) });
+    await openMail({ inbox: inbox(many) });
     await waitForCount("#unread-threads li", 30);
     const top = () => browser.execute(() => document.getElementById("inbox-header")!.getBoundingClientRect().top);
     const before = await top();
@@ -120,11 +120,11 @@ describe("inbox", () => {
     const unreadThreads = (n: number) => Array.from({ length: n }, (_, i) => thread(`m${i}`, `Thread ${i}`, true));
 
     it("is not shown, with its 未読 heading, when no thread is unread, and can be pressed with one", async () => {
-      await boot({ inbox: inbox([thread("t3", "Already read", false)]) });
+      await openMail({ inbox: inbox([thread("t3", "Already read", false)]) });
       await waitForCount("#read-threads li", 1);
       await expect($("#unread-heading")).not.toBeDisplayed();
       await expect($("#mail-mark-all")).not.toBeDisplayed();
-      await boot({ inbox: inbox() });
+      await openMail({ inbox: inbox() });
       await waitForCount("#unread-threads li", 2);
       await expect($("#unread-heading")).toBeDisplayed();
       await expect($("#mail-mark-all")).toBeEnabled();
@@ -148,7 +148,7 @@ describe("inbox", () => {
     });
 
     it("sends at most 4 requests at once", async () => {
-      await boot({ inbox: inbox(unreadThreads(6)) });
+      await openMail({ inbox: inbox(unreadThreads(6)) });
       await waitForCount("#unread-threads li", 6);
       const setRead = await mock("set_read", holds);
       await $("#mail-mark-all").click();
@@ -312,7 +312,7 @@ describe("inbox", () => {
     const lunch = { ...thread("6c756e6368406578616d706c65", "Lunch on Friday", true), account: icloud };
 
     it("lists the threads of an iCloud account with the Google ones and opens one by its own account and ID", async () => {
-      await boot({ inbox: inbox([thread("t1", "First unread", true), lunch]) });
+      await openMail({ inbox: inbox([thread("t1", "First unread", true), lunch]) });
       await waitForCount("#unread-threads li", 2);
       const open = await mock("thread", threadDetail("Lunch on Friday", "Noon at the usual place?", true));
       await rowOf("unread-threads", "Lunch on Friday").$(".subject").click();
@@ -323,14 +323,14 @@ describe("inbox", () => {
     });
 
     it("lists the threads and not the login screen for an owner with an iCloud account and no Google account", async () => {
-      await boot({ inbox: { ...inbox([lunch]), accounts: [], historyIds: {} }, icloud_accounts: [{ address: icloud }] });
+      await openMail({ inbox: { ...inbox([lunch]), accounts: [], historyIds: {} }, icloud_accounts: [{ address: icloud }] });
       await waitForCount("#unread-threads li", 1);
       await expect($("#unread-threads")).toHaveText(expect.stringContaining("Lunch on Friday"));
       await expect($("#login")).not.toBeDisplayed();
     });
 
     it("shows the login screen when no account of either kind is left", async () => {
-      await boot({ inbox: { ...inbox([]), accounts: [], historyIds: {} }, icloud_accounts: [] });
+      await openMail({ inbox: { ...inbox([]), accounts: [], historyIds: {} }, icloud_accounts: [] });
       await expect($("#login")).toBeDisplayed();
     });
 
@@ -355,7 +355,7 @@ describe("inbox", () => {
     const withPosition = (threads = [thread("t1", "First unread", true), lunch]) => ({ ...inbox(threads), historyIds: { [account]: "100", [icloud]: position } });
 
     it("syncs an iCloud account from the position its load gave, as it syncs a Google account", async () => {
-      await boot({ inbox: withPosition() });
+      await openMail({ inbox: withPosition() });
       await waitForCount("#unread-threads li", 2);
       const sync = await mock("sync", { kind: "unchanged" });
       await syncRound();
@@ -365,7 +365,7 @@ describe("inbox", () => {
     });
 
     it("syncs an owner who has an iCloud account and no Google account", async () => {
-      await boot({ inbox: { ...withPosition([lunch]), accounts: [], historyIds: { [icloud]: position } }, icloud_accounts: [{ address: icloud }] });
+      await openMail({ inbox: { ...withPosition([lunch]), accounts: [], historyIds: { [icloud]: position } }, icloud_accounts: [{ address: icloud }] });
       await waitForCount("#unread-threads li", 1);
       const sync = await mock("sync", { kind: "unchanged" });
       await syncRound();
@@ -374,7 +374,7 @@ describe("inbox", () => {
 
     it("draws what a sync changed in an iCloud thread, takes one out, and gives the new position at the next round", async () => {
       const other = { ...thread("6f74686572406578616d706c65", "Other mail", true), account: icloud };
-      await boot({ inbox: withPosition([lunch, other]) });
+      await openMail({ inbox: withPosition([lunch, other]) });
       await waitForCount("#unread-threads li", 2);
       await mock("sync", { kind: "changed", threads: [{ ...lunch, subject: "Lunch moved to Saturday" }], removed: [other.id], historyId: "1700:130" });
       await syncRound();
@@ -386,7 +386,7 @@ describe("inbox", () => {
     });
 
     it("reads the list again when a sync says an iCloud account needs its password again, and syncs it no more until a load gives it a position", async () => {
-      await boot({ inbox: withPosition() });
+      await openMail({ inbox: withPosition() });
       await waitForCount("#unread-threads li", 2);
       const refused = "App 用パスワードが無効です。設定の iCloud タブで入れ直してください";
       await mock("inbox", { ...inbox(), failed: { [icloud]: refused } });
@@ -403,7 +403,7 @@ describe("inbox", () => {
 
     it("says in the card of the list what an iCloud account could not load, and still lists the Google threads", async () => {
       const refused = "App 用パスワードが無効です。設定の iCloud タブで入れ直してください";
-      await boot({ inbox: { ...inbox(), failed: { [icloud]: refused } } });
+      await openMail({ inbox: { ...inbox(), failed: { [icloud]: refused } } });
       await waitForCount("#unread-threads li", 2);
       await waitForCard(refused);
       expect(await count(CARDS)).toBe(1);
@@ -419,7 +419,7 @@ describe("inbox", () => {
     }
 
     it("shows the loading note with a spinner, and no button, until the first load answers", async () => {
-      await boot({ inbox: holds });
+      await openMail({ inbox: holds });
       await waitForCalls("inbox");
       await expect($("#threads")).toBeDisplayed();
       await expect($("#inbox-state")).toHaveText("読み込んでいます…");
@@ -432,14 +432,14 @@ describe("inbox", () => {
     });
 
     it("says there is no thread, with no spinner and no button, when the load answers with none", async () => {
-      await boot({ inbox: inbox([]) });
+      await openMail({ inbox: inbox([]) });
       await expect($("#inbox-state")).toHaveText("受信トレイにスレッドはありません");
       await expect($("#inbox-state .spin")).not.toExist();
       await expect($("#inbox-state button")).not.toExist();
     });
 
     it("says there is no thread again when the last row is archived", async () => {
-      await boot({ inbox: inbox([thread("t3", "Already read", false)]) });
+      await openMail({ inbox: inbox([thread("t3", "Already read", false)]) });
       await waitForCount("#read-threads li", 1);
       await expect($("#inbox-state .feed-empty")).not.toExist();
       await mock("archive", true);
@@ -450,7 +450,7 @@ describe("inbox", () => {
     });
 
     it("tells in a card that the load failed, with the error, that it is read again by itself, and a button, when the call failed and no row is drawn", async () => {
-      await boot({ inbox: rejects("boom") });
+      await openMail({ inbox: rejects("boom") });
       await waitForCard("読み込めませんでした: boom");
       await waitForCard("自動でも読み直します");
       expect(await textsOf(".error-card-action")).toEqual(["再読み込み"]);
@@ -463,7 +463,7 @@ describe("inbox", () => {
     });
 
     it("loads the list at once with the button of the card, and the card goes when it works", async () => {
-      await boot({ inbox: rejects("boom") });
+      await openMail({ inbox: rejects("boom") });
       await expect($(".error-card-action")).toBeDisplayed();
       await mock("inbox", inbox());
       await $(".error-card-action").click();
@@ -474,7 +474,7 @@ describe("inbox", () => {
     });
 
     it("keeps the card, and the button can be pressed again, when the button's load fails again", async () => {
-      await boot({ inbox: rejects("boom") });
+      await openMail({ inbox: rejects("boom") });
       await expect($(".error-card-action")).toBeDisplayed();
       await mock("inbox", rejects("again"));
       await $(".error-card-action").click();
@@ -485,7 +485,7 @@ describe("inbox", () => {
     });
 
     it("keeps the focus on the same button while the button's load runs and fails with the same error", async () => {
-      await boot({ inbox: rejects("boom") });
+      await openMail({ inbox: rejects("boom") });
       await expect($(".error-card-action")).toBeDisplayed();
       await browser.execute(() => {
         const b = document.querySelector<HTMLElement>(".error-card-action")!;
@@ -647,7 +647,7 @@ describe("inbox", () => {
       await expect($("#new-mail")).toBeDisplayed();
     };
     const bootTwoAccounts = async () => {
-      await boot({ inbox: { ...inbox(), accounts: [account, other] } });
+      await openMail({ inbox: { ...inbox(), accounts: [account, other] } });
       await waitForCount("#unread-threads li", 2);
     };
 
@@ -826,7 +826,7 @@ describe("inbox", () => {
 
 describe("inbox of an iCloud account", () => {
   beforeEach(async () => {
-    await boot({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
+    await openMail({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -865,7 +865,7 @@ describe("inbox of an iCloud account", () => {
   });
 
   it("offers the Google accounts and then the iCloud ones as the sender", async () => {
-    await boot({ inbox: inbox(), icloud_accounts: [{ address: icloudAccount }] });
+    await openMail({ inbox: inbox(), icloud_accounts: [{ address: icloudAccount }] });
     await waitForCount("#unread-threads li", 2);
     await $("#mail-compose").click();
     await expect($("#new-mail")).toBeDisplayed();

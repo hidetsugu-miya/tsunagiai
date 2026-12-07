@@ -3899,7 +3899,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await browser.execute(() => {
       document.querySelector('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
     await browser.keys("Escape");
     // 4. Card right-click menu offers detach and close; card × closes the session.
     await browser.execute((session) => {
@@ -4570,6 +4570,30 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
     });
 
+    it("splits when the tab is dragged onto the right tool rail (#2297)", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+      await expect($("#orca-rail")).toBeDisplayed();
+      const dropShown = await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return false;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+        const btn = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p1"] .orca-ptab[data-group="bugfix"] .orca-ptab-btn')!;
+        const r = btn.getBoundingClientRect();
+        const rail = document.getElementById("orca-rail")!.getBoundingClientRect();
+        const tx = rail.left + rail.width / 2;
+        const ty = rail.top + rail.height / 2;
+        fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+        fire(document, "pointermove", tx, ty);
+        const shown = document.querySelector(".orca-drop.orca-drop-split") !== null;
+        fire(document, "pointerup", tx, ty);
+        return shown;
+      }, onceId());
+      expect(dropShown).toBe(true);
+      await waitForCount(".orca-gpane", 2);
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    });
+
     it("does not split when the tab is released on the left half of the work area", async () => {
       await openOrca(all(), { project_groups: GROUPS });
       await open("example-app", "example-lib");
@@ -4642,6 +4666,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       }
 
       // Split a feature tab (mail) to p2, drag it back to p1, and verify subsequent split still works.
+      await $("#nav-mail").click();
       await browser.execute(
         (id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-feature="mail"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })),
         onceId(),

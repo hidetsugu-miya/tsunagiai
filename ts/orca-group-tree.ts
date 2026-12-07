@@ -487,12 +487,13 @@ function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneI
       return { kind: "reorder", paneId: p.id, before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl, hint: "line" };
     }
   }
-  // When in single-pane mode with 2+ tabs, dragging onto the right half of the work area splits right.
+  // When in single-pane mode with 2+ tabs, dragging onto the right half of the work area (extending to the right edge of the pane body, including the file pane and rail) splits right.
   if (secondary === null) {
     if (primary.strip.querySelectorAll(".orca-ptab").length < 2) return null;
     const work = workAreaOf(primary);
+    const body = primary.body.getBoundingClientRect();
     const edgeW = work.width * SPLIT_EDGE_SHARE;
-    if (x >= work.right - edgeW && x <= work.right && y >= work.top && y <= work.bottom) {
+    if (x >= work.right - edgeW && x <= body.right && y >= work.top && y <= work.bottom) {
       return { kind: "split", rect: new DOMRect(work.right - edgeW, work.top, edgeW, work.height) };
     }
     return null;

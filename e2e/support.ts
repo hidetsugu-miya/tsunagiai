@@ -240,9 +240,22 @@ export async function waitForLog(text: string) {
 export const waitForCount = (selector: string, n: number) =>
   browser.waitUntil(async () => (await count(selector)) === n, { timeoutMsg: `expected ${n} of ${selector}` });
 
+export async function openMail(fixtures: Record<string, unknown> = {}) {
+  await boot(fixtures);
+  await $("#nav-mail").click();
+}
+
+export async function expandFeat(screen: string) {
+  await browser.execute((s) => {
+    const sec = document.querySelector<HTMLElement>(`.feat-toggle[data-screen="${s}"]`);
+    if (sec?.classList.contains("folded")) sec.querySelector<HTMLButtonElement>(".feat-fold")?.click();
+  }, screen);
+}
+
 export async function openTodo(claude: unknown = claudeReady) {
   await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claude });
   await $("#nav-todo").click();
+  await expandFeat("todo");
   await waitForCount("#todo-list li.task", 1);
 }
 

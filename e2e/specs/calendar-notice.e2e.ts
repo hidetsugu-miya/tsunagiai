@@ -1,6 +1,6 @@
 import type { EventNotice } from "../../ts/bindings/EventNotice";
 import type { Week } from "../../ts/bindings/Week";
-import { boot, callsOf, count, inbox, isoDate, meetUrl, mock, rfc, textsOf, timers, waitForCalls, waitForText, weekOfToday } from "../support";
+import { boot, callsOf, count, inbox, isoDate, meetUrl, mock, openMail, rfc, textsOf, timers, waitForCalls, waitForText, weekOfToday } from "../support";
 
 const TICK = 150;
 const READ = TICK * 5;
@@ -252,7 +252,7 @@ describe("calendar: notice of an event before it starts, with the left pane clos
   });
 
   it("asks about the notices when the accounts change, and not at every load of the inbox", async () => {
-    await boot({ inbox: inbox(), calendar_week: week(), calendar_notices: [notice("Team sync")], sync: { kind: "needsLogin" } });
+    await openMail({ inbox: inbox(), calendar_week: week(), calendar_notices: [notice("Team sync")], sync: { kind: "needsLogin" } });
     await waitForCalls("calendar_notices");
     await waitForCalls("inbox", 2);
     await browser.pause(300);

@@ -117,7 +117,7 @@ const answers = {
   project_group_remove_project: () => [],
   project_group_delete: ({ name }) => answers.project_groups.filter((g) => g.name !== name),
   project_label_set: ({ environment, project, text, color }) => (text.trim() ? [{ environment, project, text: text.trim(), color }] : []),
-  orca_overview: { state: "missing", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
+  orca_overview: { state: "ready", message: "", target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: true },
   orca_titles: {},
   orca_selection_get: null,
   orca_selection_set: null,

@@ -13,7 +13,7 @@ import { initOrcaPairingCard } from "./orca-pairing-settings.js";
 import { initFontSettings } from "./font-settings.js";
 import { initHint } from "./hint.js";
 import { fillIcons } from "./icons.js";
-import { initInbox, load, showInboxList } from "./inbox.js";
+import { initInbox, load } from "./inbox.js";
 import { initLogSettings } from "./log-settings.js";
 import { initMailCompose } from "./mail-compose.js";
 import { initMachineStats } from "./machine-stats.js";
@@ -37,6 +37,7 @@ import { initTodoAdd } from "./todo-add.js";
 import { initPrompt } from "./todo-prompt.js";
 import { initTooltip } from "./tooltip.js";
 import { initUpdate } from "./update.js";
+import { show } from "./view.js";
 import { mountViews } from "./views/index.js";
 
 mountViews();
@@ -78,7 +79,7 @@ initMachineStats();
 initFileDrops();
 initDatabase();
 
-showInboxList();
+show("orca");
 refreshClaude();
 load();
 initUpdate();

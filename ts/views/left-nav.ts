@@ -3,14 +3,14 @@ import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, SLACK_SVG
 export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   <div class="feat-head">
     <button class="icon-btn feat-fold" type="button" aria-label="開発を折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
-    <button id="nav-orca" class="nav-item" type="button" aria-label="開発">${CODE_SVG}<span class="nav-label">開発</span><span class="nav-count" aria-hidden="true" hidden></span></button>
+    <button id="nav-orca" class="nav-item" type="button" aria-label="開発" aria-current="page">${CODE_SVG}<span class="nav-label">開発</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="orca-feed"></div></div>
 </section>
-<section class="feat-toggle" data-screen="mail">
+<section class="feat-toggle folded" data-screen="mail">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="メールを折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
-    <button id="nav-mail" class="nav-item" type="button" aria-label="受信トレイ" aria-current="page">${INBOX_SVG}<span class="nav-label">メール</span><span class="nav-count" aria-hidden="true" hidden></span></button>
+    <button class="icon-btn feat-fold" type="button" aria-label="メールを開く" aria-expanded="false">${CHEVRON_SVG}</button>
+    <button id="nav-mail" class="nav-item" type="button" aria-label="受信トレイ">${INBOX_SVG}<span class="nav-label">メール</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-mail-cards"></div></div>
 </section>
@@ -21,9 +21,9 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   </div>
   <div class="feat-body"><div id="left-calendar-cards"></div></div>
 </section>
-<section class="feat-toggle" data-screen="todo">
+<section class="feat-toggle folded" data-screen="todo">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="Todo を折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
+    <button class="icon-btn feat-fold" type="button" aria-label="Todo を開く" aria-expanded="false">${CHEVRON_SVG}</button>
     <button id="nav-todo" class="nav-item" type="button" aria-label="Todo">${TASK_SVG}<span class="nav-label">Todo</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-todo-cards"></div></div>

@@ -337,6 +337,7 @@ describe("sidebar", () => {
   it("draws a 2px line under each feature and a 1px line under the head of an open one, and none under the head of a folded one (A-5, #2276)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
+    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
     const line = await browser.execute(() => {
       const border = (selector: string) => {
         const style = getComputedStyle(document.querySelector(selector)!);
@@ -353,6 +354,29 @@ describe("sidebar", () => {
     expect(line.openHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
     expect(line.folded).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
     expect(line.foldedHead[0]).toBe("0px");
+  });
+
+  it("starts on development with no mail tab, keeps Todo folded, and unfolds mail only when unread exists (#2296)", async () => {
+    const readOnly = inbox().threads.filter((t) => !t.unread);
+    await boot({ inbox: inbox(readOnly), todoist_load: todoData(), claude_status: claudeReady });
+    await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
+    await expect($('.feat-toggle[data-screen="mail"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+
+    await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady });
+    await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
+    await waitForCount("#left-mail-cards .left-item-card", 2);
+    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
+    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+
+    await $("#nav-mail").click();
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).toExist();
   });
 
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
@@ -623,6 +647,7 @@ describe("sidebar: no account icons", () => {
 
   async function start(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(messages()), claude_status: claudeReady, calendar_week: weekOfToday(), ...fixtures });
+    await $("#nav-mail").click();
     await waitForCount("#unread-threads li", 2);
   }
 
@@ -977,14 +1002,17 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
 
   it("reads neither machine_resources nor ai_usage_all while the development screen is not shown, and reads both at once when it is shown", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, ai_usage_all: answer(), machine_resources: [], ...timers({ aiUsage: 100, machineResources: 100 }) });
-    // Three periods and more on the mail screen, counted in the page: the reads of the start are in the calls too, as nothing was mocked again.
+    await $("#nav-mail").click();
+    await expect($("#orca-work")).not.toBeDisplayed();
     const wait = (ms: number) => browser.execute((n) => new Promise<void>((done) => setTimeout(done, n)), ms);
+    const usageOff = await mock("ai_usage_all", answer());
+    const machinesOff = await mock("machine_resources", []);
     await wait(400);
-    expect(await callsOf("ai_usage_all")).toEqual([]);
-    expect(await callsOf("machine_resources")).toEqual([]);
+    expect(await callsOf(usageOff)).toEqual([]);
+    expect(await callsOf(machinesOff)).toEqual([]);
     await $("#nav-orca").click();
-    await waitForCalls("ai_usage_all");
-    await waitForCalls("machine_resources");
+    await waitForCalls(usageOff);
+    await waitForCalls(machinesOff);
     await $("#nav-mail").click();
     await expect($("#orca-work")).not.toBeDisplayed();
     const usage = await mock("ai_usage_all", answer());

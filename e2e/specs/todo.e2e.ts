@@ -1,4 +1,4 @@
-import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, todoSettings, waitForCalls, waitForCount, waitForText, openTodo, taskHit, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, expandFeat, holds, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, todoSettings, waitForCalls, waitForCount, waitForText, openTodo, taskHit, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
 import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
@@ -2330,6 +2330,7 @@ describe("todo detail: moving a subtask", () => {
   async function openTrip() {
     await boot({ inbox: inbox(), todoist_load: tripWithBag(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
+    await expandFeat("todo");
     await waitForCount(ROWS, 1);
     await $('#left-todo-cards .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);

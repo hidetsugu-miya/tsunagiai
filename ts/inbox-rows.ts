@@ -4,7 +4,7 @@ import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
 import { ARCHIVE_FLAT_SVG, CHECK_SVG, TRASH_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
-import { setScreen } from "./nav.js";
+import { expandFeatIfUntouched, setScreen } from "./nav.js";
 import { applyTabClasses, openThread } from "./thread.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
@@ -73,6 +73,14 @@ function drawLeftMailCards() {
 }
 
 let badge = 0;
+let initialFoldSettled = false;
+
+export function settleInitialMailFold() {
+  if (initialFoldSettled) return;
+  initialFoldSettled = true;
+  if (countUnread(rows, pending) > 0) expandFeatIfUntouched("mail");
+}
+
 export function updateBadge() {
   const count = countUnread(rows, pending);
   drawLeftMailCards();

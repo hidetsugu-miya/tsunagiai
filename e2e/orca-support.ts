@@ -61,7 +61,6 @@ export const studio = { target: "Studio", environments: ["Studio", "Lab"] };
 
 export async function openOrca(value = orcaOverview(sample(), worktrees()), fixtures: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), orca_overview: value, ...fixtures });
-  await $("#nav-orca").click();
   await expect($("#orca")).toBeDisplayed();
 }
 
