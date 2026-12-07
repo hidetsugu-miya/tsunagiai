@@ -21,7 +21,7 @@ use tokio::{
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::gmail;
+use crate::{formation_server::PushRequest, gmail};
 
 pub type Fields = BTreeMap<String, String>;
 
@@ -581,6 +581,41 @@ pub async fn write_screen(app: &AppHandle, target: &str, fields: Fields) -> Resu
     .await
     .into_result()
     .map(|_| ())
+}
+
+/// Without the check of a client's request, as `write_screen`: the target is the app's own choice, never a value of a push.
+pub async fn read_screen(app: &AppHandle, target: &str) -> Result<Fields, String> {
+    let pending = app.state::<Pending>();
+    ask(
+        &pending,
+        &|event| emit_event(app, event),
+        RULES.wait,
+        ScreenOp::Read,
+        target.to_owned(),
+        Fields::new(),
+    )
+    .await
+    .into_result()
+}
+
+/// The push of S-7 that a saved environment's PC sends to read the open Slack thread.
+pub const SLACK_THREAD_METHOD: &str = "slack.thread";
+const UNREADABLE_PUSH: &str = "依頼を読めませんでした";
+
+pub fn slack_thread_push() -> PushRequest {
+    PushRequest {
+        method: SLACK_THREAD_METHOD.to_owned(),
+        params: serde_json::json!({}),
+    }
+}
+
+/// `None` for any other method, which is left to the other handlers. The request names nothing: what the PC sends is data, and the screen it reads is the app's own choice.
+pub fn slack_thread_of_push(request: &PushRequest) -> Option<Result<(), String>> {
+    (request.method == SLACK_THREAD_METHOD).then(|| match &request.params {
+        serde_json::Value::Null => Ok(()),
+        serde_json::Value::Object(map) if map.is_empty() => Ok(()),
+        _ => Err(UNREADABLE_PUSH.to_owned()),
+    })
 }
 
 /// A late answer, after the wait, is dropped.
@@ -2293,5 +2328,41 @@ mod tests {
         )
         .unwrap();
         assert_eq!(check(&empty, &RULES), Ok(()));
+    }
+
+    #[test]
+    fn a_slack_thread_push_is_read_back_and_any_other_is_left_to_the_other_handlers() {
+        assert_eq!(slack_thread_of_push(&slack_thread_push()), Some(Ok(())));
+        let with = |method: &str, params: serde_json::Value| PushRequest {
+            method: method.to_owned(),
+            params,
+        };
+        assert_eq!(
+            slack_thread_of_push(&with(SLACK_THREAD_METHOD, serde_json::Value::Null)),
+            Some(Ok(()))
+        );
+        assert_eq!(
+            slack_thread_of_push(&with("mail.inbox", serde_json::json!({}))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_slack_thread_push_with_anything_in_its_params_is_refused() {
+        for params in [
+            serde_json::json!({"target": "mail-draft"}),
+            serde_json::json!({"thread": ""}),
+            serde_json::json!("slack-thread"),
+            serde_json::json!([]),
+        ] {
+            let request = PushRequest {
+                method: SLACK_THREAD_METHOD.to_owned(),
+                params,
+            };
+            assert_eq!(
+                slack_thread_of_push(&request),
+                Some(Err("依頼を読めませんでした".to_owned()))
+            );
+        }
     }
 }
