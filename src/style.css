@@ -1033,14 +1033,22 @@ button.status:hover { filter: brightness(.95); }
 #orca-session { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #orca-gpanes-row { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #orca-gpanes { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; }
-#orca-gpanes > * { flex: 1; min-width: 0; min-height: 0; }
+#orca-gpanes > .orca-gpane { flex: 1 1 0; min-width: 0; }
+.orca-gdivider { flex: none; width: 5px; margin: 0 -2px; position: relative; z-index: 2; cursor: col-resize; }
+.orca-gdivider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 1px; background: var(--chip-line); transition: background .12s, width .12s; }
+.orca-gdivider:hover::after { width: 3px; left: 1px; background: var(--accent); }
 .orca-gpane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .orca-gpane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .orca-gpane-bar { flex: none; display: flex; align-items: center; min-height: max(var(--header-h), calc(32px * var(--fs))); box-sizing: border-box; border-bottom: 1px solid var(--line); background: var(--soft); }
 .orca-ptabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; padding: 0 0 0 6px; overflow-x: auto; overflow-y: hidden; }
 .orca-pplus { flex: none; width: var(--header-btn); height: var(--header-btn); margin: 0 6px 0 2px; color: var(--ink-soft); }
 .orca-pplus svg { width: var(--header-ic); height: var(--header-ic); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
-.orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
+.orca-ptab { flex: none; display: flex; align-items: center; height: calc(max(var(--header-h), calc(32px * var(--fs))) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); transition: margin-left .16s cubic-bezier(.2, .8, .2, 1), transform .16s cubic-bezier(.2, .8, .2, 1), opacity .14s ease; }
+.orca-ptab.dragging, .orca-tab.dragging { opacity: .35; transform: scale(.96); }
+.orca-ptab.shift-right, .orca-tab.shift-right { margin-left: 14px; }
+.orca-ptab.pop-in, .orca-tab.pop-in { animation: tab-pop-in .2s cubic-bezier(.2, .8, .2, 1); }
+@keyframes tab-pop-in { from { transform: scale(.92) translateY(-3px); box-shadow: 0 6px 14px var(--shadow-drag); } to { transform: scale(1) translateY(0); box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .orca-ptab, .orca-tab, .orca-drop, .orca-tab-ghost { transition: none !important; animation: none !important; } }
 .orca-ptab:has(.orca-ptab-btn[aria-selected="true"]) { margin-bottom: -1px; border-color: var(--line); background: var(--bar); color: inherit; }
 .orca-ptab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
 .orca-ptab-btn:hover { color: var(--accent); }
@@ -1798,9 +1806,11 @@ body#popout { flex-direction: column; overflow: hidden; }
 #popout-group { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 #popout-group > .orca-panes { flex: 1; min-height: 0; display: flex; }
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
-.orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .6; pointer-events: none; }
-.orca-drop-line { border: 0; border-radius: 1px; background: var(--accent); opacity: 1; }
-.orca-tab-ghost { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 2px 8px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px var(--shadow-drag); font-size: calc(12.5px * var(--fs)); white-space: nowrap; opacity: .92; pointer-events: none; }
+.orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .65; pointer-events: none; transition: left .1s ease, top .1s ease, width .1s ease, height .1s ease, opacity .12s ease; }
+.orca-drop-split { border-style: dashed; animation: drop-pulse .2s ease-out; }
+@keyframes drop-pulse { from { opacity: .35; transform: scale(.98); } to { opacity: .65; transform: scale(1); } }
+.orca-drop-line { border: 0; border-radius: 2px; background: var(--accent); opacity: 1; }
+.orca-tab-ghost { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 10px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 20px var(--shadow-drag); font-size: calc(12.5px * var(--fs)); white-space: nowrap; opacity: .94; pointer-events: none; transform: rotate(-1.5deg); transition: border-color .12s ease, color .12s ease; }
 .orca-tab-ghost[data-out="true"] { border-color: var(--accent); color: var(--accent); }
 .orca-tab-ghost-icon:empty { display: none; }
 .orca-tab-ghost-icon svg { display: block; width: 14px; height: 14px; }

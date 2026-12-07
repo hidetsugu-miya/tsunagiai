@@ -5,6 +5,11 @@ import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { closeGroupEdit, type FeatureTabKind, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
 import { statusIcon } from "./orca-status.js";
 
+const DRAG_PX = 5;
+const SPLIT_EDGE_SHARE = 0.25;
+const MIN_SPLIT = 0.25;
+const MAX_SPLIT = 0.75;
+
 const FEATURE_ICONS: Record<FeatureTabKind, string> = {
   mail: INBOX_SVG,
   calendar: CALENDAR_SVG,
@@ -13,29 +18,45 @@ const FEATURE_ICONS: Record<FeatureTabKind, string> = {
   database: DATABASE_SVG,
 };
 
-const DRAG_PX = 5;
+export type GroupPaneId = "p1" | "p2";
 
-export interface GroupPaneModel {
+export interface GroupPaneSlice {
+  id: GroupPaneId;
   tabs: GroupTab[];
   selected: string | null;
+  focused: boolean;
+}
+
+export interface GroupPaneModel {
+  panes: GroupPaneSlice[];
   listOpen: boolean;
 }
 
 export interface GroupTreeHandlers {
-  select: (tab: GroupTab) => void;
-  close: (tab: GroupTab) => void;
-  plus: (anchor: Element) => void;
+  select: (tab: GroupTab, paneId: GroupPaneId) => void;
+  close: (tab: GroupTab, paneId: GroupPaneId) => void;
+  focusPane: (paneId: GroupPaneId) => void;
+  plus: (anchor: Element, paneId: GroupPaneId) => void;
   list: () => void;
   edit: (tab: GroupTab, anchor: HTMLElement) => void;
-  menu: (tab: GroupTab, anchor: HTMLElement) => void;
-  reorder: (tab: string, before: string | null) => void;
+  menu: (tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneId) => void;
+  reorder: (tab: string, paneId: GroupPaneId, before: string | null) => void;
+  splitRight: (tab: string) => void;
   popoutAt: (tab: string, at: PopoutPosition) => void;
 }
 
+export interface GroupPaneHandle {
+  id: GroupPaneId;
+  panesHost: HTMLElement;
+  body: HTMLElement;
+  work: HTMLElement;
+}
+
 interface GroupPaneEl {
+  id: GroupPaneId;
   el: HTMLElement;
   bar: HTMLElement;
-  list: HTMLButtonElement;
+  list: HTMLButtonElement | null;
   strip: HTMLElement;
   body: HTMLElement;
   work: HTMLElement;
@@ -45,13 +66,29 @@ interface GroupPaneEl {
   lastSelectedId: string | null;
 }
 
-let pane: GroupPaneEl;
+let primary: GroupPaneEl;
+let secondary: GroupPaneEl | null = null;
+let divider: HTMLElement | null = null;
+let splitRatio = 0.5;
 let root: HTMLElement;
 let handlers: GroupTreeHandlers;
 let dropHint: HTMLElement | null = null;
 let ghost: HTMLElement | null = null;
+let shiftedTab: HTMLElement | null = null;
+let lastPoppedId: string | null = null;
 
-function showDropHint(rect: DOMRect | null, line = false) {
+function activePanes(): GroupPaneEl[] {
+  return secondary !== null ? [primary, secondary] : [primary];
+}
+
+function clearShiftHint() {
+  if (shiftedTab !== null) {
+    shiftedTab.classList.remove("shift-right");
+    shiftedTab = null;
+  }
+}
+
+function showDropHint(rect: DOMRect | null, kind: "line" | "split" | "box" = "box") {
   if (!rect) {
     dropHint?.remove();
     dropHint = null;
@@ -61,7 +98,7 @@ function showDropHint(rect: DOMRect | null, line = false) {
     dropHint = tag("div", "orca-drop");
     document.body.append(dropHint);
   }
-  dropHint.className = line ? "orca-drop orca-drop-line" : "orca-drop";
+  dropHint.className = kind === "line" ? "orca-drop orca-drop-line" : kind === "split" ? "orca-drop orca-drop-split" : "orca-drop";
   Object.assign(dropHint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
 }
 
@@ -71,7 +108,7 @@ function outsideWindow(e: PointerEvent) {
 }
 
 // An element cannot draw outside the window, so the shadow of the dragged tab stays at the nearest edge and shows the mark of a window of its own while the pointer is out.
-function showGhost(title: string | null, e?: PointerEvent) {
+function showGhost(title: string | null, e?: PointerEvent, allowPopout = true) {
   if (title === null || !e) {
     ghost?.remove();
     ghost = null;
@@ -82,7 +119,7 @@ function showGhost(title: string | null, e?: PointerEvent) {
     ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
     document.body.append(ghost);
   }
-  const out = outsideWindow(e);
+  const out = allowPopout && outsideWindow(e);
   const icon = ghost.firstElementChild as HTMLElement;
   if (out && icon.innerHTML === "") icon.innerHTML = POPOUT_SVG;
   if (!out) icon.replaceChildren();
@@ -93,7 +130,7 @@ function showGhost(title: string | null, e?: PointerEvent) {
   Object.assign(ghost.style, { left: `${left}px`, top: `${top}px` });
 }
 
-function updateTabNode(wrap: HTMLElement, t: GroupTab) {
+function updateTabNode(wrap: HTMLElement, t: GroupTab, paneId: GroupPaneId) {
   wrap.dataset.groupTab = t.id;
   if (t.feature !== undefined) wrap.dataset.feature = t.feature;
   else delete wrap.dataset.feature;
@@ -119,18 +156,18 @@ function updateTabNode(wrap: HTMLElement, t: GroupTab) {
     select.replaceChildren(tag("span", "orca-ptab-dot"), statusIcon(t.status), tag("span", "orca-ptab-title", t.name));
     select.ondblclick = () => handlers.edit(t, wrap);
   }
-  select.onclick = () => handlers.select(t);
+  select.onclick = () => handlers.select(t, paneId);
   select.oncontextmenu = (e) => {
     e.preventDefault();
-    handlers.menu(t, wrap);
+    handlers.menu(t, wrap, paneId);
   };
 
   const close = wrap.querySelector<HTMLButtonElement>(".orca-ptab-close")!;
   close.setAttribute("aria-label", `${t.name}を閉じる`);
-  close.onclick = () => handlers.close(t);
+  close.onclick = () => handlers.close(t, paneId);
 }
 
-function tabNode(t: GroupTab): HTMLElement {
+function tabNode(t: GroupTab, paneId: GroupPaneId): HTMLElement {
   const wrap = tag("div", "orca-ptab");
   wrap.setAttribute("role", "presentation");
   const select = tag("button", "orca-ptab-btn");
@@ -140,49 +177,116 @@ function tabNode(t: GroupTab): HTMLElement {
   close.type = "button";
   close.innerHTML = CLOSE_SVG;
   wrap.append(select, close);
-  updateTabNode(wrap, t);
+  updateTabNode(wrap, t, paneId);
   return wrap;
 }
 
-function newGroupPane(): GroupPaneEl {
+function newGroupPane(id: GroupPaneId): GroupPaneEl {
+  const isPrimary = id === "p1";
   const el = tag("div", "orca-gpane");
+  el.dataset.gpane = id;
+  el.addEventListener("pointerdown", () => handlers.focusPane(id), true);
+
   const bar = tag("div", "orca-gpane-bar");
-  bar.id = "orca-ptabbar";
+  if (isPrimary) bar.id = "orca-ptabbar";
   bar.setAttribute("data-tauri-drag-region", "");
-  const list = listToggle("プロジェクト一覧", () => handlers.list());
-  list.id = "orca-ptab-list-toggle";
+
+  let list: HTMLButtonElement | null = null;
+  if (isPrimary) {
+    list = listToggle("プロジェクト一覧", () => handlers.list());
+    list.id = "orca-ptab-list-toggle";
+  }
+
   const strip = tag("div", "orca-ptabs");
-  strip.id = "orca-ptabs";
+  if (isPrimary) strip.id = "orca-ptabs";
   strip.setAttribute("role", "tablist");
   strip.setAttribute("aria-label", "プロジェクト");
+
   const plus = tag("button", "icon-btn orca-pplus");
   plus.type = "button";
   plus.setAttribute("aria-label", "プロジェクトを開く");
   plus.setAttribute("aria-haspopup", "menu");
   plus.innerHTML = PLUS_SVG;
-  plus.onclick = () => handlers.plus(plus);
+  plus.onclick = () => handlers.plus(plus, id);
 
-  bar.append(list, strip, plus);
+  if (list) bar.append(list, strip, plus);
+  else bar.append(strip, plus);
 
   const body = tag("div", "orca-gpane-body");
-  body.id = "orca-body";
+  if (isPrimary) body.id = "orca-body";
   const work = tag("div", "orca-work");
-  work.id = "orca-work";
+  if (isPrimary) work.id = "orca-work";
   const panesHost = tag("div", "orca-panes");
-  panesHost.id = "orca-panes";
+  if (isPrimary) panesHost.id = "orca-panes";
   work.append(panesHost);
   body.append(work);
   el.append(bar, body);
 
-  strip.addEventListener("pointerdown", startTabDrag);
+  strip.addEventListener("pointerdown", (e) => startTabDrag(e, id));
 
-  return { el, bar, list, strip, body, work, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { id, el, bar, list, strip, body, work, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
-function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
-  p.list.hidden = m.listOpen;
-  drawListToggle(p.list, m.listOpen);
-  const tabs = m.tabs.map((t) => ({ ...t, selected: t.id === m.selected }));
+function applySplitRatio() {
+  if (secondary === null) {
+    primary.el.style.flex = "1 1 0";
+    return;
+  }
+  primary.el.style.flex = `${Math.round(splitRatio * 1000)} 1 0`;
+  secondary.el.style.flex = `${Math.round((1 - splitRatio) * 1000)} 1 0`;
+}
+
+function makeDivider(): HTMLElement {
+  const el = tag("div", "orca-gdivider");
+  el.setAttribute("role", "separator");
+  el.setAttribute("aria-orientation", "vertical");
+  el.setAttribute("aria-label", "グループ欄の幅");
+  el.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0 || secondary === null) return;
+    down.preventDefault();
+    const box = root.getBoundingClientRect();
+    if (box.width <= 0) return;
+    el.setPointerCapture(down.pointerId);
+    document.body.classList.add("orca-dragging");
+    const move = (e: PointerEvent) => {
+      splitRatio = Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, (e.clientX - box.left) / box.width));
+      applySplitRatio();
+    };
+    const end = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+      document.body.classList.remove("orca-dragging");
+    };
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  });
+  return el;
+}
+
+function syncPaneCount(needTwo: boolean) {
+  if (needTwo && secondary === null) {
+    secondary = newGroupPane("p2");
+    divider = makeDivider();
+    root.append(divider, secondary.el);
+    applySplitRatio();
+  } else if (!needTwo && secondary !== null) {
+    secondary.el.remove();
+    divider?.remove();
+    secondary = null;
+    divider = null;
+    applySplitRatio();
+  }
+}
+
+function drawGroupPane(p: GroupPaneEl, slice: GroupPaneSlice, listOpen: boolean) {
+  if (p.list) {
+    p.list.hidden = listOpen;
+    drawListToggle(p.list, listOpen);
+  }
+  p.el.classList.toggle("focused", slice.focused);
+  const tabs = slice.tabs.map((t) => ({ ...t, selected: t.id === slice.selected }));
   const next = JSON.stringify(tabs);
   if (next !== p.drawn) {
     const prev = p.lastTabs;
@@ -191,11 +295,19 @@ function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
     const sameOrder =
       prev.length === tabs.length && prev.every((t, i) => t.id === tabs[i].id) && p.strip.children.length === tabs.length;
     if (sameOrder) {
-      for (let i = 0; i < tabs.length; i++) updateTabNode(p.strip.children[i] as HTMLElement, tabs[i]);
+      for (let i = 0; i < tabs.length; i++) updateTabNode(p.strip.children[i] as HTMLElement, tabs[i], p.id);
     } else {
       const focusedTabId = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(".orca-ptab")?.dataset.groupTab;
       const hadFocus = focusedTabId !== undefined && p.strip.contains(document.activeElement);
-      p.strip.replaceChildren(...tabs.map((t) => tabNode(t)));
+      p.strip.replaceChildren(...tabs.map((t) => tabNode(t, p.id)));
+      if (lastPoppedId !== null) {
+        const popped = [...p.strip.querySelectorAll<HTMLElement>(".orca-ptab")].find((el) => el.dataset.groupTab === lastPoppedId);
+        if (popped) {
+          popped.classList.add("pop-in");
+          popped.addEventListener("animationend", () => popped.classList.remove("pop-in"), { once: true });
+          lastPoppedId = null;
+        }
+      }
       if (hadFocus && focusedTabId !== undefined) {
         [...p.strip.querySelectorAll<HTMLElement>(".orca-ptab")]
           .find((el) => el.dataset.groupTab === focusedTabId)
@@ -203,7 +315,7 @@ function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
           ?.focus({ preventScroll: true });
       }
     }
-    const selectedId = m.selected;
+    const selectedId = slice.selected;
     if (selectedId !== p.lastSelectedId) {
       p.lastSelectedId = selectedId;
       if (selectedId !== null) {
@@ -220,56 +332,88 @@ function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
   }
 }
 
-// Places `#orca-files-split`, `#orca-files` and `#orca-rail` inside the group pane's `#orca-body`, so `#orca-ptabbar` spans above them.
-function placeFilesPane() {
+export function placeFilesPaneIn(paneId: GroupPaneId) {
+  const target = paneId === "p2" && secondary !== null ? secondary : primary;
   const split = $("orca-files-split");
   const files = $("orca-files");
   const rail = $("orca-rail");
-  if (files.parentElement !== pane.body || rail.parentElement !== pane.body) pane.body.append(split, files, rail);
+  if (files.parentElement !== target.body || rail.parentElement !== target.body) target.body.append(split, files, rail);
 }
 
-export function drawGroupTree(model: GroupPaneModel): { panesHost: HTMLElement; body: HTMLElement; work: HTMLElement } {
-  placeFilesPane();
-  drawGroupPane(pane, model);
+export function drawGroupTree(model: GroupPaneModel): Map<GroupPaneId, GroupPaneHandle> {
+  syncPaneCount(model.panes.length > 1);
+  const handles = new Map<GroupPaneId, GroupPaneHandle>();
+  for (const slice of model.panes) {
+    const el = slice.id === "p2" ? secondary : primary;
+    if (!el) continue;
+    drawGroupPane(el, slice, model.listOpen);
+    handles.set(slice.id, { id: slice.id, panesHost: el.panesHost, body: el.body, work: el.work });
+  }
   syncGroupEdit(root);
-  return { panesHost: pane.panesHost, body: pane.body, work: pane.work };
+  return handles;
 }
 
-export function groupBar(): { bar: HTMLElement; strip: HTMLElement } {
-  return { bar: pane.bar, strip: pane.strip };
+export function groupBar(paneId: GroupPaneId = "p1"): { bar: HTMLElement; strip: HTMLElement } {
+  const target = paneId === "p2" && secondary !== null ? secondary : primary;
+  return { bar: target.bar, strip: target.strip };
 }
 
-function reorderAt(x: number, y: number, fromId: string): { before: string | null; rect: DOMRect } | null {
-  const bar = pane.bar.getBoundingClientRect();
-  if (x < bar.left || x >= bar.right || y < bar.top || y >= bar.bottom) return null;
-  const items = [...pane.strip.querySelectorAll<HTMLElement>(".orca-ptab")];
-  const fromIndex = items.findIndex((el) => el.dataset.groupTab === fromId);
-  if (items.length < 2 || fromIndex < 0) return null;
-  const rects = items.map((el) => el.getBoundingClientRect());
-  let slot = items.length;
-  for (let i = 0; i < rects.length; i++) {
-    if (x < rects[i].left + rects[i].width / 2) {
-      slot = i;
-      break;
+export function groupBars(): { paneId: GroupPaneId; bar: HTMLElement; strip: HTMLElement }[] {
+  return activePanes().map((p) => ({ paneId: p.id, bar: p.bar, strip: p.strip }));
+}
+
+type GroupDropTarget =
+  | { kind: "reorder"; paneId: GroupPaneId; before: string | null; rect: DOMRect; shiftEl: HTMLElement | null }
+  | { kind: "split"; rect: DOMRect };
+
+function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneId): GroupDropTarget | null {
+  for (const p of activePanes()) {
+    const bar = p.bar.getBoundingClientRect();
+    if (x >= bar.left && x < bar.right && y >= bar.top && y < bar.bottom) {
+      const items = [...p.strip.querySelectorAll<HTMLElement>(".orca-ptab")];
+      const fromIndex = p.id === fromPane ? items.findIndex((el) => el.dataset.groupTab === fromId) : -1;
+      if (p.id === fromPane && items.length < 2) return null;
+      if (items.length === 0) {
+        return { kind: "reorder", paneId: p.id, before: null, rect: new DOMRect(bar.left + 8, bar.top + 6, 3, Math.max(8, bar.height - 12)), shiftEl: null };
+      }
+      const rects = items.map((el) => el.getBoundingClientRect());
+      let slot = items.length;
+      for (let i = 0; i < rects.length; i++) {
+        if (x < rects[i].left + rects[i].width / 2) {
+          slot = i;
+          break;
+        }
+      }
+      if (p.id === fromPane && (slot === fromIndex || slot === fromIndex + 1)) return null;
+      const before = slot < items.length ? items[slot].dataset.groupTab! : null;
+      const shiftEl = slot < items.length && items[slot].dataset.groupTab !== fromId ? items[slot] : null;
+      const ref = rects[Math.min(slot, rects.length - 1)];
+      const lx =
+        slot === 0
+          ? rects[0].left - 1
+          : slot === items.length
+            ? rects[items.length - 1].right - 1
+            : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
+      return { kind: "reorder", paneId: p.id, before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl };
     }
   }
-  if (slot === fromIndex || slot === fromIndex + 1) return null;
-  const before = slot < items.length ? items[slot].dataset.groupTab! : null;
-  const ref = rects[Math.min(slot, rects.length - 1)];
-  const lx =
-    slot === 0
-      ? rects[0].left - 1
-      : slot === items.length
-        ? rects[items.length - 1].right - 1
-        : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
-  return { before, rect: new DOMRect(lx, ref.top + 2, 2, Math.max(4, ref.height - 4)) };
+  // When in single-pane mode with 2+ tabs, dragging onto the right edge of the body splits right.
+  if (secondary === null && primary.strip.querySelectorAll(".orca-ptab").length >= 2) {
+    const bodyRect = primary.body.getBoundingClientRect();
+    const edgeW = bodyRect.width * SPLIT_EDGE_SHARE;
+    if (x >= bodyRect.right - edgeW && x <= bodyRect.right && y >= bodyRect.top && y <= bodyRect.bottom) {
+      return { kind: "split", rect: new DOMRect(bodyRect.right - edgeW, bodyRect.top, edgeW, bodyRect.height) };
+    }
+  }
+  return null;
 }
 
-function startTabDrag(down: PointerEvent) {
+function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
   const wrap = (down.target as Element).closest<HTMLElement>(".orca-ptab");
   if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-ptab-close")) return;
   const fromId = wrap.dataset.groupTab;
   if (!fromId) return;
+  const allowPopout = wrap.dataset.feature === undefined;
   let dragging = false;
   const end = () => {
     document.removeEventListener("pointermove", move);
@@ -279,6 +423,8 @@ function startTabDrag(down: PointerEvent) {
     window.removeEventListener("blur", cancel);
     document.removeEventListener("click", onClick, true);
     document.body.classList.remove("orca-dragging");
+    wrap.classList.remove("dragging");
+    clearShiftHint();
     showDropHint(null);
     showGhost(null);
   };
@@ -289,10 +435,26 @@ function startTabDrag(down: PointerEvent) {
       dragging = true;
       closeGroupEdit();
       document.body.classList.add("orca-dragging");
+      wrap.classList.add("dragging");
     }
-    showGhost(wrap.querySelector(".orca-ptab-title")?.textContent ?? "", e);
-    const target = outsideWindow(e) ? null : reorderAt(e.clientX, e.clientY, fromId);
-    showDropHint(target?.rect ?? null, true);
+    showGhost(wrap.querySelector(".orca-ptab-title")?.textContent ?? "", e, allowPopout);
+    clearShiftHint();
+    if (outsideWindow(e)) {
+      showDropHint(null);
+      return;
+    }
+    const target = dropTargetAt(e.clientX, e.clientY, fromId, fromPane);
+    if (!target) {
+      showDropHint(null);
+    } else if (target.kind === "split") {
+      showDropHint(target.rect, "split");
+    } else {
+      if (target.shiftEl) {
+        shiftedTab = target.shiftEl;
+        shiftedTab.classList.add("shift-right");
+      }
+      showDropHint(target.rect, "line");
+    }
   };
   const up = (e: PointerEvent) => {
     end();
@@ -301,12 +463,17 @@ function startTabDrag(down: PointerEvent) {
     window.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => window.removeEventListener("click", swallow, true), 0);
     if (outsideWindow(e)) {
-      if (wrap.dataset.feature !== undefined) return;
-      return handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
+      if (allowPopout) handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
+      return;
     }
-    const target = reorderAt(e.clientX, e.clientY, fromId);
+    const target = dropTargetAt(e.clientX, e.clientY, fromId, fromPane);
     if (!target) return;
-    handlers.reorder(fromId, target.before);
+    lastPoppedId = fromId;
+    if (target.kind === "split") {
+      handlers.splitRight(fromId);
+    } else {
+      handlers.reorder(fromId, target.paneId, target.before);
+    }
   };
   const cancel = () => end();
   const onClick = () => {
@@ -324,7 +491,9 @@ function startTabDrag(down: PointerEvent) {
 export function initGroupTree(host: HTMLElement, on: GroupTreeHandlers) {
   root = host;
   handlers = on;
-  pane = newGroupPane();
-  root.replaceChildren(pane.el);
-  drawGroupTree({ tabs: [], selected: null, listOpen: true });
+  primary = newGroupPane("p1");
+  secondary = null;
+  divider = null;
+  root.replaceChildren(primary.el);
+  drawGroupTree({ panes: [{ id: "p1", tabs: [], selected: null, focused: true }], listOpen: true });
 }

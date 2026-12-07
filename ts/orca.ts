@@ -51,7 +51,7 @@ import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp
 import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawGroupTree, groupBar, initGroupTree } from "./orca-group-tree.js";
+import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -1145,6 +1145,9 @@ const FEATURE_ROOT_ID: Record<FeatureTabKind, string> = {
 let openFeatureTabs: FeatureTabKind[] = ["mail"];
 let activeFeatureTab: FeatureTabKind | null = "mail";
 let unifiedTabOrder: string[] = [featureTabId("mail")];
+let rightTabIds: string[] = [];
+let rightSelectedId: string | null = null;
+let focusedGroupPane: GroupPaneId = "p1";
 let groupTreeReady = false;
 
 function featureTabOf(kind: FeatureTabKind): GroupTab {
@@ -1207,61 +1210,115 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     return;
   }
   const kind: FeatureTabKind = screen === "new-mail" ? "mail" : screen;
-  if (!openFeatureTabs.includes(kind)) openFeatureTabs.push(kind);
   const id = featureTabId(kind);
+  if (!openFeatureTabs.includes(kind)) openFeatureTabs.push(kind);
   if (!unifiedTabOrder.includes(id)) unifiedTabOrder.push(id);
-  activeFeatureTab = kind;
-  $("orca").dataset.devVisible = "false";
+  if (rightTabIds.includes(id)) {
+    rightSelectedId = id;
+    focusedGroupPane = "p2";
+  } else {
+    activeFeatureTab = kind;
+    focusedGroupPane = "p1";
+  }
   drawGroupPanes(allUnifiedTabs());
 }
 
 function drawGroupPanes(allTabs: GroupTab[]) {
   const byId = new Map(allTabs.map((t) => [t.id, t]));
-  const sel = activeFeatureTab !== null ? featureTabId(activeFeatureTab) : activeGroupTabId();
-  const selectedTab = sel === null ? null : (byId.get(sel) ?? null);
-  const devGt = selectedTab !== null && selectedTab.feature === undefined ? selectedTab : null;
-  const gpaneId = "p1";
-  visibleGroupPanes = [{ gpaneId, groupTab: devGt, focused: true }];
-  const { panesHost, body, work } = drawGroupTree({ tabs: allTabs, selected: sel, listOpen });
+  rightTabIds = rightTabIds.filter((id) => byId.has(id));
+  const rightSet = new Set(rightTabIds);
+  let leftTabs = allTabs.filter((t) => !rightSet.has(t.id));
+  let rightTabs = rightTabIds.map((id) => byId.get(id)!);
+  // Collapse back to single pane when either side becomes empty while the other has tabs.
+  if (leftTabs.length === 0 && rightTabs.length > 0) {
+    leftTabs = rightTabs;
+    rightTabs = [];
+    rightTabIds = [];
+    rightSelectedId = null;
+    focusedGroupPane = "p1";
+  }
+  if (rightTabs.length === 0) {
+    rightSelectedId = null;
+    focusedGroupPane = "p1";
+  } else if (rightSelectedId === null || !rightSet.has(rightSelectedId)) {
+    rightSelectedId = rightTabs[0].id;
+  }
+
+  const leftSelected =
+    activeFeatureTab !== null && !rightSet.has(featureTabId(activeFeatureTab))
+      ? featureTabId(activeFeatureTab)
+      : (() => {
+          const cur = activeGroupTabId();
+          if (cur !== null && leftTabs.some((t) => t.id === cur)) return cur;
+          const firstDev = leftTabs.find((t) => t.feature === undefined);
+          return firstDev?.id ?? leftTabs[0]?.id ?? null;
+        })();
+
+  const panes: GroupPaneSlice[] = [
+    { id: "p1", tabs: leftTabs, selected: leftSelected, focused: focusedGroupPane === "p1" },
+  ];
+  if (rightTabs.length > 0) {
+    panes.push({ id: "p2", tabs: rightTabs, selected: rightSelectedId, focused: focusedGroupPane === "p2" });
+  }
+
+  const handles = drawGroupTree({ panes, listOpen });
   const mounted = new Map<FeatureTabKind, HTMLElement>();
-  if (selectedTab?.feature !== undefined) {
-    work.hidden = true;
+  const nextVisible: { gpaneId: string; groupTab: GroupTab | null; focused: boolean }[] = [];
+  let devPaneForFiles: GroupPaneId | null = null;
+  let anyDevVisible = false;
+
+  for (const slice of panes) {
+    const handle = handles.get(slice.id);
+    if (!handle) continue;
+    const selectedTab = slice.selected === null ? null : (byId.get(slice.selected) ?? null);
+    if (selectedTab?.feature !== undefined) {
+      handle.work.hidden = true;
+      mounted.set(selectedTab.feature, handle.body);
+      nextVisible.push({ gpaneId: slice.id, groupTab: null, focused: slice.focused });
+      continue;
+    }
+    anyDevVisible = true;
+    if (devPaneForFiles === null || slice.focused) devPaneForFiles = slice.id;
+    handle.work.hidden = false;
+    const devGt = selectedTab;
+    nextVisible.push({ gpaneId: slice.id, groupTab: devGt, focused: slice.focused });
+    let workTree = workTrees.get(slice.id);
+    if (!workTree) {
+      workTree = createPaneTree(handle.panesHost, workHandlersFor(slice.id));
+      workTrees.set(slice.id, workTree);
+    }
+    const plusDisabled = busy || startWaits() || devGt === null || view === null || view.state === "missing";
+    if (devGt === null) {
+      const empty: TreeModel = {
+        kind: "pane",
+        pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled },
+      };
+      groupPaneHosts.set(slice.id, workTree.drawTree(empty));
+      continue;
+    }
+    const gtTabs = tabsOfGroupTab(devGt);
+    syncLayoutFor(devGt, gtTabs);
+    const lk = layoutKeyOfGroupTab(devGt);
+    const layout = layoutOf(lk.environment, lk.project);
+    const empty: TreeModel = {
+      kind: "pane",
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled },
+    };
+    const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), true) : empty;
+    groupPaneHosts.set(slice.id, workTree.drawTree(model));
+  }
+
+  visibleGroupPanes = nextVisible;
+  mountFeatureElements(mounted);
+  if (devPaneForFiles !== null) {
+    placeFilesPaneIn(devPaneForFiles);
+    $("orca-rail").hidden = false;
+  } else {
     $("orca-files-split").hidden = true;
     $("orca-files").hidden = true;
     $("orca-rail").hidden = true;
-    mounted.set(selectedTab.feature, body);
-    mountFeatureElements(mounted);
-    $("orca").dataset.devVisible = "false";
-    return;
   }
-  mountFeatureElements(mounted);
-  work.hidden = false;
-  $("orca-rail").hidden = false;
-  $("orca").dataset.devVisible = currentScreen() === "orca" ? "true" : "false";
-  let workTree = workTrees.get(gpaneId);
-  if (!workTree) {
-    workTree = createPaneTree(panesHost, workHandlersFor(gpaneId));
-    workTrees.set(gpaneId, workTree);
-  }
-  const plusDisabled = busy || startWaits() || devGt === null || view === null || view.state === "missing";
-  if (devGt === null) {
-    const empty: TreeModel = {
-      kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled },
-    };
-    groupPaneHosts.set(gpaneId, workTree.drawTree(empty));
-    return;
-  }
-  const gtTabs = tabsOfGroupTab(devGt);
-  syncLayoutFor(devGt, gtTabs);
-  const lk = layoutKeyOfGroupTab(devGt);
-  const layout = layoutOf(lk.environment, lk.project);
-  const empty: TreeModel = {
-    kind: "pane",
-    pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled },
-  };
-  const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), true) : empty;
-  groupPaneHosts.set(gpaneId, workTree.drawTree(model));
+  $("orca").dataset.devVisible = anyDevVisible && currentScreen() !== "settings" ? "true" : "false";
 }
 
 type WorkPane = { gpaneId: string; focused: boolean; tab: Tab; termHost: HTMLElement | undefined; editorHost: HTMLElement | null };
@@ -2370,7 +2427,17 @@ function pickProjectOfGroupTab(tab: GroupTab): string {
   return tab.projects[0].key;
 }
 
-function selectGroupTab(tab: GroupTab) {
+function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
+  focusedGroupPane = paneId;
+  if (paneId === "p2") {
+    rightSelectedId = tab.id;
+    if (tab.feature !== undefined) {
+      setScreen(tab.feature);
+    } else {
+      selectProject(pickProjectOfGroupTab(tab));
+    }
+    return;
+  }
   if (tab.feature !== undefined) {
     setScreen(tab.feature);
     return;
@@ -2378,29 +2445,51 @@ function selectGroupTab(tab: GroupTab) {
   selectProject(pickProjectOfGroupTab(tab));
 }
 
-function closeGroupTab(tab: GroupTab) {
+function splitRightGroupTab(tabId: string) {
+  const all = allUnifiedTabs();
+  if (all.length < 2 || !all.some((t) => t.id === tabId)) return;
+  if (!rightTabIds.includes(tabId)) rightTabIds.push(tabId);
+  rightSelectedId = tabId;
+  focusedGroupPane = "p2";
+  const tab = all.find((t) => t.id === tabId);
+  if (tab?.feature !== undefined && activeFeatureTab === tab.feature) {
+    const remainingLeft = all.find((t) => !rightTabIds.includes(t.id));
+    activeFeatureTab = remainingLeft?.feature ?? null;
+  }
+  draw();
+}
+
+function closeGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
   const shown = allUnifiedTabs();
   const at = shown.findIndex((t) => t.id === tab.id);
+  const wasInRight = rightTabIds.includes(tab.id);
+  if (wasInRight) {
+    const rIdx = rightTabIds.indexOf(tab.id);
+    rightTabIds = rightTabIds.filter((id) => id !== tab.id);
+    if (rightSelectedId === tab.id) {
+      rightSelectedId = rightTabIds[rIdx] ?? rightTabIds[rIdx - 1] ?? null;
+    }
+  }
   if (tab.feature !== undefined) {
-    const wasSelected = activeFeatureTab === tab.feature;
+    const wasSelected = !wasInRight && activeFeatureTab === tab.feature;
     openFeatureTabs = openFeatureTabs.filter((k) => k !== tab.feature);
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
     if (wasSelected) {
-      const remaining = allUnifiedTabs();
+      const remaining = allUnifiedTabs().filter((t) => !rightTabIds.includes(t.id));
       const candidate = shown[at + 1] ?? shown[at - 1];
       const nextTab = candidate === undefined ? remaining[0] : (remaining.find((t) => t.id === candidate.id) ?? remaining[0]);
       if (nextTab === undefined) {
         activeFeatureTab = null;
         setScreen("orca");
       } else {
-        selectGroupTab(nextTab);
+        selectGroupTab(nextTab, paneId);
       }
     } else {
       drawGroupPanes(allUnifiedTabs());
     }
     return;
   }
-  const wasFocused = tab.selected && activeFeatureTab === null;
+  const wasFocused = tab.selected && activeFeatureTab === null && !wasInRight;
   // Not only the references the tab drew: a reference whose list is not read yet draws no tab, and would come back with the tab when the list is read.
   openProjects = openProjects.filter((p) => groupTabIdOf(groupOfProject(p.environment, p.projectKey)?.name ?? null, p.environment, p.projectKey) !== tab.id);
   unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
@@ -2411,7 +2500,7 @@ function closeGroupTab(tab: GroupTab) {
     selectionSeq++;
     started = null;
     const candidate = shown[at + 1] ?? shown[at - 1];
-    const remainingAll = allUnifiedTabs();
+    const remainingAll = allUnifiedTabs().filter((t) => !rightTabIds.includes(t.id));
     const nextTab = candidate === undefined ? remainingAll[0] : (remainingAll.find((t) => t.id === candidate.id) ?? remainingAll[0]);
     if (nextTab === undefined) {
       projectKey = null;
@@ -2466,7 +2555,20 @@ async function editPopoutGroup(entry: PopoutTab, name: string, color: string) {
   syncPopouts(lookPopout);
 }
 
-function reorderGroupTab(fromGroupId: string, before: string | null) {
+function reorderGroupTab(fromGroupId: string, targetPaneId: GroupPaneId, before: string | null) {
+  if (targetPaneId === "p2") {
+    rightTabIds = rightTabIds.filter((id) => id !== fromGroupId);
+    const idx = before === null ? rightTabIds.length : rightTabIds.indexOf(before);
+    rightTabIds.splice(idx < 0 ? rightTabIds.length : idx, 0, fromGroupId);
+    rightSelectedId = fromGroupId;
+    focusedGroupPane = "p2";
+    draw();
+    return;
+  }
+  if (rightTabIds.includes(fromGroupId)) {
+    rightTabIds = rightTabIds.filter((id) => id !== fromGroupId);
+    focusedGroupPane = "p1";
+  }
   const shown = allUnifiedTabs();
   const fromIdx = shown.findIndex((t) => t.id === fromGroupId);
   if (fromIdx >= 0) {
@@ -2498,17 +2600,23 @@ function reorderGroupTab(fromGroupId: string, before: string | null) {
   draw();
 }
 
-function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement) {
+function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneId = "p1") {
   const item = (label: string, icon: string, pick: () => unknown, divider = false): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick, ...(divider ? { divider } : {}) });
+  const canSplitRight = paneId === "p1" && allUnifiedTabs().length >= 2;
   if (tab.feature !== undefined) {
-    openMenu(anchor, [item("閉じる", CLOSE_SVG, () => closeGroupTab(tab))]);
+    const items: MenuItem[] = [];
+    if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
+    items.push(item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)));
+    openMenu(anchor, items);
     return;
   }
-  const items: MenuItem[] = [
+  const items: MenuItem[] = [];
+  if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
+  items.push(
     item("別ウィンドウで開く", POPOUT_SVG, () => void popOutGroupTab(tab)),
     item("グループを編集", EDIT_SVG, () => openGroupEdit(tab, anchor, saveGroupEdit), true),
-    item("閉じる", CLOSE_SVG, () => closeGroupTab(tab)),
-  ];
+    item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)),
+  );
   openMenu(anchor, items);
 }
 
@@ -2575,9 +2683,11 @@ async function detachProjectFromGroup(groupName: string, srcEnv: string | null, 
 }
 
 function dropTabToGroupBar(gpaneId: string, tabId: string, x: number, y: number): GroupBarDrop | null {
-  const hitBar = groupBar();
-  const hit = hitBar.bar.getBoundingClientRect();
-  if (x < hit.left || x >= hit.right || y < hit.top || y >= hit.bottom) return null;
+  const hitBar = groupBars().find(({ bar }) => {
+    const r = bar.getBoundingClientRect();
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  });
+  if (hitBar === undefined) return null;
   const barRect = hitBar.bar.getBoundingClientRect();
   const sourceGt = groupTabOfPane(gpaneId);
   const dragged = (sourceGt !== null ? tabsOfGroupTab(sourceGt) : activeTabs()).find((t) => t.id === tabId);
@@ -3619,11 +3729,17 @@ export function initOrca() {
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
     close: closeGroupTab,
-    plus: openProjectMenu,
+    focusPane: (paneId) => {
+      if (focusedGroupPane === paneId) return;
+      focusedGroupPane = paneId;
+      drawGroupPanes(allUnifiedTabs());
+    },
+    plus: (anchor) => openProjectMenu(anchor),
     list: toggleList,
     edit: (tab, anchor) => openGroupEdit(tab, anchor, saveGroupEdit),
     menu: openGroupTabMenu,
     reorder: reorderGroupTab,
+    splitRight: splitRightGroupTab,
     popoutAt: (id, at) => {
       const gt = groupTabs().find((t) => t.id === id);
       if (gt !== undefined) void popOutGroupTab(gt, at);

@@ -3916,7 +3916,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await browser.execute(() => {
       document.querySelector('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
     await browser.keys("Escape");
     // 4. Card right-click menu offers detach and close; card × closes the session.
     await browser.execute((session) => {
@@ -4297,16 +4297,23 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
-  it("has no split button, and the group tab menu holds only the popout, the edit and the close (#2000)", async () => {
+  it("splits a group tab to the right via context menu and collapses back when closed (#2242)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib");
-    expect(await count(".orca-gpane-split")).toBe(0);
     expect(await count(".orca-gdivider")).toBe(0);
     expect(await count(".orca-gpane")).toBe(1);
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
     await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
     const labels = await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.menu[role="menu"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent));
-    expect(labels).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(labels).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
+    await pickItem("右に分割");
+    await waitForCount(".orca-gpane", 2);
+    expect(await count(".orca-gdivider")).toBe(1);
+    await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    // Closing the last tab in the right pane collapses back to one pane.
+    await $('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"] .orca-ptab-close').click();
+    await waitForCount(".orca-gpane", 1);
+    expect(await count(".orca-gdivider")).toBe(0);
   });
 
   it("pops out a group tab via context menu, marks it away, focuses on left-list click, and returns it on restore/close (#1974, #2168)", async () => {
