@@ -4619,6 +4619,46 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-feature="todo"]')).toExist();
     });
 
+    it("does not split on the left half of the upper tab bar or over the plus button, and still reorders onto the plus button (#2300)", async () => {
+      await openOrca(all(), { project_groups: GROUPS, orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [] });
+      await open("example-app", "example-lib");
+      await $("#orca-rail-mode-files").click();
+      await expect($("#orca-files")).toBeDisplayed();
+      const leftHalfSplit = await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return true;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+        const btn = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p1"] .orca-ptab[data-group="bugfix"] .orca-ptab-btn')!;
+        const r = btn.getBoundingClientRect();
+        const bar = document.getElementById("orca-ptabbar")!.getBoundingClientRect();
+        const tx = bar.left + bar.width * 0.45;
+        const ty = bar.top + bar.height / 2;
+        fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+        fire(document, "pointermove", tx, ty);
+        const shown = document.querySelector(".orca-drop.orca-drop-split") !== null;
+        fire(document, "pointerup", tx, ty);
+        return shown;
+      }, onceId());
+      expect(leftHalfSplit).toBe(false);
+      expect(await count(".orca-gpane")).toBe(1);
+      // Dragging the first tab onto `.orca-pplus` reorders it to the end without splitting.
+      await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+        const btn = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p1"] .orca-ptab[data-group="feature-dev"] .orca-ptab-btn')!;
+        const r = btn.getBoundingClientRect();
+        const plus = document.querySelector<HTMLElement>("#orca-ptabbar .orca-pplus")!.getBoundingClientRect();
+        const tx = plus.left + plus.width / 2;
+        const ty = plus.top + plus.height / 2;
+        fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+        fire(document, "pointermove", tx, ty);
+        fire(document, "pointerup", tx, ty);
+      }, onceId());
+      expect(await count(".orca-gpane")).toBe(1);
+      expect(await namesIn("p1")).toEqual(["bugfix", "feature-dev"]);
+    });
+
     it("does not split when the tab is released on the left half of the work area", async () => {
       await openOrca(all(), { project_groups: GROUPS });
       await open("example-app", "example-lib");

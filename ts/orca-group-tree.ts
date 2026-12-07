@@ -463,11 +463,12 @@ function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneI
       const items = [...p.strip.querySelectorAll<HTMLElement>(".orca-ptab")];
       const fromIndex = p.id === fromPane ? items.findIndex((el) => el.dataset.groupTab === fromId) : -1;
       if (p.id === fromPane && items.length < 2) return null;
-      // In single-pane mode, dragging horizontally into the empty right half of the tab bar (past the tab strip) splits right (#2300).
+      // In single-pane mode, dragging horizontally into the empty right half of the tab bar (past the plus button) splits right (#2300).
       if (secondary === null && items.length >= 2) {
-        const work = workAreaOf(primary);
-        const edgeW = work.width * SPLIT_EDGE_SHARE;
-        if (x >= work.right - edgeW && x > p.strip.getBoundingClientRect().right) {
+        const afterTabs = p.bar.querySelector(".orca-pplus")?.getBoundingClientRect().right ?? p.strip.getBoundingClientRect().right;
+        if (x >= bar.left + bar.width * SPLIT_EDGE_SHARE && x > afterTabs) {
+          const work = workAreaOf(primary);
+          const edgeW = work.width * SPLIT_EDGE_SHARE;
           return { kind: "split", rect: new DOMRect(work.right - edgeW, work.top, edgeW, work.height) };
         }
       }
