@@ -4659,5 +4659,82 @@ describe("orca: the groups of the projects (A-58)", () => {
     });
   });
 
+  describe("tool rail in unfocused dev pane when split (A-18, A-57, #2293)", () => {
+    const rightClickTab = (selector: string) =>
+      browser.execute(
+        (sel, once) => {
+          if (!window.__e2e_once__(once)) return;
+          document.querySelector<HTMLElement>(sel)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+        },
+        selector,
+        onceId(),
+      );
+
+    it("shows the tool rail on both dev panes when split, and clicking a button on the unfocused pane focuses it and opens the file pane there", async () => {
+      await openOrca(all(), { project_groups: GROUPS, orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [] });
+      await open("example-app", "example-lib");
+      await rightClickTab('.orca-ptab[data-group="bugfix"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("右に分割");
+      await waitForCount(".orca-gpane", 2);
+
+      // p2 is focused with #orca-rail; p1 is unfocused with .orca-rail-aux.
+      await expect($('.orca-gpane[data-gpane="p2"].focused')).toExist();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-rail')).toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).toBeDisplayed();
+      const auxButtons = await browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>('.orca-gpane[data-gpane="p1"] .orca-rail-aux .orca-rail-btn')].map((b) => ({
+          id: b.id,
+          mode: b.dataset.mode,
+          pressed: b.getAttribute("aria-pressed"),
+        })),
+      );
+      expect(auxButtons).toEqual([
+        { id: "", mode: "files", pressed: "false" },
+        { id: "", mode: "history", pressed: "false" },
+        { id: "", mode: "server", pressed: "false" },
+        { id: "", mode: "jira", pressed: "false" },
+      ]);
+
+      // Clicking files on p1's aux rail focuses p1 and opens #orca-files there.
+      await $('.orca-gpane[data-gpane="p1"] .orca-rail-aux .orca-rail-btn[data-mode="files"]').click();
+      await expect($('.orca-gpane[data-gpane="p1"].focused')).toExist();
+      await expect($('.orca-gpane[data-gpane="p1"] #orca-files')).toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p1"] #orca-rail')).toBeDisplayed();
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).toBeDisplayed();
+
+      // Clicking files on p2's aux rail while files is already open focuses p2 and keeps #orca-files open for p2's project.
+      const list = await mock("orca_files_list", { entries: [], total: 0 });
+      await $('.orca-gpane[data-gpane="p2"] .orca-rail-aux .orca-rail-btn[data-mode="files"]').click();
+      await expect($('.orca-gpane[data-gpane="p2"].focused')).toExist();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-files')).toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-rail')).toBeDisplayed();
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).toBeDisplayed();
+      const calls = (await waitForCalls(list)) as { path: string }[];
+      expect(calls.some((c) => c.path === "/work/example-lib")).toBe(true);
+    });
+
+    it("does not show .orca-rail-aux on a pane showing a feature tab", async () => {
+      await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-ptab[data-feature="todo"]')).toExist();
+      await rightClickTab('.orca-ptab[data-feature="todo"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("右に分割");
+      await waitForCount(".orca-gpane", 2);
+
+      await expect($('.orca-gpane[data-gpane="p1"] #orca-rail')).toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
+      expect(await count('.orca-gpane[data-gpane="p2"] #orca-rail')).toBe(0);
+    });
+  });
+
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");
 });

@@ -3,6 +3,8 @@ import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG,
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { closeGroupEdit, type FeatureTabKind, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
+import type { FilesMode } from "./orca-files.js";
+import { onRailLayoutChange, type RailZone, railLayoutKey, renderAuxRail } from "./orca-rail.js";
 import { statusIcon } from "./orca-status.js";
 
 const DRAG_PX = 5;
@@ -61,6 +63,7 @@ interface GroupPaneEl {
   body: HTMLElement;
   work: HTMLElement;
   panesHost: HTMLElement;
+  auxRail: HTMLElement;
   drawn: string;
   lastTabs: GroupTab[];
   lastSelectedId: string | null;
@@ -185,8 +188,18 @@ function newGroupPane(id: GroupPaneId): GroupPaneEl {
   const isPrimary = id === "p1";
   const el = tag("div", "orca-gpane");
   el.dataset.gpane = id;
-  el.addEventListener("pointerdown", () => handlers.focusPane(id), true);
-  el.addEventListener("focusin", () => handlers.focusPane(id));
+  el.addEventListener(
+    "pointerdown",
+    (e) => {
+      if ((e.target as Element | null)?.closest(".orca-rail-aux .orca-rail-btn")) return;
+      handlers.focusPane(id);
+    },
+    true,
+  );
+  el.addEventListener("focusin", (e) => {
+    if ((e.target as Element | null)?.closest(".orca-rail-aux .orca-rail-btn")) return;
+    handlers.focusPane(id);
+  });
 
   const bar = tag("div", "orca-gpane-bar");
   if (isPrimary) bar.id = "orca-ptabbar";
@@ -220,12 +233,15 @@ function newGroupPane(id: GroupPaneId): GroupPaneEl {
   const panesHost = tag("div", "orca-panes");
   if (isPrimary) panesHost.id = "orca-panes";
   work.append(panesHost);
-  body.append(work);
+  const auxRail = tag("aside", "orca-rail orca-rail-aux");
+  auxRail.setAttribute("aria-label", "ツール");
+  auxRail.hidden = true;
+  body.append(work, auxRail);
   el.append(bar, body);
 
   strip.addEventListener("pointerdown", (e) => startTabDrag(e, id));
 
-  return { id, el, bar, list, strip, body, work, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { id, el, bar, list, strip, body, work, panesHost, auxRail, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
 function applySplitRatio() {
@@ -295,7 +311,7 @@ function syncPaneCount(needTwo: boolean) {
   } else if (!needTwo && secondary !== null) {
     // Rescue shared DOM nodes (files pane, rail, mounted feature screens) before detaching p2 so they stay reachable by id.
     for (const child of [...secondary.body.children]) {
-      if (child !== secondary.work) primary.body.append(child);
+      if (child !== secondary.work && child !== secondary.auxRail) primary.body.append(child);
     }
     secondary.el.remove();
     divider?.remove();
@@ -365,6 +381,43 @@ export function placeFilesPaneIn(paneId: GroupPaneId) {
   if (files.parentElement !== target.body || rail.parentElement !== target.body) target.body.append(split, files, rail);
 }
 
+let auxPressHandler: ((paneId: GroupPaneId, zone: RailZone, mode: FilesMode) => void) | null = null;
+let railListenerReady = false;
+
+function redrawAuxRails() {
+  if (!auxPressHandler) return;
+  const onPress = auxPressHandler;
+  const key = railLayoutKey();
+  for (const p of activePanes()) {
+    if (p.auxRail.hidden || p.auxRail.dataset.layout === key) continue;
+    renderAuxRail(p.auxRail, (zone, mode) => onPress(p.id, zone, mode));
+    p.auxRail.dataset.layout = key;
+  }
+}
+
+export function syncAuxRails(
+  devPanes: Set<GroupPaneId>,
+  activeFilesPane: GroupPaneId | null,
+  onPress: (paneId: GroupPaneId, zone: RailZone, mode: FilesMode) => void,
+) {
+  auxPressHandler = onPress;
+  if (!railListenerReady) {
+    railListenerReady = true;
+    onRailLayoutChange(redrawAuxRails);
+  }
+  const key = railLayoutKey();
+  const rail = document.getElementById("orca-rail");
+  for (const p of activePanes()) {
+    const hasMainRail = p.id === activeFilesPane || (rail !== null && rail.parentElement === p.body && !rail.hidden);
+    const show = devPanes.has(p.id) && !hasMainRail;
+    p.auxRail.hidden = !show;
+    if (show && p.auxRail.dataset.layout !== key) {
+      renderAuxRail(p.auxRail, (zone, mode) => onPress(p.id, zone, mode));
+      p.auxRail.dataset.layout = key;
+    }
+  }
+}
+
 export function drawGroupTree(model: GroupPaneModel): Map<GroupPaneId, GroupPaneHandle> {
   syncPaneCount(model.panes.length > 1);
   const handles = new Map<GroupPaneId, GroupPaneHandle>();
@@ -399,6 +452,7 @@ function workAreaOf(p: GroupPaneEl): DOMRect {
     const el = document.getElementById(id);
     if (el !== null && el.parentElement === p.body && !el.hidden) right = Math.min(right, el.getBoundingClientRect().left);
   }
+  if (!p.auxRail.hidden) right = Math.min(right, p.auxRail.getBoundingClientRect().left);
   return new DOMRect(body.left, body.top, Math.max(0, right - body.left), body.height);
 }
 
