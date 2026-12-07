@@ -3505,12 +3505,12 @@ describe("todo projects", () => {
   };
   const projectNames = () => textsOf("#left-todo-cards .proj-line .name");
 
-  it("opens a menu of 移動, アーカイブ and 削除 on the right press of a project, and none on インボックス and 今日", async () => {
+  it("opens a menu of 名前を変更, 移動, アーカイブ and 削除 on the right press of a project, and none on インボックス and 今日", async () => {
     await openTodo();
     await rightClick(projectRow("p4"));
     await expect($(MENU)).toBeDisplayed();
-    expect(await textsOf(`${MENU} > button`)).toEqual(["移動", "アーカイブ", "削除"]);
-    await expect($(`${MENU} > button:nth-child(3)`)).toHaveElementClass("danger");
+    expect(await textsOf(`${MENU} > button`)).toEqual(["名前を変更", "移動", "アーカイブ", "削除"]);
+    await expect($(`${MENU} > button:nth-child(4)`)).toHaveElementClass("danger");
     await browser.keys("Escape");
     await expect($(MENU)).not.toExist();
     for (const view of ["inbox", "today"]) {
@@ -3519,12 +3519,80 @@ describe("todo projects", () => {
     }
   });
 
+  const RENAME_FIELD = "#left-todo-cards .proj-rename-input";
+
+  it("renames a project inline from 名前を変更 on Enter and calls todoist_update_project with the trimmed name", async () => {
+    await openTodo();
+    const renamed = todoData();
+    renamed.projects.find((p) => p.id === "p4")!.name = "Personal";
+    const update = await mock("todoist_update_project", true);
+    await mock("todoist_load", renamed);
+    await projectOf("p4").click();
+    await expect($("#todo-title")).toHaveText("Home");
+    await rightClick(projectRow("p4"));
+    await $(`${MENU} > button:nth-child(1)`).click();
+    await expect($(RENAME_FIELD)).toBeDisplayed();
+    await expect($(RENAME_FIELD)).toHaveAttribute("aria-label", "プロジェクトの名前");
+    await expect($(RENAME_FIELD)).not.toHaveAttribute("placeholder");
+    await expect($(RENAME_FIELD)).toHaveValue("Home");
+    await $(RENAME_FIELD).setValue("  Personal  ");
+    await browser.keys("Enter");
+    expect(await waitForCalls(update)).toEqual([{ id: "p4", name: "Personal" }]);
+    await expect($(RENAME_FIELD)).not.toExist();
+    expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Personal"]);
+    await expect($("#todo-title")).toHaveText("Personal");
+  });
+
+  it("cancels renaming a project on Escape without calling todoist_update_project", async () => {
+    await openTodo();
+    const update = await mock("todoist_update_project", true);
+    await rightClick(projectRow("p4"));
+    await $(`${MENU} > button:nth-child(1)`).click();
+    await expect($(RENAME_FIELD)).toBeDisplayed();
+    await $(RENAME_FIELD).setValue("Personal");
+    await browser.keys("Escape");
+    await expect($(RENAME_FIELD)).not.toExist();
+    expect(await callsOf(update)).toEqual([]);
+    expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Home"]);
+  });
+
+  it("does not call todoist_update_project when the renamed project name is blank or unchanged", async () => {
+    await openTodo();
+    const update = await mock("todoist_update_project", true);
+    await rightClick(projectRow("p4"));
+    await $(`${MENU} > button:nth-child(1)`).click();
+    await $(RENAME_FIELD).setValue("   ");
+    await browser.keys("Enter");
+    await expect($(RENAME_FIELD)).not.toExist();
+    expect(await callsOf(update)).toEqual([]);
+    expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Home"]);
+    await rightClick(projectRow("p4"));
+    await $(`${MENU} > button:nth-child(1)`).click();
+    await $(RENAME_FIELD).setValue("  Home  ");
+    await browser.keys("Enter");
+    await expect($(RENAME_FIELD)).not.toExist();
+    expect(await callsOf(update)).toEqual([]);
+  });
+
+  it("reverts the project name and shows the error when renaming fails", async () => {
+    await openTodo();
+    const update = await mock("todoist_update_project", rejects("Todoist に接続できません"));
+    await rightClick(projectRow("p4"));
+    await $(`${MENU} > button:nth-child(1)`).click();
+    await $(RENAME_FIELD).setValue("Personal");
+    await browser.keys("Enter");
+    await waitForCalls(update);
+    await browser.waitUntil(async () => (await projectNames()).includes("Home"), { timeoutMsg: "Home did not come back" });
+    await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
+    expect(await projectNames()).toEqual(["Work", "Design", "Sketch", "Home"]);
+  });
+
   it("archives the project at once with todoist_archive_project and the project id, and asks for no confirmation", async () => {
     await openTodo();
     const archive = await mock("todoist_archive_project", true);
     await mock("todoist_load", without("p4"));
     await rightClick(projectRow("p4"));
-    await $(`${MENU} > button:nth-child(2)`).click();
+    await $(`${MENU} > button:nth-child(3)`).click();
     expect(await waitForCalls(archive)).toEqual([{ id: "p4" }]);
     await expect($('.pop[role="alertdialog"]')).not.toExist();
     expect(await projectNames()).toEqual(["Work", "Design", "Sketch"]);
@@ -3537,7 +3605,7 @@ describe("todo projects", () => {
     await projectOf("p3").click();
     await expect($("#todo-title")).toHaveText("Sketch");
     await rightClick(projectRow("p1"));
-    await $(`${MENU} > button:nth-child(2)`).click();
+    await $(`${MENU} > button:nth-child(3)`).click();
     expect(await waitForCalls(archive)).toEqual([{ id: "p1" }]);
     expect(await projectNames()).toEqual(["Home"]);
     await expect($("#todo-title")).toHaveText("今日");
@@ -3549,7 +3617,7 @@ describe("todo projects", () => {
     const del = await mock("todoist_delete_project", true);
     await mock("todoist_load", without("p4"));
     await rightClick(projectRow("p4"));
-    await $(`${MENU} > button:nth-child(3)`).click();
+    await $(`${MENU} > button:nth-child(4)`).click();
     await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
     await expect($('.pop[role="alertdialog"]')).toHaveText(expect.stringContaining("Home"));
     expect(await callsOf(del)).toEqual([]);
@@ -3564,7 +3632,7 @@ describe("todo projects", () => {
     await openTodo();
     const del = await mock("todoist_delete_project", true);
     await rightClick(projectRow("p4"));
-    await $(`${MENU} > button:nth-child(3)`).click();
+    await $(`${MENU} > button:nth-child(4)`).click();
     await $('.pop[role="alertdialog"] .popup-actions .text-btn:not(.danger)').click();
     await expect($('.pop[role="alertdialog"]')).not.toExist();
     expect(await callsOf(del)).toEqual([]);
@@ -3578,7 +3646,7 @@ describe("todo projects", () => {
     await projectOf("p1").click();
     await expect($("#todo-title")).toHaveText("Work");
     await rightClick(projectRow("p1"));
-    await $(`${MENU} > button:nth-child(3)`).click();
+    await $(`${MENU} > button:nth-child(4)`).click();
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     expect(await waitForCalls(del)).toEqual([{ id: "p1" }]);
     await expect($("#todo-title")).toHaveText("今日");
@@ -3589,7 +3657,7 @@ describe("todo projects", () => {
     await openTodo();
     const archive = await mock("todoist_archive_project", rejects("Todoist に接続できません"));
     await rightClick(projectRow("p4"));
-    await $(`${MENU} > button:nth-child(2)`).click();
+    await $(`${MENU} > button:nth-child(3)`).click();
     await waitForCalls(archive);
     await browser.waitUntil(async () => (await projectNames()).includes("Home"), { timeoutMsg: "Home did not come back" });
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
@@ -3600,7 +3668,7 @@ describe("todo projects", () => {
     await openTodo();
     const del = await mock("todoist_delete_project", rejects("Todoist に接続できません"));
     await rightClick(projectRow("p4"));
-    await $(`${MENU} > button:nth-child(3)`).click();
+    await $(`${MENU} > button:nth-child(4)`).click();
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCalls(del);
     await browser.waitUntil(async () => (await projectNames()).includes("Home"), { timeoutMsg: "Home did not come back" });
@@ -3614,7 +3682,7 @@ describe("todo projects", () => {
     );
   const openMoveMenu = async (id: string) => {
     await rightClick(projectRow(id));
-    await $(`${MENU} > button:nth-child(1)`).click();
+    await $(`${MENU} > button:nth-child(2)`).click();
     await expect($(MENU)).toBeDisplayed();
   };
 
@@ -3651,7 +3719,7 @@ describe("todo projects", () => {
     expect(await waitForCalls(move)).toEqual([{ id: "p4", parentId: "p3" }]);
     expect(await projectLines()).toEqual([["Work", "0px"], ["Design", "16px"], ["Sketch", "32px"], ["Home", "48px"]]);
     await rightClick(projectRow("p1"));
-    await expect($(`${MENU} > button:nth-child(1)`)).toBeDisabled();
+    await expect($(`${MENU} > button:nth-child(2)`)).toBeDisabled();
   });
 
   it("moves a project to the top level with parentId null, after the last project there, and its sub-projects with it", async () => {
@@ -3789,7 +3857,7 @@ describe("todo projects", () => {
 describe("todo: make a project (T-8)", () => {
   const FIELD = "#left-todo-cards .proj-new-input";
   const ROW = "#left-todo-cards .proj-new";
-  const SAVE = "#left-todo-cards .proj-new .text-btn";
+  const SAVE = "#left-todo-cards .proj-new .proj-new-save";
   const plusOf = (id: string) => `#left-todo-cards .proj-line[data-project="${id}"] .proj-add`;
   const TOP = "#left-todo-cards .proj-add-top";
   // The button shows on the pointer or the focus only (the CSS), and the E2E window has neither, so the script presses it.
@@ -3857,10 +3925,10 @@ describe("todo: make a project (T-8)", () => {
     await pressHidden(plusOf("p1"));
     await expect($(FIELD)).toBeDisplayed();
     expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
-    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("16px");
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("26px");
     await expect($(FIELD)).toHaveAttribute("aria-label", "プロジェクトの名前");
     await expect($(FIELD)).not.toHaveAttribute("placeholder");
-    await expect($(SAVE)).toHaveText("追加");
+    await expect($(SAVE)).toHaveAttribute("aria-label", "追加");
     await expect($(SAVE)).toBeDisabled();
     await type("   ");
     await expect($(SAVE)).toBeDisabled();
@@ -3883,7 +3951,7 @@ describe("todo: make a project (T-8)", () => {
     await $(TOP).click();
     await expect($(FIELD)).toBeDisplayed();
     expect(await order()).toEqual([...NAMES, "[new]", "[top]"]);
-    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("0px");
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("10px");
   });
 
   it("calls todoist_add_project with the trimmed name and parentId null on Enter, then reads the list again and opens the new project", async () => {

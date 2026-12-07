@@ -4,7 +4,7 @@ import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -13,7 +13,7 @@ import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
 import { canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
-import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, saveTask, setTaskDone } from "./todo-write.js";
+import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, renameProject, saveTask, setTaskDone } from "./todo-write.js";
 import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
 import { showFailure } from "./error-card.js";
 
@@ -110,7 +110,9 @@ function openDraft(parentId: string | null) {
   if (parentId !== null) todoState.closedProjects.delete(parentId);
   const input = tag("input", "proj-new-input");
   input.setAttribute("aria-label", "プロジェクトの名前");
-  const add = tag("button", "text-btn primary", "追加");
+  const add = tag("button", "icon-btn proj-new-save");
+  add.setAttribute("aria-label", "追加");
+  add.innerHTML = CHECK_SVG;
   add.disabled = true;
   const d: ProjectDraft = { parentId, row: tag("div", "proj-new"), input, add, busy: false };
   d.row.append(input, add);
@@ -139,7 +141,7 @@ function placeDraft(lines: HTMLElement[], under: Map<string, string>) {
     if (!parent || at < 0) return closeDraft();
     row.dataset.under = `${under.get(parentId) ?? ""} ${parentId}`.trim();
   } else row.dataset.under = "";
-  row.style.paddingLeft = `${(parentId === null ? 0 : todoState.projectById.get(parentId)!.depth + 1) * 16}px`;
+  row.style.paddingLeft = `${10 + (parentId === null ? 0 : todoState.projectById.get(parentId)!.depth + 1) * 16}px`;
   lines.splice(at + 1, 0, row);
 }
 
@@ -147,6 +149,42 @@ function movePlaces(p: ProjectItem) {
   const places: MenuItem[] = moveTargets(p).map((x) => ({ label: x.name, color: x.color, current: false, depth: x.depth, pick: () => void moveProject(p.id, x.id) }));
   if (p.parentId !== null) places.unshift({ label: "一番上の階層", color: "", icon: FOLDER_SVG, current: false, pick: () => void moveProject(p.id, null) });
   return places;
+}
+
+function editProjectName(p: ProjectItem) {
+  const button = document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`);
+  if (!button) return;
+  closeDraft();
+  const line = button.closest(".proj-line");
+  line?.classList.add("renaming");
+  const box = tag("div", "proj proj-renaming");
+  const dot = tag("span", "pdot");
+  dot.style.background = p.color;
+  const input = tag("input", "proj-rename-input");
+  input.value = p.name;
+  input.setAttribute("aria-label", "プロジェクトの名前");
+  box.append(dot, input);
+  let finished = false;
+  const finish = (save: boolean) => {
+    if (finished) return;
+    finished = true;
+    line?.classList.remove("renaming");
+    const trimmed = input.value.trim();
+    const changed = save && trimmed !== "" && trimmed !== p.name;
+    if (changed) button.querySelector(".name")!.textContent = trimmed;
+    box.replaceWith(button);
+    if (changed) void renameProject(p.id, trimmed);
+    else if (todoState.undrawn && todoState.todo) renderTodo();
+  };
+  input.onkeydown = (e) => {
+    if (composing(e)) return;
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+  button.replaceWith(box);
+  input.focus();
+  input.select();
 }
 
 // 削除 asks first, as it cannot be undone.
@@ -157,6 +195,7 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
   openMenu(
     row,
     [
+      { label: "名前を変更", color: "", icon: EDIT_SVG, current: false, pick: () => editProjectName(p) },
       { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
       { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
       { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },

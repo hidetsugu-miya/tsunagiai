@@ -705,6 +705,15 @@ fn add_project_body(name: &str, parent_id: Option<&str>) -> Result<Value, String
     Ok(body)
 }
 
+/// The body of `POST /projects/{id}` for renaming a project. The name comes from the frontend.
+fn update_project_body(name: &str) -> Result<Value, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("プロジェクト名を入力してください".into());
+    }
+    Ok(json!({ "name": name }))
+}
+
 /// The reply of `POST /projects` as the screen's project. The reply has no depth, so a sub-project is given 1, which is exact under a top-level parent
 /// and short under a deeper one; the screen reads the list again after a change, which gives the true depth.
 fn created_project(reply: Value) -> Result<ProjectItem, String> {
@@ -3123,6 +3132,22 @@ pub async fn todoist_add_project(
     created_project(reply)
         .map(Some)
         .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+/// Renames a project (T-8). `None` means a token is needed.
+#[tauri::command]
+pub async fn todoist_update_project(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+    id: String,
+    name: String,
+) -> Result<Option<bool>, String> {
+    let command = "todoist_update_project";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let url = project_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let body = update_project_body(&name).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let done = request(&dir, &state, command, Method::POST, &url, Some(body)).await?;
+    Ok(done.map(|_| true))
 }
 
 /// Todoist refuses a parent that is below the project, or a tree that would be too deep; its refusal is the error.
@@ -5930,6 +5955,48 @@ mod tests {
         let requests = seen.await.unwrap();
         assert!(requests[0].starts_with("POST /api/v1/projects "));
         assert!(requests[0].ends_with(r#"{"name":"買い物","parent_id":"p1"}"#));
+    }
+
+    #[test]
+    fn update_project_body_trims_and_refuses_blank_and_invalid_id() {
+        assert_eq!(
+            update_project_body("  仕事  ").unwrap(),
+            json!({"name": "仕事"})
+        );
+        assert_eq!(
+            update_project_body("   ").unwrap_err(),
+            "プロジェクト名を入力してください"
+        );
+        assert_eq!(
+            update_project_body("").unwrap_err(),
+            "プロジェクト名を入力してください"
+        );
+        assert_eq!(project_api_url("p1", None).unwrap(), "/projects/p1");
+        assert!(project_api_url("p1/bad", None).is_err());
+        assert!(project_api_url("", None).is_err());
+    }
+
+    #[tokio::test]
+    async fn update_project_posts_json_to_projects_id() {
+        let updated = json!({"id": "p1", "name": "仕事"}).to_string();
+        let (api_url, seen) = serve_api(vec![http_response("200 OK", &updated)]).await;
+        let url = project_api_url("p1", None).unwrap();
+        let body = update_project_body("  仕事 ").unwrap();
+        let reply = send_json_at(
+            &reqwest::Client::new(),
+            &api_url,
+            "tok123",
+            "todoist_update_project",
+            Method::POST,
+            &url,
+            Some(body),
+        )
+        .await
+        .unwrap();
+        assert!(reply.is_some());
+        let requests = seen.await.unwrap();
+        assert!(requests[0].starts_with("POST /api/v1/projects/p1 "));
+        assert!(requests[0].ends_with(r#"{"name":"仕事"}"#));
     }
 
     async fn serve_api(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
