@@ -905,9 +905,7 @@ describe("orca: files and editor (A-18)", () => {
       ["ファイル", "false", "top"],
       ["履歴", "false", "top"],
       ["言語サーバー", "false", "top"],
-      ["データベース", "false", "top"],
       ["Jira", "false", "top"],
-      ["Todo", "false", "top"],
     ]);
     await mock("orca_files_list", root());
     await selectProject("example-app");
@@ -919,9 +917,7 @@ describe("orca: files and editor (A-18)", () => {
       ["ファイル", "true"],
       ["履歴", "false"],
       ["言語サーバー", "false"],
-      ["データベース", "false"],
       ["Jira", "false"],
-      ["Todo", "false"],
     ]);
     const box = await browser.execute(() => {
       const r = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -937,10 +933,7 @@ describe("orca: files and editor (A-18)", () => {
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
-    await browser.execute(() => document.body.classList.add("menu-todo-off"));
-    expect((await fileModeBoxes()).map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "データベース", "Jira"]);
-    await browser.execute(() => document.body.classList.remove("menu-todo-off"));
-    expect((await fileModeBoxes()).map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "データベース", "Jira", "Todo"]);
+    expect((await fileModeBoxes()).map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "Jira"]);
   });
 
   it("keeps focus on the right rail button when opening and closing (A-18, #2168)", async () => {
@@ -962,12 +955,6 @@ describe("orca: files and editor (A-18)", () => {
     const hidden = await pressFocused("#orca-rail-mode-files");
     await expect($("#orca-files")).not.toBeDisplayed();
     expect(hidden).toEqual({ rail: true, id: "orca-rail-mode-files", pressed: "false" });
-    const dbShown = await pressFocused("#orca-rail-mode-database");
-    await expect($("#orca-files")).toBeDisplayed();
-    expect(dbShown).toEqual({ rail: true, id: "orca-rail-mode-database", pressed: "true" });
-    const dbHidden = await pressFocused("#orca-rail-mode-database");
-    await expect($("#orca-files")).not.toBeDisplayed();
-    expect(dbHidden).toEqual({ rail: true, id: "orca-rail-mode-database", pressed: "false" });
   });
 
   it("opens, switches, and toggles file pane modes via the right rail (A-18, #2168)", async () => {
@@ -1013,21 +1000,21 @@ describe("orca: files and editor (A-18)", () => {
       window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: ey, pointerId: 1, isPrimary: true }));
     }, onceId());
     const after = await fileModeBoxes();
-    expect(after.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "データベース", "Jira", "Todo"]);
+    expect(after.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "Jira"]);
     expect(after.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴"]);
     const calls = (await waitForCalls(saved, 2)) as { selection: { railTop: string[]; railBottom: string[] } | null }[];
     expect(calls[calls.length - 1].selection?.railBottom).toEqual(["history"]);
-    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "database", "jira", "todo"]);
+    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "jira"]);
 
-    // Restores top/bottom rail layout from orca_selection_get on startup.
+    // A layout saved while the rail still had the database and Todo buttons loses them and keeps the rest.
     await openOrca(orcaOverview(sample(), worktrees()), {
       orca_terminal_read: ["$"],
       orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "database", "jira"], railBottom: ["history", "todo"] },
     });
-    await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 2);
+    await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 1);
     const restored = await fileModeBoxes();
-    expect(restored.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "データベース", "Jira"]);
-    expect(restored.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴", "Todo"]);
+    expect(restored.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "Jira"]);
+    expect(restored.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴"]);
   });
 
   it("shows top and bottom rail tools simultaneously in a resizable vertical split and follows dragged active tools (A-18, #2169)", async () => {
@@ -1036,9 +1023,9 @@ describe("orca: files and editor (A-18)", () => {
       orca_files_list: root(),
       orca_files_ignored: rootIgnored,
       ...historyFixtures(),
-      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "database", "jira"], railBottom: ["history", "todo"] },
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "jira"], railBottom: ["history"] },
     });
-    await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 2);
+    await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 1);
     await paneMode("ファイル").click();
     await expect($("#orca-files-top")).toBeDisplayed();
     await expect($("#orca-files-tree")).toBeDisplayed();

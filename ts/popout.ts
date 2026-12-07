@@ -6,24 +6,19 @@
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
-import type { Todo } from "./bindings/Todo";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { initHint } from "./hint.js";
 import { CLOSE_SVG, EDIT_SVG, fillIcons } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { initMenu, openMenu } from "./menu.js";
-import { applyMenu, everyScreenOn, screenOn } from "./menu-state.js";
+import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { GROUP_COLORS } from "./project-groups.js";
 import { initSplit } from "./split.js";
-import { initToast, toast } from "./toast.js";
+import { initToast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
-import { onSchemaFailed } from "./database-schema.js";
-import { setCopy, setCsvReport } from "./database-work.js";
 import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, resolveServers, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
-import { initOrcaDatabase, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
-import { closeDatabaseTab, initDatabaseTabs, restoreDatabaseTab, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
@@ -31,11 +26,9 @@ import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
-import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
-import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
+import { definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
-import { askEndGroup, cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
-import { todoState } from "./todo-data.js";
+import { askEndGroup, cleanupGroup, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { orcaFilesHtml } from "./views/orca.js";
@@ -86,10 +79,6 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
   definition: (tab) => {
     const { kind: _kind, ...query } = tab.content;
     showDocument(tab, () => openDefinition({ ...query, tab: tab.tab }).tab.id, closeDefinition, showDefinitions);
-  },
-  database: (tab) => {
-    const { connection, name, database, table, tab: selected, page, sql } = tab.content;
-    showDocument(tab, () => restoreDatabaseTab(tab.environment, tab.project, { connection, name, database, table, tab: selected, page, sql }).id, closeDatabaseTab, showDatabaseTabs);
   },
   todo: (tab) => {
     showBody("todo");
@@ -195,7 +184,6 @@ function iconOf(tab: PopoutTab) {
   if (content.kind === "file") return content.server === null ? fileIcon() : lockIcon();
   if (content.kind === "diff") return diffIcon();
   if (content.kind === "definition") return definitionIcon();
-  if (content.kind === "database") return databaseIcon();
   if (content.kind === "todo") return todoIcon();
   if (content.kind === "mail") return mailIcon();
   return statusIcon(tab.status, tab.label);
@@ -217,38 +205,6 @@ function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   return { target: tab!.environment, path: tab!.files.path, label: tab!.files.label, project: tab!.project, branch: tab!.files.branch };
 }
 
-let popoutTodoSeq = 0;
-
-function applyPopoutTodo(data: Todo) {
-  todoState.todo = data;
-  todoState.kept = false;
-  todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
-  todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
-  drawOrcaTodoList();
-}
-
-async function loadPopoutTodo(cachedOnly: boolean) {
-  if (!screenOn("todo")) return;
-  const seq = ++popoutTodoSeq;
-  if (cachedOnly || todoState.todo === null) {
-    try {
-      const cached = await invoke("todoist_cached");
-      if (seq !== popoutTodoSeq) return;
-      if (cached !== null) applyPopoutTodo(cached);
-    } catch {
-      // Cache read failure is silent; live load follows when not cachedOnly.
-    }
-    if (cachedOnly) return;
-  }
-  try {
-    const data = await invoke("todoist_load", { withDone: false });
-    if (seq !== popoutTodoSeq) return;
-    if (data !== null) applyPopoutTodo(data);
-  } catch (e) {
-    if (seq === popoutTodoSeq) fail(e);
-  }
-}
-
 function syncRightPane() {
   const show = hasRightPane(current);
   $("orca-rail").hidden = !show;
@@ -262,13 +218,6 @@ function syncRightPane() {
         : new Set<string>();
   const options = current?.content.kind === "group" ? groupFilesOptions(ctx, activePickedWorktrees()) : [];
   syncFiles(ctx, open, options);
-  const place =
-    current?.content.kind === "group"
-      ? groupActivePlace()
-      : show
-        ? { environment: current!.environment, project: current!.project }
-        : null;
-  syncOrcaDatabasePlace(place);
 }
 
 // The dot of the group's color before the title, as the tab of the main window has it (A-58): neutral for a single project's window that is no group yet.
@@ -395,20 +344,6 @@ async function init() {
     },
     started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
   });
-  initOrcaDatabase({
-    table: (profile, database, table) => {
-      if (current?.content.kind === "group") return openGroupDatabaseTable(profile, database, table);
-      void invoke("orca_popout_open_database_table", { connection: profile.id, name: profile.name, database, table }).catch(fail);
-    },
-    query: (profile, database) => {
-      if (current?.content.kind === "group") return openGroupDatabaseQuery(profile, database);
-      void invoke("orca_popout_open_database_query", { connection: profile.id, name: profile.name, database }).catch(fail);
-    },
-    gone: (connection) => {
-      if (current?.content.kind === "group") closeGroupDatabaseConnection(connection);
-      void invoke("orca_popout_database_gone", { connection }).catch(fail);
-    },
-  });
   initOrcaJira({
     open: (key, boardId) => {
       if (current?.content.kind === "group") return openGroupJira(key, boardId);
@@ -418,16 +353,6 @@ async function init() {
       if (current?.content.kind === "group") return openGroupJiraNew(boardId, sprintId);
       void invoke("orca_popout_open_jira_new", { boardId, sprintId }).catch(fail);
     },
-  });
-  initOrcaTodo({
-    open: (id) => {
-      if (current?.content.kind === "group") return openGroupTodo(id);
-      void invoke("orca_popout_open_todo", { id }).catch(fail);
-    },
-    changed: () => {
-      if (current?.content.kind === "group") redrawGroup();
-    },
-    load: () => void loadPopoutTodo(false),
   });
   initOrcaFiles({
     open: (relative, here) => {
@@ -448,7 +373,6 @@ async function init() {
       if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, commit, ctx);
       void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
     },
-    syncDatabase: syncOrcaDatabase,
     syncJira: (visible, place) =>
       syncOrcaJira(
         visible,
@@ -460,7 +384,6 @@ async function init() {
               : null),
       ),
     refreshJira: refreshOrcaJira,
-    syncTodo: syncOrcaTodo,
     switched: (here, branch) => {
       const key = projectOptionId(here.target, here.project);
       const existing = pickedWorktrees.get(key);
@@ -532,17 +455,6 @@ async function init() {
       void invoke("orca_popout_place", { path: place.path, outside: place.outside, line: place.line, character: place.character }).catch(fail);
     },
   });
-  const lost = (connection: string, error: string) => void invoke("orca_popout_lost", { connection, error }).catch(fail);
-  initDatabaseTabs({ lost });
-  onSchemaFailed(lost);
-  setCsvReport({ saved: (text) => toast(text), failed: fail });
-  setCopy(async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch (e) {
-      fail(e);
-    }
-  });
   // In files mode, the clock refreshes only git change marks (`rereadChanges`) instead of re-listing every open folder; focus return reloads the tree.
   const reread = () => {
     if (document.hidden) return;
@@ -555,7 +467,6 @@ async function init() {
   window.setInterval(reread, periodMs("orcaClock", 10_000));
   document.addEventListener("visibilitychange", () => {
     reread();
-    if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   });
   window.addEventListener("focus", () => refreshFiles());
   const pin = $<HTMLButtonElement>("popout-pin");
@@ -593,15 +504,12 @@ async function init() {
       }
       return;
     }
-    // A right pane that shows Todo reads only while the window is seen: the visibilitychange below reads when it is seen again (T-11, A-49).
     if (page.kind === "todoRead") {
       if (current?.content.kind === "todo") rereadTodo();
-      else if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
       return;
     }
     if (JSON.stringify(page.tab) === JSON.stringify(current)) return;
     draw(page.tab);
-    if (!document.hidden && hasRightPane(current) && orcaTodoShown()) void loadPopoutTodo(true);
   };
   await Promise.all([
     invoke("side_menu_settings").then(

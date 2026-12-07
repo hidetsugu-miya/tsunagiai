@@ -35,7 +35,7 @@ const namedSpecs = [
   ["./e2e/specs/orca-panes.e2e.ts", "./e2e/specs/calendar-claude.e2e.ts", "./e2e/specs/footer.e2e.ts"],
   ["./e2e/specs/orca.e2e.ts", "./e2e/specs/error-card.e2e.ts"],
   ["./e2e/specs/orca-files.e2e.ts", "./e2e/specs/calendar-notice.e2e.ts"],
-  ["./e2e/specs/orca-files-views.e2e.ts", "./e2e/specs/thread-claude.e2e.ts", "./e2e/specs/thread-attach.e2e.ts", "./e2e/specs/orca-todo.e2e.ts", "./e2e/specs/orca-peek.e2e.ts"],
+  ["./e2e/specs/orca-files-views.e2e.ts", "./e2e/specs/thread-claude.e2e.ts", "./e2e/specs/thread-attach.e2e.ts", "./e2e/specs/orca-peek.e2e.ts"],
   ["./e2e/specs/slack-list.e2e.ts", "./e2e/specs/claude-code.e2e.ts"],
   ["./e2e/specs/todo.e2e.ts", "./e2e/specs/thread.e2e.ts", "./e2e/specs/todo-prompt.e2e.ts"],
   ["./e2e/specs/database.e2e.ts", "./e2e/specs/inbox.e2e.ts"],

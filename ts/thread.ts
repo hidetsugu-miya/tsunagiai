@@ -289,7 +289,7 @@ async function popOutMailTab(key: string, at: PopoutPosition | null = null) {
   if (!tab) return;
   const title = tab.subject || "(件名なし)";
   closeMailTab(key);
-  await popOut(popoutOf(tab.account, tab.id, title), false, at);
+  await popOut(popoutOf(tab.account, tab.id, title), at);
 }
 
 async function markRead(account: string, id: string) {

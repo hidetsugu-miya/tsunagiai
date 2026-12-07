@@ -1,7 +1,7 @@
 // The windows that Rust made again at the start are taken from the first `orca_popout_main` of a run (#1895).
-// A diff, a definition and a database tab (A-24, A-34, A-43) stay in the memory of the screen: what the window changes after that (the page of the records, the text of the SQL) is not taken back by a restore.
+// A diff and a definition tab (A-24, A-34) stay in the memory of the screen: what the window changes after that is not taken back by a restore.
 // A file in a window (A-18, A-29) is held by the page of its window: it is saved and closed there before the tab leaves its pane, so this module keeps only its entry.
-// The tab of a task (T-11) is held here too, with a second owner, the Todo screen (`TodoPopoutHost`); `syncPopouts` leaves it out of the Orca screen.
+// The tab of a task (T-11) is held here too, by the Todo screen (`TodoPopoutHost`); `syncPopouts` leaves it out of the Orca screen.
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { PopoutAction } from "./bindings/PopoutAction";
@@ -20,19 +20,14 @@ export interface PopoutHost {
   endGroup?: (entry: PopoutTab) => void;
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
-  lost: (connection: string, error: string) => void;
   openFile: (entry: PopoutTab, path: string, relative: string) => void;
   openDiff: (entry: PopoutTab, path: string, relative: string, commit: DiffCommit | null) => void;
   branchSwitched: (entry: PopoutTab, path: string, branch: string) => void;
   worktreePicked: (entry: PopoutTab, path: string, name: string, gitBranch: string) => void;
   filesDeleted: (entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) => void;
   fileMoved: (entry: PopoutTab, path: string, from: string, to: string) => void;
-  openDatabaseTable: (entry: PopoutTab, connection: string, name: string, database: string, table: string) => void;
-  openDatabaseQuery: (entry: PopoutTab, connection: string, name: string, database: string) => void;
-  databaseGone: (connection: string) => void;
   openJira: (entry: PopoutTab, key: string, boardId: number) => void;
   openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
-  openTodo: (entry: PopoutTab, id: string) => void;
   groupEdit: (entry: PopoutTab, name: string, color: string) => void;
   railSet: (top: string[], bottom: string[]) => void;
   lspChanged: (place: { target: string | null; project: string }) => void;
@@ -64,19 +59,14 @@ let host: PopoutHost = {
   reopen: () => {},
   definition: () => {},
   place: () => {},
-  lost: () => {},
   openFile: () => {},
   openDiff: () => {},
   branchSwitched: () => {},
   worktreePicked: () => {},
   filesDeleted: () => {},
   fileMoved: () => {},
-  openDatabaseTable: () => {},
-  openDatabaseQuery: () => {},
-  databaseGone: () => {},
   openJira: () => {},
   openJiraNew: () => {},
-  openTodo: () => {},
   groupEdit: () => {},
   railSet: () => {},
   lspChanged: () => {},
@@ -102,8 +92,6 @@ export const awayGroupForProject = (environment: string | null, projectKey: stri
 
 let todoHost: TodoPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
 let mailHost: MailPopoutHost = { restore: () => {}, closed: () => {}, failed: () => {} };
-const workHomes = new Set<string>();
-let workRestore: (id: string) => void = () => {};
 
 export const awayIn = (project: string, live: string[]) => [...windows.values()].filter((w) => w.project === project && (w.content.kind === "file" || live.includes(w.tab))).map((w) => w.tab);
 
@@ -113,10 +101,9 @@ export const awayFile = (target: string | null, project: string, path: string, r
 // Whether a window holds a file of the worktree at `path` of `target`: its language server is still wanted (A-34).
 export const awayFileIn = (target: string | null, path: string) => [...windows.values()].some((w) => w.environment === target && w.content.kind === "file" && w.content.path === path);
 
-export async function popOut(tab: PopoutTab, fromWork = false, at: PopoutPosition | null = null) {
+export async function popOut(tab: PopoutTab, at: PopoutPosition | null = null) {
   if (windows.has(tab.tab)) return;
   windows.set(tab.tab, tab);
-  if (fromWork) workHomes.add(tab.tab);
   const task = tab.content.kind === "todo" ? tab.content.id : null;
   const mail = tab.content.kind === "mail" ? tab.content : null;
   if (task === null && mail === null) host.changed();
@@ -126,8 +113,7 @@ export async function popOut(tab: PopoutTab, fromWork = false, at: PopoutPositio
     if (windows.get(tab.tab) === tab) {
       windows.delete(tab.tab);
       if (task !== null) {
-        const home = workHomes.delete(tab.tab) ? workRestore : todoHost.restore;
-        home(task);
+        todoHost.restore(task);
       } else if (mail !== null) {
         mailHost.restore(mail.account, mail.id, tab.title);
       } else if (tab.content.kind === "group") {
@@ -160,7 +146,7 @@ export function reloadPopoutPreview(tab: string, replyTerminal: string | null) {
   return true;
 }
 
-// The page of a file window closed the file before it asked for the close or the restore, so only the restore has something to do for it: the file opens again in its pane. A diff, a definition and a database tab are kept by the screen, so the restore only shows them again.
+// The page of a file window closed the file before it asked for the close or the restore, so only the restore has something to do for it: the file opens again in its pane. A diff and a definition tab are kept by the screen, so the restore only shows them again.
 async function act(action: PopoutAction) {
   const entry = windows.get(action.tab);
   if (action.kind === "groupEdit") {
@@ -171,9 +157,8 @@ async function act(action: PopoutAction) {
     if (action.kind !== "close" && action.kind !== "restore") return;
     const { id } = entry.content;
     windows.delete(action.tab);
-    const home = workHomes.delete(action.tab) ? workRestore : todoHost.restore;
     await invoke("orca_popout_end", { tab: action.tab }).catch(todoHost.failed);
-    if (action.kind === "restore") home(id);
+    if (action.kind === "restore") todoHost.restore(id);
     else todoHost.closed(id);
     return;
   }
@@ -205,10 +190,6 @@ async function act(action: PopoutAction) {
     if (entry !== undefined) host.place({ definition: action.tab, query: { ...action.query, tab: action.tab }, path: action.path, outside: action.outside, line: action.line, character: action.character });
     return;
   }
-  if (action.kind === "lost") {
-    if (entry !== undefined) host.lost(action.connection, action.error);
-    return;
-  }
   if (action.kind === "openFile") {
     if (entry !== undefined) host.openFile(entry, action.path, action.relative);
     return;
@@ -236,28 +217,12 @@ async function act(action: PopoutAction) {
     }
     return;
   }
-  if (action.kind === "openDatabaseTable") {
-    if (entry !== undefined) host.openDatabaseTable(entry, action.connection, action.name, action.database, action.table);
-    return;
-  }
-  if (action.kind === "openDatabaseQuery") {
-    if (entry !== undefined) host.openDatabaseQuery(entry, action.connection, action.name, action.database);
-    return;
-  }
-  if (action.kind === "databaseGone") {
-    if (entry !== undefined) host.databaseGone(action.connection);
-    return;
-  }
   if (action.kind === "openJira") {
     if (entry !== undefined) host.openJira(entry, action.key, action.boardId);
     return;
   }
   if (action.kind === "openJiraNew") {
     if (entry !== undefined) host.openJiraNew(entry, action.boardId, action.sprintId);
-    return;
-  }
-  if (action.kind === "openTodo") {
-    if (entry !== undefined) host.openTodo(entry, action.id);
     return;
   }
   if (action.kind === "lspChanged") {
@@ -342,7 +307,6 @@ function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | unde
     if (now === undefined) continue;
     if (now === null) {
       windows.delete(id);
-      workHomes.delete(id);
       invoke("orca_popout_end", { tab: id }).catch(host.failed);
     } else if (!same(now, entry)) {
       windows.delete(id);
@@ -372,10 +336,6 @@ export function initTodoPopout(screen: TodoPopoutHost) {
 
 export function initMailPopout(screen: MailPopoutHost) {
   mailHost = screen;
-}
-
-export function initWorkTodoPopout(restore: (id: string) => void) {
-  workRestore = restore;
 }
 
 export function initPopout(screen: PopoutHost) {

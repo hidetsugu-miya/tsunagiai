@@ -1,4 +1,3 @@
-import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
@@ -14,7 +13,6 @@ import { $, tag } from "./dom.js";
 import { CLOSE_SVG, COLUMNS_SVG, ROWS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
-import { closeDatabaseTab, databaseTabsOf, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
@@ -24,9 +22,8 @@ import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel }
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
-import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
+import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon } from "./orca-status.js";
 import { hideTerminals, type Placement, showTerminals } from "./orca-terminal.js";
-import { closeTodoTab, openTodoTab, showTodoTabs, todoTabsOf, todoTitleOf } from "./orca-todo.js";
 
 const OWNER = "orca-popout";
 
@@ -37,7 +34,7 @@ export interface GroupWindowHost {
 
 interface WorkTab {
   id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition" | "database" | "jira" | "todo";
+  kind: "claude" | "plain" | "file" | "diff" | "definition" | "jira";
   status: OrcaStatus;
   label: string;
   title: string;
@@ -245,24 +242,6 @@ function workTabs(): WorkTab[] {
       });
     }
 
-    for (const db of databaseTabsOf(ref.environment, ref.projectKey)) {
-      if (byId.has(db.id)) continue;
-      byId.add(db.id);
-      result.push({
-        id: db.id,
-        kind: "database",
-        status: "done",
-        label: "",
-        title: db.title,
-        handle: null,
-        path: fallbackPath,
-        where: fallbackWhere,
-        environment: ref.environment,
-        projectKey: ref.projectKey,
-        projectName: pName,
-      });
-    }
-
     for (const j of jiraTabsOf(ref.environment, ref.projectKey)) {
       if (byId.has(j.id)) continue;
       byId.add(j.id);
@@ -281,23 +260,6 @@ function workTabs(): WorkTab[] {
       });
     }
 
-    for (const td of todoTabsOf(ref.environment, ref.projectKey)) {
-      if (byId.has(td.id)) continue;
-      byId.add(td.id);
-      result.push({
-        id: td.id,
-        kind: "todo",
-        status: "done",
-        label: "",
-        title: todoTitleOf(td),
-        handle: null,
-        path: fallbackPath,
-        where: fallbackWhere,
-        environment: ref.environment,
-        projectKey: ref.projectKey,
-        projectName: pName,
-      });
-    }
   }
 
   trackSeen(result);
@@ -371,18 +333,8 @@ async function closeWorkTab(t: WorkTab) {
     draw();
     return;
   }
-  if (t.kind === "database") {
-    closeDatabaseTab(t.id);
-    draw();
-    return;
-  }
   if (t.kind === "jira") {
     closeJiraTab(t.id);
-    draw();
-    return;
-  }
-  if (t.kind === "todo") {
-    closeTodoTab(t.id);
     draw();
     return;
   }
@@ -544,9 +496,7 @@ function tabIcon(t: WorkTab) {
   if (t.kind === "file") return t.outside ? lockIcon() : fileIcon();
   if (t.kind === "diff") return diffIcon();
   if (t.kind === "definition") return definitionIcon();
-  if (t.kind === "database") return databaseIcon();
   if (t.kind === "jira") return ticketIcon();
-  if (t.kind === "todo") return todoIcon();
   return statusIcon(t.status, t.label);
 }
 
@@ -651,9 +601,7 @@ function draw() {
   const editorPlacements: { id: string; host: HTMLElement }[] = [];
   const diffPlacements: { id: string; host: HTMLElement }[] = [];
   const defPlacements: { id: string; host: HTMLElement }[] = [];
-  const dbPlacements: { id: string; host: HTMLElement }[] = [];
   const jiraPlacements: { id: string; host: HTMLElement }[] = [];
-  const todoPlacements: { id: string; host: HTMLElement }[] = [];
   const seenHandles = new Set<string>();
 
   const panes = layout?.root ? panesOf(layout.root) : tabs[0] ? [{ kind: "pane" as const, id: "p1", tabs: tabs.map((t) => t.id), selected: tabs[0].id }] : [];
@@ -676,9 +624,7 @@ function draw() {
         if (t.kind === "file") editorPlacements.push({ id: t.id, host: edHost });
         else if (t.kind === "diff") diffPlacements.push({ id: t.id, host: edHost });
         else if (t.kind === "definition") defPlacements.push({ id: t.id, host: edHost });
-        else if (t.kind === "database") dbPlacements.push({ id: t.id, host: edHost });
         else if (t.kind === "jira") jiraPlacements.push({ id: t.id, host: edHost });
-        else if (t.kind === "todo") todoPlacements.push({ id: t.id, host: edHost });
       }
     }
   }
@@ -691,9 +637,7 @@ function draw() {
   showEditors(editorPlacements);
   showDiffs(diffPlacements);
   showDefinitions(defPlacements);
-  showDatabaseTabs(dbPlacements);
   showJiraTabs(jiraPlacements);
-  showTodoTabs(todoPlacements);
   host.syncRightPane();
 }
 
@@ -861,34 +805,6 @@ export function openGroupDiff(path: string, relative: string, commit: DiffCommit
   selectTab(id);
 }
 
-export function openGroupDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
-  const place = groupActivePlace();
-  if (place === null) return;
-  const id = openTable(place.environment, place.project, profile, database, table).tab.id;
-  selectTab(id);
-}
-
-export function openGroupDatabaseQuery(profile: DatabaseProfileView, database: string) {
-  const place = groupActivePlace();
-  if (place === null) return;
-  const id = openQuery(place.environment, place.project, profile, database).id;
-  selectTab(id);
-}
-
-export function closeGroupDatabaseConnection(connection: string) {
-  if (groupTab === null) return;
-  let changed = false;
-  for (const ref of groupTab.content.projects) {
-    for (const tab of databaseTabsOf(ref.environment, ref.projectKey)) {
-      if (tab.connection === connection) {
-        closeDatabaseTab(tab.id);
-        changed = true;
-      }
-    }
-  }
-  if (changed) draw();
-}
-
 export function openGroupJira(key: string, boardId: number) {
   const place = groupActivePlace();
   if (place === null) return;
@@ -900,13 +816,6 @@ export function openGroupJiraNew(boardId: number, sprintId: number | null) {
   const place = groupActivePlace();
   if (place === null) return;
   const id = openNewJiraTab(place.environment, place.project, boardId, sprintId).id;
-  selectTab(id);
-}
-
-export function openGroupTodo(taskId: string) {
-  const place = groupActivePlace();
-  if (place === null) return;
-  const id = openTodoTab(place.environment, place.project, taskId).id;
   selectTab(id);
 }
 

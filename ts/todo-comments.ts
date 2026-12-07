@@ -97,7 +97,7 @@ function draftOf(taskId: string) {
   return draft;
 }
 
-// The detail of the Todo screen, the window of a task and a tab of the Orca work pane (A-49) each draw one; a task drawn in two of them keeps the later.
+// The detail of the Todo screen, and the window of a task each draw one; a task drawn in two of them keeps the later.
 interface View {
   taskId: string;
   projectId: string;

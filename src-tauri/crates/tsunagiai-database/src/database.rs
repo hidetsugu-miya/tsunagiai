@@ -3,7 +3,6 @@
 //! The keychain is behind `PasswordStore` so that the flows can be tried without it.
 
 pub mod csv;
-pub mod favorites;
 pub mod masks;
 pub mod mysql;
 pub mod query;

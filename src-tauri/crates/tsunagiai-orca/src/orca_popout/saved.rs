@@ -1,7 +1,7 @@
 //! A-46, T-11, M-15 (#1895): the windows that are in a window of their own when the app ends are made again when it starts.
 //!
 //! The list is read once, at the start of the app: a write before the windows are made again would otherwise replace it with an empty list.
-//! A diff, a definition and a database tab are never in it, because their conditions live in the memory of the screen.
+//! A diff and a definition tab are never in it, because their conditions live in the memory of the screen.
 //! A change is written 500 ms after the first one that no write has taken yet, not at each move of a window.
 //! The app's end freezes the list and writes what is left, so the windows that the end destroys are not taken out of it.
 //! A window leaves the list only by `orca_popout_end`.
@@ -125,7 +125,7 @@ pub struct Entry {
 fn restorable(content: &PopoutContent) -> bool {
     !matches!(
         content,
-        PopoutContent::Diff(_) | PopoutContent::Definition(_) | PopoutContent::Database(_)
+        PopoutContent::Diff(_) | PopoutContent::Definition(_)
     )
 }
 
@@ -358,9 +358,7 @@ mod tests {
     use super::*;
     use crate::{
         orca::OrcaStatus,
-        orca_popout::{
-            PopoutDatabase, PopoutDiff, PopoutGroup, PopoutMail, PopoutTerminal, PopoutTodo,
-        },
+        orca_popout::{PopoutDiff, PopoutGroup, PopoutMail, PopoutTerminal, PopoutTodo},
         orca_selection::OrcaProjectRef,
     };
 
@@ -421,21 +419,6 @@ mod tests {
                 path: "/work/a".into(),
                 relative: "a.rs".into(),
                 commit: None,
-            }),
-        )
-    }
-
-    fn database() -> PopoutTab {
-        tab(
-            "db:1",
-            PopoutContent::Database(PopoutDatabase {
-                connection: "c".into(),
-                name: "n".into(),
-                database: "d".into(),
-                table: None,
-                tab: "sql".into(),
-                page: 0,
-                sql: String::new(),
             }),
         )
     }
@@ -531,7 +514,8 @@ mod tests {
         let rows = serde_json::json!([
             good,
             entry(diff(), None, false),
-            entry(database(), None, true),
+            // A kind that no version writes any more is a row that cannot be read, and the rest of the list is kept.
+            {"tab": {"tab": "db:1", "project": "proj_a", "title": "t", "status": "done", "label": "", "environment": null, "files": null, "content": {"kind": "database", "connection": "c"}}, "frame": null, "pinned": true},
             entry(empty_id, None, false),
             entry(shell("orca:a"), Some(frame(5.0, 5.0)), true),
             "text",
@@ -709,7 +693,6 @@ mod tests {
         );
         assert!(book.upsert(shell("orca:a"), Some(frame(3.0, 2.0)), true));
         assert!(!book.upsert(diff(), None, false));
-        assert!(!book.upsert(database(), None, false));
         assert_eq!(book.entries.len(), 1);
         assert_eq!(book.entries[0].frame, Some(frame(3.0, 2.0)));
     }

@@ -16,7 +16,7 @@ import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
 import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices } from "./todo-comments.js";
-import { closeTab, drawOrcaTodo, editingField, isDraftTab, openTab, orcaTodoWanted, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
+import { closeTab, editingField, isDraftTab, openTab, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
 import { renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
 import { cancelTodoReload, scheduleTodoReload } from "./todo-write.js";
@@ -131,7 +131,6 @@ export function clearTodoForSwitch() {
   $("todo-detail").replaceChildren();
   delete $("todo-detail").dataset.task;
   layoutPanes();
-  drawOrcaTodo();
 }
 
 export function showTokenForm(provider?: TodoProvider) {
@@ -279,13 +278,13 @@ function lookTask(entry: PopoutTab): PopoutTab | null | undefined {
 export function renderTodo() {
   if (owner) return owner.render();
   todoState.undrawn = false;
-  // Another screen is shown (the Orca screen draws the tasks too, A-49): the screen is drawn when it is shown again, by the load that comes with it.
+  // Another screen is shown: the screen is drawn when it is shown again, by the load that comes with it.
   if (currentScreen() !== "todo" && $("todo").hidden) {
     pruneTabs();
     // The projects are in the left menu, which every screen shows.
     if (todoState.todo) renderProjects();
     syncTodoPopouts(lookTask);
-    return drawOrcaTodo();
+    return;
   }
   if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
   pruneTabs();
@@ -293,7 +292,6 @@ export function renderTodo() {
   renderList();
   renderSide();
   syncTodoPopouts(lookTask);
-  drawOrcaTodo();
 }
 
 // The card that says the list is the last one fetched (A-28, `setNotice`): a warning, drawn while the Todo screen is shown.
@@ -325,9 +323,9 @@ export async function loadTodo(quiet = false, withDone = true) {
     const data = await invoke("todoist_load", { withDone: withDone || todoState.doneStale });
     quietFails = 0;
     if (data && !data.offline) todoState.doneStale = false;
-    // Not while a change is in flight: the reload after the last one draws. The Orca screen reads the tasks as the Todo screen does while it shows them (A-49).
+    // Not while a change is in flight: the reload after the last one draws.
     const here = currentScreen() === "todo" || !$("todo").hidden;
-    if (seq !== todoState.seq || (!here && !orcaTodoWanted()) || todoState.writes) return false;
+    if (seq !== todoState.seq || !here || todoState.writes) return false;
     if (data === null) {
       showTokenForm();
       return true;
@@ -412,7 +410,7 @@ export async function ensureTodoData() {
   return true;
 }
 
-// Takes the token form away, because the timed read skips while it is up and the Orca screen's tasks would stop (A-49).
+// Takes the token form away, because the timed read skips while it is up.
 export async function verifyTodoistToken(): Promise<boolean> {
   const seq = ++todoState.seq;
   const data = await invoke("todoist_load", { withDone: true });
@@ -440,8 +438,8 @@ async function refreshTodo() {
   refreshingTodo = true;
   try {
     // Not while the token form is up: a load would read the keychain and draw the form again, dropping what is typed in it.
-    // Another screen than Todo reads the tasks for the count only, except the Orca screen while it shows them (A-49).
-    if (currentScreen() === "todo" || !$("todo").hidden || orcaTodoWanted()) {
+    // Another screen than Todo reads the tasks for the count only.
+    if (currentScreen() === "todo" || !$("todo").hidden) {
       if ($("todo-token").hidden) await loadTodo(true, false);
     } else await loadTodoCount();
     // The windows of tasks read what this read kept (T-11), so they call Todoist no more than this screen does.

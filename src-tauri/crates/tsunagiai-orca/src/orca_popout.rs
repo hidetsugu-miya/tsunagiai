@@ -2,7 +2,7 @@
 //!
 //! The window has no permission of its own: what it does goes through the commands here, and what the two pages tell each other goes through channels, which need no `event` permission.
 //! The red button is stopped here and left to the screen (or, for a file, to the page that holds its text and its save), so the tab is closed as the × of its pane closes it.
-//! A diff, a definition and a database tab are held by their conditions (`PopoutDiff`, `PopoutDefinition`, `PopoutDatabase`): the page of the window reads them again, and the screen keeps its own copy of the tab in memory.
+//! A diff and a definition tab are held by their conditions (`PopoutDiff`, `PopoutDefinition`): the page of the window reads them again, and the screen keeps its own copy of the tab in memory.
 //! A window that the screen cannot be asked about (no channel, or a send that failed) is destroyed.
 //! The table is held in memory only. The windows that are open when the app ends are kept apart (`saved.rs`, #1895), and the first `orca_popout_main` of a run makes them again with no focus taken.
 
@@ -88,20 +88,6 @@ pub struct PopoutDiff {
     pub commit: Option<PopoutCommit>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct PopoutDatabase {
-    pub connection: String,
-    pub name: String,
-    pub database: String,
-    pub table: Option<String>,
-    pub tab: String,
-    pub page: u32,
-    pub sql: String,
-}
-
 /// The task of Todoist that a task's tab (T-11) shows: its id, which Todoist makes of ASCII letters and digits (`valid_id` of `todoist.rs`). The tab's id is `todo:{id}`, its project is `todo` and it has no environment.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -148,7 +134,6 @@ pub enum PopoutContent {
     File(PopoutFile),
     Diff(PopoutDiff),
     Definition(PopoutDefinition),
-    Database(PopoutDatabase),
     Todo(PopoutTodo),
     Mail(PopoutMail),
     Group(PopoutGroup),
@@ -222,11 +207,6 @@ pub enum PopoutAction {
         line: u32,
         character: u32,
     },
-    Lost {
-        tab: String,
-        connection: String,
-        error: String,
-    },
     OpenFile {
         tab: String,
         path: String,
@@ -261,23 +241,6 @@ pub enum PopoutAction {
         from: String,
         to: String,
     },
-    OpenDatabaseTable {
-        tab: String,
-        connection: String,
-        name: String,
-        database: String,
-        table: String,
-    },
-    OpenDatabaseQuery {
-        tab: String,
-        connection: String,
-        name: String,
-        database: String,
-    },
-    DatabaseGone {
-        tab: String,
-        connection: String,
-    },
     OpenJira {
         tab: String,
         key: String,
@@ -293,10 +256,6 @@ pub enum PopoutAction {
         #[cfg_attr(test, ts(type = "number | null"))]
         #[serde(rename = "sprintId")]
         sprint_id: Option<u64>,
-    },
-    OpenTodo {
-        tab: String,
-        id: String,
     },
     LspChanged {
         tab: String,
@@ -424,13 +383,6 @@ fn check_mail_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_connection_name(name: &str) -> Result<(), String> {
-    if name.len() > MAX_TEXT || name.chars().any(char::is_control) {
-        return Err("接続の名前が正しくありません".into());
-    }
-    Ok(())
-}
-
 fn check_commit(c: &PopoutCommit) -> Result<(), String> {
     check_text("コミット", &c.id)?;
     check_text("コミット", &c.short_id)?;
@@ -523,22 +475,6 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 return Err("メールのタブが正しくありません".into());
             }
         }
-        PopoutContent::Database(d) => {
-            check_text("接続", &d.connection)?;
-            check_text("データベース", &d.database)?;
-            check_connection_name(&d.name)?;
-            if let Some(table) = &d.table {
-                check_text("テーブル", table)?;
-            }
-            if !matches!(d.tab.as_str(), "records" | "structure" | "sql")
-                || (d.table.is_none() && d.tab != "sql")
-            {
-                return Err("テーブルのタブが正しくありません".into());
-            }
-            if d.sql.len() > MAX_SQL_TEXT {
-                return Err("SQL が大きすぎます".into());
-            }
-        }
         PopoutContent::Group(g) => {
             check_text("グループ", &g.group_id)?;
             if tab.tab != g.group_id {
@@ -583,7 +519,6 @@ fn check_group_color(color: &str) -> Result<(), String> {
 
 /// What `lsp_definition` takes.
 const MAX_DEFINITION_TEXT: usize = 1024 * 1024;
-const MAX_SQL_TEXT: usize = 1024 * 1024;
 
 /// A window shows one file, so it asks nothing of another file (and, for a file outside the worktree, only of the server that gave it).
 fn check_definition(tab: &PopoutTab, query: &PopoutDefinition) -> Result<(), String> {
@@ -657,7 +592,7 @@ impl Table {
         (!slot.ended).then_some(PopoutAction::Restore { tab: slot.tab.tab })
     }
 
-    /// The channels of the pages that can show Todo: every window but a mail thread's (a task's window, T-11, and the right pane of a development-screen tab, A-49).
+    /// The channels of the pages that show Todo: the windows of a task (T-11).
     fn todo_pages(&self) -> Vec<Channel<PopoutPage>> {
         self.slots
             .values()
@@ -697,22 +632,6 @@ impl Table {
             line,
             character,
         })
-    }
-
-    /// The text is cut to what a card shows.
-    fn lost_of(&self, label: &str, connection: &str, error: &str) -> Result<PopoutAction, String> {
-        let slot = self
-            .slots
-            .get(label)
-            .ok_or("このウィンドウにタブがありません")?;
-        match &slot.tab.content {
-            PopoutContent::Database(d) if d.connection == connection => Ok(PopoutAction::Lost {
-                tab: slot.tab.tab.clone(),
-                connection: connection.to_owned(),
-                error: error.chars().take(MAX_TEXT).collect(),
-            }),
-            _ => Err("このウィンドウの接続ではありません".into()),
-        }
     }
 
     fn dev_slot(&self, label: &str) -> Result<&Slot, String> {
@@ -858,56 +777,6 @@ impl Table {
         })
     }
 
-    fn open_database_table_of(
-        &self,
-        label: &str,
-        connection: String,
-        name: String,
-        database: String,
-        table: String,
-    ) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        check_text("接続", &connection)?;
-        check_connection_name(&name)?;
-        check_text("データベース", &database)?;
-        check_text("テーブル", &table)?;
-        Ok(PopoutAction::OpenDatabaseTable {
-            tab: slot.tab.tab.clone(),
-            connection,
-            name,
-            database,
-            table,
-        })
-    }
-
-    fn open_database_query_of(
-        &self,
-        label: &str,
-        connection: String,
-        name: String,
-        database: String,
-    ) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        check_text("接続", &connection)?;
-        check_connection_name(&name)?;
-        check_text("データベース", &database)?;
-        Ok(PopoutAction::OpenDatabaseQuery {
-            tab: slot.tab.tab.clone(),
-            connection,
-            name,
-            database,
-        })
-    }
-
-    fn database_gone_of(&self, label: &str, connection: String) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        check_text("接続", &connection)?;
-        Ok(PopoutAction::DatabaseGone {
-            tab: slot.tab.tab.clone(),
-            connection,
-        })
-    }
-
     fn open_jira_of(
         &self,
         label: &str,
@@ -934,15 +803,6 @@ impl Table {
             tab: slot.tab.tab.clone(),
             board_id,
             sprint_id,
-        })
-    }
-
-    fn open_todo_of(&self, label: &str, id: String) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        check_task_id(&id)?;
-        Ok(PopoutAction::OpenTodo {
-            tab: slot.tab.tab.clone(),
-            id,
         })
     }
 
@@ -976,7 +836,7 @@ impl Table {
         top: Vec<String>,
         bottom: Vec<String>,
     ) -> Result<PopoutAction, String> {
-        const RAIL_MODES: [&str; 6] = ["files", "history", "server", "database", "jira", "todo"];
+        const RAIL_MODES: [&str; 4] = ["files", "history", "server", "jira"];
         let slot = self.dev_slot(label)?;
         let mut seen = [false; RAIL_MODES.len()];
         for mode in top.iter().chain(bottom.iter()) {
@@ -1318,7 +1178,7 @@ pub fn orca_popout_reload_preview(
 }
 
 fn reads_todo(tab: &PopoutTab) -> bool {
-    !matches!(tab.content, PopoutContent::Mail(_))
+    matches!(tab.content, PopoutContent::Todo(_))
 }
 
 #[tauri::command]
@@ -1419,20 +1279,6 @@ pub fn orca_popout_place(
 }
 
 #[tauri::command]
-pub fn orca_popout_lost(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    connection: String,
-    error: String,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは知らせられません".into());
-    }
-    let action = state.table().lost_of(window.label(), &connection, &error);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
 pub fn orca_popout_open_file(
     window: WebviewWindow,
     state: State<'_, Popouts>,
@@ -1528,55 +1374,6 @@ pub fn orca_popout_file_moved(
 }
 
 #[tauri::command]
-pub fn orca_popout_open_database_table(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    connection: String,
-    name: String,
-    database: String,
-    table: String,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは開けません".into());
-    }
-    let action =
-        state
-            .table()
-            .open_database_table_of(window.label(), connection, name, database, table);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
-pub fn orca_popout_open_database_query(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    connection: String,
-    name: String,
-    database: String,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは開けません".into());
-    }
-    let action = state
-        .table()
-        .open_database_query_of(window.label(), connection, name, database);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
-pub fn orca_popout_database_gone(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    connection: String,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは知らせられません".into());
-    }
-    let action = state.table().database_gone_of(window.label(), connection);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
 pub fn orca_popout_open_jira(
     window: WebviewWindow,
     state: State<'_, Popouts>,
@@ -1603,19 +1400,6 @@ pub fn orca_popout_open_jira_new(
     let action = state
         .table()
         .open_jira_new_of(window.label(), board_id, sprint_id);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
-pub fn orca_popout_open_todo(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    id: String,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは開けません".into());
-    }
-    let action = state.table().open_todo_of(window.label(), id);
     tell_screen(&state, action)
 }
 
@@ -2092,9 +1876,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_mail_threads_window_cannot_show_todo() {
-        assert!(reads_todo(&tab("orca:t1", "t1")));
-        assert!(reads_todo(&file_tab(None)));
+    fn only_a_tasks_window_is_told_that_todo_was_read() {
+        assert!(!reads_todo(&tab("orca:t1", "t1")));
+        assert!(!reads_todo(&file_tab(None)));
         assert!(reads_todo(&todo_tab("k1")));
         assert!(!reads_todo(&mail_tab("a@example.com", "t1")));
     }
@@ -2151,27 +1935,6 @@ mod tests {
             environment: Some("Studio".into()),
             files: Some(files()),
             content: PopoutContent::Definition(question()),
-        }
-    }
-
-    fn database(table: Option<&str>, tab: &str) -> PopoutTab {
-        PopoutTab {
-            tab: "database:3".into(),
-            project: "proj_a".into(),
-            title: "orders · shop".into(),
-            status: OrcaStatus::Done,
-            label: String::new(),
-            environment: None,
-            files: Some(files()),
-            content: PopoutContent::Database(PopoutDatabase {
-                connection: "p1".into(),
-                name: "shop".into(),
-                database: "shop".into(),
-                table: table.map(str::to_owned),
-                tab: tab.into(),
-                page: 2,
-                sql: "select 1\nfrom t".into(),
-            }),
         }
     }
 
@@ -2278,35 +2041,10 @@ mod tests {
     }
 
     #[test]
-    fn a_database_tab_names_a_table_tab_or_the_sql_of_its_database() {
-        assert!(check(&database(Some("orders"), "records")).is_ok());
-        assert!(check(&database(Some("orders"), "structure")).is_ok());
-        assert!(check(&database(Some("orders"), "sql")).is_ok());
-        assert!(check(&database(None, "sql")).is_ok());
-        assert!(check(&database(None, "records")).is_err());
-        assert!(check(&database(Some("orders"), "other")).is_err());
-        assert!(check(&database(Some(""), "records")).is_err());
-        let mut long = database(None, "sql");
-        if let PopoutContent::Database(d) = &mut long.content {
-            d.sql = "x".repeat(MAX_SQL_TEXT + 1);
-        }
-        assert!(check(&long).is_err());
-        let mut nameless = database(None, "sql");
-        if let PopoutContent::Database(d) = &mut nameless.content {
-            d.connection = String::new();
-        }
-        assert!(check(&nameless).is_err());
-    }
-
-    #[test]
     fn the_new_kinds_travel_as_the_screen_writes_them() {
         let text = r#"{"tab":"diff:2","project":"proj_a","title":"main.rs","status":"done","label":"","environment":null,"files":{"path":"/work/a","label":"a ・ main","branch":"main"},"content":{"kind":"diff","path":"/work/a","relative":"src/main.rs","commit":{"id":"abc123","shortId":"abc","parentId":"def456","oldRelative":null}}}"#;
         let read: PopoutTab = serde_json::from_str(text).unwrap();
         assert_eq!(read, diff_tab(Some(commit())));
-        assert_eq!(serde_json::to_string(&read).unwrap(), text);
-        let text = r#"{"tab":"database:3","project":"proj_a","title":"orders · shop","status":"done","label":"","environment":null,"files":{"path":"/work/a","label":"a ・ main","branch":"main"},"content":{"kind":"database","connection":"p1","name":"shop","database":"shop","table":"orders","tab":"records","page":2,"sql":"select 1\nfrom t"}}"#;
-        let read: PopoutTab = serde_json::from_str(text).unwrap();
-        assert_eq!(read, database(Some("orders"), "records"));
         assert_eq!(serde_json::to_string(&read).unwrap(), text);
         let definition = serde_json::to_value(definition_tab()).unwrap();
         assert_eq!(definition["content"]["kind"], "definition");
@@ -2343,32 +2081,6 @@ mod tests {
         assert!(table
             .place_of("tab-9", "src/lib.rs".into(), false, 0, 0)
             .is_err());
-    }
-
-    #[test]
-    fn a_lost_connection_is_told_only_for_the_connection_of_the_tab_of_the_window() {
-        let mut table = Table::default();
-        table.open(database(Some("orders"), "records")).unwrap();
-        table.open(tab("orca:t1", "t1")).unwrap();
-        let lost = table.lost_of("tab-1", "p1", "切れました").unwrap();
-        assert_eq!(
-            lost,
-            PopoutAction::Lost {
-                tab: "database:3".into(),
-                connection: "p1".into(),
-                error: "切れました".into()
-            }
-        );
-        assert!(table.lost_of("tab-1", "p2", "x").is_err());
-        assert!(table.lost_of("tab-2", "p1", "x").is_err());
-        assert!(table.lost_of("tab-9", "p1", "x").is_err());
-        let PopoutAction::Lost { error, .. } = table
-            .lost_of("tab-1", "p1", &"あ".repeat(MAX_TEXT + 10))
-            .unwrap()
-        else {
-            panic!("not a Lost");
-        };
-        assert_eq!(error.chars().count(), MAX_TEXT);
     }
 
     #[test]
@@ -2537,7 +2249,7 @@ mod tests {
     }
 
     #[test]
-    fn right_pane_database_jira_and_todo_actions_validate_inputs_and_refuse_todo_windows() {
+    fn right_pane_jira_actions_validate_inputs_and_refuse_todo_windows() {
         let mut table = Table::default();
         let mut no_files = tab("orca:t1", "t1");
         no_files.files = None;
@@ -2553,113 +2265,6 @@ mod tests {
             content: PopoutContent::Todo(PopoutTodo { id: "k1".into() }),
         };
         table.open(todo_tab).unwrap();
-
-        let db_table = table
-            .open_database_table_of(
-                "tab-1",
-                "p1".into(),
-                "Local MySQL".into(),
-                "shop".into(),
-                "orders".into(),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(&db_table).unwrap(),
-            serde_json::json!({
-                "kind": "openDatabaseTable",
-                "tab": "orca:t1",
-                "connection": "p1",
-                "name": "Local MySQL",
-                "database": "shop",
-                "table": "orders",
-            })
-        );
-        assert!(table
-            .open_database_table_of(
-                "tab-2",
-                "p1".into(),
-                "Local".into(),
-                "shop".into(),
-                "orders".into()
-            )
-            .is_err());
-        assert!(table
-            .open_database_table_of(
-                "tab-99",
-                "p1".into(),
-                "Local".into(),
-                "shop".into(),
-                "orders".into()
-            )
-            .is_err());
-        assert!(table
-            .open_database_table_of(
-                "tab-1",
-                "".into(),
-                "Local".into(),
-                "shop".into(),
-                "orders".into()
-            )
-            .is_err());
-        assert!(table
-            .open_database_table_of(
-                "tab-1",
-                "p1".into(),
-                "a\nb".into(),
-                "shop".into(),
-                "orders".into()
-            )
-            .is_err());
-        assert!(table
-            .open_database_table_of(
-                "tab-1",
-                "p1".into(),
-                "Local".into(),
-                "".into(),
-                "orders".into()
-            )
-            .is_err());
-        assert!(table
-            .open_database_table_of(
-                "tab-1",
-                "p1".into(),
-                "Local".into(),
-                "shop".into(),
-                "".into()
-            )
-            .is_err());
-
-        let db_query = table
-            .open_database_query_of("tab-1", "p1".into(), "".into(), "shop".into())
-            .unwrap();
-        assert_eq!(
-            serde_json::to_value(&db_query).unwrap(),
-            serde_json::json!({
-                "kind": "openDatabaseQuery",
-                "tab": "orca:t1",
-                "connection": "p1",
-                "name": "",
-                "database": "shop",
-            })
-        );
-        assert!(table
-            .open_database_query_of("tab-2", "p1".into(), "Local".into(), "shop".into())
-            .is_err());
-        assert!(table
-            .open_database_query_of("tab-1", "p1".into(), "Local".into(), "a\tb".into())
-            .is_err());
-
-        let db_gone = table.database_gone_of("tab-1", "p1".into()).unwrap();
-        assert_eq!(
-            serde_json::to_value(&db_gone).unwrap(),
-            serde_json::json!({
-                "kind": "databaseGone",
-                "tab": "orca:t1",
-                "connection": "p1",
-            })
-        );
-        assert!(table.database_gone_of("tab-2", "p1".into()).is_err());
-        assert!(table.database_gone_of("tab-1", "".into()).is_err());
 
         let jira = table.open_jira_of("tab-1", "APP-101".into(), 7).unwrap();
         assert_eq!(
@@ -2697,20 +2302,6 @@ mod tests {
             })
         );
         assert!(table.open_jira_new_of("tab-2", 7, None).is_err());
-
-        let todo = table.open_todo_of("tab-1", "abc123".into()).unwrap();
-        assert_eq!(
-            serde_json::to_value(&todo).unwrap(),
-            serde_json::json!({
-                "kind": "openTodo",
-                "tab": "orca:t1",
-                "id": "abc123",
-            })
-        );
-        assert!(table.open_todo_of("tab-2", "abc123".into()).is_err());
-        for bad in ["", "a-b", "a/b", &"a".repeat(MAX_TASK_ID + 1)] {
-            assert!(table.open_todo_of("tab-1", bad.into()).is_err(), "{bad}");
-        }
     }
 
     fn mail_tab(account: &str, id: &str) -> PopoutTab {
@@ -2818,17 +2409,7 @@ mod tests {
         assert!(table
             .open_file_of(&label, "/work/a".into(), "a.rs".into())
             .is_err());
-        assert!(table.open_todo_of(&label, "abc123".into()).is_err());
         assert!(table.open_jira_of(&label, "APP-1".into(), 1).is_err());
-        assert!(table
-            .open_database_table_of(
-                &label,
-                "p1".into(),
-                "Local".into(),
-                "shop".into(),
-                "orders".into()
-            )
-            .is_err());
         assert!(table.lsp_changed_of(&label, None, "proj_a".into()).is_err());
         assert!(table
             .lsp_started_of(&label, Some("t:l".into()), Some("h1".into()), None)
@@ -2988,7 +2569,7 @@ mod tests {
         );
         assert!(check(&valid).is_ok());
         assert!(has_document(&valid.content));
-        assert!(reads_todo(&valid));
+        assert!(!reads_todo(&valid));
 
         let solo = group_tab("solo:/proj_a", None, vec![proj_a.clone()]);
         assert!(check(&solo).is_ok());
@@ -3165,13 +2746,13 @@ mod tests {
         assert_eq!(
             table.rail_set_of(
                 &shell,
-                vec!["files".into(), "database".into()],
-                vec!["todo".into()],
+                vec!["files".into(), "jira".into()],
+                vec!["server".into()],
             ),
             Ok(PopoutAction::RailSet {
                 tab: "orca:t1".into(),
-                top: vec!["files".into(), "database".into()],
-                bottom: vec!["todo".into()],
+                top: vec!["files".into(), "jira".into()],
+                bottom: vec!["server".into()],
             })
         );
         assert!(table

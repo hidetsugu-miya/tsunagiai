@@ -2,7 +2,7 @@
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import { tag } from "./dom.js";
 import { setNotice } from "./error-card.js";
-import { BOOKMARK_SVG, CHEVRON_SVG, CLOSE_SVG, CODE_SVG, DATABASE_SVG, DELETE_SVG, EDIT_SVG } from "./icons.js";
+import { CHEVRON_SVG, CLOSE_SVG, CODE_SVG, DATABASE_SVG, DELETE_SVG, EDIT_SVG } from "./icons.js";
 import { openMenu } from "./menu.js";
 
 export interface DatabaseNode {
@@ -29,15 +29,8 @@ export interface Selected {
   table: string | null;
 }
 
-export interface FavoriteNode {
-  profile: DatabaseProfileView;
-  database: string;
-  table: string;
-}
-
 export interface SideState {
   connections: ConnectionNode[];
-  favorites?: FavoriteNode[];
   selected: Selected | null;
 }
 
@@ -47,8 +40,6 @@ export interface SideActions {
   pressTable: (profile: DatabaseProfileView, database: string, table: string) => void;
   newQuery?: (profile: DatabaseProfileView, database: string) => void;
   closeDatabase: (profile: DatabaseProfileView, database: string) => void;
-  pressFavorite?: (profile: DatabaseProfileView, database: string, table: string) => void;
-  favorite?: (profile: DatabaseProfileView, database: string, table: string, on: boolean) => void;
   edit?: (profile: DatabaseProfileView) => void;
   disconnect: (profile: DatabaseProfileView) => void;
   remove?: (profile: DatabaseProfileView, anchor: Element) => void;
@@ -56,19 +47,7 @@ export interface SideActions {
 
 const drawn = new WeakMap<HTMLElement, string>();
 
-function star(decorative: boolean) {
-  const mark = tag("span", "database-star", "★");
-  if (decorative) mark.setAttribute("aria-hidden", "true");
-  else {
-    mark.setAttribute("role", "img");
-    mark.setAttribute("aria-label", "お気に入り");
-  }
-  return mark;
-}
-
-const favoriteId = (id: string, database: string, table: string) => JSON.stringify([id, database, table]);
-
-function row(key: string, depth: number, pressed: boolean, expanded: boolean | null, icon: string | null, name: string, onclick: () => void, starred = false) {
+function row(key: string, depth: number, pressed: boolean, expanded: boolean | null, icon: string | null, name: string, onclick: () => void) {
   const button = tag("button", "database-btn");
   button.type = "button";
   button.dataset.key = key;
@@ -81,7 +60,6 @@ function row(key: string, depth: number, pressed: boolean, expanded: boolean | n
   const ic = tag("span", "database-ic");
   if (icon) ic.innerHTML = icon;
   button.append(mark, ic, tag("span", "database-name", name));
-  if (starred) button.append(star(false));
   return button;
 }
 
@@ -101,7 +79,7 @@ function note(text: string, depth: number) {
   return line;
 }
 
-function databaseNodes(node: ConnectionNode, selected: Selected | null, favorites: Set<string> | null, actions: SideActions) {
+function databaseNodes(node: ConnectionNode, selected: Selected | null, actions: SideActions) {
   const id = node.profile.id;
   return node.databases.flatMap((db) => {
     const here = selected?.id === id && selected.database === db.name;
@@ -122,25 +100,15 @@ function databaseNodes(node: ConnectionNode, selected: Selected | null, favorite
     const out: Node[] = [button];
     if (db.expanded) {
       if (db.loading) out.push(note("読み込み中…", 2));
-      const { favorite } = actions;
       for (const table of db.tables) {
-        const on = favorites?.has(favoriteId(id, db.name, table)) ?? false;
-        const button = row(`${id}/d/${db.name}/t/${table}`, 2, here && selected?.table === table, null, null, table, () => actions.pressTable(node.profile, db.name, table), on);
-        if (favorite && favorites) {
-          const name = button.querySelector(".database-name")!;
-          button.oncontextmenu = (e) => {
-            e.preventDefault();
-            openMenu(name, [on ? { label: "お気に入りから外す", color: "", icon: CLOSE_SVG, current: false, pick: () => favorite(node.profile, db.name, table, false) } : { label: "お気に入りに追加", color: "", icon: BOOKMARK_SVG, current: false, pick: () => favorite(node.profile, db.name, table, true) }], { at: { x: e.clientX, y: e.clientY } });
-          };
-        }
-        out.push(button);
+        out.push(row(`${id}/d/${db.name}/t/${table}`, 2, here && selected?.table === table, null, null, table, () => actions.pressTable(node.profile, db.name, table)));
       }
     }
     return out;
   });
 }
 
-function itemNode(node: ConnectionNode, selected: Selected | null, favorites: Set<string> | null, actions: SideActions) {
+function itemNode(node: ConnectionNode, selected: Selected | null, actions: SideActions) {
   const profile = node.profile;
   const item = tag("div", "database-item");
   const button = row(profile.id, 0, selected?.id === profile.id && selected.database === null, node.expanded, DATABASE_SVG, profile.name, () => actions.pressConnection(profile));
@@ -165,38 +133,10 @@ function itemNode(node: ConnectionNode, selected: Selected | null, favorites: Se
       line.dataset.scriptNote = "";
       children.append(line);
     }
-    children.append(...databaseNodes(node, selected, favorites, actions));
+    children.append(...databaseNodes(node, selected, actions));
     item.append(children);
   }
   return item;
-}
-
-function favoriteSection(state: SideState, actions: SideActions): Node[] {
-  const list = state.favorites ?? [];
-  if (list.length === 0) return [];
-  const { pressFavorite, favorite } = actions;
-  const section = tag("div", "database-favorites");
-  section.setAttribute("role", "group");
-  section.setAttribute("aria-label", "お気に入り");
-  section.append(tag("p", "database-head", "お気に入り"));
-  for (const f of list) {
-    const button = tag("button", "database-btn database-fav");
-    button.type = "button";
-    button.dataset.key = `fav/${f.profile.id}/d/${f.database}/t/${f.table}`;
-    button.setAttribute("aria-pressed", String(state.selected?.id === f.profile.id && state.selected.database === f.database && state.selected.table === f.table));
-    button.onclick = () => pressFavorite?.(f.profile, f.database, f.table);
-    const name = tag("span", "database-name", f.table);
-    button.append(star(true), name, tag("span", "database-sub", `${f.database} · ${f.profile.name}`));
-    if (favorite) {
-      button.oncontextmenu = (e) => {
-        e.preventDefault();
-        openMenu(name, [{ label: "お気に入りから外す", color: "", icon: CLOSE_SVG, current: false, pick: () => favorite(f.profile, f.database, f.table, false) }], { at: { x: e.clientX, y: e.clientY } });
-      };
-    }
-    section.append(button);
-  }
-  section.append(tag("div", "database-sep"));
-  return [section];
 }
 
 // In place, not by drawing the box again: a script may write many lines in a second.
@@ -209,7 +149,6 @@ export function showScriptOutput(box: HTMLElement, id: string, line: string): bo
 
 const cards = new WeakMap<HTMLElement, Set<string>>();
 
-// The key holds the box, because the database screen and the Orca file pane each have a tree.
 function drawErrors(box: HTMLElement, state: SideState) {
   const errors = new Map<string, string>();
   for (const c of state.connections) {
@@ -230,8 +169,7 @@ export function drawDatabaseSide(box: HTMLElement, state: SideState, actions: Si
   drawErrors(box, state);
   const top = box.scrollTop;
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
-  const favorites = state.favorites === undefined ? null : new Set(state.favorites.map((f) => favoriteId(f.profile.id, f.database, f.table)));
-  box.replaceChildren(...favoriteSection(state, actions), ...state.connections.map((c) => itemNode(c, state.selected, favorites, actions)));
+  box.replaceChildren(...state.connections.map((c) => itemNode(c, state.selected, actions)));
   box.scrollTop = top;
   if (focused) box.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }

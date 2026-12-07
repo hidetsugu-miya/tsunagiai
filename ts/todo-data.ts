@@ -128,14 +128,6 @@ export const useTaskWindow = () => {
   taskWindow = true;
 };
 
-// The data is the Todo screen's own (read by `loadTodo`), so no second reader runs (A-49).
-let orcaTodo = { wanted: () => false, draw: () => {} };
-export const useOrcaTodo = (part: typeof orcaTodo) => {
-  orcaTodo = part;
-};
-export const orcaTodoWanted = () => orcaTodo.wanted();
-export const drawOrcaTodo = () => orcaTodo.draw();
-
 export function setTodoCount(tasks: TaskItem[]) {
   if (taskWindow) return;
   counted = tasks;
@@ -185,7 +177,7 @@ export function editingField() {
   if (a.matches(".proj-new-input")) return true;
   // The window of a task (T-11) has no list.
   if ($("todo-list")?.contains(a)) return a.matches(".row-edit");
-  return !!a.closest("#todo-detail, .orca-todo-detail") && a.matches("textarea, input:not([type=checkbox])") && ((a.dataset.field !== "sub" && a.dataset.field !== "comment") || (a as HTMLInputElement).value !== "");
+  return !!a.closest("#todo-detail") && a.matches("textarea, input:not([type=checkbox])") && ((a.dataset.field !== "sub" && a.dataset.field !== "comment") || (a as HTMLInputElement).value !== "");
 }
 
 // Only http(s) links stay: a relative link would resolve to the app's own origin, which Rust's on_navigation allows, and replace the screen.
