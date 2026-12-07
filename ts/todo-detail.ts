@@ -1,12 +1,12 @@
 import type { TaskItem } from "./bindings/TaskItem";
 import { composing, onEnter, tag } from "./dom.js";
 import { addDays, isoDate, pad2, WEEKDAYS } from "./format.js";
-import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, DELETE_SVG, FLAG_SVG, FOLDER_SVG, LINK_SVG, MAIL_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
+import { BELL_SVG, CLOCK_SVG, CLOSE_SVG, COMMENT_SVG, COPY_SVG, DATE_SVG, DELETE_SVG, FLAG_SVG, FOLDER_SVG, LINK_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG, withClass } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { closeMenu, openMenu, showMenu } from "./menu.js";
 import { commentsSection, fitCommentInput } from "./todo-comments.js";
-import { accountSet, dueLabel, isTaskWindow, linkedMail, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, settleLocal, todoState } from "./todo-data.js";
-import { checkBox, descLine, gripOf, metaChip, openMailFromTodo } from "./todo-list.js";
+import { dueLabel, isTaskWindow, markdownHtml, PRIORITY_COLORS, projectName, projectOf, reminderLabel, settleLocal, todoState } from "./todo-data.js";
+import { checkBox, descLine, gripOf, metaChip } from "./todo-list.js";
 import { addReminder, createLabel, deleteReminder, moveTask, saveTask, setTaskDone, todoCall } from "./todo-write.js";
 import { openTodoTab } from "./todo.js";
 import { copyText } from "./view.js";
@@ -814,17 +814,6 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
     const below: HTMLElement[] = [chip];
     if (parent.description) below.push(parentDescPanel(parent.id));
     parts.unshift(...below);
-  }
-  // The mail is opened on the mail screen, which the window of a task has not (T-11).
-  const mail = at.plain ? null : linkedMail(t, accountSet());
-  if (mail) {
-    const card = tag("div", "mail-link");
-    card.insertAdjacentHTML("beforeend", MAIL_SVG);
-    const text = tag("span");
-    text.append(tag("b", "", t.content), ` — ${mail.account}`);
-    card.append(text, tag("span", "go", "メールを開く"));
-    card.onclick = () => openMailFromTodo(mail);
-    parts.push(card);
   }
 
   const title = tag("div", "section-title", t.subTotal ? `サブタスク ${t.subDone}/${t.subTotal}` : "サブタスク");

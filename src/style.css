@@ -5,33 +5,47 @@ html, body { height: 100%; }
 :root { --ff-base: var(--ff-app, -apple-system, sans-serif); --fs: var(--fs-app, 1); }
 /* A-23: --header-h is a minimum: a larger font stretches the header. */
 :root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
-body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
+body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; flex-direction: column; }
+#app-body { flex: 1; min-height: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#orca-list, #orca-footer, .project-picker { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#orca-list, #orca-resources, .project-picker { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 .orca-gpane-bar, .orca-work, #orca-files, #popout-group { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* A-23: the title bar is an overlay, so the traffic lights (trafficLightPosition in tauri.conf.json) sit on the top of this column; the icons start below them. */
-#sidebar { width: 78px; flex: none; background: var(--side); display: flex; flex-direction: column; align-items: center; padding-top: 48px; gap: 8px; }
-.nav-item { position: relative; width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--side-fg); cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.nav-item:hover { background: var(--side-hover); }
+/* A-5 / A-23: the left pane holds the feature toggles; traffic lights sit on the left of #orca-header. */
+#left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
+.feat-toggle.folded .feat-body { display: none; }
+.feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 6px 3px 4px; }
+.feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
+.feat-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
+.feat-toggle.folded .feat-fold svg { transform: rotate(0deg); }
+#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(13px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left; }
+#left-nav .nav-item:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+#left-nav .nav-item svg { flex: none; width: 15px; height: 15px; }
+.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The button's aria-label carries the count for screen readers. */
-.nav-count { position: absolute; top: -4px; right: -8px; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: calc(18px * var(--fs)); text-align: center; }
+.nav-count { flex: none; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: 18px; text-align: center; }
 .nav-item:disabled { opacity: .4; cursor: default; }
-.nav-dot { position: absolute; top: 6px; right: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 2px var(--side); }
-.nav-item:hover .nav-dot { box-shadow: 0 0 0 2px var(--side-hover); }
-.nav-item[aria-current="page"] .nav-dot { box-shadow: 0 0 0 2px var(--accent); }
 /* A-6: the icon stays yellow where motion is reduced. */
 #nav-orca.working svg { stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
 @keyframes nav-working { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #nav-orca.working svg { animation: none; } }
-#sidebar-bottom { margin-top: auto; width: 100%; min-height: 0; padding-bottom: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-/* A-5: empty until app_info answers (ts/update.ts), and the version keeps its height so that the group does not move. */
-#app-version { min-height: calc(14px * var(--fs)); font-size: calc(11px * var(--fs)); line-height: calc(14px * var(--fs)); color: var(--side-fg); opacity: .7; }
+.feat-plus { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+.feat-plus svg { width: 14px; height: 14px; }
+.feat-body { display: flex; flex-direction: column; }
+#left-mail-cards, #left-slack-cards, #left-todo-cards, #left-calendar-cards, #left-database-cards { display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 6px 8px; }
+#left-mail-cards:empty, #left-slack-cards:empty, #left-todo-cards:empty, #left-calendar-cards:empty, #left-database-cards:empty { display: none; }
+.left-item-card { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: calc(12.5px * var(--fs)); text-align: left; cursor: pointer; }
+.left-item-card:hover { background: var(--hover); }
+.left-item-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.left-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.left-item-date { flex: none; font-size: calc(11px * var(--fs)); color: var(--muted); }
+.left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--fs)); color: var(--ink-subtle); }
 .menu-off { display: none !important; }
 .av-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 #account-popup, .pop { position: fixed; z-index: 10; box-sizing: border-box; padding: 16px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
@@ -58,7 +72,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .popup-kv-val b.ai-level-low { color: var(--ai-level-low); }
 .popup-kv-val b.ai-level-out { color: var(--ai-level-out); }
 .popup-kv-reset { margin-left: 6px; color: var(--muted); font-size: calc(12px * var(--fs)); }
-.nav-item[aria-current="page"] { background: var(--accent); color: var(--on-accent); }
+#left-nav .nav-item[aria-current="page"] { background: var(--soft); color: var(--accent-text); }
 
 /* pointer-events: none so the tooltip never takes a click from the control under it. */
 .tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 4px 8px; border-radius: 6px; background: var(--side); color: var(--on-accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }
@@ -82,7 +96,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #inbox-header .icon-btn, #new-mail-header .icon-btn, #mail-tools .icon-btn, #cal-bar .icon-btn, #todo-body > header .icon-btn, #todo-tools .icon-btn, #slack-header .icon-btn, #sc-head .icon-btn, #st-head .icon-btn, #prompt > header .icon-btn, #orca-header .icon-btn, #database-side-head .icon-btn, #database-header .icon-btn, #database-terminal-head .icon-btn { width: var(--header-btn); height: var(--header-btn); }
 #inbox-header .icon-btn svg, #new-mail-header .icon-btn svg, #mail-tools .icon-btn svg, #cal-bar .icon-btn svg, #todo-body > header .icon-btn svg, #todo-tools .icon-btn svg, #slack-header .icon-btn svg, #sc-head .icon-btn svg, #st-head .icon-btn svg, #prompt > header .icon-btn svg, #orca-header .icon-btn svg, #database-side-head .icon-btn svg, #database-header .icon-btn svg, #database-terminal-head .icon-btn svg { width: var(--header-ic); height: var(--header-ic); }
 /* A-28: the first child's auto margin puts the stack at the bottom while it fits, and lets it scroll from the newest card when it does not. The cards stand above the toast (--toast-bottom). */
-#error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 24px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
+#error-cards { position: fixed; right: 16px; bottom: calc(var(--toast-bottom, 48px) + 52px); z-index: 16; box-sizing: border-box; width: 340px; max-width: calc(100vw - 32px); max-height: calc(100vh - 160px); display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: none; }
 #error-cards > :first-child { margin-top: auto; }
 .error-card { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: 4px; padding: 10px 6px 10px 14px; border: 1px solid var(--chip-line); border-left: 4px solid var(--danger); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); font-size: calc(13px * var(--fs)); pointer-events: auto; }
 .error-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -97,16 +111,16 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .event-card-actions { display: flex; gap: 6px; }
 .error-card .text-btn.event-card-join { display: inline-flex; align-items: center; text-decoration: none; }
 /* C-8: the pulse stands still where the system asks for less motion (#1457). */
-#nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--side); animation: nav-count-pulse 1.6s ease-in-out infinite; }
+#nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--bar); animation: nav-count-pulse 1.6s ease-in-out infinite; }
 @keyframes nav-count-pulse { 50% { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { #nav-calendar .nav-count { animation: none; } }
 
 /* Only the main area scrolls; the scrollbar is styled explicitly because macOS WebView hides the overlay one. */
 #main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar, , #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
-#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track, , #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
-#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb, , #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
-#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover, , #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
+#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar, #slack-side-feed::-webkit-scrollbar, #left-nav::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
+#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track, #slack-side-feed::-webkit-scrollbar-track, #left-nav::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
+#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb, #slack-side-feed::-webkit-scrollbar-thumb, #left-nav::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
+#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover, #slack-side-feed::-webkit-scrollbar-thumb:hover, #left-nav::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
 
 #login { display: flex; justify-content: center; padding: 64px; }
 #threads ul { list-style: none; margin: 0; padding: 0; }
@@ -136,10 +150,9 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .read-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .read-box:disabled { opacity: .4; cursor: default; }
 /* opacity keeps them reachable by keyboard. */
-#threads li:not(:hover):not(:focus-within) .read-box, #threads li:not(:hover):not(:focus-within):not(:has(.busy)) .row-actions { opacity: 0; }
+#threads li:not(:hover):not(:focus-within) .read-box, #threads li:not(:hover):not(:focus-within) .row-actions { opacity: 0; }
 /* visibility, not opacity: an opacity < 1 layer paints above the buttons and would take their clicks. */
-#threads li:hover .date, #threads li:focus-within .date, #threads li:has(.busy) .date { visibility: hidden; }
-#threads li:not(:hover):not(:focus-within) .row-actions:has(.busy) .row-btn:not(.busy) { visibility: hidden; }
+#threads li:hover .date, #threads li:focus-within .date { visibility: hidden; }
 .unread-dot { width: 8px; height: 8px; border-radius: 50%; }
 #threads li.unread .unread-dot { background: var(--accent); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; color: var(--on-accent); font-size: calc(12px * var(--fs)); font-weight: bold; display: flex; align-items: center; justify-content: center; flex: none; }
@@ -158,7 +171,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .row-btn:hover:not(:disabled) { background: var(--soft); }
 .row-btn:focus-visible { outline: 2px solid var(--accent); }
 .row-btn:disabled { opacity: .4; cursor: default; }
-.row-btn.busy:disabled, .icon-btn.busy:disabled { opacity: 1; }
+.icon-btn.busy:disabled { opacity: 1; }
 .date { text-align: right; white-space: nowrap; padding-right: 8px; color: var(--ink-subtle); font-size: calc(12px * var(--fs)); }
 
 /* Only #main and #slack-feed scroll, so the headers stay above the list. */
@@ -171,8 +184,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #thread-actions { position: sticky; top: 0; z-index: 2; flex: none; box-sizing: border-box; height: 48px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin: 0 -24px 0 -32px; padding: 0 24px 0 88px; background: var(--surface); border-bottom: 1px solid var(--line); }
 #thread-actions .icon-btn { width: 34px; height: 34px; color: var(--ink-soft); border-radius: 8px; }
 #thread-actions .icon-btn svg { width: 20px; height: 20px; }
-#thread-actions #trash, #thread-summary:not([hidden]) + #thread-todo { position: relative; margin-left: 10px; }
-#thread-actions #trash::before, #thread-summary:not([hidden]) + #thread-todo::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
+#thread-summary:not([hidden]) + #trash { position: relative; margin-left: 10px; }
+#thread-summary:not([hidden]) + #trash::before { content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 1px; background: var(--chip-line); }
 /* M-10, M-14: #mail-pane is a size container that holds #thread to the height of the pane. The reply field stays at the bottom over the end of the messages while they scroll, and at the end of the scroll the last message is above it. */
 #mail-pane { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; }
 #mail-pane > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
@@ -426,7 +439,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-now-label { right: 6px; transform: translateY(-50%); padding: 1px 8px; border-radius: 10px; background: var(--cal-now); color: var(--on-accent); font-size: calc(11px * var(--fs)); }
 
 /* The toast stacks above the update popup while it shows (ts/update.ts sets --toast-bottom). */
-.toast { position: fixed; right: 24px; bottom: var(--toast-bottom, 24px); z-index: 20; padding: 10px 16px; border-radius: 10px; background: var(--side); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
+.toast { position: fixed; right: 24px; bottom: var(--toast-bottom, 48px); z-index: 20; padding: 10px 16px; border-radius: 10px; background: var(--side); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
 .toast.stay { display: flex; align-items: center; gap: 10px; }
 .toast .spin { border-color: var(--side-fg); border-top-color: var(--on-accent); }
 .toast button { margin-left: 12px; padding: 0; border: 0; background: transparent; color: var(--side-fg); font: inherit; cursor: pointer; }
@@ -569,7 +582,6 @@ button.review-chip:hover { background: var(--hover); }
 .task.done .body { color: var(--ink-light); text-decoration: line-through; }
 .body { min-width: 0; }
 .body .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
-.body .t svg { width: 14px; height: 14px; color: var(--ink-faint); flex: none; }
 .tname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .task.tall :is(.desc, .sub-desc) { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(12px * var(--fs)); }
 .task.tall :is(.desc, .sub-desc).url { text-decoration: underline; }
@@ -734,10 +746,6 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 :is(#todo-detail, .orca-todo-detail) .desc.empty { color: var(--ink-placeholder); }
 :is(#todo-detail, .orca-todo-detail) .desc-edit { display: block; box-sizing: border-box; width: calc(100% - 66px); margin: 8px 16px 0 46px; min-height: 96px; padding: 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accent); font: inherit; color: var(--ink-body); line-height: 1.6; resize: none; overflow: hidden; }
 :is(#todo-detail, .orca-todo-detail) .desc-actions { display: flex; justify-content: flex-end; gap: 8px; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
-.mail-link { display: flex; align-items: center; gap: 10px; margin: 12px 16px 0 50px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink-body); cursor: pointer; }
-.mail-link:hover { background: var(--hover); }
-.mail-link svg { width: 16px; height: 16px; color: var(--ink-faint); flex: none; }
-.mail-link .go { margin-left: auto; color: var(--accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }
 .section-title { display: flex; align-items: center; gap: 8px; margin: 24px 16px 4px 50px; font-size: calc(12px * var(--fs)); color: var(--ink-faint); }
 .section-title .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .section-title .bar i { display: block; height: 100%; background: var(--accent); }
@@ -933,7 +941,7 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 :is(.pop, .pane) code, .item-meta code { padding: 1px 5px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
 
 .pop p { margin: 0 0 12px; }
-#update-pop { right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 12px; }
+#update-pop { right: 24px; bottom: 48px; display: flex; flex-direction: column; gap: 12px; }
 #update-pop .up-body { display: flex; gap: 12px; align-items: flex-start; }
 #update-pop .up-icon { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--soft); color: var(--accent); display: flex; align-items: center; justify-content: center; }
 #update-pop .up-text { display: flex; flex-direction: column; min-width: 0; }
@@ -1073,15 +1081,26 @@ button.status:hover { filter: brightness(.95); }
 #orca { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-body { flex: 1; min-height: 0; display: flex; }
 #orca-footer { flex: none; display: flex; align-items: center; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 10px; border-top: 1px solid var(--chip-line); background: var(--bar); }
+#footer-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+#app-version { color: var(--muted); font-size: calc(11.5px * var(--fs)); }
+#nav-settings { position: relative; width: 28px; height: 28px; }
+#nav-settings svg { width: var(--header-ic); height: var(--header-ic); }
+#nav-settings[aria-current="page"] { background: var(--soft); color: var(--accent-text); }
+#nav-settings .nav-dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 2px var(--bar); }
+#nav-settings:hover .nav-dot, #nav-settings[aria-current="page"] .nav-dot { box-shadow: 0 0 0 2px var(--soft); }
 #orca-list { flex: none; width: clamp(15%, var(--list-w, 19%), 50%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-split { flex: none; }
-#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); }
+#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px 0 78px; border-bottom: 1px solid var(--line); }
 #orca-header .icon-btn { flex: none; width: auto; min-width: var(--header-btn); gap: 3px; padding: 0 4px; color: var(--ink-soft); }
 #orca-header .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .list-toggle svg { width: var(--header-ic); height: var(--header-ic); }
 #orca-header .list-toggle { margin-right: auto; }
+#app-list-toggle { position: fixed; z-index: 9; top: calc((var(--header-h) - var(--header-btn)) / 2); left: 78px; }
 .orca-gpane-bar .list-toggle { margin-left: 6px; align-self: center; }
+body.list-closed .orca-gpane-bar { padding-left: 72px; }
+body.list-closed #inbox-header, body.list-closed #new-mail-header, body.list-closed #cal-bar, body.list-closed #todo-body > header, body.list-closed #slack-header, body.list-closed #sc-head, body.list-closed #st-head, body.list-closed #prompt > header, body.list-closed #database-header { padding-left: 114px; }
+body.list-closed #projects, body.list-closed #slack-side, body.list-closed #database-side, body.list-closed #settings-side { padding-top: var(--header-h); }
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
 .picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
@@ -1132,7 +1151,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker-add:hover { background: var(--soft); color: var(--ink); }
 .project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#orca-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px 8px; }
+#orca-feed { padding: 4px 4px 6px 8px; }
 #orca-dock { flex: none; display: flex; flex-direction: column; gap: 8px; max-height: 45%; box-sizing: border-box; padding: 8px; border-top: 1px solid var(--chip-line); overflow-y: auto; }
 .orca-dock-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px 4px; color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 .orca-dock-head svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1823,7 +1842,7 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 .orca-browse-buttons .text-btn:disabled { opacity: .4; cursor: default; }
 .orca-dest-list .empty { margin: 0; padding: 4px 10px; color: var(--ink-faint); font-size: calc(12px * var(--fs)); }
 
-/* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 440px with the side at its initial width (55%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
+/* M-11, M-14: the mail screen is the column of the inbox/new-mail at the left (#mail-col) and the right side (#mail-side), which holds the tabbed thread detail (M-14, 55% at first, 35% to 65%) or the Claude Code pane while writing a new mail (M-11). In a narrow window where the list column would be under 380px with the side at its initial width (55%), `ts/thread.ts` gives `#mail-screen` the class `below`: the side goes under the list (35% to 65% of the height, 50% at first). */
 #mail-screen { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #mail-col { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.55), 0.65)); flex-shrink: 1; flex-basis: 0; min-width: 0; display: flex; flex-direction: column; }
 #mail-area { flex: 1; min-height: 0; display: flex; }
@@ -1858,7 +1877,7 @@ body.orca-dragging .orca-edit-preview iframe, .orca-panes[data-resizing] .orca-e
 #todo-work { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #todo-body { flex-grow: calc(1 - clamp(0.35, var(--chat-w, 0.5), 0.5)); flex-shrink: 1; flex-basis: 0; }
 #todo-side { flex-grow: clamp(0.35, var(--chat-w, 0.5), 0.5); flex-shrink: 1; flex-basis: 0; display: flex; flex-direction: column; min-width: 0; }
-/* T-10: where the tasks' column (`#todo-body`) would be under 440px with the side on the right (the side at its initial width, 50% of `#todo-work`), `ts/todo.ts` gives `#todo` the class `below`: the side goes under the tasks, over the width left of the project list,
+/* T-10: where the tasks' column (`#todo-body`) would be under 360px with the side on the right (the side at its initial width, 50% of `#todo-work`), `ts/todo.ts` gives `#todo` the class `below`: the side goes under the tasks, over the width left of the project list,
    35% to 65% of the screen's height (`--chat-h`, the plain ratio that `ts/split.ts` writes, used as a flex-grow so that no height has to be known; the range is held here too), and the divider lies down. */
 #todo.below #todo-work { flex-direction: column; }
 #todo.below #todo-body { flex-grow: calc(1 - clamp(0.35, var(--chat-h, 0.5), 0.65)); min-height: 0; }

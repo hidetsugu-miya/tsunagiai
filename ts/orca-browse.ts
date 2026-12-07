@@ -171,7 +171,7 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     drawState();
   };
 
-  const behind = [...document.querySelectorAll<HTMLElement>("#sidebar, #content")];
+  const behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
   const close = () => {
     if (closed) return;
     closed = true;

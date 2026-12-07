@@ -61,10 +61,18 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     expect(new Set(shape.tops).size).toBe(1);
     const place = await browser.execute(() => {
       const r = (id: string) => document.getElementById(id)!.getBoundingClientRect();
-      const [screen, footer, list, session] = ["orca", "orca-footer", "orca-list", "orca-session"].map(r);
-      return { width: Math.round(footer.width) === Math.round(screen.width), bottom: Math.round(footer.bottom) === Math.round(screen.bottom), underList: list.bottom <= footer.top + 1, underSession: session.bottom <= footer.top + 1 };
+      const [screen, footer, list, session, right, ver, settings] = ["orca", "orca-footer", "orca-list", "orca-session", "footer-right", "app-version", "nav-settings"].map(r);
+      return {
+        width: Math.round(footer.width) === Math.round(innerWidth),
+        bottom: Math.round(footer.bottom) === Math.round(innerHeight),
+        underScreen: screen.bottom <= footer.top + 1,
+        underList: list.bottom <= footer.top + 1,
+        underSession: session.bottom <= footer.top + 1,
+        rightAtEnd: Math.round(footer.right - right.right) <= 12,
+        verBeforeSettings: ver.right <= settings.left,
+      };
     });
-    expect(place).toEqual({ width: true, bottom: true, underList: true, underSession: true });
+    expect(place).toEqual({ width: true, bottom: true, underScreen: true, underList: true, underSession: true, rightAtEnd: true, verBeforeSettings: true });
   });
 
   it("draws a dash for a machine that gave nothing, and draws 80% and over in orange", async () => {
@@ -78,21 +86,25 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     expect(colors.map((c) => c === hot)).toEqual([true, false, false, false]);
   });
 
-  it("hides #orca-footer when there is no machine, and #orca-dock too when AI usage is empty", async () => {
+  it("keeps #orca-footer visible with #app-version and #nav-settings at the right end while hiding #orca-resources when there is no machine, and hides #orca-dock when AI usage is empty", async () => {
     await start({ machine_resources: [], ...quiet });
     await waitForCalls("machine_resources");
     await expect($("#orca-resources")).not.toBeDisplayed();
-    await expect($("#orca-footer")).not.toBeDisplayed();
+    await expect($("#orca-footer")).toBeDisplayed();
+    await expect($("#footer-right #app-version")).toBeDisplayed();
+    await expect($("#footer-right #nav-settings")).toBeDisplayed();
     await expect($("#orca-dock")).not.toBeDisplayed();
   });
 
-  it("hides #orca-footer when the last reading has no machine any more", async () => {
+  it("hides #orca-resources while keeping #orca-footer visible when the last reading has no machine any more", async () => {
     await start({ machine_resources: [machine("my-mac")], ...timers({ machineResources: 300 }) });
     await waitForText("#orca-resources", "CPU 38%");
     await expect($("#orca-footer")).toBeDisplayed();
     await mock("machine_resources", []);
-    await browser.waitUntil(async () => !(await $("#orca-footer").isDisplayed()));
-    await expect($("#orca-resources")).not.toBeDisplayed();
+    await browser.waitUntil(async () => !(await $("#orca-resources").isDisplayed()));
+    await expect($("#orca-footer")).toBeDisplayed();
+    await expect($("#footer-right #app-version")).toBeDisplayed();
+    await expect($("#footer-right #nav-settings")).toBeDisplayed();
   });
 
   it("draws a name that comes from outside as text", async () => {

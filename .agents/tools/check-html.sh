@@ -28,7 +28,7 @@ ts_all = [p for p in g("ts/**/*.ts") if not p.startswith("ts/bindings/")]
 htmls = [p for p in (INDEX, "src/popout.html") if os.path.isfile(os.path.join(root, p))]
 
 MAX_INDEX, MAX_VIEW = 150, 200
-SHELL_TAGS = {"html", "head", "meta", "title", "link", "body", "nav", "button", "svg", "span", "div", "aside", "header", "h2", "b", "script"}
+SHELL_TAGS = {"html", "head", "meta", "title", "link", "body", "nav", "button", "svg", "span", "div", "aside", "header", "footer", "h2", "b", "script"}
 
 # 1. line caps
 if os.path.isfile(os.path.join(root, INDEX)):

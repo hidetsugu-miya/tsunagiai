@@ -385,7 +385,7 @@ export const stopped = (repo: string) => finished(repo, { status: "interrupted" 
 
 export const dragDivider = (fraction: number) =>
   browser.execute((f) => {
-    const box = document.getElementById("orca")!.getBoundingClientRect();
+    const box = document.getElementById("app-body")!.getBoundingClientRect();
     const at = (x: number): PointerEventInit => ({ bubbles: true, cancelable: true, pointerId: 7, button: 0, clientX: box.left + box.width * x, clientY: box.top + 80 });
     document.getElementById("orca-split")!.dispatchEvent(new PointerEvent("pointerdown", at(0.3)));
     document.dispatchEvent(new PointerEvent("pointermove", at(f)));

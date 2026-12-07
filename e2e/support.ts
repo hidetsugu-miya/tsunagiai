@@ -441,7 +441,6 @@ export const task = (id: string, content: string, projectId: string, bucket: "ov
   subtasks: [],
   subDone: 0,
   subTotal: 0,
-  mail: null,
   parent: null,
   url: `https://app.todoist.com/app/task/${id}`,
   labels: [],

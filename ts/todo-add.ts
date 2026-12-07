@@ -14,8 +14,6 @@ import { todoCall } from "./todo-write.js";
 import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
 
-export { makeMailTodo as makeTodo } from "./mail-message.js";
-
 // Rust checks the link again.
 function slackMessageHost(text: string) {
   let url: URL;

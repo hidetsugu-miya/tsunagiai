@@ -1,4 +1,4 @@
-import { account, callsOf, comment, count, mock, onceId, popoutTab, sendPopout, textsOf, todoData, waitForCalls, waitForCount } from "../support";
+import { callsOf, comment, count, mock, onceId, popoutTab, sendPopout, textsOf, todoData, waitForCalls, waitForCount } from "../support";
 import { filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, tabOf, worktrees } from "../orca-support";
 
 describe("orca: the Todo part of the file pane and the tab of a task (A-49)", () => {
@@ -119,7 +119,6 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     await row("k2").click();
     await waitForCount(".orca-todo-detail .subs li.task", 1);
     expect(await count(".orca-todo-detail .subs .grip")).toBe(0);
-    expect(await count(".orca-todo-detail .mail-link")).toBe(0);
     expect(await waitForCalls("todoist_comments")).toEqual([{ taskId: "k2", projectId: "p1" }]);
     await waitForCount(".orca-todo-detail .c-row", 1);
     expect(await textsOf(".orca-todo-detail .c-text")).toEqual(["Hello there"]);
@@ -132,16 +131,15 @@ describe("orca: the Todo part of the file pane and the tab of a task (A-49)", ()
     await expect(tabOf("task:1").$(".orca-tab-btn")).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps the look of the work pane while the description is edited, cancelled or saved unchanged: no mail card, no grip, and a subtask opens a tab beside (A-49)", async () => {
+  it("keeps the look of the work pane while the description is edited, cancelled or saved unchanged: no grip, and a subtask opens a tab beside (A-49)", async () => {
     const base = todoData();
-    const withText = { ...base, tasks: base.tasks.map((t) => (t.id === "k2" ? { ...t, description: "Plan it", mail: { account, threadId: "t1" } } : t)) };
+    const withText = { ...base, tasks: base.tasks.map((t) => (t.id === "k2" ? { ...t, description: "Plan it" } : t)) };
     await openTodo({ todoist_load: withText });
     await pick("p1");
     await waitForCount("#orca-todo-list .orca-todo-row", 2);
     await row("k2").click();
     await waitForCount(".orca-todo-detail .subs li.task", 1);
     const plain = async () => {
-      expect(await count(".orca-todo-detail .mail-link")).toBe(0);
       expect(await count(".orca-todo-detail .subs .grip")).toBe(0);
     };
     await plain();

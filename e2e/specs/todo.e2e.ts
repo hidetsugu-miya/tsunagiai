@@ -1,4 +1,4 @@
-import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, icloudAccount, icloudInbox, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, todoSettings, waitForCalls, waitForCount, waitForText, openTodo, taskHit, threadDetail, threadLoaded, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeMissing, claudeReady, comment, copiedTexts, count, dueToday, holds, inbox, mock, mocks, onceId, pickFile, rejects, release, sendPopout, setClock, slackLoad, slackMessageUrl, slackSummary, stubClipboard, task, textsOf, today, todoData, todoSettings, waitForCalls, waitForCount, waitForText, openTodo, taskHit, CARD, CARDS, WARN_CARDS, waitForCard } from "../support";
 import { pickItem } from "../orca-support";
 import type { ReminderItem } from "../../ts/bindings/ReminderItem";
 import type { Subtask } from "../../ts/bindings/Subtask";
@@ -131,12 +131,12 @@ describe("todo", () => {
     await expect($("#todo-add")).toBeDisplayed();
     await expect($("#todo-search")).toBeDisplayed();
     await expect($("#todo")).toBeDisplayed();
-    await expect($("#sidebar")).toBeDisplayed();
+    await expect($("#orca-list")).toBeDisplayed();
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
     expect(await count("#todo-more")).toBe(0);
-    expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
+    expect(await browser.execute(() => document.getElementById("orca-list")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
     await browser.execute(() => {
       document.querySelector("#todo-tabs .orca-tab.todo-tab-draft")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
@@ -234,10 +234,15 @@ describe("todo", () => {
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(name.bottom);
     await inWindow(1600, async () => {
-      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
-      const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
-      expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
-      expect(wideSide.top).toBeLessThan(wideMain.bottom);
+      await $("#orca-list-toggle").click();
+      try {
+        await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
+        const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+        expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+        expect(wideSide.top).toBeLessThan(wideMain.bottom);
+      } finally {
+        await $("#app-list-toggle").click();
+      }
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
@@ -915,7 +920,7 @@ describe("todo: closing the list of projects (A-23)", () => {
       expect(button.left).toBeGreaterThanOrEqual(header.left);
       expect(Math.abs((button.top + button.bottom) / 2 - (title.top + title.bottom) / 2)).toBeLessThan(6);
       await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
-      await expect($("#sidebar")).toBeDisplayed();
+      await expect($("#orca-list")).toBeDisplayed();
       await closed.click();
       await expect($("#projects")).toBeDisplayed();
       await expect($("#todo-list-toggle")).not.toBeDisplayed();
@@ -1302,7 +1307,7 @@ describe("todo detail", () => {
   });
 
   it("fills the pane height in wide view and wraps the side pane at full width under 556px", async () => {
-    // In a window of 1600px the side (50% of the screen, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
+    // In a window of 1800px the side (50% of `#todo-work`, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
     await openTodo();
     await $(ROWS).click();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
@@ -1311,7 +1316,7 @@ describe("todo detail", () => {
         const s = getComputedStyle(document.querySelector("#todo-detail .detail-side")!);
         return { borderLeftWidth: s.borderLeftWidth, borderTopWidth: s.borderTopWidth, borderRadius: s.borderRadius };
       });
-    await inWindow(1600, async () => {
+    await inWindow(1800, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width >= 556, { timeoutMsg: "the detail did not widen with the window" });
       const [pane, main, side] = [await place("#todo-pane"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
@@ -4548,50 +4553,6 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
     expect(await waitForCalls(loaded)).toHaveLength(1);
     expect(await callsOf(notice)).toEqual([]);
-  });
-});
-
-describe("todo with the link of an iCloud mail", () => {
-  const withMail = (account: string) => {
-    const data = todoData();
-    data.tasks[0] = { ...data.tasks[0], mail: { account, threadId: "3c6162" } };
-    return data;
-  };
-  // The inbox is loaded first, so the Todo list is drawn knowing the accounts of the list.
-  const openWith = async (account: string) => {
-    await boot({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }], todoist_load: withMail(account), slack_load: slackLoad, claude_status: claudeReady });
-    await waitForCount("#unread-threads li", 2);
-    await $("#nav-todo").click();
-    await waitForCount("#todo-list li.task", 1);
-  };
-
-  it("opens the thread with the iCloud address and the thread's ID when the mail button of the row is pressed", async () => {
-    await openWith(icloudAccount);
-    const open = await mock("thread", threadDetail("Linked mail", "Hello from Alice", false));
-    const row = $("#todo-list li.task");
-    await row.moveTo();
-    await row.$(".mail-row").click();
-    await threadLoaded();
-    await expect($("#messages .plain")).toHaveText("Hello from Alice");
-    expect(await waitForCalls(open)).toContainEqual({ account: icloudAccount, id: "3c6162" });
-  });
-
-  it("shows the mail card in the detail of the task and opens the thread from it", async () => {
-    await openWith(icloudAccount);
-    const open = await mock("thread", threadDetail("Linked mail", "Hello from Alice", false));
-    await $("#todo-list li.task").click();
-    await $("#todo-detail .mail-link").click();
-    await threadLoaded();
-    expect(await waitForCalls(open)).toContainEqual({ account: icloudAccount, id: "3c6162" });
-  });
-
-  it("offers no mail button for a link to an address that is not an account of the app", async () => {
-    await openWith("gone@icloud.com");
-    const row = $("#todo-list li.task");
-    await row.moveTo();
-    expect(await count("#todo-list li.task .mail-row")).toBe(0);
-    await row.click();
-    expect(await count("#todo-detail .mail-link")).toBe(0);
   });
 });
 

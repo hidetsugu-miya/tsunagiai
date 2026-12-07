@@ -97,8 +97,34 @@ export const historyItem = (m: TimelineMessage, key: string, open: (m: TimelineM
 
 export const watchedKeys = () => (timeline?.watched ?? []).map(threadKeyOf);
 
+const LEFT_SLACK_CAP = 5;
+
+function drawLeftSlackCards() {
+  const host = $("left-slack-cards");
+  const unread = (timeline?.messages ?? []).filter((m) => m.unread || (m.unreadReplies?.count ?? 0) > 0).slice(0, LEFT_SLACK_CAP);
+  if (!unread.length) {
+    host.replaceChildren();
+    return;
+  }
+  host.replaceChildren(
+    ...unread.map((m) => {
+      const card = tag("button", "left-item-card");
+      card.type = "button";
+      const head = tag("span", "left-item-head");
+      const title = tag("span", "left-item-title", m.channelName || m.user || undefined);
+      const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
+      head.append(title, date);
+      const sub = tag("span", "left-item-sub", m.user ? `${m.user}: ${m.text}` : m.text);
+      card.append(head, sub);
+      card.onclick = () => setScreen("slack");
+      return card;
+    }),
+  );
+}
+
 function drawBadge() {
   setNavCount("nav-slack", unreadCount, "Slack", "未読", undefined, BADGE_CAP);
+  drawLeftSlackCards();
   drawSide();
 }
 

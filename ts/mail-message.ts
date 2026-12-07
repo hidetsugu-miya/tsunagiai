@@ -1,14 +1,11 @@
 import type { MessageDetail } from "./bindings/MessageDetail";
-import { span, tag } from "./dom.js";
-import { showFailure } from "./error-card.js";
+import { span } from "./dom.js";
 import { avatarColor, formatDate, formatDetailDate, initials, unescapeHtml } from "./format.js";
 import { PERSON_SVG, RETURN_SVG } from "./icons.js";
-import { invoke } from "./ipc.js";
 import { autoFit, fitAfterImages, linkTextUrls, plainBody, routeLinks, withBodyCsp } from "./mail-frame.js";
 import { externalImages, offerImages, showCidImages, type ThreadCtx } from "./mail-images.js";
 import { openReply } from "./mail-reply.js";
 import { linkify } from "./mail-text.js";
-import { toast } from "./toast.js";
 
 export interface OpenThread {
   id: string;
@@ -165,22 +162,4 @@ export function loadingMessage(fromName = "", fromAddress = "") {
   body.append(note, bars);
   article.append(head, body);
   return { article, body };
-}
-
-export async function makeMailTodo(account: string, id: string, subject: string, button: HTMLButtonElement) {
-  button.disabled = true;
-  const icon = button.innerHTML;
-  button.classList.add("busy");
-  button.replaceChildren(tag("span", "spin"));
-  try {
-    const done = await invoke("todoist_task_from_mail", { account, threadId: id, subject });
-    if (done === null) return showFailure("todo-add", "Todoist のトークンが無いか無効です。Todo 画面でトークンを保存してください");
-    toast(`インボックスに「${subject || "(件名なし)"}」を追加しました`);
-  } catch (e) {
-    showFailure("todo-add", e);
-  } finally {
-    button.disabled = false;
-    button.classList.remove("busy");
-    button.innerHTML = icon;
-  }
 }

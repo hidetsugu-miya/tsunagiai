@@ -27,7 +27,7 @@ export function openPeek(project: string, tab: string, opener: string) {
   closePeek();
   target = { project, tab, opener };
   drawn = "";
-  behind = [...document.querySelectorAll<HTMLElement>("#sidebar, #content")];
+  behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
   for (const el of behind) el.inert = true;
   $("orca-peek").hidden = false;
 }

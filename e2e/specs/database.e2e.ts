@@ -42,12 +42,12 @@ const fillDirect = async () => {
 };
 
 describe("database", () => {
-  it("has a button with a drawn icon and no text, last before the bottom group, that opens the two-part screen and reads the connections", async () => {
+  it("has a button with a drawn icon and the label データベース, last before the bottom group, that opens the two-part screen and reads the connections", async () => {
     await openDatabase([direct, tunnel], still);
     const nav = $("#nav-database");
     await expect(nav).toHaveAttribute("aria-label", "データベース");
     await expect(nav).toHaveAttribute("aria-current", "page");
-    expect((await nav.getText()).trim()).toBe("");
+    expect((await nav.getText()).trim()).toBe("データベース");
     await expect(nav.$("svg")).toExist();
     await expect($("#database-side")).toBeDisplayed();
     await expect($("#database-pane")).toBeDisplayed();

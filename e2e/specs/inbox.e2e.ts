@@ -82,47 +82,6 @@ describe("inbox", () => {
     await expect($(".toast")).toHaveText(expect.stringContaining("ゴミ箱へ移動しました"));
   });
 
-  it("shows a spinner in place of the Todo button's icon while the task is made, even after the mouse leaves the row", async () => {
-    const make = await mock("todoist_task_from_mail", holds);
-    const row = rowOf("unread-threads", "First unread");
-    await row.moveTo();
-    await row.$(".todo-row").click();
-    expect(await waitForCalls(make)).toEqual([{ account, threadId: "t1", subject: "First unread" }]);
-    await expect(row.$(".todo-row .spin")).toExist();
-    await expect(row.$(".todo-row svg")).not.toExist();
-    await expect(row.$(".todo-row")).toBeDisabled();
-    // The click leaves the focus on the button, which would keep the row's buttons shown by itself.
-    await browser.execute(() => (document.activeElement as HTMLElement).blur());
-    await $("#read-heading").moveTo();
-    await expect(row.$(".todo-row .spin")).toBeDisplayed();
-    await release(make, true);
-    await expect(row.$(".todo-row .spin")).not.toExist();
-    await expect(row.$(".todo-row svg")).toExist();
-    await expect(row.$(".todo-row")).toBeEnabled();
-    await expect($(".toast")).toHaveText(expect.stringContaining("First unread"));
-  });
-
-  it("keeps the spinner and the disabled Todo button on a row rebuilt by a reload while the task is made, and puts them back after", async () => {
-    const make = await mock("todoist_task_from_mail", holds);
-    const row = rowOf("unread-threads", "First unread");
-    await row.moveTo();
-    await row.$(".todo-row").click();
-    await waitForCalls(make);
-    await browser.execute(() => {
-      for (const li of document.querySelectorAll("#unread-threads li")) li.setAttribute("data-old", "");
-    });
-    await loadByNeedsLogin();
-    await waitForCount("#unread-threads li:not([data-old])", 2);
-    await expect(rowOf("unread-threads", "First unread").$(".todo-row .spin")).toExist();
-    await expect(rowOf("unread-threads", "First unread").$(".todo-row")).toBeDisabled();
-    await expect(rowOf("unread-threads", "Second unread").$(".todo-row .spin")).not.toExist();
-    await release(make, true);
-    await expect(rowOf("unread-threads", "First unread").$(".todo-row .spin")).not.toExist();
-    await expect(rowOf("unread-threads", "First unread").$(".todo-row svg")).toExist();
-    await expect(rowOf("unread-threads", "First unread").$(".todo-row")).toBeEnabled();
-    expect(await callsOf(make)).toHaveLength(1);
-  });
-
   it("shows a header with the title only on the list, with the unread operation at the right end of the 未読 heading, no reload button while nothing failed, and keeps the list header while a thread tab is open", async () => {
     await expect($("#title")).not.toExist();
     await expect($("#reload")).not.toExist();
@@ -889,14 +848,6 @@ describe("inbox of an iCloud account", () => {
     await waitForCount("#unread-threads li", 1);
     expect(await waitForCalls(trash)).toEqual([{ account: icloudAccount, id: "i2" }]);
     await expect($(".toast")).toHaveText(expect.stringContaining("ゴミ箱へ移動しました"));
-  });
-
-  it("makes a task from a row with the iCloud address and the thread's ID through todoist_task_from_mail", async () => {
-    const make = await mock("todoist_task_from_mail", true);
-    const row = rowOf("unread-threads", "First unread");
-    await row.moveTo();
-    await row.$(".todo-row").click();
-    expect(await waitForCalls(make)).toEqual([{ account: icloudAccount, threadId: "i1", subject: "First unread" }]);
   });
 
   it("writes a new mail from the iCloud account when there is no Google account, and sends it with the iCloud address", async () => {

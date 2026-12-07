@@ -1,19 +1,16 @@
-import type { MailRef } from "./bindings/MailRef";
 import type { HitSpan } from "./bindings/HitSpan";
 import type { ProjectItem } from "./bindings/ProjectItem";
 import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, MAIL_SVG, OPEN_SVG, OUTDENT_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
-import { rowButton, rows } from "./inbox-rows.js";
+import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
-import { setScreen } from "./nav.js";
-import { focusMailPopout, openThread } from "./thread.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
-import { accountSet, canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, linkedMail, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
+import { canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
 import { archiveProject, deleteProject, moveProject, moveTask, moveUnder, placeTask, saveTask, setTaskDone } from "./todo-write.js";
 import { openTodoTab, renderTodo, todoMode } from "./todo.js";
@@ -190,8 +187,8 @@ export function checkBox(color: string, checked: boolean, label: string) {
   return box;
 }
 
-function taskRows(t: TaskItem, showProject: boolean, accounts: Set<string | undefined>, under: string[] = []): HTMLElement[] {
-  const li = taskRow(t, showProject, accounts);
+function taskRows(t: TaskItem, showProject: boolean, under: string[] = []): HTMLElement[] {
+  const li = taskRow(t, showProject);
   li.style.marginLeft = `${under.length * INDENT}px`;
   li.dataset.under = under.join(" ");
   const subs = showProject ? [] : subRows(t);
@@ -202,7 +199,7 @@ function taskRows(t: TaskItem, showProject: boolean, accounts: Set<string | unde
       toggleNested($("todo-list"), t.id, !open, () => (open ? todoState.openTasks.delete(t.id) : todoState.openTasks.add(t.id)), renderList),
     ),
   );
-  return open ? [li, ...subs.flatMap((s) => taskRows(s, showProject, accounts, [...under, t.id]))] : [li];
+  return open ? [li, ...subs.flatMap((s) => taskRows(s, showProject, [...under, t.id]))] : [li];
 }
 
 export function metaChip(cls: string, icon: string, text: string | Node[]) {
@@ -241,8 +238,7 @@ export function descLine(description: string, spans: HitSpan[]) {
   return first;
 }
 
-function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undefined>, hit?: TaskHit) {
-  const mail = linkedMail(t, accounts);
+function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
   const li = tag("li", "task tall");
   li.dataset.id = t.id;
   li.classList.toggle("tabbed", todoState.tabs.includes(t.id));
@@ -259,7 +255,6 @@ function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undef
     setTaskDone(t.id, true, box);
   };
   const line = tag("div", "t");
-  if (mail) line.insertAdjacentHTML("beforeend", MAIL_SVG);
   const name = tag("span", "tname");
   name.append(...marked(t.content, hit?.name));
   line.append(name);
@@ -299,7 +294,6 @@ function taskRow(t: TaskItem, showProject: boolean, accounts: Set<string | undef
   );
   // A subtask stands alone in its own project, at the end of the top-level tasks.
   if (t.parent) actions.append(rowButton("unparent-row", "親タスクから外す", OUTDENT_SVG, () => moveTask(t.id, t.projectId)));
-  if (mail) actions.append(rowButton("mail-row", "メールを開く", MAIL_SVG, () => openMailFromTodo(mail)));
   actions.append(rowButton("open-row", "Todoist で開く", OPEN_SVG, () => invoke("todoist_open", { id: t.id }).catch((e) => showFailure("todo-list", e))));
   li.append(actions);
   return li;
@@ -522,11 +516,10 @@ function editRowName(name: HTMLElement, t: TaskItem) {
 // a task that is no longer there (completed or deleted here) has no row, and is not counted.
 function renderResults() {
   $("todo-add").hidden = true;
-  const accounts = accountSet();
   const list = tag("ul");
   const rows = todoState.hits.flatMap((h) => {
     const t = todoState.taskById.get(h.taskId);
-    return t ? [taskRow(t, true, accounts, h)] : [];
+    return t ? [taskRow(t, true, h)] : [];
   });
   list.append(...rows);
   $("todo-list").replaceChildren(tag("div", "group", `全プロジェクトで ${rows.length} 件`), ...(rows.length ? [list] : []));
@@ -540,21 +533,13 @@ export function renderList() {
   const showProject = view === "today";
   const tasks = viewTasks(view);
   updateAddMode();
-  const accounts = accountSet();
   const parts: HTMLElement[] = [];
   for (const [bucket, label] of TODO_GROUPS) {
     const items = tasks.filter((t) => t.bucket === bucket);
     if (items.length === 0) continue;
     const list = tag("ul");
-    list.append(...items.flatMap((t) => taskRows(t, showProject, accounts)));
+    list.append(...items.flatMap((t) => taskRows(t, showProject)));
     parts.push(tag("div", `group${bucket === "overdue" ? " overdue" : ""}`, label), list);
   }
   $("todo-list").replaceChildren(...(parts.length ? parts : [tag("p", "todo-empty", "タスクはありません")]));
-}
-
-export async function openMailFromTodo({ account, threadId }: MailRef) {
-  if (focusMailPopout(account, threadId)) return;
-  setScreen("mail");
-  const row = rows.get(`${account}/${threadId}`);
-  await openThread(row?.t ?? { id: threadId, account }, row?.li ?? null);
 }

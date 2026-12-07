@@ -37,7 +37,7 @@ export function openPane(title: string, ...body: Node[]) {
     closePane();
   };
   scrim.append(node);
-  const behind = [...document.querySelectorAll<HTMLElement>("#sidebar, #content")];
+  const behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
   pane = { scrim, behind, opener: document.activeElement as HTMLElement | null };
   for (const el of behind) el.inert = true;
   document.body.append(scrim);

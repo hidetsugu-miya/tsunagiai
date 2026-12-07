@@ -2531,7 +2531,7 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
   const order = async () => (await rows()).map((r) => r.screen);
   const sidebar = () =>
     browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>("#sidebar > .nav-item")].filter((e) => e.offsetParent !== null).map((e) => [e.id, e.dataset.shortcut]),
+      [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].filter((e) => e.offsetParent !== null).map((e) => [e.id, e.dataset.shortcut]),
     );
   // The pointer on the grip of the row `from`, as the page gets it (WebDriver's click sends no pointerdown): it presses, moves to the top (before) or the bottom (after) of the row `to`, and is released when `release`.
   const drag = (from: string, to: string, place: "before" | "after", release = true) =>

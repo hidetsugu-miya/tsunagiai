@@ -52,15 +52,15 @@ describe("orca", () => {
           last: last.id,
         };
       });
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", ...studio }));
     await showAgain();
     await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Orca is not running");
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "missing" }));
     await showAgain();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
   });
 
   it("makes the header of the list, the upper tab bar and the bar of a pane a place to drag the window by", async () => {
@@ -329,7 +329,7 @@ describe("orca", () => {
         splitLeft: r("#orca-split").left,
         splitRight: r("#orca-split").right,
         workLeft: r("#orca-work").left,
-        share: r("#orca-list").width / r("#orca").width,
+        share: r("#orca-list").width / r("#app-body").width,
         header: r("#orca-header").height,
         tabs: r(".orca-tabbar").height,
         tabsRight: r(".orca-tabs").right,
@@ -353,12 +353,12 @@ describe("orca", () => {
     expect(box.projectsHeight).toBe(44);
     expect(box.projectsTop).toBe(box.headerTop);
     expect(box.tabsTop).toBe(box.projectsBottom);
-    expect(box.buttons).toEqual([28, 28]);
+    expect(box.buttons).toEqual([28]);
     expect(await count("#orca-heading")).toBe(0);
     expect(await count("#orca-new")).toBe(0);
     expect(await count("#orca-refresh")).toBe(0);
     const order = await browser.execute(() => [...document.querySelectorAll("#orca-header button")].map((b) => b.id));
-    expect(order).toEqual(["orca-list-toggle", "orca-list-plus"]);
+    expect(order).toEqual(["orca-list-toggle"]);
     await expect($(".orca-plus")).toHaveAttribute("aria-label", "セッションを始める");
     await expect($(".orca-plus")).toHaveAttribute("aria-haspopup", "menu");
     await expect($(".orca-plus")).toBeDisabled();
@@ -1094,7 +1094,7 @@ describe("orca: closing the list (A-23)", () => {
     await expect(button).toHaveAttribute("aria-expanded", "true");
     expect(await classOf("#orca-list-toggle")).toContain("icon-btn");
     const [toggle, header] = await Promise.all(["#orca-list-toggle", "#orca-header"].map(rect));
-    expect(toggle.left - header.left).toBeLessThan(10);
+    expect(toggle.left - header.left).toBeGreaterThanOrEqual(72);
     await expect($("#orca-ptab-list-toggle")).not.toBeDisplayed();
     expect(await count(".orca-tabbar .list-toggle")).toBe(0);
   });
@@ -1103,7 +1103,7 @@ describe("orca: closing the list (A-23)", () => {
     await openOrca();
     await dragDivider(0.4);
     const before = await rect("#orca-list");
-    expect(before.width / (await rect("#orca")).width).toBeCloseTo(0.4, 2);
+    expect(before.width / (await rect("#app-body")).width).toBeCloseTo(0.4, 2);
     const openRect = await rect("#orca-list-toggle");
     await $("#orca-list-toggle").click();
     await expect($("#orca-list")).not.toBeDisplayed();
@@ -1122,7 +1122,7 @@ describe("orca: closing the list (A-23)", () => {
     expect(await browser.execute(() => document.querySelector("#orca-ptabbar")!.firstElementChild!.id)).toBe("orca-ptab-list-toggle");
     expect(await count(".orca-tabbar .list-toggle")).toBe(0);
     await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
-    await expect($("#sidebar")).toBeDisplayed();
+    await expect($("#orca-footer")).toBeDisplayed();
     await closed.click();
     await expect($("#orca-list")).toBeDisplayed();
     await expect($("#orca-split")).toBeDisplayed();
@@ -1136,8 +1136,9 @@ describe("orca: closing the list (A-23)", () => {
     await openOrca();
     await $("#orca-list-toggle").click();
     await expect($("#orca-list")).not.toBeDisplayed();
-    await $("#nav-mail").click();
-    await $("#nav-orca").click();
+    await $("#nav-settings").click();
+    await expect($("#app-list-toggle")).toBeDisplayed();
+    await browser.execute((id) => window.__e2e_once__(id) && document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "5", metaKey: true, bubbles: true, cancelable: true })), onceId());
     await expect($("#orca")).toBeDisplayed();
     await expect($("#orca-list")).not.toBeDisplayed();
     await openOrca();
@@ -1161,7 +1162,7 @@ describe("orca: closing the list (A-23)", () => {
 });
 
 describe("orca: the divider", () => {
-  const share = () => browser.execute(() => document.getElementById("orca-list")!.getBoundingClientRect().width / document.getElementById("orca")!.getBoundingClientRect().width);
+  const share = () => browser.execute(() => document.getElementById("orca-list")!.getBoundingClientRect().width / document.getElementById("app-body")!.getBoundingClientRect().width);
   const drag = dragDivider;
   const press = (key: string) =>
     browser.execute(
@@ -1219,10 +1220,10 @@ describe("orca: projects", () => {
       terminals: [orcaTerminal("example-app", "zsh")],
     });
 
-  it("holds only the header, active session feed and dock in #orca-list, with no #orca-projects or #orca-stopped", async () => {
+  it("holds only the header, left nav and dock in #orca-list, with no #orca-projects or #orca-stopped", async () => {
     await openOrca(withTerminals());
     expect(await count("#orca-feed .orca-active")).toBe(4);
-    expect(await browser.execute(() => [...document.getElementById("orca-list")!.children].map((e) => e.id))).toEqual(["orca-header", "orca-feed", "orca-dock"]);
+    expect(await browser.execute(() => [...document.getElementById("orca-list")!.children].map((e) => e.id))).toEqual(["orca-header", "left-nav", "orca-dock"]);
     await expect($("#orca-projects")).not.toExist();
     await expect($("#orca-stopped")).not.toExist();
     await openOrca(orcaOverview([], [orcaWorktree("example-idle", "main"), orcaWorktree("example-rest", "main")]));

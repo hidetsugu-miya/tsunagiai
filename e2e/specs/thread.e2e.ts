@@ -52,7 +52,7 @@ describe("thread", () => {
         tabbarHeight: box("#mail-tabbar").height,
         actions: ids("#thread-actions > button:not([hidden])"),
         rowHeight: box("#thread-actions").height,
-        lines: ["thread-todo", "trash"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
+        lines: ["trash", "archive"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
         size: [first.getBoundingClientRect().width, first.getBoundingClientRect().height],
         icon: [first.querySelector("svg")!.getBoundingClientRect().width, first.querySelector("svg")!.getBoundingClientRect().height],
         rightOfSubject: Math.round(last.getBoundingClientRect().right - box("#thread-head").right),
@@ -61,9 +61,9 @@ describe("thread", () => {
     });
     expect(layout).toEqual({
       tabbarHeight: 44,
-      actions: ["thread-todo", "trash", "archive"],
+      actions: ["trash", "archive"],
       rowHeight: 48,
-      lines: [false, true],
+      lines: [false, false],
       size: [34, 34],
       icon: [20, 20],
       rightOfSubject: 0,
@@ -91,7 +91,7 @@ describe("thread", () => {
     expect(after.subject).toBeLessThan(before.subject - 100);
     expect(await browser.execute(() => getComputedStyle(document.getElementById("thread-actions")!).backgroundColor)).toBe("rgb(255, 255, 255)");
     expect(await browser.execute(() => getComputedStyle(document.getElementById("thread-actions")!).borderBottomWidth)).toBe("1px");
-    for (const id of ["#thread-todo", "#trash", "#archive"]) await expect($(id)).toBeDisplayedInViewport();
+    for (const id of ["#trash", "#archive"]) await expect($(id)).toBeDisplayedInViewport();
   });
 
   it("opens a read thread without marking it read", async () => {
@@ -121,23 +121,6 @@ describe("thread", () => {
       { timeoutMsg: "the image was not swapped for its data: URI" },
     );
     expect(await count(".images-bar")).toBe(0);
-  });
-
-  it("shows a spinner in place of the Todo button's icon while the task is made from the open thread", async () => {
-    await mock("thread", threadDetail("Already read", "Old news", false));
-    const make = await mock("todoist_task_from_mail", holds);
-    await rowOf("read-threads", "Already read").$(".subject").click();
-    await expect($("#thread-subject")).toHaveText("Already read");
-    await threadLoaded();
-    await $("#thread-todo").click();
-    expect(await waitForCalls(make)).toEqual([{ account, threadId: "t3", subject: "Already read" }]);
-    await expect($("#thread-todo .spin")).toExist();
-    await expect($("#thread-todo svg")).not.toExist();
-    await expect($("#thread-todo")).toBeDisabled();
-    await release(make, true);
-    await expect($("#thread-todo .spin")).not.toExist();
-    await expect($("#thread-todo svg")).toExist();
-    await expect($("#thread-todo")).toBeEnabled();
   });
 });
 
@@ -290,7 +273,7 @@ describe("thread HTML body", () => {
 });
 
 describe("thread loading", () => {
-  const headerButtons = ["#thread-todo", "#trash", "#archive"];
+  const headerButtons = ["#trash", "#archive"];
 
   beforeEach(async () => {
     await boot({ inbox: inbox() });
@@ -388,25 +371,6 @@ describe("thread loading", () => {
     await expect($("#messages .plain")).toHaveText("Second body");
   });
 
-  it("keeps the Todo button disabled when the next thread arrives while the task of the earlier one is still being made", async () => {
-    await mock("thread", threadDetail("First unread", "First body", false));
-    const make = await mock("todoist_task_from_mail", holds);
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    await $("#thread-todo").click();
-    await waitForCalls(make);
-    const open = await mock("thread", holds);
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await waitForCalls(open);
-    await release(open, threadDetail("Second unread", "Second body", false));
-    await expect($("#messages .plain")).toHaveText("Second body");
-    await expect($("#thread-todo .spin")).toExist();
-    await expect($("#thread-todo")).toBeDisabled();
-    await release(make, true);
-    await expect($("#thread-todo .spin")).not.toExist();
-    await expect($("#thread-todo")).toBeEnabled();
-  });
-
   it("stays on the screen the user moved to when the answer says the account must log in again", async () => {
     const open = await mock("thread", holds);
     await rowOf("unread-threads", "First unread").$(".subject").click();
@@ -440,7 +404,7 @@ describe("thread loading", () => {
 });
 
 describe("thread held from an earlier open", () => {
-  const headerButtons = ["#thread-todo", "#trash", "#archive"];
+  const headerButtons = ["#trash", "#archive"];
   const held = (body: string): HeldThread => ({ stamp: 7, thread: threadDetail("First unread", body, false) });
   const answer = (unread: boolean, thread: ThreadRefresh["thread"]): ThreadRefresh => ({ unread, thread });
   // Marks the message on screen, so that a draw that replaced it can be told from one that left it.
@@ -587,7 +551,7 @@ describe("thread AI summary", () => {
     await boot({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
     await open("First unread", quote("Quote"));
-    await expect($("#thread-todo")).toBeDisplayed();
+    await expect($("#trash")).toBeDisplayed();
     await expect(summaryButton()).not.toBeDisplayed();
   });
 
@@ -596,11 +560,11 @@ describe("thread AI summary", () => {
     await expect(summaryButton()).toBeDisplayed();
     await expect(summaryButton()).toHaveAttribute("aria-label", "AI 要約");
     const order = await browser.execute(() => [...document.querySelectorAll("#thread-actions > button:not([hidden])")].map((b) => b.id));
-    expect(order).toEqual(["thread-summary", "thread-todo", "trash", "archive"]);
+    expect(order).toEqual(["thread-summary", "trash", "archive"]);
     const lines = await browser.execute(() =>
-      ["thread-summary", "thread-todo", "trash", "archive"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
+      ["thread-summary", "trash", "archive"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
     );
-    expect(lines).toEqual([false, true, true, false]);
+    expect(lines).toEqual([false, true, false]);
   });
 
   it("disables the icon until the thread arrives", async () => {
@@ -883,7 +847,7 @@ describe("thread reply field", () => {
     expect(after.replyBottom).toBe(after.mainBottom);
     expect(Math.abs(after.replyHeight - after.mainHeight / 2)).toBeLessThanOrEqual(2);
     await expect($("#mail-reply-send")).toBeDisplayedInViewport();
-    await expect($("#thread-todo")).toBeDisplayedInViewport();
+    await expect($("#trash")).toBeDisplayedInViewport();
     await browser.execute(() => {
       const pane = document.getElementById("mail-pane")!;
       pane.scrollTop = pane.scrollHeight;
@@ -1334,7 +1298,7 @@ describe("mail detail tabs and layout (M-14)", () => {
       await expect($("#mail-split")).toHaveAttribute("aria-valuenow", "55");
       await expect($("#mail-screen")).not.toHaveElementClass("below");
 
-      // Narrow window where list column would be < 440px at initial width (55%) -> below layout.
+      // Narrow window where list column would be < 380px at initial width (55%) -> below layout.
       await browser.setWindowSize(1000, 800);
       await browser.waitUntil(() => browser.execute(() => document.getElementById("mail-screen")!.classList.contains("below")));
       await expect($("#mail-split")).toHaveAttribute("aria-label", "詳細の高さ");

@@ -1,11 +1,11 @@
 import type { ThreadItem } from "./bindings/ThreadItem";
-import { $, span } from "./dom.js";
+import { $, span, tag } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
-import { CHECK_SVG, TODO_SVG } from "./icons.js";
+import { CHECK_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
+import { setScreen } from "./nav.js";
 import { applyTabClasses, openThread } from "./thread.js";
-import { makeTodo } from "./todo-add.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 import { setNavCount } from "./view.js";
@@ -13,35 +13,42 @@ import { setNavCount } from "./view.js";
 // Threads being archived / trashed ("account/id"); a list reload or sync must not bring them back meanwhile.
 export const pending = new Set<string>();
 
-// Threads whose Todo is being made ("account/id"); a row built meanwhile shows the spinner too, so a second press cannot make a duplicate task.
-const makingTodo = new Set<string>();
-
-function showTodoButton(button: HTMLButtonElement, busy: boolean) {
-  button.disabled = busy;
-  button.classList.toggle("busy", busy);
-  if (busy) button.replaceChildren(span("spin", ""));
-  else button.innerHTML = TODO_SVG;
-}
-
-// Makes the task of a thread; when it ends, the button of the row that holds the thread then, which a sync or load may have rebuilt, is put back.
-async function makeTodoOf(t: ThreadItem, button: HTMLButtonElement) {
-  const key = rowKey(t);
-  makingTodo.add(key);
-  await makeTodo(t.account, t.id, t.subject, button);
-  makingTodo.delete(key);
-  const now = rows.get(key)?.li.querySelector<HTMLButtonElement>(".todo-row");
-  if (now) showTodoButton(now, false);
-}
-
 export const rows = new Map<string, { t: ThreadItem; li: HTMLLIElement }>();
 export const rowKey = (t: { account: string; id: string }) => `${t.account}/${t.id}`;
 
 const countUnread = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =>
   [...rows].filter(([key, r]) => r.t.unread && !pending.has(key)).length;
 
+const LEFT_MAIL_CAP = 5;
+
+function drawLeftMailCards() {
+  const host = $("left-mail-cards");
+  const unread = [...rows]
+    .filter(([key, r]) => r.t.unread && !pending.has(key))
+    .map(([, r]) => r)
+    .sort((a, b) => b.t.dateMs - a.t.dateMs)
+    .slice(0, LEFT_MAIL_CAP);
+  if (!unread.length) {
+    host.replaceChildren();
+    return;
+  }
+  host.replaceChildren(
+    ...unread.map(({ t, li }) => {
+      const card = tag("button", "left-item-card");
+      card.type = "button";
+      const head = tag("span", "left-item-head");
+      head.append(span("left-item-title", t.fromName || t.fromAddress), span("left-item-date", formatDate(t.dateMs)));
+      card.append(head, span("left-item-sub", t.subject || "(件名なし)"));
+      card.onclick = () => setScreen("mail", undefined, () => openThread(t, li));
+      return card;
+    }),
+  );
+}
+
 let badge = 0;
 export function updateBadge() {
   const count = countUnread(rows, pending);
+  drawLeftMailCards();
   if (count === badge) return;
   badge = count;
   setNavCount("nav-mail", count, "受信トレイ", "未読");
@@ -203,12 +210,9 @@ export function row(t: ThreadItem) {
   avatar.append(dot);
   const trail = span("trail", "");
   const actions = span("row-actions", "");
-  const todoButton = rowButton("todo-row", "Todo にする", TODO_SVG, (button) => makeTodoOf(t, button));
-  if (makingTodo.has(rowKey(t))) showTodoButton(todoButton, true);
   actions.append(
     rowButton("archive-row", "アーカイブ", CHECK_SVG, () => removeRow("archive", t.account, t.id, li)),
     rowButton("trash-row", "ゴミ箱へ移動", $("trash").innerHTML, () => removeRow("trash", t.account, t.id, li)),
-    todoButton,
   );
   trail.append(span("date", formatDate(t.dateMs)), actions);
   li.append(readBox(t, li), span("unread-dot", ""), avatar, span("from", name), subject, trail);

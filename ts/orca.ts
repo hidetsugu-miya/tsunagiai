@@ -995,7 +995,7 @@ function drawFeed() {
   // The time is not part of the key: it moves by the minute and is set in place (`drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
-  ensureGroups(sessions);
+  if (listShown()) ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
@@ -1741,7 +1741,7 @@ function syncPeek() {
   const at = peeking();
   if (at === null) return;
   const place = projectPlace(at.project);
-  const t = listShown() && !inActiveGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
+  const t = listOpen && !inActiveGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
   // A session in a window of its own (A-46) has its terminal there, and a terminal is shown in one place at a time.
   if (t === undefined || t.handle === null || isAway(t.id)) return closePeek();
   const name = mix.projects.find((p) => p.key === at.project)?.name ?? "";
@@ -1767,11 +1767,11 @@ function drawScreen() {
   // Before the terminals of the screen are shown, so that a terminal the project selected now owns is not held by the modal.
   syncPeek();
   drawNotice(listShown());
+  drawFeed();
   if (!listShown()) {
     closeGroupEdit();
     return pauseLsp();
   }
-  drawFeed();
   drawGroupPanes(groupTabs());
   const tabs = activeTabs();
   drawFiles(tabs);
@@ -2607,19 +2607,33 @@ function focusAwayGroup(key: string): boolean {
 
 function selectProject(key: string) {
   if (focusAwayGroup(key)) return;
-  selectionSeq++;
-  started = null;
-  setProject(key);
-  draw();
+  const apply = () => {
+    selectionSeq++;
+    started = null;
+    setProject(key);
+    draw();
+  };
+  if (currentScreen() !== "orca") {
+    setScreen("orca", undefined, apply);
+    return;
+  }
+  apply();
 }
 
 function selectSession(key: string, id: string) {
   if (focusAwayGroup(key)) return;
-  selectionSeq++;
-  started = null;
-  setProject(key);
-  chooseTab(id);
-  draw();
+  const apply = () => {
+    selectionSeq++;
+    started = null;
+    setProject(key);
+    chooseTab(id);
+    draw();
+  };
+  if (currentScreen() !== "orca") {
+    setScreen("orca", undefined, apply);
+    return;
+  }
+  apply();
 }
 
 function selectTab(id: string) {
@@ -3239,6 +3253,12 @@ function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
   focusRail(next);
 }
 
+export function syncAppListToggle() {
+  const button = $("app-list-toggle");
+  button.hidden = listOpen || currentScreen() === "orca";
+  drawListToggle(button, listOpen);
+}
+
 // The divider's ratio is kept, so the list opens at the width it had. The pressed button is hidden by it, so the focus goes on to the button that is shown now.
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
@@ -3246,9 +3266,14 @@ function toggleList() {
   if (!listOpen) closeUsagePopup();
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
+  document.body.classList.toggle("list-closed", !listOpen);
   drawListToggle($("orca-list-toggle"), listOpen);
+  syncAppListToggle();
   draw();
-  if (focused) $(listOpen ? "orca-list-toggle" : "orca-ptab-list-toggle").focus({ preventScroll: true });
+  if (focused) {
+    const next = listOpen ? "orca-list-toggle" : currentScreen() === "orca" ? "orca-ptab-list-toggle" : "app-list-toggle";
+    $(next).focus({ preventScroll: true });
+  }
 }
 
 export function initOrca() {
@@ -3332,7 +3357,7 @@ export function initOrca() {
     lspStarted: followLsp,
     failed: (e) => showFailure("orca", e),
   });
-  initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
+  initSplit($("app-body"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
   initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
   initOrcaEditor({
@@ -3422,7 +3447,7 @@ export function initOrca() {
   const onVisible = () => {
     drawBadge();
     // The clock does not draw the list (`tickTimes`), so it is drawn once here, as the window comes back.
-    if (listShown()) drawFeed();
+    if (listOpen) drawFeed();
     refresh();
     watchFiles();
   };
@@ -3453,15 +3478,11 @@ export function initOrca() {
   const toggle = listToggle("プロジェクト一覧", toggleList);
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
-  const listPlus = tag("button", "icon-btn");
-  listPlus.id = "orca-list-plus";
-  listPlus.type = "button";
-  listPlus.setAttribute("aria-label", "プロジェクトを開く");
-  listPlus.setAttribute("aria-haspopup", "menu");
-  listPlus.innerHTML = PLUS_SVG;
-  listPlus.onclick = () => openProjectMenu(listPlus);
   $("orca-header").prepend(toggle);
-  $("orca-header").append(listPlus);
+  const listPlus = $("orca-list-plus");
+  listPlus.onclick = () => openProjectMenu(listPlus);
+  $("app-list-toggle").onclick = toggleList;
+  syncAppListToggle();
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
     close: closeGroupTab,
@@ -3476,7 +3497,7 @@ export function initOrca() {
     },
   });
   onProjectLabelsChange(() => {
-    if (listShown()) drawFeed();
+    if (listOpen) drawFeed();
   });
   onProjectGroupsChange(() => {
     // A closed tab ends with its group. While a list of an open project is not read, the groups of its projects cannot be told, so none ends.
@@ -3484,7 +3505,7 @@ export function initOrca() {
       const names = new Set([...groupMap(mix.worktrees).values()].map((g) => `group:${g.name}`));
       for (const id of closedGroupTabs) if (!names.has(id)) closedGroupTabs.delete(id);
     }
-    if (!listShown()) return;
+    if (!listShown() && !listOpen) return;
     draw();
   });
   initProjectGroups();
