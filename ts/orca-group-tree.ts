@@ -241,18 +241,38 @@ function makeDivider(): HTMLElement {
   el.setAttribute("role", "separator");
   el.setAttribute("aria-orientation", "vertical");
   el.setAttribute("aria-label", "グループ欄の幅");
+  el.setAttribute("aria-valuemin", String(Math.round(MIN_SPLIT * 100)));
+  el.setAttribute("aria-valuemax", String(Math.round(MAX_SPLIT * 100)));
+  el.setAttribute("aria-valuenow", String(Math.round(splitRatio * 100)));
+  el.tabIndex = 0;
+  const setRatio = (next: number) => {
+    splitRatio = Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, next));
+    el.setAttribute("aria-valuenow", String(Math.round(splitRatio * 100)));
+    applySplitRatio();
+  };
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setRatio(splitRatio - 0.02);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setRatio(splitRatio + 0.02);
+    }
+  });
   el.addEventListener("pointerdown", (down) => {
     if (down.button !== 0 || secondary === null) return;
     down.preventDefault();
     const box = root.getBoundingClientRect();
     if (box.width <= 0) return;
-    el.setPointerCapture(down.pointerId);
+    const pid = down.pointerId;
+    el.setPointerCapture(pid);
     document.body.classList.add("orca-dragging");
     const move = (e: PointerEvent) => {
-      splitRatio = Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, (e.clientX - box.left) / box.width));
-      applySplitRatio();
+      if (e.pointerId !== pid) return;
+      setRatio((e.clientX - box.left) / box.width);
     };
-    const end = () => {
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== pid) return;
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", end);
       document.removeEventListener("pointercancel", end);

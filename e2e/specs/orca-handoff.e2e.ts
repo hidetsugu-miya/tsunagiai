@@ -686,7 +686,7 @@ describe("orca handoff", () => {
     expect(call.summary).toEqual(POINTS);
     await browser.pause(300);
     expect(await count(`${SLACK.pane} .ho-session-name`)).toBe(0);
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     await openThread(1);
     await expect($(`${SLACK.pane} .ho-session-name`)).toBeDisplayed();
   });

@@ -90,6 +90,7 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
   markNav(name);
   syncAppListToggle();
   closeUsagePopup();
+  syncWorkspaceScreen(name);
   if (name === "calendar") {
     showCalendar();
     syncCalendarClaude();
@@ -113,7 +114,6 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
   } else {
     show(hasNoAccount() ? "login" : "list");
   }
-  syncWorkspaceScreen(name);
   onDone?.();
 }
 

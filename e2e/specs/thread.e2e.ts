@@ -1482,4 +1482,46 @@ describe("mail popout (M-15)", () => {
       { tab: `mail:${account}/t3` },
     ]);
   });
+
+  it("reorders mail detail tabs by drag-and-drop and pops out when dragged outside the window (#2243)", async () => {
+    await boot({ inbox: inbox() });
+    await mock("thread", threadDetail("First unread", "Body 1", true));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await mock("thread", threadDetail("Second unread", "Body 2", true));
+    await rowOf("unread-threads", "Second unread").$(".subject").click();
+    await threadLoaded();
+    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread", "Second unread"]);
+
+    // Drag the second tab onto the left edge of the first tab to reorder.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const items = [...document.querySelectorAll<HTMLElement>("#mail-tabs .orca-tab")];
+      const src = items[1].getBoundingClientRect();
+      const dst = items[0].getBoundingClientRect();
+      const sx = src.left + src.width / 2;
+      const sy = src.top + src.height / 2;
+      items[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: dst.left + 4, clientY: sy }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: dst.left + 4, clientY: sy }));
+    }, onceId());
+    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Second unread", "First unread"]);
+
+    // Drag the first tab outside the viewport to pop it out with release position.
+    const opened = await mock("orca_popout_open", "tab-1");
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const tab = document.querySelector<HTMLElement>("#mail-tabs .orca-tab")!;
+      const r = tab.getBoundingClientRect();
+      const sx = r.left + r.width / 2;
+      const sy = r.top + r.height / 2;
+      tab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: -40, clientY: -20, screenX: 120, screenY: 80 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: -40, clientY: -20, screenX: 120, screenY: 80 }));
+    }, onceId());
+    const calls = (await waitForCalls(opened, 1)) as { tab: { tab: string; content: { kind: string } }; position?: { x: number; y: number } }[];
+    expect(calls[0].tab.content.kind).toBe("mail");
+    expect(calls[0].position).toEqual({ x: 120, y: 80 });
+    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread"]);
+  });
 });

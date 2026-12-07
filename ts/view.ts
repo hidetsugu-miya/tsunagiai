@@ -47,6 +47,10 @@ export function show(view: View) {
     $("slack-list").hidden = view !== "slack-list";
     $("slack-channel").hidden = view !== "slack-channel";
     $("slack-thread").hidden = view !== "slack-thread";
+  } else if (!showSlack) {
+    $("slack-list").hidden = true;
+    $("slack-channel").hidden = true;
+    $("slack-thread").hidden = true;
   }
   $("database").hidden = !showDb;
   $("mail-screen").hidden = !showMail;
@@ -65,6 +69,10 @@ export function show(view: View) {
     $("main").hidden = true;
     syncMailSide("other");
     syncMailClaude();
+  } else {
+    $("main").hidden = false;
+    const mode = !$("new-mail").hidden ? "new-mail" : !$("threads").hidden ? "list" : "other";
+    syncMailSide(mode);
   }
 }
 
