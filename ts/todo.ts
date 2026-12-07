@@ -300,7 +300,7 @@ export function renderTodo() {
   if (owner) return owner.render();
   todoState.undrawn = false;
   // Another screen is shown (the Orca screen draws the tasks too, A-49): the screen is drawn when it is shown again, by the load that comes with it.
-  if (currentScreen() !== "todo") {
+  if (currentScreen() !== "todo" && $("todo").hidden) {
     pruneTabs();
     syncTodoPopouts(lookTask);
     return drawOrcaTodo();
@@ -344,7 +344,7 @@ export async function loadTodo(quiet = false, withDone = true) {
     quietFails = 0;
     if (data && !data.offline) todoState.doneStale = false;
     // Not while a change is in flight: the reload after the last one draws. The Orca screen reads the tasks as the Todo screen does while it shows them (A-49).
-    const here = currentScreen() === "todo";
+    const here = currentScreen() === "todo" || !$("todo").hidden;
     if (seq !== todoState.seq || (!here && !orcaTodoWanted()) || todoState.writes) return false;
     if (data === null) {
       showTokenForm();
@@ -389,7 +389,7 @@ async function showKeptTodo() {
   todoState.projectById = new Map(kept.projects.map((p) => [p.id, p]));
   todoState.taskById = new Map(kept.tasks.map((t) => [t.id, t]));
   setTodoCount(kept.tasks);
-  if (currentScreen() === "todo") renderTodo();
+  if (currentScreen() === "todo" || !$("todo").hidden) renderTodo();
 }
 
 // Fetches only for the Todo count on the sidebar while another screen is shown: `todo` and the Todo screen stay as they are, a missing token shows no count, and nothing shows a message.
@@ -458,7 +458,7 @@ async function refreshTodo() {
   try {
     // Not while the token form is up: a load would read the keychain and draw the form again, dropping what is typed in it.
     // Another screen than Todo reads the tasks for the count only, except the Orca screen while it shows them (A-49).
-    if (currentScreen() === "todo" || orcaTodoWanted()) {
+    if (currentScreen() === "todo" || !$("todo").hidden || orcaTodoWanted()) {
       if ($("todo-token").hidden) await loadTodo(true, false);
     } else await loadTodoCount();
     // The windows of tasks read what this read kept (T-11), so they call Todoist no more than this screen does.

@@ -165,7 +165,7 @@ function drawThreads(inbox: Inbox) {
 
 // Shows the list at startup, so that the loading note is seen until the first load answers.
 export function showInboxList() {
-  if (currentScreen() === "mail") show("list");
+  if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("list");
 }
 
 export async function load() {
@@ -185,7 +185,7 @@ export async function load() {
     inboxLoaded = true;
     renderAccounts(inbox);
     if (noAccount) {
-      if (currentScreen() === "mail") show("login");
+      if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("login");
       return;
     }
     historyIds.clear();
@@ -202,7 +202,7 @@ export async function load() {
     drawInboxState();
   }
   // A load that ends while another screen is shown (e.g. after a re-login there) must not switch the screen; show("list") keeps any open mail tabs.
-  if (currentScreen() === "mail") show("list");
+  if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("list");
 }
 
 const sameRow = (a: ThreadItem, b: ThreadItem) =>
