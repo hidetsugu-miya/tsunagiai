@@ -4554,12 +4554,16 @@ describe("orca: the groups of the projects (A-58)", () => {
       await open("example-app", "example-lib");
       await dragToWork("bugfix", "p1", "p1", 0.6, true);
       await expect($(".orca-drop.orca-drop-split")).toBeDisplayed();
-      const sits = await browser.execute(() => {
-        const frame = document.querySelector(".orca-drop-split")!.getBoundingClientRect();
-        const work = document.querySelector(".orca-work")!.getBoundingClientRect();
-        return { right: Math.abs(frame.right - work.right) <= 1, half: Math.abs(frame.width - work.width / 2) <= 1 };
-      });
-      expect(sits).toEqual({ right: true, half: true });
+      // The frame scales from .98 to 1 for 0.2 s when it appears (drop-pulse), so it is measured once it has settled.
+      await browser.waitUntil(
+        () =>
+          browser.execute(() => {
+            const frame = document.querySelector(".orca-drop-split")!.getBoundingClientRect();
+            const work = document.querySelector(".orca-work")!.getBoundingClientRect();
+            return Math.abs(frame.right - work.right) <= 1 && Math.abs(frame.width - work.width / 2) <= 1;
+          }),
+        { timeoutMsg: "the frame never sat on the right half of the work area" },
+      );
       await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       await waitForCount(".orca-drop", 0);
       expect(await count(".orca-gpane")).toBe(1);
