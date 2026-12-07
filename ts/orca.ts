@@ -32,7 +32,7 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { confirmCloseDraft } from "./hint.js";
-import { currentScreen, setScreen } from "./nav.js";
+import { currentScreen, focusScreen, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
@@ -1229,6 +1229,26 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
   setVisibleFeatures(mounted.keys());
 }
 
+export function isDatabaseMounted(nextScreen: import("./nav.js").Screen): boolean {
+  if (!groupTreeReady || rightTabIds.length === 0) return false;
+  const dbId = featureTabId("database");
+  const nextId = nextScreen === "orca" ? null : featureTabId(nextScreen as FeatureTabKind);
+  const inRight = rightTabIds.includes(dbId);
+  if (inRight) return rightSelectedId === dbId && (nextId === null || !rightTabIds.includes(nextId));
+  return leftSelectedId === dbId && nextId !== null && rightTabIds.includes(nextId);
+}
+
+let pendingDevRedrawAfterShow = false;
+
+export function afterScreenShown() {
+  if (!pendingDevRedrawAfterShow) return;
+  pendingDevRedrawAfterShow = false;
+  if (devPaneVisible()) {
+    draw();
+    watchFiles();
+  }
+}
+
 export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mail") {
   if (!groupTreeReady) return;
   const wasSettings = $("orca").hidden;
@@ -1241,20 +1261,35 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     const all = allUnifiedTabs();
     const rightSet = new Set(rightTabIds);
     const curDev = activeGroupTabId();
-    const rightHasDev = rightSelectedId !== null && all.some((t) => t.id === rightSelectedId && t.feature === undefined);
+    const rightDevs = all.filter((t) => t.feature === undefined && rightSet.has(t.id));
+    const leftDevs = all.filter((t) => t.feature === undefined && !rightSet.has(t.id));
     const leftIsFeature = leftSelectedId !== null && all.some((t) => t.id === leftSelectedId && t.feature !== undefined);
     if (curDev !== null && rightSet.has(curDev)) {
       rightSelectedId = curDev;
       focusedGroupPane = "p2";
-    } else if (rightHasDev && (focusedGroupPane === "p2" || leftIsFeature)) {
+    } else if (rightDevs.length > 0 && (focusedGroupPane === "p2" || (leftIsFeature && leftDevs.length === 0))) {
+      const target = rightDevs.find((t) => t.id === rightSelectedId) ?? rightDevs[0];
+      rightSelectedId = target.id;
       focusedGroupPane = "p2";
+      const nextKey = pickProjectOfGroupTab(target);
+      if (projectKey !== nextKey) {
+        projectKey = nextKey;
+        persistSelection();
+      }
     } else {
       focusedGroupPane = "p1";
-      const leftDevs = all.filter((t) => t.feature === undefined && !rightSet.has(t.id));
-      leftSelectedId = curDev !== null && leftDevs.some((t) => t.id === curDev) ? curDev : (leftDevs[0]?.id ?? null);
+      const target = curDev !== null && leftDevs.some((t) => t.id === curDev) ? leftDevs.find((t) => t.id === curDev)! : (leftDevs[0] ?? null);
+      leftSelectedId = target?.id ?? null;
+      if (target !== null) {
+        const nextKey = pickProjectOfGroupTab(target);
+        if (projectKey !== nextKey) {
+          projectKey = nextKey;
+          persistSelection();
+        }
+      }
     }
     drawGroupPanes(all);
-    if (wasSettings || visibleGroupPanes.some((vp) => vp.groupTab !== null)) draw();
+    if (wasSettings || visibleGroupPanes.some((vp) => vp.groupTab !== null)) pendingDevRedrawAfterShow = true;
     return;
   }
   const kind: FeatureTabKind = screen === "new-mail" ? "mail" : screen;
@@ -1269,7 +1304,7 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     focusedGroupPane = "p1";
   }
   drawGroupPanes(allUnifiedTabs());
-  if (wasSettings && visibleGroupPanes.some((vp) => vp.groupTab !== null)) draw();
+  if (wasSettings && visibleGroupPanes.some((vp) => vp.groupTab !== null)) pendingDevRedrawAfterShow = true;
 }
 
 function drawGroupPanes(allTabs: GroupTab[]) {
@@ -1981,6 +2016,10 @@ function drawScreen() {
   }
   drawGroupPanes(allUnifiedTabs());
   const focusedDev = visibleGroupPanes.find((vp) => vp.focused && vp.groupTab !== null)?.groupTab ?? visibleGroupPanes.find((vp) => vp.groupTab !== null)?.groupTab ?? null;
+  if (focusedDev !== null) {
+    const curKey = pickProjectOfGroupTab(focusedDev);
+    if (projectKey !== curKey) projectKey = curKey;
+  }
   const tabs = focusedDev !== null ? tabsOfGroupTab(focusedDev) : activeTabs();
   drawFiles(tabs);
   // Found once: the seven syncs read the same panes.
@@ -2492,13 +2531,21 @@ function syncFocusedScreen() {
   const activeId = focusedGroupPane === "p2" && rightTabIds.length > 0 ? rightSelectedId : leftSelectedId;
   const activeTab = activeId === null ? null : (all.find((t) => t.id === activeId) ?? null);
   if (activeTab?.feature !== undefined) {
-    if (currentScreen() !== activeTab.feature) setScreen(activeTab.feature);
+    const el = $(FEATURE_ROOT_ID[activeTab.feature]);
+    if (!el.hidden) {
+      focusScreen(activeTab.feature);
+    } else if (currentScreen() !== activeTab.feature) {
+      setScreen(activeTab.feature);
+    }
   } else {
     if (activeTab !== null) {
       const k = pickProjectOfGroupTab(activeTab);
-      if (projectKey !== k) setProject(k);
+      if (projectKey !== k) {
+        projectKey = k;
+        persistSelection();
+      }
     }
-    if (currentScreen() !== "orca") setScreen("orca");
+    if (currentScreen() !== "orca") focusScreen("orca");
   }
 }
 
