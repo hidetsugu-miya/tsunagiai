@@ -2502,7 +2502,10 @@ describe("todo detail: moving a subtask", () => {
     after.tasks[1].subtasks.reverse();
     await mock("todoist_load", after);
     await watchLines();
-    await subRowOf("Pack bag").scrollIntoView({ block: "center" });
+    await browser.execute((n) => {
+      const li = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].find((l) => l.textContent!.includes(n))!;
+      li.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+    }, "Pack bag");
     const box = await subBoxOf("Pack bag");
     await dragSub("Book flights", await spot(subRowOf("Pack bag"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
