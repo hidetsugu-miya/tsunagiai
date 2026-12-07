@@ -1,4 +1,4 @@
-import { account, boot, callsOf, fire, holds, icloudAccount, icloudInbox, image, inbox, mock, mocks, note, PNG, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARD, CARDS } from "../support";
+import { account, openMail, callsOf, fire, holds, icloudAccount, icloudInbox, image, inbox, mock, mocks, note, PNG, rejects, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARD, CARDS } from "../support";
 import type { PickedAttachment } from "../../ts/bindings/PickedAttachment";
 
 describe("mail: attaching files", () => {
@@ -39,7 +39,7 @@ describe("mail: attaching files", () => {
     }
 
     beforeEach(async () => {
-      await boot({ inbox: inbox() });
+      await openMail({ inbox: inbox() });
       await waitForCount("#unread-threads li", 2);
     });
 
@@ -239,7 +239,7 @@ describe("mail: attaching files", () => {
   // M-13: the limit of the files is the backend's of the account that sends, so Rust is asked with that account.
   describe("an iCloud account", () => {
     beforeEach(async () => {
-      await boot({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
+      await openMail({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
       await waitForCount("#unread-threads li", 2);
     });
 
@@ -287,7 +287,7 @@ describe("mail: attaching files", () => {
     };
 
     beforeEach(async () => {
-      await boot({ inbox: inbox() });
+      await openMail({ inbox: inbox() });
       await waitForCount("#unread-threads li", 2);
     });
 

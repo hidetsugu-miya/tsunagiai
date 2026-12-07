@@ -1,10 +1,10 @@
-import { account, boot, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, mocks, onceId, rejects, release, rowOf, sendPopout, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
+import { account, openMail, callsOf, claudeKeyReady, icloudAccount, icloudInbox, claudeLoggedOut, claudeReady, connection, count, holds, inbox, mock, mocks, onceId, rejects, release, rowOf, sendPopout, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount, CARDS, CARD, waitForCard, waitForLog } from "../support";
 import type { HeldThread } from "../../ts/bindings/HeldThread";
 import type { ThreadRefresh } from "../../ts/bindings/ThreadRefresh";
 
 describe("thread", () => {
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -126,7 +126,7 @@ describe("thread", () => {
 
 describe("thread of an iCloud account", () => {
   beforeEach(async () => {
-    await boot({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
+    await openMail({ inbox: icloudInbox(), icloud_accounts: [{ address: icloudAccount }] });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -179,7 +179,7 @@ describe("thread of an iCloud account", () => {
 // WebKit calls no listener inside the frame, so the checks read its document the way `routeLinks` does.
 describe("thread HTML body", () => {
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -276,7 +276,7 @@ describe("thread loading", () => {
   const headerButtons = ["#trash", "#archive"];
 
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -412,7 +412,7 @@ describe("thread held from an earlier open", () => {
   const markedMessages = () => count('#messages article[data-e2e="drawn-first"]');
 
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -543,12 +543,12 @@ describe("thread AI summary", () => {
   }
 
   beforeEach(async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await openMail({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount("#unread-threads li", 2);
   });
 
   it("hides the icon while Claude is not logged in", async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
     await open("First unread", quote("Quote"));
     await expect($("#trash")).toBeDisplayed();
@@ -592,7 +592,7 @@ describe("thread AI summary", () => {
   });
 
   it("shows the icon and sends the thread while an API key is in use", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeKeyReady });
+    await openMail({ inbox: inbox(), claude_status: claudeKeyReady });
     await waitForCount("#unread-threads li", 2);
     const detail = quote("Quote");
     await open("First unread", detail);
@@ -788,7 +788,7 @@ describe("thread reply field", () => {
   };
 
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -1123,7 +1123,7 @@ describe("mail detail tabs and layout (M-14)", () => {
   };
 
   beforeEach(async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
   });
 
@@ -1342,7 +1342,7 @@ describe("mail popout (M-15)", () => {
     }, onceId(), key);
 
   async function openTwoTabs() {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await waitForCount("#unread-threads li", 2);
     await mock("set_read", true);
     await mock("thread", threadDetail("First unread", "Body 1", false));
@@ -1430,7 +1430,7 @@ describe("mail popout (M-15)", () => {
   });
 
   it("ends the window of an account that was removed before Rust answered which windows it made again (#1895)", async () => {
-    await boot({ inbox: inbox(), orca_popout_main: holds });
+    await openMail({ inbox: inbox(), orca_popout_main: holds });
     await waitForCount("#unread-threads li", 2);
     await waitForCalls("orca_popout_main");
     const [ended] = await mocks({
@@ -1484,7 +1484,7 @@ describe("mail popout (M-15)", () => {
   });
 
   it("reorders mail detail tabs by drag-and-drop and pops out when dragged outside the window (#2243)", async () => {
-    await boot({ inbox: inbox() });
+    await openMail({ inbox: inbox() });
     await mock("thread", threadDetail("First unread", "Body 1", true));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();

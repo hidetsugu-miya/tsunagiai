@@ -1167,9 +1167,9 @@ const FEATURE_ROOT_ID: Record<FeatureTabKind, string> = {
   database: "database",
 };
 
-let openFeatureTabs: FeatureTabKind[] = ["mail"];
-let leftSelectedId: string | null = featureTabId("mail");
-let unifiedTabOrder: string[] = [featureTabId("mail")];
+let openFeatureTabs: FeatureTabKind[] = [];
+let leftSelectedId: string | null = null;
+let unifiedTabOrder: string[] = [];
 let rightTabIds: string[] = [];
 let rightSelectedId: string | null = null;
 let focusedGroupPane: GroupPaneId = "p1";
@@ -3936,6 +3936,10 @@ export function initOrca() {
       clock = window.setInterval(refresh, (1000 * shownMs()) / SHOWN_MS);
       document.addEventListener("visibilitychange", onVisible);
       drawBadge();
+      if (currentScreen() === "orca") {
+        readAgents(true);
+        void maybeRestoreSelection();
+      }
       void load("full");
     },
     () => {

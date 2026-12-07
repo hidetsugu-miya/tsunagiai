@@ -29,7 +29,7 @@ import { show } from "./view.js";
 
 export type Screen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database" | "settings";
 
-let screen: Screen | "new-mail" = "mail";
+let screen: Screen | "new-mail" = "orca";
 export const currentScreen = () => screen;
 
 function markNav(name: Screen) {
@@ -183,6 +183,23 @@ const FOLD_NAMES: Record<MenuScreen, string> = {
   database: "データベース",
 };
 
+const userToggledFeat = new Set<MenuScreen>();
+
+function setFeatFolded(sec: HTMLElement, btn: HTMLButtonElement, folded: boolean) {
+  sec.classList.toggle("folded", folded);
+  btn.setAttribute("aria-expanded", String(!folded));
+  const label = FOLD_NAMES[sec.dataset.screen as MenuScreen];
+  if (label) btn.setAttribute("aria-label", folded ? `${label}を開く` : `${label}を折りたたむ`);
+}
+
+export function expandFeatIfUntouched(target: MenuScreen) {
+  if (userToggledFeat.has(target)) return;
+  const sec = $("left-nav").querySelector<HTMLElement>(`.feat-toggle[data-screen="${target}"]`);
+  const btn = sec?.querySelector<HTMLButtonElement>(".feat-fold");
+  if (!sec || !btn || !sec.classList.contains("folded")) return;
+  setFeatFolded(sec, btn, false);
+}
+
 export function drawMenu(items: MenuEntry[]) {
   applyMenu(items);
   shown = items.filter((entry) => entry.enabled).map((entry) => entry.screen);
@@ -197,6 +214,7 @@ export function drawMenu(items: MenuEntry[]) {
     if (enabled) button.dataset.shortcut = `${isMac ? "⌘" : "Ctrl+"}${shown.indexOf(screen) + 1}`;
     else delete button.dataset.shortcut;
   }
+  if (currentScreen() === "orca" && !shown.includes("orca")) setScreen("mail");
 }
 
 // It is caught before the focused part sees it, so a terminal does not take it.
@@ -226,10 +244,9 @@ export function initNav() {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");
       if (!sec) return;
-      const folded = sec.classList.toggle("folded");
-      btn.setAttribute("aria-expanded", String(!folded));
-      const label = FOLD_NAMES[sec.dataset.screen as MenuScreen];
-      if (label) btn.setAttribute("aria-label", folded ? `${label}を開く` : `${label}を折りたたむ`);
+      const target = sec.dataset.screen as MenuScreen | undefined;
+      if (target) userToggledFeat.add(target);
+      setFeatFolded(sec, btn, !sec.classList.contains("folded"));
     };
   }
   closeUsagePopup();

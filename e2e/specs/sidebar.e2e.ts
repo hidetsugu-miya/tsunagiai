@@ -355,6 +355,29 @@ describe("sidebar", () => {
     expect(line.foldedHead[0]).toBe("0px");
   });
 
+  it("starts on development with no mail tab, keeps Todo folded, and unfolds mail only when unread exists (#2296)", async () => {
+    const readOnly = inbox().threads.filter((t) => !t.unread);
+    await boot({ inbox: inbox(readOnly), todoist_load: todoData(), claude_status: claudeReady });
+    await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
+    await expect($('.feat-toggle[data-screen="mail"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+
+    await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady });
+    await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
+    await waitForCount("#left-mail-cards .left-item-card", 2);
+    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
+    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+
+    await $("#nav-mail").click();
+    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).toExist();
+  });
+
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#nav-settings svg")).toHaveAttribute("data-svg", "settings");

@@ -1,4 +1,4 @@
-import { askScreen, boot, callsOf, claudeReady, holds, inbox, mock, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount } from "../support";
+import { askScreen, openMail, callsOf, claudeReady, holds, inbox, mock, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount } from "../support";
 
 describe("mail: the right side and Claude Code", () => {
   const body = "10 月分の請求書の金額が、画面と 1,200 円違っています。";
@@ -28,7 +28,7 @@ describe("mail: the right side and Claude Code", () => {
   };
 
   beforeEach(async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await openMail({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount("#unread-threads li", 2);
   });
 
