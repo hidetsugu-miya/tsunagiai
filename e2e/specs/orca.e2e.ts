@@ -1402,10 +1402,45 @@ describe("orca: projects", () => {
       expect(await count("#orca-feed .orca-works-toggle, #orca-feed .orca-tag, #orca-feed .orca-card")).toBe(0);
       const look = await browser.execute(() => {
         const rows = document.querySelector<HTMLElement>("#orca-feed .orca-actives")!;
+        const feed = getComputedStyle(document.getElementById("orca-feed")!);
         const row = getComputedStyle(document.querySelector("#orca-feed .orca-active")!);
-        return { indent: getComputedStyle(rows).marginLeft, border: row.borderTopWidth, ground: row.backgroundColor, shadow: row.boxShadow };
+        return { indent: getComputedStyle(rows).marginLeft, sides: [feed.paddingLeft, feed.paddingRight], border: row.borderTopWidth, ground: row.backgroundColor, shadow: row.boxShadow, radius: row.borderRadius };
       });
-      expect(look).toEqual({ indent: "14px", border: "0px", ground: "rgba(0, 0, 0, 0)", shadow: "none" });
+      expect(look).toEqual({ indent: "0px", sides: ["0px", "0px"], border: "0px", ground: "rgba(0, 0, 0, 0)", shadow: "none", radius: "0px" });
+    });
+
+    it("draws the sessions of a group in a box of the color of the group, and those of an ungrouped tab in a gray one, from the left edge to the right edge of the list with no row indented", async () => {
+      const repos = ["example-app", "example-api", "example-web", "example-lib"];
+      const feature = { name: "feature-dev", color: "blue", projects: [{ environment: null, path: "/work/example-app" }] };
+      await openOrca(orcaOverview(sample(), repos.map((repo) => orcaWorktree(repo, "main"))), { project_groups: [feature], orca_terminal_read: ["$ zsh"] });
+      await waitForCount("#orca-feed .orca-active-group", 1);
+      await selectProject("example-lib");
+      await waitForCount("#orca-feed .orca-active-tab", 1);
+      const look = await browser.execute(() => {
+        const feed = document.getElementById("orca-feed")!;
+        const edge = feed.getBoundingClientRect().left;
+        const box = (selector: string) => {
+          const el = document.querySelector<HTMLElement>(selector)!;
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          const row = el.querySelector<HTMLElement>(".orca-active")!;
+          return {
+            border: [style.borderTopWidth, style.borderTopStyle, style.borderTopColor],
+            ground: style.backgroundColor,
+            radius: style.borderRadius,
+            head: getComputedStyle(el.querySelector(".orca-active-group-head")!).color,
+            fromLeft: Math.round(rect.left - edge),
+            fromRight: Math.round(feed.clientWidth - rect.width),
+            rowIndent: Math.round(row.getBoundingClientRect().left - rect.left),
+            rowRadius: getComputedStyle(row).borderRadius,
+          };
+        };
+        return { group: box("#orca-feed .orca-active-group"), tab: box("#orca-feed .orca-active-tab") };
+      });
+      expect(look).toEqual({
+        group: { border: ["1px", "solid", "rgb(191, 219, 254)"], ground: "rgba(37, 99, 235, 0.08)", radius: "0px", head: "rgb(29, 78, 216)", fromLeft: 0, fromRight: 0, rowIndent: 1, rowRadius: "0px" },
+        tab: { border: ["1px", "solid", "rgb(209, 213, 219)"], ground: "rgba(156, 163, 175, 0.1)", radius: "0px", head: "rgb(75, 85, 99)", fromLeft: 0, fromRight: 0, rowIndent: 1, rowRadius: "0px" },
+      });
     });
 
     it("draws the lines as text, cut with an ellipsis", async () => {

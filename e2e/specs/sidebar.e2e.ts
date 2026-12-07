@@ -297,6 +297,43 @@ describe("sidebar", () => {
     await waitForCount("#left-slack-cards .left-item-card", 0);
   });
 
+  it("draws a mail row and a Slack row as the flat row of development, with a line under it and no frame, ground, shadow or corner (A-5, #2269)", async () => {
+    const working = orcaOverview([orcaRow("example-api", "main", "Task of example-api", { minutes: 3, latest: "Reading the page" })]);
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(unreadSlack(2)), orca_overview: working, claude_status: claudeReady });
+    await $("#nav-orca").click();
+    await waitForCount("#orca-feed .orca-active", 1);
+    await waitForCount("#left-mail-cards .left-item-card", 2);
+    await waitForCount("#left-slack-cards .left-item-card", 2);
+    const look = await browser.execute(() => {
+      const shape = (row: string, title: string, time: string, sub: string) => {
+        const text = (selector: string) => {
+          const el = document.querySelector(selector);
+          return el === null ? null : getComputedStyle(el);
+        };
+        const open = text(row)!;
+        return { padding: open.padding, size: open.fontSize, title: [text(title)?.fontSize, text(title)?.fontWeight], time: text(time)?.fontSize, sub: [text(sub)?.fontSize, text(sub)?.color] };
+      };
+      const frame = (list: string) => {
+        const style = getComputedStyle(document.querySelector(`#${list} .left-item-card`)!);
+        const sides = getComputedStyle(document.getElementById(list)!);
+        return { border: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth], line: style.borderBottomColor, ground: style.backgroundColor, shadow: style.boxShadow, radius: style.borderRadius, list: [sides.paddingLeft, sides.paddingRight, sides.rowGap] };
+      };
+      return {
+        development: shape("#orca-feed .orca-active", "#orca-feed .orca-active-title", "#orca-feed .orca-active-time", "#orca-feed .orca-active-latest"),
+        mail: shape("#left-mail-cards .left-item-open", "#left-mail-cards .left-item-title", "#left-mail-cards .left-item-date", "#left-mail-cards .left-item-sub"),
+        slack: shape("#left-slack-cards .left-item-open", "#left-slack-cards .left-item-title", "#left-slack-cards .left-item-date", "#left-slack-cards .left-item-sub"),
+        mailFrame: frame("left-mail-cards"),
+        slackFrame: frame("left-slack-cards"),
+      };
+    });
+    expect(look.development.padding).toBe("7px 10px");
+    expect(look.mail).toEqual(look.development);
+    expect(look.slack).toEqual(look.development);
+    const flat = { border: ["0px", "0px", "1px", "0px"], line: "rgb(230, 238, 233)", ground: "rgba(0, 0, 0, 0)", shadow: "none", radius: "0px", list: ["0px", "0px", "0px"] };
+    expect(look.mailFrame).toEqual(flat);
+    expect(look.slackFrame).toEqual(flat);
+  });
+
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#nav-settings svg")).toHaveAttribute("data-svg", "settings");
