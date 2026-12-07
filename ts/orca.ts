@@ -3364,14 +3364,19 @@ function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[], inRight = false) 
 
 function returnGroupTab(entry: PopoutTab, select: boolean) {
   if (entry.content.kind !== "group") return;
-  const wasVisible = visibleFeatureSnapshot();
   for (const ref of entry.content.projects) {
     if (!openProjects.some((p) => sameProject(p, ref.projectKey, ref.environment))) {
       openProjects.push({ environment: ref.environment, projectKey: ref.projectKey });
     }
   }
-  if (select || projectKey === null) {
-    const first = entry.content.projects[0];
+  const first = entry.content.projects[0];
+  if (!select) {
+    if (projectKey === null && first !== undefined) projectKey = first.projectKey;
+    persistSelection();
+    if (currentScreen() !== "settings") drawGroupPanes(allUnifiedTabs());
+    return;
+  }
+  const apply = () => {
     if (first !== undefined) {
       setProject(first.projectKey);
       const gtId = groupTabIdOf(entry.content.groupName, first.environment, first.projectKey);
@@ -3383,11 +3388,10 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
         focusedGroupPane = "p1";
       }
     }
-  } else {
-    persistSelection();
-  }
-  drawGroupPanes(allUnifiedTabs());
-  syncFocusedScreen(wasVisible);
+    draw();
+  };
+  if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
+  else apply();
 }
 
 // A file is saved first, as a close saves it, and leaves the editor of this page (the page of the window opens it again, A-46): a save that failed or was refused keeps the tab in its pane.
