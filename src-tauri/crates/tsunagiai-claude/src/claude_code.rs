@@ -1278,6 +1278,15 @@ mod tests {
         panic!("no {needle:?} in {text:?}");
     }
 
+    /// A child that prints and ends at once can lose its output: on macOS the PTY drops what the
+    /// reader has not read when the last slave fd closes (the read gives EIO). So a test script
+    /// ends with `read _`, and the test lets it end here after it has seen the output.
+    fn let_end(code: &ClaudeCode, rx: &mpsc::Receiver<ClaudeCodeEvent>) {
+        code.input("a", "\r".to_owned());
+        let (_, ended) = until(rx, "never");
+        assert!(ended.is_some());
+    }
+
     fn wait_for(what: &str, done: impl Fn() -> bool) {
         let deadline = Instant::now() + WAIT;
         while Instant::now() < deadline {
@@ -1297,10 +1306,12 @@ mod tests {
     fn a_command_prints_through_the_sink_and_its_end_is_told_with_the_code() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("printf 'こんにちは\\n'; exit 3"), sink)
+        code.start("a", &spec("printf 'こんにちは\\n'; read _; exit 3"), sink)
             .unwrap();
-        let (text, ended) = until(&rx, "never");
+        let (text, _) = until(&rx, "こんにちは");
         assert!(text.contains("こんにちは"), "{text:?}");
+        code.input("a", "\r".to_owned());
+        let (_, ended) = until(&rx, "never");
         assert_eq!(ended.unwrap(), "Claude Code が終わりました（終了コード 3）");
         wait_for("the session stays after its end", || held(&code) == 0);
     }
@@ -1310,7 +1321,8 @@ mod tests {
         let dir = temp_dir("cwd");
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        let mut run = spec("echo \"$TERM|$TSUNAGIAI_TEST|${HOME-unset}|$(basename \"$PWD\")\"");
+        let mut run =
+            spec("echo \"$TERM|$TSUNAGIAI_TEST|${HOME-unset}|$(basename \"$PWD\")\"; read _");
         run.cwd = dir.clone();
         run.env = vec![
             EnvChange::Set("TSUNAGIAI_TEST", "set".to_owned()),
@@ -1320,6 +1332,7 @@ mod tests {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let (text, _) = until(&rx, &format!("xterm-256color|set|unset|{name}"));
         assert!(text.contains("xterm-256color|set|unset|"), "{text:?}");
+        let_end(&code, &rx);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1380,24 +1393,26 @@ mod tests {
     fn typed_keys_reach_the_terminal() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("read line; echo \"got:$line\""), sink)
+        code.start("a", &spec("read line; echo \"got:$line\"; read _"), sink)
             .unwrap();
         code.input("a", "hello\r".to_owned());
         let (text, _) = until(&rx, "got:hello");
         assert!(text.contains("got:hello"), "{text:?}");
+        let_end(&code, &rx);
     }
 
     #[test]
     fn the_size_the_pane_gives_is_the_size_of_the_terminal() {
         let code = ClaudeCode::default();
         let (sink, rx) = collecting();
-        code.start("a", &spec("stty size; read line; stty size"), sink)
+        code.start("a", &spec("stty size; read line; stty size; read _"), sink)
             .unwrap();
         until(&rx, "24 80");
         code.resize("a", 100, 30).unwrap();
         code.input("a", "\r".to_owned());
         let (text, _) = until(&rx, "30 100");
         assert!(text.contains("30 100"), "{text:?}");
+        let_end(&code, &rx);
     }
 
     #[test]
