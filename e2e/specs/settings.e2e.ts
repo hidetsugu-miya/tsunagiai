@@ -2305,7 +2305,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     const set = await mock("font_settings_set", fontSettings({ todoList: { family: "Menlo", size: 18 } }));
     await chooseOption("font-todo-list-size", "18");
     expect(await waitForCalls(set)).toEqual([{ area: "todoList", family: null, size: 18 }]);
-    await browser.waitUntil(async () => (await fontOf("#projects")).size === "18px", { timeoutMsg: "the list never took the size" });
+    await browser.waitUntil(async () => (await fontOf("#left-todo-cards")).size === "18px", { timeoutMsg: "the list never took the size" });
     expect((await fontOf("#todo-body")).size).toBe("14px");
     expect(await rootVar("--fs-todo-work")).toBe("");
   });
@@ -2394,7 +2394,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await browser.waitUntil(async () => (await fontOf("body")).size === "21px", { timeoutMsg: "the app never took the size" });
     expect(await rootVar("--fs-app")).toBe("1.5");
     expect(await browser.execute(() => getComputedStyle(document.querySelector("#font-items .item-meta")!).fontSize)).toBe("18px");
-    for (const selector of ["#mail-area", "#calendar", "#projects", "#todo-body", "#orca-list", "#orca-work", "#orca-files"]) expect((await fontOf(selector)).size).toBe("14px");
+    for (const selector of ["#mail-area", "#calendar", "#left-todo-cards", "#todo-body", "#orca-list", "#orca-work", "#orca-files"]) expect((await fontOf(selector)).size).toBe("14px");
     expect((await fontOf("#slack-list")).size).toBe("16px");
   });
 

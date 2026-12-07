@@ -11,7 +11,6 @@ import { type MenuItem, openMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
-import { drawListToggle, listToggle } from "./list-toggle.js";
 import { onScreenChanged } from "./screen-bridge.js";
 import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
@@ -41,8 +40,6 @@ const windowOf = (id: string) => `todo:${id}`;
 // The pane that hands the selected task to Orca (A-9) is in the side too, under the detail.
 let sideUsable = false;
 
-// `listOpen` is held in memory only, so the screen is open again when the app starts. The token form has no list.
-let listOpen = true;
 let tokenForm = false;
 let tokenFormProvider: TodoProvider = "todoist";
 let tokenFormSeq = 0;
@@ -58,7 +55,7 @@ function applyTokenFormProvider(provider: TodoProvider) {
 }
 
 // Where the side sits (T-10): on the right of the tasks, or, when their column would be under 360px with the side at its initial width (50% of `#todo-work`), under them, with the divider lying down.
-// It follows the screen's width and the project list only, never the side's own width, so that the two places cannot flip each other.
+// It follows the screen's width only, never the side's own width, so that the two places cannot flip each other.
 const TASKS_MIN = 360;
 const SIDE_LEAST = 0.35;
 const SIDE_MOST = 0.5;
@@ -81,25 +78,7 @@ function layoutSide() {
   const width = $("todo").getBoundingClientRect().width;
   // The screen is not shown: its size is not known, and it is read again when it is.
   if (width === 0) return;
-  const projects = $("projects").hidden ? 0 : $("projects").getBoundingClientRect().width;
-  setBelow((width - projects - DIVIDER) * (1 - SIDE_INITIAL) < TASKS_MIN);
-}
-
-// The list's own button is in the list, so it goes with it.
-function layoutList() {
-  $("projects").hidden = tokenForm || !listOpen;
-  $("todo-list-toggle").hidden = tokenForm || listOpen;
-  drawListToggle($("projects-toggle"), listOpen);
-  drawListToggle($("todo-list-toggle"), listOpen);
-  layoutSide();
-}
-
-// The pressed button is hidden by it, so the focus goes on to the button that is shown now.
-function toggleList() {
-  const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
-  listOpen = !listOpen;
-  layoutList();
-  if (focused) $(listOpen ? "projects-toggle" : "todo-list-toggle").focus({ preventScroll: true });
+  setBelow((width - DIVIDER) * (1 - SIDE_INITIAL) < TASKS_MIN);
 }
 
 function layoutPanes() {
@@ -112,7 +91,7 @@ function layoutPanes() {
 export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
   tokenForm = mode === "token";
-  layoutList();
+  layoutSide();
   $("todo-add").hidden = mode !== "list";
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
@@ -145,6 +124,7 @@ export function clearTodoForSwitch() {
   todoState.selected = null;
   clearSearch();
   clearTodoNotices();
+  $("left-todo-cards").replaceChildren();
   $("todo-list").replaceChildren();
   $("todo-tabs").replaceChildren();
   $("todo-detail").hidden = true;
@@ -302,6 +282,8 @@ export function renderTodo() {
   // Another screen is shown (the Orca screen draws the tasks too, A-49): the screen is drawn when it is shown again, by the load that comes with it.
   if (currentScreen() !== "todo" && $("todo").hidden) {
     pruneTabs();
+    // The projects are in the left menu, which every screen shows.
+    if (todoState.todo) renderProjects();
     syncTodoPopouts(lookTask);
     return drawOrcaTodo();
   }
@@ -390,6 +372,7 @@ async function showKeptTodo() {
   todoState.taskById = new Map(kept.tasks.map((t) => [t.id, t]));
   setTodoCount(kept.tasks);
   if (currentScreen() === "todo" || !$("todo").hidden) renderTodo();
+  else renderProjects();
 }
 
 // Fetches only for the Todo count on the sidebar while another screen is shown: `todo` and the Todo screen stay as they are, a missing token shows no count, and nothing shows a message.
@@ -480,14 +463,7 @@ export function initTodo() {
     },
     failed: (e) => showFailure("todo", e),
   });
-  const inList = listToggle("プロジェクト一覧", toggleList);
-  inList.id = "projects-toggle";
-  $("projects").prepend(inList);
-  const inHeader = listToggle("プロジェクト一覧", toggleList);
-  inHeader.id = "todo-list-toggle";
-  inHeader.hidden = true;
-  $("todo-title").before(inHeader);
-  layoutList();
+  layoutSide();
   initTodoSearch();
   // A task that Claude Code adds through the tools of tsunagiai-mcp (A-36): the list is read again as after any change of a task.
   onScreenChanged("todo", () => scheduleTodoReload(false));

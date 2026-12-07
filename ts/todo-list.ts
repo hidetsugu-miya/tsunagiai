@@ -8,6 +8,7 @@ import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLD
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
+import { currentScreen, setScreen } from "./nav.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
 import { canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
@@ -28,10 +29,15 @@ function projectButton(view: string, icon: string, name: string, count: number) 
   }
   b.append(tag("span", "name", name), tag("span", "count", String(count)));
   b.onclick = () => {
-    todoState.view = view;
-    // The tabs stay (T-10).
-    clearSearch();
-    renderTodo();
+    const open = () => {
+      todoState.view = view;
+      // The tabs stay (T-10).
+      clearSearch();
+      renderTodo();
+    };
+    // The list is in the left menu, so the press may come from another screen (T-1).
+    if (currentScreen() === "todo") open();
+    else setScreen("todo", undefined, open);
   };
   return b;
 }
@@ -52,7 +58,7 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
     [
       { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
       { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
-      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#projects .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
+      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
     ],
     { at },
   );
@@ -93,7 +99,7 @@ export function renderProjects() {
       line.append(
         toggleButton(p.id, closed ? "サブプロジェクトを開く" : "サブプロジェクトを閉じる", !closed, () =>
           toggleNested(
-            $("projects"),
+            $("left-todo-cards"),
             p.id,
             closed,
             () => (closed ? todoState.closedProjects.delete(p.id) : todoState.closedProjects.add(p.id)),
@@ -104,9 +110,7 @@ export function renderProjects() {
     }
     lines.push(line);
   }
-  // The button that closes the list (A-23) is the list's first child and stays.
-  $("projects").replaceChildren(
-    ...$("projects").querySelectorAll(":scope > .list-toggle"),
+  $("left-todo-cards").replaceChildren(
     projectButton("inbox", INBOX_SVG, "インボックス", counts.get(inbox?.id as string) ?? 0),
     projectButton("today", DAY_SVG, "今日", today),
     tag("h3", "", "プロジェクト"),
@@ -300,7 +304,7 @@ function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
 }
 
 function projectTarget(el: Element | null | undefined, t: TaskItem) {
-  const proj = el?.closest<HTMLElement>("#projects .proj");
+  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
   if (!proj) return undefined;
   return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
 }
@@ -460,9 +464,9 @@ export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
 }
 
 function projectDropTarget(el: Element | null | undefined, p: ProjectItem, places: Set<string>) {
-  const proj = el?.closest<HTMLElement>("#projects .proj");
+  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
   if (proj) return places.has(proj.dataset.view!) ? proj : null;
-  return p.parentId === null ? null : (el?.closest<HTMLElement>("#projects h3") ?? null);
+  return p.parentId === null ? null : (el?.closest<HTMLElement>("#left-todo-cards h3") ?? null);
 }
 
 // The whole button is the handle, with no grip: the row has no room for one beside the name, the count and the toggle, and a press that moves less than 4px stays the click that opens the project.
