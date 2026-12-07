@@ -14,6 +14,18 @@ export interface GroupTabProject {
   status: OrcaStatus;
 }
 
+export type FeatureTabKind = "mail" | "calendar" | "todo" | "slack" | "database";
+
+export const FEATURE_TAB_NAMES: Record<FeatureTabKind, string> = {
+  mail: "メール",
+  calendar: "カレンダー",
+  todo: "Todo",
+  slack: "Slack",
+  database: "データベース",
+};
+
+export const featureTabId = (kind: FeatureTabKind) => `feat:${kind}`;
+
 export interface GroupTab {
   id: string;
   groupName: string | null;
@@ -22,6 +34,7 @@ export interface GroupTab {
   status: OrcaStatus;
   selected: boolean;
   projects: GroupTabProject[];
+  feature?: FeatureTabKind;
 }
 
 // What the edit reads of a tab: the window of a group (A-46) has no more than this of it.

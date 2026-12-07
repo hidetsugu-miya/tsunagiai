@@ -15,11 +15,12 @@ import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { closeLabelEdit } from "./project-labels.js";
-import { showOrca, syncAppListToggle, watchFiles } from "./orca.js";
+import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
-import { hideThreadClaude } from "./slack-thread.js";
+import { hideThreadClaude, syncThreadClaude } from "./slack-thread.js";
+import { syncMailClaude } from "./mail-claude.js";
 import { clearTodoNotices, loadTodo, renderTodo } from "./todo.js";
 import { fetchOpenComments } from "./todo-comments.js";
 import { hidePromptClaude } from "./todo-prompt.js";
@@ -46,6 +47,7 @@ export function showPromptScreen() {
   closeUsagePopup(); // the popup of a usage tile closes with the screen
   closeHint();
   show("prompt");
+  syncWorkspaceScreen("settings");
 }
 
 // The sidebar stays on the inbox, but `currentScreen()` is not "mail", so a list load or a sync does not draw the list over it.
@@ -56,38 +58,78 @@ export function showNewMailScreen() {
   closeUsagePopup();
   closeHint();
   show("new-mail");
+  syncWorkspaceScreen("new-mail");
 }
 
-export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) {
-  // The changes that the records tab gathered and did not send go when the database screen is left, so it asks first (D-10).
-  const gathered = screen === "database" && name !== "database" ? databaseChanges() : 0;
+export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+  if (kind === "calendar") {
+    syncCalendarClaude();
+  } else if (kind === "mail") {
+    syncMailClaude();
+  } else if (kind === "slack") {
+    syncThreadClaude();
+  } else if (kind === "database" && currentScreen() !== "database") {
+    showDatabase();
+  }
+}
+
+export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+  if (kind === "calendar") {
+    closeDetail();
+    closeCreate();
+    hideCalendarClaude();
+  } else if (kind === "todo") {
+    clearTodoNotices();
+  } else if (kind === "database") {
+    closeDatabaseForm();
+  } else if (kind === "slack") {
+    hideThreadClaude();
+  }
+}
+
+export function confirmCloseDatabase(anchor: HTMLElement, onDiscard: () => void): boolean {
+  const gathered = databaseChanges();
+  if (gathered <= 0) return false;
+  confirmDiscardChanges(anchor, gathered, () => {
+    discardDatabaseChanges();
+    onDiscard();
+  });
+  return true;
+}
+
+// Lightweight focus sync when switching between already-visible split panes: updates current screen & nav highlight without resetting sub-views (e.g. #new-mail, #slack-thread) or prompting DB discard.
+export function focusScreen(name: Screen) {
+  screen = name === "mail" && !$("new-mail").hidden ? "new-mail" : name;
+  markNav(name);
+  syncAppListToggle();
+}
+
+export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, preserveSubView = false) {
+  // The changes that the records tab gathered and did not send go when the database screen is actually hidden, so it asks first (D-10).
+  const callerGuarded = name === "orca" && onDone !== undefined;
+  const dbStaysVisible = name !== "settings" && isDatabaseMounted(name);
+  const gathered = !callerGuarded && !$("database").hidden && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
   if (gathered > 0) {
     confirmDiscardChanges($(`nav-${name}`), gathered, () => {
       discardDatabaseChanges();
-      setScreen(name, tab, onDone);
+      setScreen(name, tab, onDone, preserveSubView);
     });
     return;
   }
-  screen = name;
+  const keepMailCompose = preserveSubView && name === "mail" && !$("new-mail").hidden;
+  screen = keepMailCompose ? "new-mail" : name;
   closeHint();
-  closeDetail();
-  closeCreate();
-  closeDatabaseForm();
-  if (name !== "todo") {
-    clearTodoNotices();
-  }
-  if (name !== "calendar") hideCalendarClaude();
-  hideThreadClaude();
   hidePromptClaude();
-  if (name !== "orca") {
+  markNav(name);
+  syncAppListToggle();
+  closeUsagePopup();
+  syncWorkspaceScreen(screen, callerGuarded);
+  if (name !== "orca" && !isDevPaneVisible()) {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();
     pauseLsp();
     watchFiles();
   }
-  markNav(name);
-  syncAppListToggle();
-  closeUsagePopup();
   if (name === "calendar") {
     showCalendar();
     syncCalendarClaude();
@@ -98,7 +140,11 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
     // The backend keeps the completed tasks of the last load; they are fetched again only while `doneStale` is set (until a load has fetched from Todoist).
     loadTodo(false, todoState.todo === null || todoState.kept);
   } else if (name === "slack") {
-    showSlackList();
+    if (preserveSubView && (!$("slack-thread").hidden || !$("slack-channel").hidden)) {
+      show(!$("slack-thread").hidden ? "slack-thread" : "slack-channel");
+    } else {
+      showSlackList();
+    }
   } else if (name === "orca") {
     showOrca();
   } else if (name === "database") {
@@ -108,9 +154,12 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
     selectSettingsTab(tab ?? "google");
     renderGoogleCard();
     loadSettings();
+  } else if (keepMailCompose) {
+    show("new-mail");
   } else {
     show(hasNoAccount() ? "login" : "list");
   }
+  afterScreenShown();
   onDone?.();
 }
 
@@ -173,7 +222,6 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
-  $("left-mail-compose").onclick = () => setScreen("mail", undefined, () => $("mail-compose").click());
   for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");

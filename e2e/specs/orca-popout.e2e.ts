@@ -1756,7 +1756,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await mock("orca_popout_open", "tab-1");
       await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
       await pickItem("別ウィンドウで開く");
-      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
       const update = await mock("orca_popout_update", null);
       await mock("project_groups", [
         {
@@ -1788,7 +1788,7 @@ describe("orca: the window of a tab (A-46)", () => {
           streamed: [],
         },
       });
-      expect(await textsOf("#orca-ptabs .orca-ptab-title")).toEqual(["example-web"]);
+      expect(await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).toEqual(["example-web"]);
       expect(await callsOf(update)).toHaveLength(1);
     });
 
@@ -1799,11 +1799,11 @@ describe("orca: the window of a tab (A-46)", () => {
       for (const repo of ["example-web", "example-app"]) await selectProject(repo);
       await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
       await pickItem("別ウィンドウで開く");
-      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
       await selectProject("example-api");
       await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
       await pickItem("別ウィンドウで開く");
-      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
       const update = await mock("orca_popout_update", null);
       await mock("project_groups", [
         {
@@ -1829,7 +1829,7 @@ describe("orca: the window of a tab (A-46)", () => {
       for (const repo of ["example-web", "example-app"]) await selectProject(repo);
       await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
       await pickItem("別ウィンドウで開く");
-      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab-title")).join() === "example-web");
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
       await selectProject("example-api");
       await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-api");
       const update = await mock("orca_popout_update", null);
@@ -1846,7 +1846,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await emitEvent("screen-bridge-changed", "project-groups");
       await waitForCalls(update);
       await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
-      expect(await textsOf("#orca-ptabs .orca-ptab-title")).toEqual(["example-web"]);
+      expect(await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).toEqual(["example-web"]);
     });
 
     it("rejects invalid group popout inputs in Rust", async () => {

@@ -52,7 +52,7 @@ describe("mail: the right side and Claude Code", () => {
       await browser.execute(() => {
         const box = (id: string) => document.getElementById(id)!.getBoundingClientRect();
         return {
-          top: box("mail-side").top,
+          top: box("mail-side").top - box("orca-ptabbar").bottom,
           sameBand: box("mail-tools").height === box("new-mail-header").height,
           sameLine: box("mail-tools").bottom === box("new-mail-header").bottom,
           head: box("mail-claude").top - box("mail-tools").bottom,

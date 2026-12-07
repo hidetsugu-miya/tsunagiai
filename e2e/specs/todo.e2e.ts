@@ -241,7 +241,7 @@ describe("todo", () => {
         expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
         expect(wideSide.top).toBeLessThan(wideMain.bottom);
       } finally {
-        await $("#app-list-toggle").click();
+        await $("#orca-ptab-list-toggle").click();
       }
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));

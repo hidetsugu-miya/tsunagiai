@@ -945,7 +945,7 @@ describe("orca: split panes (A-17)", () => {
 
       const empty = await mock("orca_overview", orcaOverview([], [], studioOnly));
       await $("#nav-mail").click();
-      await expect($("#orca")).not.toBeDisplayed();
+      await expect($("#orca-work")).not.toBeDisplayed();
       await $("#nav-orca").click();
       await expect($("#orca")).toBeDisplayed();
       await waitForCalls(empty);
@@ -2795,11 +2795,11 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
     await ready();
     await pickProject("example-app");
     await $("#nav-mail").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     expect(await askScreen("write", "preview-open", request)).toEqual({ ok: true });
     await waitForCalls("orca_file_read", 1);
     expect(await callsOf("orca_popout_open")).toEqual([]);
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
   });
 
   it("refuses a write of a field that the screen does not have", async () => {
@@ -2950,14 +2950,14 @@ describe("orca: the state of a dispatched child", () => {
 
 describe("orca: project tabs (A-57)", () => {
   const ptab = (repo: string) => `#orca-ptabs .orca-ptab[data-project="proj_${repo}"]`;
-  const ptabNames = () => textsOf("#orca-ptabs .orca-ptab-title");
+  const ptabNames = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");
   const selectedProjectTab = () => $('#orca-ptabs [role="tab"][aria-selected="true"]');
   const lastSaved = async () => ((await callsOf("orca_selection_set")) as { selection: { projectKey: string; environment: string | null; openProjects: { environment: string | null; projectKey: string }[] } | null }[]).at(-1)!.selection;
   const keysOf = (...repos: string[]) => repos.map((repo) => ({ environment: null, projectKey: `proj_${repo}` }));
 
   it("has no tab at the start, and a plus that opens the list of the projects", async () => {
     await openOrca();
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(0);
     await expect($("#orca-ptabs")).toHaveAttribute("role", "tablist");
     await expect($(".orca-pplus")).toHaveAttribute("aria-label", "プロジェクトを開く");
     await expect($(".orca-pplus")).toHaveAttribute("aria-haspopup", "menu");
@@ -2985,7 +2985,7 @@ describe("orca: project tabs (A-57)", () => {
     await openOrca();
     await $(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`).click();
     await expect(selectedProjectTab()).toHaveText("example-api");
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(1);
     await expect(selectedTab()).toBeDisplayed();
   });
 
@@ -3003,7 +3003,7 @@ describe("orca: project tabs (A-57)", () => {
     await expect(selectedProjectTab()).toHaveText("example-api");
     await expect($(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`)).toHaveAttribute("aria-pressed", "true");
     await $(`${ptab("example-api")} .orca-ptab-close`).click();
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(0);
     await expect($(".orca-empty")).toHaveText("プロジェクトを選んでください");
     expect(await lastSaved()).toBeNull();
   });
@@ -3309,7 +3309,7 @@ describe("orca: the groups of the projects (A-58)", () => {
   };
   const strip = () =>
     browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>("#orca-ptabs > .orca-ptab")].map((n) => ({
+      [...document.querySelectorAll<HTMLElement>("#orca-ptabs > .orca-ptab:not([data-feature])")].map((n) => ({
         group: n.dataset.group ?? null,
         project: n.dataset.project ?? null,
         color: n.dataset.groupColor ?? null,
@@ -3330,7 +3330,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       { group: "bugfix", project: null, color: "purple", title: "bugfix", status: "done", selected: "true", hasDot: true },
     ]);
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("bugfix");
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(3);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(3);
   });
 
   it("colors persisted group tabs and their dots in the group color, and leaves ungrouped tabs neutral", async () => {
@@ -3379,20 +3379,20 @@ describe("orca: the groups of the projects (A-58)", () => {
       project_groups: [stack],
       orca_selection_get: { kind: "project", environment: "Studio", projectKey: "proj_studio-1", openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, { environment: null, projectKey: "proj_mac-1" }] },
     });
-    await waitForCount("#orca-ptabs .orca-ptab", 1);
+    await waitForCount("#orca-ptabs .orca-ptab:not([data-feature])", 1);
     expect(await ptabNamesOf()).toEqual(["stack"]);
     const saved = await mock("orca_selection_set");
     // The group stays in the file when its dissolving is refused, so the closed tab's mark is what keeps mac-1 from coming back.
     await mock("project_group_delete", rejects("project-groups.json を書けません"));
     await $('.orca-ptab[data-group="stack"] .orca-ptab-close').click();
-    await waitForCount("#orca-ptabs .orca-ptab", 0);
+    await waitForCount("#orca-ptabs .orca-ptab:not([data-feature])", 0);
     await mock("orca_overview", studioRead(beside([finished("mac-1")], [orcaWorktree("mac-1", "main")])));
     await showAgain();
     await browser.waitUntil(async () => {
       const last = (await callsOf(saved)).at(-1) as { selection: { openProjects: unknown[] } | null } | undefined;
       return last !== undefined && (last.selection?.openProjects.length ?? 0) === 0;
     });
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(0);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(0);
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(".project-picker")).toBeDisplayed();
     await $(".project-picker input").setValue("-");
@@ -3567,7 +3567,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       },
     ]);
     expect((await strip()).map((t) => [t.group, t.project, t.selected])).toEqual([["example-web", null, "true"]]);
-    expect(await count("#orca-ptabs .orca-ptab")).toBe(1);
+    expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(1);
   });
 
   it("numbers the name of the group of the projects picked when a group has the name of the first", async () => {
@@ -3900,14 +3900,11 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active-group", 0);
   });
 
-  it("supports left-pane plus, group add plus, group header menu, card close button and card context menu (#2214)", async () => {
+  it("supports group add plus, group header menu, card close button and card context menu (#2214, #2240)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");
-    // 1. Left pane header `+` opens the project picker modal.
-    await $("#orca-list-plus").click();
-    await expect($(".project-picker")).toBeDisplayed();
-    await browser.keys("Escape");
-    await expect($(".project-picker")).not.toExist();
+    // 1. Left pane header has no `#orca-list-plus` (#2240).
+    await expect($("#orca-list-plus")).not.toExist();
     // 2. Group header `+` adds a project to the group.
     const added = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), GROUPS[1]]);
     await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-add')!.click());
@@ -3919,7 +3916,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await browser.execute(() => {
       document.querySelector('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
     await browser.keys("Escape");
     // 4. Card right-click menu offers detach and close; card × closes the session.
     await browser.execute((session) => {
@@ -4300,16 +4297,23 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
-  it("has no split button, and the group tab menu holds only the popout, the edit and the close (#2000)", async () => {
+  it("splits a group tab to the right via context menu and collapses back when closed (#2242)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib");
-    expect(await count(".orca-gpane-split")).toBe(0);
     expect(await count(".orca-gdivider")).toBe(0);
     expect(await count(".orca-gpane")).toBe(1);
     await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
     await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
     const labels = await browser.execute(() => [...document.querySelectorAll<HTMLElement>('.menu[role="menu"] button')].map((b) => b.getAttribute("aria-label") ?? b.textContent));
-    expect(labels).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(labels).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
+    await pickItem("右に分割");
+    await waitForCount(".orca-gpane", 2);
+    expect(await count(".orca-gdivider")).toBe(1);
+    await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    // Closing the last tab in the right pane collapses back to one pane.
+    await $('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"] .orca-ptab-close').click();
+    await waitForCount(".orca-gpane", 1);
+    expect(await count(".orca-gdivider")).toBe(0);
   });
 
   it("pops out a group tab via context menu, marks it away, focuses on left-list click, and returns it on restore/close (#1974, #2168)", async () => {
@@ -4434,5 +4438,50 @@ describe("orca: the groups of the projects (A-58)", () => {
     });
   });
 
-  const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab-title");
+  it("opens non-development screens as unified feature tabs, splits right by edge drag with keyboard divider resize, and pops out lower tabs on outside drag (#2241, #2242, #2243)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app");
+    // 1. Clicking another feature in left-nav opens it in the unified upper tab bar.
+    await $("#nav-slack").click();
+    await expect($('#orca-ptabs .orca-ptab[data-feature="slack"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+    await expect($("#slack-screen")).toBeDisplayed();
+    // 2. Dragging a group tab onto the right edge of the pane body splits right.
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const tab = document.querySelector<HTMLElement>('#orca-ptabs .orca-ptab[data-group="feature-dev"]')!;
+      const body = document.getElementById("orca-body")!.getBoundingClientRect();
+      const r = tab.getBoundingClientRect();
+      const sx = r.left + r.width / 2;
+      const sy = r.top + r.height / 2;
+      const tx = body.right - 20;
+      const ty = body.top + body.height / 2;
+      tab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: tx, clientY: ty }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: tx, clientY: ty }));
+    }, onceId());
+    await waitForCount(".orca-gpane", 2);
+    // 3. Divider supports keyboard resizing and ARIA valuenow.
+    await expect($(".orca-gdivider")).toHaveAttribute("aria-valuenow", "50");
+    await browser.execute(() => document.querySelector<HTMLElement>(".orca-gdivider")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })));
+    await expect($(".orca-gdivider")).toHaveAttribute("aria-valuenow", "52");
+    // 4. Dragging a lower-row development tab outside the window calls orca_popout_open with release position.
+    const opened = await mock("orca_popout_open", "tab-1");
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      const tab = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p2"] .orca-tab')!;
+      const r = tab.getBoundingClientRect();
+      const sx = r.left + r.width / 2;
+      const sy = r.top + r.height / 2;
+      tab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
+      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: -30, clientY: -20, screenX: 150, screenY: 90 }));
+      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: -30, clientY: -20, screenX: 150, screenY: 90 }));
+    }, onceId());
+    const calls = (await waitForCalls(opened, 1)) as { position?: { x: number; y: number } }[];
+    expect(calls[0].position).toEqual({ x: 150, y: 90 });
+    // 5. Closing the feature tab removes it from the unified bar.
+    await $('#orca-ptabs .orca-ptab[data-feature="slack"] .orca-ptab-close').click();
+    await expect($('#orca-ptabs .orca-ptab[data-feature="slack"]')).not.toExist();
+  });
+
+  const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");
 });

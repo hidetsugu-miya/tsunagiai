@@ -376,7 +376,7 @@ function weeksChanged(ahead: boolean) {
   dropWeeks();
   keptWeeks = Promise.resolve([]);
   clearTimeout(choiceTimer);
-  choiceTimer = setTimeout(() => currentScreen() === "calendar" && loadCalendar(false, false, ahead), CHOICE_FETCH_MS);
+  choiceTimer = setTimeout(() => (currentScreen() === "calendar" || !$("calendar").hidden) && loadCalendar(false, false, ahead), CHOICE_FETCH_MS);
 }
 
 const choiceChanged = () => weeksChanged(true);
@@ -415,11 +415,11 @@ export function initCalendar() {
   $("cal-next").onclick = () => moveWeek(isoDate(addDays(calDate, 7)));
   $("cal-today").onclick = () => moveWeek(isoDate(new Date()));
   $("calendar").style.setProperty("--hour", `${HOUR_PX}px`);
-  everyWhileOn("calendar", () => currentScreen() === "calendar" && !document.hidden && loadCalendar(true), CAL_REFRESH_MS);
+  everyWhileOn("calendar", () => (currentScreen() === "calendar" || !$("calendar").hidden) && !document.hidden && loadCalendar(true), CAL_REFRESH_MS);
   everyWhileOn(
     "calendar",
     () => {
-      if (currentScreen() !== "calendar") return;
+      if (currentScreen() !== "calendar" && $("calendar").hidden) return;
       drawNow();
       drawPast();
       refreshCalendarDay();

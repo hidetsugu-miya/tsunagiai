@@ -1101,7 +1101,7 @@ describe("slack thread: the emoji picker (S-25)", () => {
         const msg = msgs[0].getBoundingClientRect();
         const middle = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
         return {
-          next: msgs[1].getBoundingClientRect().top,
+          next: msgs[1].getBoundingClientRect().top - msg.top,
           height: msg.height,
           opacity: getComputedStyle(add.parentElement!).opacity,
           overTopRight: box.top >= msg.top && box.top - msg.top < 8 && Math.abs(msg.right - box.right) < 1,

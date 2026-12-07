@@ -132,7 +132,7 @@ describe("orca", () => {
     await openOrca(orcaOverview([finished("example-lib")], worktrees()));
     expect(await marked()).toBe(false);
     await $("#nav-mail").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     const started = await mock("orca_overview", orcaOverview([working("example-app")], worktrees()));
     const at = (ms: number) => {
       const later = new Date(Date.now() + ms);
@@ -307,7 +307,7 @@ describe("orca", () => {
     await mock("slack_thread", slackThread([threadMessage(rootTs, "Alice Example", "Please review the deploy notes.")]));
     await select("example-app");
     await $("#nav-slack").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     await waitForCount("#slack-feed .feed-row", 1);
     await $("#slack-feed .feed-open").click();
     await waitForCount("#st-msgs .st-msg", 1);
@@ -884,7 +884,7 @@ describe("orca", () => {
     await plus("example-api", TERMINAL);
     await waitForCalls(create);
     await $("#nav-mail").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     await expect($(".toast")).toHaveText("セッションを始めました。一覧に現れるのを待っています…");
     const later = new Date(Date.now() + 31_000);
     await setClock(`${isoDate(later)}T${later.toTimeString().slice(0, 8)}`);

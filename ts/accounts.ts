@@ -79,7 +79,7 @@ export async function addAccount(hint: string | null, button: HTMLButtonElement)
     resetCalendar(false);
     clearRelogin("calendar");
     await load();
-    if (currentScreen() === "calendar") await loadCalendar();
+    if (currentScreen() === "calendar" || !$("calendar").hidden) await loadCalendar();
   } catch (e) {
     showFailure("accounts", e);
   } finally {

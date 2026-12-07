@@ -252,19 +252,20 @@ describe("sidebar", () => {
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
-  it("shows both unread and read mail counts on #nav-mail while keeping the Dock badge unread-only (#2233)", async () => {
+  it("shows unread-only mail count on #nav-mail and no left-pane add buttons (#2240)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).toHaveText("2");
-    await expect($("#nav-mail .nav-count-read")).toHaveText("1");
-    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（未読 2 件・既読 1 件）");
+    await expect($("#nav-mail .nav-count")).toHaveText("2");
+    await expect($("#nav-mail .nav-count-read")).not.toExist();
+    await expect($("#orca-list-plus")).not.toExist();
+    await expect($("#left-mail-compose")).not.toExist();
+    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（未読 2 件）");
     await waitForBadge({ count: 2, upcoming: [] });
 
-    // Read-only inbox: unread badge hidden, read badge shown, Dock badge 0.
+    // Read-only inbox: unread badge hidden, Dock badge 0.
     const readOnly = inbox().threads.filter((t) => !t.unread);
     await boot({ inbox: inbox(readOnly), claude_status: claudeReady });
-    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).not.toBeDisplayed();
-    await expect($("#nav-mail .nav-count-read")).toHaveText("1");
-    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（既読 1 件）");
+    await expect($("#nav-mail .nav-count")).not.toBeDisplayed();
+    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ");
   });
 
   it("supports quick actions on #left-mail-cards and #left-slack-cards without nested buttons (#2236)", async () => {
@@ -277,8 +278,7 @@ describe("sidebar", () => {
     await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-mail-cards .left-mail-read")!.click());
     expect(await waitForCalls(setRead)).toEqual([{ account: "me@example.com", id: "t1", read: true }]);
     await waitForCount("#left-mail-cards .left-item-card", 1);
-    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).toHaveText("1");
-    await expect($("#nav-mail .nav-count-read")).toHaveText("2");
+    await expect($("#nav-mail .nav-count")).toHaveText("1");
 
     const archive = await mock("archive", true);
     await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-mail-cards .left-mail-archive")!.click());
@@ -344,7 +344,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     expect(await tip("nav-slack")).toBe("Slack ⌘1");
-    expect(await tip("nav-mail")).toBe("受信トレイ（未読 2 件・既読 1 件） ⌘2");
+    expect(await tip("nav-mail")).toBe("受信トレイ（未読 2 件） ⌘2");
     expect(await tip("nav-database")).toBe("データベース ⌘3");
     expect(await tip("nav-todo")).toBe("Todo ⌘4");
     expect(await browser.execute(() => document.getElementById("nav-orca")!.hasAttribute("data-shortcut"))).toBe(false);
@@ -928,7 +928,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls("ai_usage_all");
     await waitForCalls("machine_resources");
     await $("#nav-mail").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     const usage = await mock("ai_usage_all", answer());
     const machines = await mock("machine_resources", []);
     await wait(400);
