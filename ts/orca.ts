@@ -1245,12 +1245,11 @@ export function isDatabaseMounted(nextScreen: import("./nav.js").Screen): boolea
   if (dbPane === null) return false;
   const nextId = nextScreen === "orca" ? null : featureTabId(nextScreen as FeatureTabKind);
   const hasRightDev = rightTabIds.some((id) => !id.startsWith("feat:"));
-  const hasLeftDev = allUnifiedTabs().some((t) => t.feature === undefined && !rightTabIds.includes(t.id));
   if (dbPane === "p2") {
     if (nextId === null) return !hasRightDev;
     return !rightTabIds.includes(nextId);
   }
-  if (nextId === null) return hasRightDev && !hasLeftDev;
+  if (nextId === null) return hasRightDev;
   return rightTabIds.includes(nextId);
 }
 
@@ -2748,7 +2747,7 @@ function reorderGroupTab(fromGroupId: string, targetPaneId: GroupPaneId, before:
   const dbPane = dbPaneOf();
   if (dbPane !== null && dbPane === targetPaneId && fromGroupId !== featureTabId("database")) {
     const movedAcross = (targetPaneId === "p2") !== rightTabIds.includes(fromGroupId);
-    if (movedAcross) {
+    if (movedAcross || targetPaneId === "p2") {
       const anchor = document.querySelector<HTMLElement>(`.orca-ptab[data-group-tab="${CSS.escape(fromGroupId)}"]`) ?? $("nav-database");
       if (confirmCloseDatabase(anchor, () => reorderGroupTab(fromGroupId, targetPaneId, before))) return;
     }
@@ -3060,8 +3059,19 @@ function focusAwayGroup(key: string): boolean {
   return byProj !== null && focusPopout(byProj);
 }
 
+function guardDbForProject(key: string, run: () => void): boolean {
+  const dbPane = dbPaneOf();
+  if (dbPane === null) return false;
+  const place = projectPlace(key);
+  const gtId = groupTabIdOf(groupOfProject(place, key)?.name ?? null, place, key);
+  const targetPane: GroupPaneId = rightTabIds.includes(gtId) ? "p2" : "p1";
+  if (targetPane !== dbPane) return false;
+  return confirmCloseDatabase($("nav-orca"), run);
+}
+
 function selectProject(key: string) {
   if (focusAwayGroup(key)) return;
+  if (guardDbForProject(key, () => selectProject(key))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
@@ -3077,6 +3087,7 @@ function selectProject(key: string) {
 
 function selectSession(key: string, id: string) {
   if (focusAwayGroup(key)) return;
+  if (guardDbForProject(key, () => selectSession(key, id))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
