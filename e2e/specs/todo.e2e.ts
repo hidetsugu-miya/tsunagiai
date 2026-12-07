@@ -884,7 +884,7 @@ describe("todo: the projects in the left menu (T-1, A-5)", () => {
   it("draws the projects under Todo in the left menu, and none in the Todo screen", async () => {
     await openTodo();
     await waitForText("#left-todo-cards .proj .name", "Work");
-    expect(await count("#left-todo-cards")).toBe(0);
+    expect(await count("#projects")).toBe(0);
     expect(await count("#projects-toggle")).toBe(0);
     expect(await count("#todo-list-toggle")).toBe(0);
     expect(await browser.execute(() => document.querySelector("#left-nav .feat-toggle[data-screen=todo] #left-todo-cards") !== null)).toBe(true);
