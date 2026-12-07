@@ -3369,6 +3369,7 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
       openProjects.push({ environment: ref.environment, projectKey: ref.projectKey });
     }
   }
+  const groupName = entry.content.groupName;
   const first = entry.content.projects[0];
   if (!select) {
     if (projectKey === null && first !== undefined) projectKey = first.projectKey;
@@ -3379,7 +3380,7 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
   const apply = () => {
     if (first !== undefined) {
       setProject(first.projectKey);
-      const gtId = groupTabIdOf(entry.content.groupName, first.environment, first.projectKey);
+      const gtId = groupTabIdOf(groupName, first.environment, first.projectKey);
       if (rightTabIds.includes(gtId)) {
         rightSelectedId = gtId;
         focusedGroupPane = "p2";
