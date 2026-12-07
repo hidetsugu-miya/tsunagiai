@@ -4360,6 +4360,28 @@ describe("orca: the groups of the projects (A-58)", () => {
     await browser.waitUntil(async () => (await ptabNamesOf()).includes("example-web"));
   });
 
+  it("marks only the head of a group in a window of its own with an icon, and takes it off when the window is restored (A-46, #2253)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+    const marked = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active-group")].filter((box) => box.querySelector(".orca-active-group-head .orca-active-group-away") !== null).map((box) => box.dataset.group));
+    expect(await marked()).toEqual([]);
+    await mock("orca_popout_open", "tab-1");
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("別ウィンドウで開く");
+    await browser.waitUntil(async () => (await marked()).join() === "feature-dev");
+    const mark = '#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head .orca-active-group-away';
+    await expect($(mark)).toHaveAttribute("aria-label", "別ウィンドウ");
+    await expect($(`${mark} svg`)).toExist();
+    expect(await textsOf('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-name')).toEqual(["feature-dev"]);
+    expect(await count("#orca-feed .orca-active-group-away")).toBe(1);
+    expect(await count("#orca-feed .orca-active .orca-active-group-away")).toBe(0);
+
+    await mock("orca_popout_end", null);
+    await sendPopout({ kind: "restore", tab: "group:feature-dev" });
+    await browser.waitUntil(async () => (await marked()).length === 0);
+    expect(await count("#orca-feed .orca-active-group-away")).toBe(0);
+  });
+
   describe("the title of a group's window of its own (A-46, #2159)", () => {
     const popOutFeatureDev = async () => {
       await openOrca(all(), { project_groups: GROUPS });
