@@ -13,7 +13,7 @@ export const settingsHtml = `    <section id="settings" hidden>
           <button id="settings-tab-google" class="tab" role="tab" aria-controls="settings-panel-google" aria-selected="true">Google</button>
           <button id="settings-tab-icloud" class="tab" role="tab" aria-controls="settings-panel-icloud" aria-selected="false" tabindex="-1">iCloud</button>
           <button id="settings-tab-calendar" class="tab" role="tab" aria-controls="settings-panel-calendar" aria-selected="false" tabindex="-1">カレンダー</button>
-          <button id="settings-tab-todoist" class="tab" role="tab" aria-controls="settings-panel-todoist" aria-selected="false" tabindex="-1">Todoist</button>
+          <button id="settings-tab-todoist" class="tab" role="tab" aria-controls="settings-panel-todoist" aria-selected="false" tabindex="-1">Todo</button>
           <button id="settings-tab-slack" class="tab" role="tab" aria-controls="settings-panel-slack" aria-selected="false" tabindex="-1">Slack</button>
           <button id="settings-tab-notion" class="tab" role="tab" aria-controls="settings-panel-notion" aria-selected="false" tabindex="-1">Notion</button>
           <button id="settings-tab-claude" class="tab" role="tab" aria-controls="settings-panel-claude" aria-selected="false" tabindex="-1">Claude</button>

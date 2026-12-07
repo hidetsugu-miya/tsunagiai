@@ -17,6 +17,7 @@ export const todoHtml = `    <section id="todo" class="split-main side-off" hidd
           <div id="todo-main">
             <form id="todo-token" hidden>
               <div class="row">
+                <input id="todo-custom-endpoint-input" type="url" autocomplete="off" aria-label="カスタム API のエンドポイント URL" placeholder="エンドポイント URL" hidden>
                 <input id="todo-token-input" type="password" autocomplete="off" aria-label="Todoist の API トークン" placeholder="API トークン">
                 <button class="text-btn">保存</button>
               </div>

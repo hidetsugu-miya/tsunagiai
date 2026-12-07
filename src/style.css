@@ -547,7 +547,8 @@ button.review-chip:hover { background: var(--hover); }
 .draft-foot .text-btn:disabled { opacity: .6; cursor: default; }
 .draft-add { display: inline-flex; align-items: center; gap: 6px; }
 #todo-token { max-width: 520px; margin: 32px auto; }
-#todo-token .row { display: flex; gap: 8px; }
+#todo-token .row { display: flex; flex-wrap: wrap; gap: 8px; }
+#todo-token input { flex: 1 1 180px; }
 .todo-empty { color: var(--ink-faint); text-align: center; padding: 48px; }
 .group { font-size: calc(12px * var(--fs)); color: var(--ink-faint); margin: 16px 16px 4px; }
 .group.overdue { color: var(--danger); }
@@ -840,6 +841,7 @@ a.c-file:hover { background: var(--hover); }
 .logo.update, .logo.calendar, .logo.orca { background: var(--accent); }
 .day-picks { display: flex; gap: 4px; }
 .day-picks .text-btn { width: 40px; padding: 0; }
+.todo-provider-picks { display: flex; gap: 4px; }
 .item { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; border-top: 1px solid var(--line); }
 .item .who { flex: 1; min-width: 0; }
 .item select, .card-add select, .model-grid select { min-height: 32px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); font: inherit; color: var(--ink-body); }
@@ -905,9 +907,9 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 .card-add { display: flex; gap: 8px; padding: 12px 12px 14px 20px; border-top: 1px solid var(--line); background: var(--bar); border-radius: 0 0 12px 12px; }
 .card-add input { flex: 1; min-width: 0; height: 32px; padding: 0 14px; border: 1px solid var(--chip-line); border-radius: 16px; font: inherit; background: var(--surface); }
 .card-add input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-#icloud-add { flex-wrap: wrap; }
-#icloud-add input { flex: 1 1 180px; }
-#icloud-add input:disabled { opacity: .6; cursor: default; }
+#icloud-add, #todoist-custom-add { flex-wrap: wrap; }
+#icloud-add input, #todoist-custom-add input { flex: 1 1 180px; }
+#icloud-add input:disabled, #todoist-custom-add input:disabled { opacity: .6; cursor: default; }
 #icloud-add-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 #icloud-add-button:disabled { opacity: .75; cursor: default; }
 #icloud-add-button:disabled:hover { filter: none; }

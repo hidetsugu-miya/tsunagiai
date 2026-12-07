@@ -76,6 +76,7 @@ import type { UnreadChannel } from "../ts/bindings/UnreadChannel";
 import type { TimelineReply } from "../ts/bindings/TimelineReply";
 import type { UnreadReplies } from "../ts/bindings/UnreadReplies";
 import type { Todo } from "../ts/bindings/Todo";
+import type { TodoConnectionState } from "../ts/bindings/TodoConnectionState";
 import type { TodoPrompt } from "../ts/bindings/TodoPrompt";
 import type { Week } from "../ts/bindings/Week";
 import type { Workspace } from "../ts/bindings/Workspace";
@@ -485,6 +486,14 @@ const under = (parent: TaskItem, t: TaskItem): TaskItem => {
   parent.subTotal++;
   return { ...t, parent: { id: parent.id, content: parent.content } };
 };
+
+export const todoSettings = (over: Partial<TodoConnectionState> = {}): TodoConnectionState => ({
+  provider: "todoist",
+  todoistConnected: false,
+  customConnected: false,
+  customEndpoint: null,
+  ...over,
+});
 
 export const todoData = (): Todo => {
   const trip = task("k2", "Plan trip", "p1", "none");

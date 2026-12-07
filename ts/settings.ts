@@ -1,6 +1,8 @@
 // A token is never shown.
 import type { HiddenChannel } from "./bindings/HiddenChannel";
 import type { SlackLoad } from "./bindings/SlackLoad";
+import type { TodoConnectionState } from "./bindings/TodoConnectionState";
+import type { TodoProvider } from "./bindings/TodoProvider";
 import type { Workspace } from "./bindings/Workspace";
 import { showAntigravityTab } from "./antigravity.js";
 import { calendarFirstDay, setCalendarFirstDay } from "./calendar.js";
@@ -15,7 +17,7 @@ import { bumpSlackList, setSlackWorkspaces } from "./slack-workspaces.js";
 import { forgetEmojiCatalogs } from "./slack-emoji-picker.js";
 import { workspaceColor } from "./slack-view.js";
 import { updateAddMode } from "./todo-add.js";
-import { showTokenForm, verifyTodoistToken } from "./todo.js";
+import { clearTodoForSwitch, showTokenForm, verifyTodoistToken } from "./todo.js";
 import { loadPromptState } from "./todo-prompt.js";
 import { showConsentCard } from "./formation-consent-settings.js";
 import { showOrcaPairingCard } from "./orca-pairing-settings.js";
@@ -256,51 +258,113 @@ async function loadCalendarCard() {
   renderCalendarCard();
 }
 
-let todoistConnected: boolean | null = null;
-// Only the latest read, and no read that began before an unlink or a token save, may draw the card.
+let todoConnection: TodoConnectionState | null = null;
+// Only the latest read, and no read that began before a switch, an unlink or a token save, may draw the card.
 let todoistSeq = 0;
+let todoBusy = false;
 
 function renderTodoistCard() {
-  $("todoist-add").hidden = todoistConnected !== false;
-  if (todoistConnected === null) return $("todoist-items").replaceChildren();
+  const todoistBtn = $<HTMLButtonElement>("todo-provider-todoist");
+  const customBtn = $<HTMLButtonElement>("todo-provider-custom");
+  const provider = todoConnection?.provider ?? "todoist";
+  todoistBtn.setAttribute("aria-pressed", String(provider === "todoist"));
+  customBtn.setAttribute("aria-pressed", String(provider === "custom"));
+  todoistBtn.disabled = todoBusy || todoConnection === null;
+  customBtn.disabled = todoBusy || todoConnection === null;
+  if (todoConnection === null) {
+    $("todoist-add").hidden = true;
+    $("todoist-custom-add").hidden = true;
+    return $("todoist-items").replaceChildren();
+  }
   let row: HTMLElement;
-  if (todoistConnected) {
-    const unlink = tag("button", "icon-btn");
-    unlink.innerHTML = LINK_SVG;
-    unlink.setAttribute("aria-label", "Todoist の接続を解除");
-    unlink.setAttribute("data-hint", "");
-    unlink.onclick = () =>
-      confirmUnlink(unlink, "Todoist", "トークンをつなぎAIから削除します。Todoist のタスクは残ります。", unlinkTodoist);
-    row = itemRow({ name: "Todoist", meta: "", status: ["ok", "接続済み"], actions: [unlink] });
+  if (provider === "todoist") {
+    $("todoist-add").hidden = todoConnection.todoistConnected;
+    $("todoist-custom-add").hidden = true;
+    if (todoConnection.todoistConnected) {
+      const unlink = tag("button", "icon-btn");
+      unlink.innerHTML = LINK_SVG;
+      unlink.setAttribute("aria-label", "Todoist の接続を解除");
+      unlink.setAttribute("data-hint", "");
+      unlink.onclick = () =>
+        confirmUnlink(unlink, "Todoist", "トークンをつなぎAIから削除します。Todoist のタスクは残ります。", () => unlinkTodoProvider("todoist"));
+      row = itemRow({ name: "Todoist", meta: "", status: ["ok", "接続済み"], actions: [unlink] });
+    } else {
+      row = itemRow({ name: "Todoist", meta: "", status: ["off", "未接続"] });
+    }
   } else {
-    row = itemRow({ name: "Todoist", meta: "", status: ["off", "未接続"] });
+    $("todoist-add").hidden = true;
+    $("todoist-custom-add").hidden = todoConnection.customConnected;
+    if (todoConnection.customConnected) {
+      const unlink = tag("button", "icon-btn");
+      unlink.innerHTML = LINK_SVG;
+      unlink.setAttribute("aria-label", "カスタム API の接続を解除");
+      unlink.setAttribute("data-hint", "");
+      unlink.onclick = () =>
+        confirmUnlink(unlink, "カスタム API", "接続設定と API キーをつなぎAIから削除します。サーバー側のタスクは残ります。", () => unlinkTodoProvider("custom"));
+      row = itemRow({ name: "カスタム API", meta: todoConnection.customEndpoint ?? "", status: ["ok", "接続済み"], actions: [unlink] });
+    } else {
+      row = itemRow({ name: "カスタム API", meta: "", status: ["off", "未接続"] });
+    }
   }
   $("todoist-items").replaceChildren(row);
 }
 
-async function unlinkTodoist() {
-  todoistSeq++;
+async function switchTodoProvider(provider: TodoProvider) {
+  if (!todoConnection || todoConnection.provider === provider || todoBusy) return;
+  todoBusy = true;
+  renderTodoistCard();
   try {
-    await invoke("todoist_disconnect");
+    let next: TodoConnectionState;
+    try {
+      next = await invoke("todo_set_provider", { provider });
+    } catch (e) {
+      return showFailure("settings", e);
+    }
+    todoistSeq++;
+    todoConnection = next;
+    renderTodoistCard();
+    clearTodoForSwitch();
+    const connected = next.provider === "todoist" ? next.todoistConnected : next.customConnected;
+    if (!connected) {
+      showTokenForm(next.provider);
+      return;
+    }
+    try {
+      const ok = await verifyTodoistToken();
+      if (!ok) showTokenForm(next.provider);
+    } catch (e) {
+      showFailure("settings", e);
+    }
+  } finally {
+    todoBusy = false;
+    renderTodoistCard();
+  }
+}
+
+async function unlinkTodoProvider(provider: TodoProvider) {
+  todoistSeq++;
+  let next: TodoConnectionState;
+  try {
+    next = await invoke("todo_disconnect_provider", { provider });
   } catch (e) {
     return showFailure("settings", e);
   }
-  // The Todo screen forgets its content too, and the sidebar's count goes to 0.
-  showTokenForm();
-  todoistConnected = false;
+  todoConnection = next;
   renderTodoistCard();
+  // When the active provider is disconnected, the Todo screen forgets its content too, and the sidebar's count goes to 0.
+  if (provider === next.provider) showTokenForm(next.provider);
 }
 
 async function loadTodoistCard() {
   const seq = ++todoistSeq;
-  let connected: boolean;
+  let state: TodoConnectionState;
   try {
-    connected = await invoke("todoist_connected");
+    state = await invoke("todo_settings_get");
   } catch (e) {
     return logError("settings", e);
   }
   if (seq !== todoistSeq) return;
-  todoistConnected = connected;
+  todoConnection = state;
   renderTodoistCard();
 }
 
@@ -344,10 +408,12 @@ export function initSettings() {
     selectSettingsTab(next);
     $(`settings-tab-${next}`).focus();
   };
+  $("todo-provider-todoist").onclick = () => switchTodoProvider("todoist");
+  $("todo-provider-custom").onclick = () => switchTodoProvider("custom");
   $("todoist-add").onsubmit = async (e) => {
     e.preventDefault();
     const button = $<HTMLButtonElement>("todoist-add-button");
-    if (button.disabled) return;
+    if (button.disabled || todoBusy) return;
     const input = $<HTMLInputElement>("todoist-token-input");
     const token = input.value.trim();
     if (!token) return;
@@ -355,6 +421,8 @@ export function initSettings() {
     input.value = "";
     input.disabled = true;
     button.disabled = true;
+    todoBusy = true;
+    renderTodoistCard();
     try {
       try {
         await invoke("todoist_save_token", { token });
@@ -366,40 +434,100 @@ export function initSettings() {
         ok = await verifyTodoistToken();
       } catch (err) {
         todoistSeq++;
-        todoistConnected = true;
-        renderTodoistCard();
+        todoConnection = todoConnection
+          ? { ...todoConnection, todoistConnected: true }
+          : { provider: "todoist", todoistConnected: true, customConnected: false, customEndpoint: null };
         return showFailure("settings", err);
       }
       if (ok) {
         todoistSeq++;
-        todoistConnected = true;
-        renderTodoistCard();
+        todoConnection = todoConnection
+          ? { ...todoConnection, todoistConnected: true }
+          : { provider: "todoist", todoistConnected: true, customConnected: false, customEndpoint: null };
       } else {
+        let next: TodoConnectionState | null = null;
         try {
-          await invoke("todoist_disconnect");
+          next = await invoke("todo_disconnect_provider", { provider: "todoist" });
         } catch (err) {
           logError("settings", err);
         }
         todoistSeq++;
-        todoistConnected = false;
-        renderTodoistCard();
+        todoConnection = next ?? (todoConnection
+          ? { ...todoConnection, todoistConnected: false }
+          : { provider: "todoist", todoistConnected: false, customConnected: false, customEndpoint: null });
         showFailure("settings", "トークンを確認できませんでした。もう一度入力してください");
       }
     } finally {
+      todoBusy = false;
       input.disabled = false;
       button.disabled = false;
+      renderTodoistCard();
+    }
+  };
+  $("todoist-custom-add").onsubmit = async (e) => {
+    e.preventDefault();
+    const button = $<HTMLButtonElement>("todoist-custom-add-button");
+    if (button.disabled || todoBusy) return;
+    const endpointInput = $<HTMLInputElement>("todoist-custom-endpoint-input");
+    const tokenInput = $<HTMLInputElement>("todoist-custom-token-input");
+    const endpoint = endpointInput.value.trim();
+    const token = tokenInput.value.trim();
+    if (!endpoint || !token) return;
+    // The token is never shown: the field is emptied as soon as it is read.
+    tokenInput.value = "";
+    endpointInput.disabled = true;
+    tokenInput.disabled = true;
+    button.disabled = true;
+    todoBusy = true;
+    renderTodoistCard();
+    try {
+      let saved: TodoConnectionState;
+      try {
+        saved = await invoke("todo_save_custom", { endpoint, token });
+      } catch (err) {
+        return showFailure("settings", err);
+      }
+      let ok: boolean;
+      try {
+        ok = await verifyTodoistToken();
+      } catch (err) {
+        todoistSeq++;
+        todoConnection = saved;
+        return showFailure("settings", err);
+      }
+      if (ok) {
+        todoistSeq++;
+        todoConnection = saved;
+        endpointInput.value = "";
+      } else {
+        let next: TodoConnectionState | null = null;
+        try {
+          next = await invoke("todo_disconnect_provider", { provider: "custom" });
+        } catch (err) {
+          logError("settings", err);
+        }
+        todoistSeq++;
+        todoConnection = next ?? { ...saved, customConnected: false, customEndpoint: null };
+        showFailure("settings", "接続先または API キーを確認できませんでした。もう一度入力してください");
+      }
+    } finally {
+      todoBusy = false;
+      endpointInput.disabled = false;
+      tokenInput.disabled = false;
+      button.disabled = false;
+      renderTodoistCard();
     }
   };
   $("todoist-help").onclick = (e) =>
     toggleHint(
       e.currentTarget as Element,
       hintPopup(
-        "Todoist の接続方法",
+        "Todo の接続方法",
         [
-          ["Todoist の設定の「連携」で、個人 API トークンを表示する"],
-          ["トークンを下の欄に貼って「追加」を押す"],
+          ["Todoist: Todoist の設定の「連携」で個人 API トークンを表示し、下の欄に貼って「追加」を押す"],
+          ["カスタム API: Todoist API v1 互換サーバーのエンドポイント URL（", code("https://"), " またはローカルの ", code("http://localhost"), " / ", code("127.0.0.1"), " / ", code("[::1]"), "）と API キーを入力して「追加」を押す"],
         ],
-        "トークンは OS の資格情報の保管場所に入れ、画面には出しません",
+        "トークンと API キーは接続先ごとに OS の資格情報の保管場所に入れ、画面には出しません",
       ),
     );
   $("slack-token").onsubmit = async (e) => {

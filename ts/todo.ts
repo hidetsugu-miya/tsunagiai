@@ -2,6 +2,7 @@ import type { Offline } from "./bindings/Offline";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { TaskItem } from "./bindings/TaskItem";
 import type { Todo } from "./bindings/Todo";
+import type { TodoProvider } from "./bindings/TodoProvider";
 import { $, tag } from "./dom.js";
 import { pad2 } from "./format.js";
 import { CLOSE_SVG, POPOUT_SVG } from "./icons.js";
@@ -43,6 +44,18 @@ let sideUsable = false;
 // `listOpen` is held in memory only, so the screen is open again when the app starts. The token form has no list.
 let listOpen = true;
 let tokenForm = false;
+let tokenFormProvider: TodoProvider = "todoist";
+let tokenFormSeq = 0;
+
+function applyTokenFormProvider(provider: TodoProvider) {
+  tokenFormProvider = provider;
+  const isCustom = provider === "custom";
+  const endpointInput = $<HTMLInputElement>("todo-custom-endpoint-input");
+  const tokenInput = $<HTMLInputElement>("todo-token-input");
+  endpointInput.hidden = !isCustom;
+  tokenInput.placeholder = isCustom ? "API キー" : "API トークン";
+  tokenInput.setAttribute("aria-label", isCustom ? "カスタム API の API キー" : "Todoist の API トークン");
+}
 
 // Where the side sits (T-10): on the right of the tasks, or, when their column would be under 440px with the side at its initial width (50% of `#todo-work`), under them, with the divider lying down.
 // It follows the screen's width and the project list only, never the side's own width, so that the two places cannot flip each other.
@@ -114,24 +127,56 @@ export function todoMode(mode: "token" | "list") {
   }
 }
 
-export function showTokenForm() {
-  // No reload is due: the form is what the screen shows now, and a load still in flight must not draw over it.
+export function clearTodoForSwitch() {
+  // No reload is due: the provider changed, and a load still in flight must not draw over it.
   cancelTodoReload();
   todoState.seq++;
+  todoState.text = null;
   todoState.todo = null;
   todoState.kept = false;
-  // The disconnect cleared the backend's completed tasks too.
+  // The switch or disconnect cleared the backend's completed tasks too.
   todoState.doneStale = true;
+  todoState.projectById = new Map();
+  todoState.taskById = new Map();
   setTodoCount([]);
   clearDrafts();
+  for (const id of [...todoState.tabs]) closeTab(id);
   todoState.tabs = [];
   todoState.selected = null;
   clearSearch();
-  setNotice(NOTICE_OFFLINE, null);
+  clearTodoNotices();
+  $("todo-list").replaceChildren();
+  $("todo-tabs").replaceChildren();
+  $("todo-detail").hidden = true;
+  $("todo-detail").replaceChildren();
+  delete $("todo-detail").dataset.task;
+  layoutPanes();
+  drawOrcaTodo();
+}
+
+export function showTokenForm(provider?: TodoProvider) {
+  clearTodoForSwitch();
   todoMode("token");
   $("todo-title").textContent = "Todo";
+  const formSeq = ++tokenFormSeq;
+  if (provider) {
+    applyTokenFormProvider(provider);
+  } else {
+    invoke("todo_settings_get").then(
+      (s) => {
+        if (formSeq !== tokenFormSeq || !tokenForm) return;
+        applyTokenFormProvider(s.provider);
+        if (currentScreen() === "todo" && !$("todo-token").hidden && s.provider === "custom") {
+          $("todo-custom-endpoint-input").focus();
+        }
+      },
+      () => {},
+    );
+  }
   // Not from the settings screen: the form is hidden there.
-  if (currentScreen() === "todo") $("todo-token-input").focus();
+  if (currentScreen() === "todo") {
+    $(tokenFormProvider === "custom" ? "todo-custom-endpoint-input" : "todo-token-input").focus();
+  }
 }
 
 // A task that is in a window has no tab: the window is brought to the front instead (T-11).
@@ -388,6 +433,7 @@ export async function ensureTodoData() {
 export async function verifyTodoistToken(): Promise<boolean> {
   const seq = ++todoState.seq;
   const data = await invoke("todoist_load", { withDone: true });
+  if (seq !== todoState.seq) return true;
   if (data === null) return false;
   if (!data.offline) todoState.doneStale = false;
   todoState.text = null;
@@ -399,7 +445,7 @@ export async function verifyTodoistToken(): Promise<boolean> {
   todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
   setTodoCount(data.tasks);
   todoMode("list");
-  drawOrcaTodo();
+  renderTodo();
   return true;
 }
 
@@ -452,6 +498,31 @@ export function initTodo() {
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-token-input");
+    if (tokenFormProvider === "custom") {
+      const endpointInput = $<HTMLInputElement>("todo-custom-endpoint-input");
+      const endpoint = endpointInput.value.trim();
+      const token = input.value.trim();
+      if (!endpoint || !token) return;
+      // The token is never shown: the field is emptied as soon as it is read.
+      input.value = "";
+      try {
+        await invoke("todo_save_custom", { endpoint, token });
+      } catch (err) {
+        return showFailure("todo", err);
+      }
+      // Only a rejected credential says so; a failed load (network, 5xx) shows its own error.
+      if (await loadTodo()) {
+        try {
+          await invoke("todo_disconnect_provider", { provider: "custom" });
+        } catch (err) {
+          logError("todo", err);
+        }
+        showFailure("todo", "接続先または API キーを確認できませんでした。もう一度入力してください");
+      } else if (!tokenForm) {
+        endpointInput.value = "";
+      }
+      return;
+    }
     const token = input.value;
     // The token is never shown: the field is emptied as soon as it is read.
     input.value = "";

@@ -1,7 +1,7 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
-import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog, settle } from "../support";
+import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog, settle } from "../support";
 import { filesToggle, openOrca, selectProject, selectedTab } from "../orca-support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "orca" | "menu" | "font" | "update" | "log";
@@ -24,7 +24,7 @@ async function openSettings(missingScopes: string[], claude: unknown = claudeMis
   if (tab !== "google") await openTab(tab);
 }
 
-const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todoist"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["antigravity", "Antigravity"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
+const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todo"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["antigravity", "Antigravity"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
 
 const unlinkButton = () => $('button[aria-label="Example Team の接続を解除"]');
 
@@ -160,22 +160,27 @@ describe("settings: calendar", () => {
   });
 });
 
-describe("settings: Todoist", () => {
-  const unlink = () => $('button[aria-label="Todoist の接続を解除"]');
-  const openTodoistSettings = async (fixtures: Record<string, unknown> = {}) => {
+describe("settings: Todo", () => {
+  const unlinkTodoist = () => $('button[aria-label="Todoist の接続を解除"]');
+  const unlinkCustom = () => $('button[aria-label="カスタム API の接続を解除"]');
+  const openTodoSettings = async (fixtures: Record<string, unknown> = {}) => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
     await $("#nav-settings").click();
     await expect($("#settings")).toBeDisplayed();
     await openTab("todoist");
   };
 
-  it("shows the card between カレンダー and Slack, connected with a button to unlink and no token form", async () => {
-    await openTodoistSettings({ todoist_connected: true });
+  it("shows the Todo card between カレンダー and Slack, connected with a button to unlink and no token form", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ todoistConnected: true }) });
+    await expect($("#settings-panel-todoist h2")).toHaveText("Todo");
+    await expect($("#todo-provider-todoist")).toHaveAttribute("aria-pressed", "true");
+    await expect($("#todo-provider-custom")).toHaveAttribute("aria-pressed", "false");
     await expect($("#todoist-items .item-name")).toHaveText("Todoist");
     await expect($("#todoist-items .status")).toHaveText("接続済み");
     await expect($("#todoist-items .status")).toHaveElementClass("ok");
-    await expect(unlink()).toExist();
+    await expect(unlinkTodoist()).toExist();
     await expect($("#todoist-add")).not.toBeDisplayed();
+    await expect($("#todoist-custom-add")).not.toBeDisplayed();
     expect(
       await browser.execute(() => {
         const card = document.getElementById("todoist-items")!.closest(".card")!;
@@ -184,30 +189,31 @@ describe("settings: Todoist", () => {
     ).toEqual([true, true]);
   });
 
-  it("says 未接続, with no unlink button and the token form shown, when there is no token", async () => {
-    await openTodoistSettings({ todoist_connected: false });
+  it("says 未接続, with no unlink button and the token form shown, when Todoist is disconnected", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ todoistConnected: false }) });
     await expect($("#todoist-items .status")).toHaveText("未接続");
     await expect($("#todoist-items .status")).toHaveElementClass("off");
     await expect($("#todoist-items .item-meta")).toHaveText("");
     await expect($("#todoist-items button")).not.toExist();
     await expect($("#todoist-add")).toBeDisplayed();
+    await expect($("#todoist-custom-add")).not.toBeDisplayed();
     await expect($("#todoist-token-input")).toHaveAttribute("type", "password");
   });
 
-  it("opens the setup hint with the steps and storage note from ?", async () => {
-    await openTodoistSettings({ todoist_connected: false });
+  it("opens the setup hint for Todoist and custom API from ?", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings() });
     await $("#todoist-help").click();
-    const hint = $('[role="dialog"][aria-label="Todoist の接続方法"]');
+    const hint = $('[role="dialog"][aria-label="Todo の接続方法"]');
     await expect(hint).toBeDisplayed();
-    expect(await hint.$$("li").map((li) => li.getText())).toEqual([
-      "Todoist の設定の「連携」で、個人 API トークンを表示する",
-      "トークンを下の欄に貼って「追加」を押す",
-    ]);
-    await expect(hint.$(".foot")).toHaveText(expect.stringContaining("トークンは OS の資格情報の保管場所に入れ、画面には出しません"));
+    const items = await hint.$$("li").map((li) => li.getText());
+    expect(items).toHaveLength(2);
+    expect(items[0]).toContain("Todoist");
+    expect(items[1]).toContain("カスタム API");
+    await expect(hint.$(".foot")).toHaveText(expect.stringContaining("OS の資格情報の保管場所"));
   });
 
-  it("saves a valid token, clears the input at once, marks the card 接続済み, hides the form and updates the Todo count even after countOff", async () => {
-    await openTodoistSettings({ todoist_connected: false, todoist_load: null });
+  it("saves a valid Todoist token, clears the input at once, marks the card 接続済み, hides the form and updates the Todo count even after countOff", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings(), todoist_load: null });
     await waitForCalls("todoist_load");
     const save = await mock("todoist_save_token", holds);
     const load = await mock("todoist_load", todoData());
@@ -225,23 +231,31 @@ describe("settings: Todoist", () => {
   });
 
   it("disconnects and stays 未接続 with a failure card when Todoist rejects the token", async () => {
-    await openTodoistSettings({ todoist_connected: false, todoist_load: null });
+    await openTodoSettings({ todo_settings_get: todoSettings(), todoist_load: null });
     await waitForCalls("todoist_load");
-    const [save, load, disconnect] = await mocks({ todoist_save_token: null, todoist_load: null, todoist_disconnect: null });
+    const [save, load, disconnect] = await mocks({
+      todoist_save_token: null,
+      todoist_load: null,
+      todo_disconnect_provider: todoSettings(),
+    });
     await $("#todoist-token-input").setValue("bad-token");
     await $("#todoist-add-button").click();
     expect(await waitForCalls(save)).toEqual([{ token: "bad-token" }]);
     expect(await waitForCalls(load)).toEqual([{ withDone: true }]);
-    expect(await waitForCalls(disconnect)).toEqual([null]);
+    expect(await waitForCalls(disconnect)).toEqual([{ provider: "todoist" }]);
     await expect($("#todoist-items .status")).toHaveText("未接続");
     await expect($("#todoist-add")).toBeDisplayed();
     await expect($(CARD)).toHaveText(expect.stringContaining("トークンを確認できませんでした。もう一度入力してください"));
   });
 
-  it("keeps the saved token and marks 接続済み with a failure card when todoist_load fails with a network error", async () => {
-    await openTodoistSettings({ todoist_connected: false, todoist_load: null });
+  it("keeps the saved Todoist token and marks 接続済み with a failure card when todoist_load fails with a network error", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings(), todoist_load: null });
     await waitForCalls("todoist_load");
-    const [save, load, disconnect] = await mocks({ todoist_save_token: null, todoist_load: rejects("ネットワークに接続できません"), todoist_disconnect: null });
+    const [save, load, disconnect] = await mocks({
+      todoist_save_token: null,
+      todoist_load: rejects("ネットワークに接続できません"),
+      todo_disconnect_provider: todoSettings(),
+    });
     await $("#todoist-token-input").setValue("good-token-offline");
     await $("#todoist-add-button").click();
     expect(await waitForCalls(save)).toEqual([{ token: "good-token-offline" }]);
@@ -252,13 +266,13 @@ describe("settings: Todoist", () => {
     expect(await callsOf(disconnect)).toEqual([]);
   });
 
-  it("asks before disconnecting: キャンセル sends nothing, 解除 calls todoist_disconnect, the row becomes 未接続 and the Todo count goes", async () => {
-    await openTodoistSettings({ todoist_connected: true, todoist_load: todoData() });
+  it("asks before disconnecting Todoist: キャンセル sends nothing, 解除 calls todo_disconnect_provider, the row becomes 未接続 and the Todo count goes", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ todoistConnected: true }), todoist_load: todoData() });
     await waitForText("#nav-todo .nav-count", "1");
-    const disconnect = await mock("todoist_disconnect", null);
+    const disconnect = await mock("todo_disconnect_provider", todoSettings());
     await mock("todoist_load", null);
 
-    await unlink().click();
+    await unlinkTodoist().click();
     const dialog = $('[role="alertdialog"]');
     await expect(dialog).toBeDisplayed();
     await expect(dialog).toHaveText(expect.stringContaining("Todoist のタスクは残ります"));
@@ -266,16 +280,97 @@ describe("settings: Todoist", () => {
     await expect(dialog).not.toExist();
     expect(await callsOf(disconnect)).toHaveLength(0);
 
-    await unlink().click();
+    await unlinkTodoist().click();
     await $('[role="alertdialog"]').$("button=解除").click();
-    expect(await waitForCalls(disconnect)).toEqual([null]);
+    expect(await waitForCalls(disconnect)).toEqual([{ provider: "todoist" }]);
     await expect($("#todoist-items .status")).toHaveText("未接続");
     await expect($("#todoist-items button")).not.toExist();
     await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
   });
 
+  it("switches to カスタム API, saves endpoint and API key, shows the endpoint in the status row, and disconnects it", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ todoistConnected: true }), todoist_load: todoData() });
+    await waitForText("#nav-todo .nav-count", "1");
+
+    const setProvider = await mock("todo_set_provider", todoSettings({ provider: "custom", todoistConnected: true }));
+    await $("#todo-provider-custom").click();
+    expect(await waitForCalls(setProvider)).toEqual([{ provider: "custom" }]);
+    await expect($("#todo-provider-custom")).toHaveAttribute("aria-pressed", "true");
+    await expect($("#todo-provider-todoist")).toHaveAttribute("aria-pressed", "false");
+    await expect($("#todoist-items .item-name")).toHaveText("カスタム API");
+    await expect($("#todoist-items .status")).toHaveText("未接続");
+    await expect($("#todoist-custom-add")).toBeDisplayed();
+    await expect($("#todoist-add")).not.toBeDisplayed();
+    await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
+    expect(await browser.execute(() => [document.getElementById("todo-token")!.hidden, document.getElementById("todo-custom-endpoint-input")!.hidden])).toEqual([false, false]);
+
+    const connectedCustom = todoSettings({ provider: "custom", todoistConnected: true, customConnected: true, customEndpoint: "https://todo.example.com/api/v1" });
+    const [saveCustom, load] = await mocks({ todo_save_custom: connectedCustom, todoist_load: todoData() });
+    await $("#todoist-custom-endpoint-input").setValue("https://todo.example.com/api/v1");
+    await $("#todoist-custom-token-input").setValue("custom-api-key");
+    await $("#todoist-custom-add-button").click();
+    expect(await waitForCalls(saveCustom)).toEqual([{ endpoint: "https://todo.example.com/api/v1", token: "custom-api-key" }]);
+    expect(await waitForCalls(load)).toEqual([{ withDone: true }]);
+    await expect($("#todoist-custom-token-input")).toHaveValue("");
+    await expect($("#todoist-items .status")).toHaveText("接続済み");
+    await expect($("#todoist-items .item-meta")).toHaveText("https://todo.example.com/api/v1");
+    await expect($("#todoist-custom-add")).not.toBeDisplayed();
+    await waitForText("#nav-todo .nav-count", "1");
+
+    const disconnect = await mock("todo_disconnect_provider", todoSettings({ provider: "custom", todoistConnected: true }));
+    await unlinkCustom().click();
+    const dialog = $('[role="alertdialog"]');
+    await expect(dialog).toBeDisplayed();
+    await expect(dialog).toHaveText(expect.stringContaining("サーバー側のタスクは残ります"));
+    await dialog.$("button=解除").click();
+    expect(await waitForCalls(disconnect)).toEqual([{ provider: "custom" }]);
+    await expect($("#todoist-items .status")).toHaveText("未接続");
+    await expect($("#todoist-custom-add")).toBeDisplayed();
+    await expect($("#nav-todo .nav-count")).not.toBeDisplayed();
+  });
+
+  it("disconnects custom API when verification rejects credentials, and shows a failure card on invalid endpoint URL", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ provider: "custom" }), todoist_load: null });
+    await mock("todo_save_custom", rejects("エンドポイント URL が正しくありません"));
+    await $("#todoist-custom-endpoint-input").setValue("http://example.com/api");
+    await $("#todoist-custom-token-input").setValue("custom-key");
+    await $("#todoist-custom-add-button").click();
+    await expect($(CARD)).toHaveText(expect.stringContaining("エンドポイント URL が正しくありません"));
+    await expect($("#todoist-items .status")).toHaveText("未接続");
+    await $("#error-cards .error-card-close").click();
+    await expect($(CARD)).not.toExist();
+
+    const saved = todoSettings({ provider: "custom", customConnected: true, customEndpoint: "https://todo.example.com/api/v1" });
+    const [saveCustom, load, disconnect] = await mocks({
+      todo_save_custom: saved,
+      todoist_load: null,
+      todo_disconnect_provider: todoSettings({ provider: "custom" }),
+    });
+    await $("#todoist-custom-endpoint-input").setValue("https://todo.example.com/api/v1");
+    await $("#todoist-custom-token-input").setValue("wrong-key");
+    await $("#todoist-custom-add-button").click();
+    expect(await waitForCalls(saveCustom)).toEqual([{ endpoint: "https://todo.example.com/api/v1", token: "wrong-key" }]);
+    expect(await waitForCalls(load)).toEqual([{ withDone: true }]);
+    expect(await waitForCalls(disconnect)).toEqual([{ provider: "custom" }]);
+    await expect($("#todoist-items .status")).toHaveText("未接続");
+    await expect($(CARD)).toHaveText(expect.stringContaining("接続先または API キーを確認できませんでした。もう一度入力してください"));
+  });
+
+  it("reloads tasks when switching back to an already-connected provider", async () => {
+    await openTodoSettings({ todo_settings_get: todoSettings({ provider: "custom", todoistConnected: true }), todoist_load: null });
+    const [setProvider, load] = await mocks({
+      todo_set_provider: todoSettings({ provider: "todoist", todoistConnected: true }),
+      todoist_load: todoData(),
+    });
+    await $("#todo-provider-todoist").click();
+    expect(await waitForCalls(setProvider)).toEqual([{ provider: "todoist" }]);
+    expect(await waitForCalls(load)).toEqual([{ withDone: true }]);
+    await expect($("#todoist-items .status")).toHaveText("接続済み");
+    await waitForText("#nav-todo .nav-count", "1");
+  });
+
   it("takes the token form off the Todo screen when a token is saved again, so that the Orca screen's tasks are read on the timed refresh (A-49)", async () => {
-    await openOrca(undefined, { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, todoist_connected: true, todoist_load: todoData(), todoist_comments: [] });
+    await openOrca(undefined, { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, todo_settings_get: todoSettings({ todoistConnected: true }), todoist_load: todoData(), todoist_comments: [] });
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
     await filesToggle().click();
@@ -284,8 +379,8 @@ describe("settings: Todoist", () => {
 
     await $("#nav-settings").click();
     await openTab("todoist");
-    await mocks({ todoist_disconnect: null, todoist_load: null });
-    await unlink().click();
+    await mocks({ todo_disconnect_provider: todoSettings(), todoist_load: null });
+    await unlinkTodoist().click();
     await $('[role="alertdialog"]').$("button=解除").click();
     await expect($("#todoist-add")).toBeDisplayed();
     expect(await browser.execute(() => document.getElementById("todo-token")!.hidden)).toBe(false);
@@ -308,9 +403,9 @@ describe("settings: Todoist", () => {
   });
 
   it("shows the error and keeps the row when the token cannot be removed", async () => {
-    await openTodoistSettings({ todoist_connected: true });
-    await mock("todoist_disconnect", rejects("資格情報を消せません"));
-    await unlink().click();
+    await openTodoSettings({ todo_settings_get: todoSettings({ todoistConnected: true }) });
+    await mock("todo_disconnect_provider", rejects("資格情報を消せません"));
+    await unlinkTodoist().click();
     await $('[role="alertdialog"]').$("button=解除").click();
     await expect($(CARD)).toHaveText(expect.stringContaining("資格情報を消せません"));
     await expect($("#todoist-items .status")).toHaveText("接続済み");
@@ -2886,10 +2981,10 @@ describe("settings: tabs", () => {
   });
 
   it("keeps a failure card when another tab is pressed", async () => {
-    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, todoist_connected: true });
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, todo_settings_get: todoSettings({ todoistConnected: true }) });
     await $("#nav-settings").click();
     await openTab("todoist");
-    await mock("todoist_disconnect", rejects("資格情報を消せません"));
+    await mock("todo_disconnect_provider", rejects("資格情報を消せません"));
     await $('button[aria-label="Todoist の接続を解除"]').click();
     await $('[role="alertdialog"]').$("button=解除").click();
     await expect($(CARDS)).toBeDisplayed();
