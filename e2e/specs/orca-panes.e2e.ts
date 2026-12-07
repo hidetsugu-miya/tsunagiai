@@ -4673,6 +4673,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     it("shows the tool rail on both dev panes when split, and clicking a button on the unfocused pane focuses it and opens the file pane there", async () => {
       await openOrca(all(), { project_groups: GROUPS, orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [] });
       await open("example-app", "example-lib");
+      await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
       await rightClickTab('.orca-ptab[data-group="bugfix"] .orca-ptab-btn');
       await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
       await pickItem("右に分割");
@@ -4728,7 +4729,9 @@ describe("orca: the groups of the projects (A-58)", () => {
       await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
       await pickItem("右に分割");
       await waitForCount(".orca-gpane", 2);
+      await $('.orca-gpane[data-gpane="p1"] .orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
 
+      await expect($('.orca-gpane[data-gpane="p1"].focused')).toExist();
       await expect($('.orca-gpane[data-gpane="p1"] #orca-rail')).toBeDisplayed();
       await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).not.toBeDisplayed();
       await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
