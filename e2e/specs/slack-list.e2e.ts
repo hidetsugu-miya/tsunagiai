@@ -871,7 +871,7 @@ describe("slack list", () => {
       slack_mark_read: true,
       slack_timeline: timeline(unreadSample().slice(1), { watched: [watchedMessage("1700000000.000001", "Alice Example", "dev", "the thread's message")] }),
     });
-    await $$('button[aria-label="ウォッチする"]')[1].click();
+    await $$('#slack-feed button[aria-label="ウォッチする"]')[1].click();
     expect(await waitForCalls(watch)).toEqual([{ teamId: workspace.teamId, channel: "C0123ABCD", ts: "1700000000.000001" }]);
     expect(await layout()).toEqual(["未読", "unread:other", "unread:second"]);
     await showWatch();
@@ -1323,7 +1323,7 @@ describe("slack list", () => {
     await openList(timeline([withReplies()]));
     await waitForCount("#slack-feed .feed-row", 1);
     await mock("slack_watch", holds);
-    await $('button[aria-label="ウォッチする"]').click();
+    await $('#slack-feed button[aria-label="ウォッチする"]').click();
     await waitForCalls("slack_watch");
     await showWatch();
     expect(await layout()).toEqual(["ウォッチ", "read:Parent"]);

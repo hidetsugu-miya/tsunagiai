@@ -24,29 +24,48 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
 .feat-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
 .feat-toggle.folded .feat-fold svg { transform: rotate(0deg); }
-#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(13px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left; }
+#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(14px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 7px; text-align: left; }
 #left-nav .nav-item:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-#left-nav .nav-item svg { flex: none; width: 15px; height: 15px; }
+#left-nav .nav-item svg { flex: none; width: 16px; height: 16px; }
+#nav-orca svg { color: var(--accent); }
+#nav-mail svg { color: var(--google); }
+#nav-calendar svg { color: var(--accent); }
+#nav-todo svg { color: var(--todoist); }
+#nav-slack svg { color: var(--slack); }
+#nav-database svg { color: var(--muted); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The button's aria-label carries the count for screen readers. */
 .nav-count { flex: none; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: 18px; text-align: center; }
-.nav-count-read { background: var(--tab-bg); color: var(--muted); }
+.nav-count-read { background: var(--muted); color: var(--on-accent); }
 .nav-item:disabled { opacity: .4; cursor: default; }
 /* A-6: the icon stays yellow where motion is reduced. */
-#nav-orca.working svg { stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
+#nav-orca.working svg { color: var(--agent-working); stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
 @keyframes nav-working { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #nav-orca.working svg { animation: none; } }
 .feat-plus { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
 .feat-plus svg { width: 14px; height: 14px; }
 .feat-body { display: flex; flex-direction: column; }
-#left-mail-cards, #left-slack-cards, #left-todo-cards, #left-calendar-cards, #left-database-cards { display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 6px 8px; }
+#left-mail-cards, #left-slack-cards, #left-todo-cards, #left-calendar-cards, #left-database-cards { display: flex; flex-direction: column; gap: 5px; padding: 4px 8px 8px; }
 #left-mail-cards:empty, #left-slack-cards:empty, #left-todo-cards:empty, #left-calendar-cards:empty, #left-database-cards:empty { display: none; }
-.left-item-card { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: calc(12.5px * var(--fs)); text-align: left; cursor: pointer; }
-.left-item-card:hover { background: var(--hover); }
-.left-item-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.left-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.left-item-date { flex: none; font-size: calc(11px * var(--fs)); color: var(--muted); }
-.left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--fs)); color: var(--ink-subtle); }
+.left-item-card { position: relative; border: 1px solid var(--line); border-left: 3px solid var(--chip-line); border-radius: 7px; background: var(--surface); transition: border-color .12s, box-shadow .12s; }
+#left-mail-cards .left-item-card { border-left-color: var(--google); }
+#left-slack-cards .left-item-card { border-left-color: var(--slack); }
+.left-item-card:hover, .left-item-card:focus-within { border-color: var(--chip-line); box-shadow: 0 1px 4px var(--shadow-light); }
+#left-mail-cards .left-item-card:hover, #left-mail-cards .left-item-card:focus-within { border-left-color: var(--google); }
+#left-slack-cards .left-item-card:hover, #left-slack-cards .left-item-card:focus-within { border-left-color: var(--slack); }
+.left-item-open { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: calc(13.5px * var(--fs)); text-align: left; cursor: pointer; }
+.left-item-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; }
+.left-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.left-item-date { flex: none; font-size: calc(12px * var(--fs)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--fs)); color: var(--ink-soft); }
+.left-item-actions { position: absolute; top: 5px; right: 6px; display: inline-flex; align-items: center; gap: 2px; padding-left: 4px; background: var(--surface); border-radius: 5px; }
+.left-item-card:not(:hover):not(:focus-within) .left-item-actions { visibility: hidden; }
+.left-item-card:hover .left-item-date, .left-item-card:focus-within .left-item-date { visibility: hidden; }
+.left-item-act { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.left-item-act:hover:not(:disabled) { background: var(--soft); color: var(--accent-text); }
+.left-item-act.danger:hover:not(:disabled) { background: var(--del-bg); color: var(--danger); }
+.left-item-act:disabled { opacity: .4; cursor: default; }
+.left-item-act svg { width: 13px; height: 13px; }
 .menu-off { display: none !important; }
 .av-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 #account-popup, .pop { position: fixed; z-index: 10; box-sizing: border-box; padding: 16px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
@@ -73,7 +92,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .popup-kv-val b.ai-level-low { color: var(--ai-level-low); }
 .popup-kv-val b.ai-level-out { color: var(--ai-level-out); }
 .popup-kv-reset { margin-left: 6px; color: var(--muted); font-size: calc(12px * var(--fs)); }
-#left-nav .nav-item[aria-current="page"] { background: var(--soft); color: var(--accent-text); }
+#left-nav .nav-item[aria-current="page"] { background: var(--surface); color: var(--accent-text); box-shadow: inset 3px 0 0 var(--accent), 0 1px 2px var(--shadow-light); }
 
 /* pointer-events: none so the tooltip never takes a click from the control under it. */
 .tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 4px 8px; border-radius: 6px; background: var(--side); color: var(--on-accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }

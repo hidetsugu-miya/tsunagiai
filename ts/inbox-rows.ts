@@ -1,7 +1,7 @@
 import type { ThreadItem } from "./bindings/ThreadItem";
 import { $, span, tag } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
-import { CHECK_SVG } from "./icons.js";
+import { ARCHIVE_FLAT_SVG, CHECK_SVG, TRASH_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
@@ -23,6 +23,18 @@ const countRead = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =
 
 const LEFT_MAIL_CAP = 5;
 
+function leftCardAction(className: string, label: string, svg: string, run: (btn: HTMLButtonElement) => void) {
+  const btn = tag("button", `left-item-act ${className}`);
+  btn.type = "button";
+  btn.setAttribute("aria-label", label);
+  btn.innerHTML = svg;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    run(btn);
+  };
+  return btn;
+}
+
 function drawLeftMailCards() {
   const host = $("left-mail-cards");
   const unread = [...rows]
@@ -36,12 +48,27 @@ function drawLeftMailCards() {
   }
   host.replaceChildren(
     ...unread.map(({ t, li }) => {
-      const card = tag("button", "left-item-card");
-      card.type = "button";
+      const card = tag("div", "left-item-card");
+      const open = tag("button", "left-item-open");
+      open.type = "button";
       const head = tag("span", "left-item-head");
       head.append(span("left-item-title", t.fromName || t.fromAddress), span("left-item-date", formatDate(t.dateMs)));
-      card.append(head, span("left-item-sub", t.subject || "(件名なし)"));
-      card.onclick = () => setScreen("mail", undefined, () => openThread(t, li));
+      open.append(head, span("left-item-sub", t.subject || "(件名なし)"));
+      open.onclick = () => setScreen("mail", undefined, () => openThread(t, li));
+      const actions = tag("div", "left-item-actions");
+      actions.append(
+        leftCardAction("left-mail-read", "既読にする", CHECK_SVG, (btn) => {
+          const box = li.querySelector<HTMLInputElement>(".read-box")!;
+          if (box.disabled) return;
+          btn.disabled = true;
+          void sendRead(t, li, true, box).finally(() => {
+            btn.disabled = false;
+          });
+        }),
+        leftCardAction("left-mail-archive", "アーカイブ", ARCHIVE_FLAT_SVG, () => removeRow("archive", t.account, t.id, li)),
+        leftCardAction("left-mail-trash danger", "ゴミ箱へ移動", TRASH_SVG, () => removeRow("trash", t.account, t.id, li)),
+      );
+      card.append(open, actions);
       return card;
     }),
   );

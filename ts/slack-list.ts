@@ -8,7 +8,7 @@ import type { UnreadChannel } from "./bindings/UnreadChannel";
 import type { Workspace } from "./bindings/Workspace";
 import { $, tag } from "./dom.js";
 import { formatDate, formatDay } from "./format.js";
-import { BOOKMARK_SVG, CHECK_ALL_SVG, CHEVRON_SVG, DOT_SVG, HASH_SVG, LOCK_SVG, MINUS_CIRCLE_SVG } from "./icons.js";
+import { BOOKMARK_SVG, CHECK_ALL_SVG, CHECK_SVG, CHEVRON_SVG, DOT_SVG, HASH_SVG, LOCK_SVG, MINUS_CIRCLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { setScreen } from "./nav.js";
@@ -99,6 +99,21 @@ export const watchedKeys = () => (timeline?.watched ?? []).map(threadKeyOf);
 
 const LEFT_SLACK_CAP = 5;
 
+async function readLeftSlackCard(m: TimelineMessage) {
+  const { mark, done } = readRow(m);
+  draw();
+  let markFailed = false;
+  try {
+    await mark;
+  } catch {
+    markFailed = true;
+  }
+  const anyFailed = (await done).some((r) => r.status === "rejected");
+  if (markFailed) showFailure("slack-list", "既読を Slack に送れませんでした");
+  else if (anyFailed) showFailure("slack-list", "既読にできませんでした");
+  if (markFailed || anyFailed) load(true);
+}
+
 function drawLeftSlackCards() {
   const host = $("left-slack-cards");
   const unread = (timeline?.messages ?? []).filter((m) => m.unread || (m.unreadReplies?.count ?? 0) > 0).slice(0, LEFT_SLACK_CAP);
@@ -108,15 +123,42 @@ function drawLeftSlackCards() {
   }
   host.replaceChildren(
     ...unread.map((m) => {
-      const card = tag("button", "left-item-card");
-      card.type = "button";
+      const card = tag("div", "left-item-card");
+      const open = tag("button", "left-item-open");
+      open.type = "button";
       const head = tag("span", "left-item-head");
       const title = tag("span", "left-item-title", m.channelName || m.user || undefined);
       const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
       head.append(title, date);
       const sub = tag("span", "left-item-sub", m.user ? `${m.user}: ${m.text}` : m.text);
-      card.append(head, sub);
-      card.onclick = () => setScreen("slack");
+      open.append(head, sub);
+      open.onclick = () =>
+        setScreen("slack", undefined, () => {
+          readRow(m);
+          openSlackThread(m);
+        });
+      const actions = tag("div", "left-item-actions");
+      if ((m.unread && canWrite(m.teamId, m.channel)) || (m.unreadReplies?.count ?? 0) > 0) {
+        const readBtn = tag("button", "left-item-act left-slack-read");
+        readBtn.type = "button";
+        readBtn.setAttribute("aria-label", "既読にする");
+        readBtn.innerHTML = CHECK_SVG;
+        readBtn.onclick = (e) => {
+          e.stopPropagation();
+          void readLeftSlackCard(m);
+        };
+        actions.append(readBtn);
+      }
+      const watchBtn = tag("button", "left-item-act left-slack-watch");
+      watchBtn.type = "button";
+      watchBtn.setAttribute("aria-label", "ウォッチする");
+      watchBtn.innerHTML = BOOKMARK_SVG;
+      watchBtn.onclick = (e) => {
+        e.stopPropagation();
+        void watchThread(m);
+      };
+      actions.append(watchBtn);
+      card.append(open, actions);
       return card;
     }),
   );
