@@ -4600,6 +4600,63 @@ describe("orca: the groups of the projects (A-58)", () => {
       expect(await namesIn("p1")).toEqual(["example-web"]);
       expect(await namesIn("p2")).toEqual(["bugfix", "feature-dev"]);
     });
+
+    it("keeps shared DOM elements alive across repeated split and collapse cycles for both dev and feature tabs (#2288)", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+
+      const dragTabToBody = (selector: string, from: "p1" | "p2", to: "p1" | "p2", share: number) =>
+        browser.execute(
+          (tabSel, fromPane, toPane, at, once) => {
+            if (!window.__e2e_once__(once)) return;
+            const fire = (target: EventTarget, type: string, x: number, y: number) =>
+              target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+            const btn = document.querySelector<HTMLElement>(`.orca-gpane[data-gpane="${fromPane}"] ${tabSel} .orca-ptab-btn`)!;
+            const r = btn.getBoundingClientRect();
+            const body = document.querySelector(`.orca-gpane[data-gpane="${toPane}"] .orca-gpane-body`)!.getBoundingClientRect();
+            const tx = body.left + body.width * at;
+            const ty = body.top + body.height / 2;
+            fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+            fire(document, "pointermove", tx, ty);
+            fire(document, "pointerup", tx, ty);
+          },
+          selector,
+          from,
+          to,
+          share,
+          onceId(),
+        );
+
+      // Split a dev tab to p2 and drag it back to p1 twice.
+      for (let round = 0; round < 2; round++) {
+        await dragToWork("bugfix", "p1", "p1", 0.8);
+        await waitForCount(".orca-gpane", 2);
+        await dragTabToBody('.orca-ptab[data-group="bugfix"]', "p2", "p1", 0.5);
+        await waitForCount(".orca-gpane", 1);
+        const alive = await browser.execute(() => ({
+          filesSplit: document.getElementById("orca-files-split") !== null,
+          files: document.getElementById("orca-files") !== null,
+          rail: document.getElementById("orca-rail") !== null,
+        }));
+        expect(alive).toEqual({ filesSplit: true, files: true, rail: true });
+      }
+
+      // Split a feature tab (mail) to p2, drag it back to p1, and verify subsequent split still works.
+      await browser.execute(
+        (id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-feature="mail"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })),
+        onceId(),
+      );
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("右に分割");
+      await waitForCount(".orca-gpane", 2);
+      await dragTabToBody('.orca-ptab[data-feature="mail"]', "p2", "p1", 0.5);
+      await waitForCount(".orca-gpane", 1);
+      expect(await browser.execute(() => document.getElementById("mail-screen") !== null)).toBe(true);
+
+      await dragTabToBody('.orca-ptab[data-group="bugfix"]', "p1", "p1", 0.8);
+      await waitForCount(".orca-gpane", 2);
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    });
   });
 
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");

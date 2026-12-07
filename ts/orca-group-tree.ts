@@ -293,6 +293,10 @@ function syncPaneCount(needTwo: boolean) {
     root.append(divider, secondary.el);
     applySplitRatio();
   } else if (!needTwo && secondary !== null) {
+    // Rescue shared DOM nodes (files pane, rail, mounted feature screens) before detaching p2 so they stay reachable by id.
+    for (const child of [...secondary.body.children]) {
+      if (child !== secondary.work) primary.body.append(child);
+    }
     secondary.el.remove();
     divider?.remove();
     secondary = null;
