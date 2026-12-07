@@ -3,6 +3,14 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.3
+
+M-2 / M-13 / T-1: メールの Todo 連携（メール詳細・別ウィンドウの「Todo にする」、メール一覧行の「Todo にする」、Todo 画面のメールリンク、`todoist_task_from_mail`）を削除した（Slack の「Todo にする」は維持）（#2223）。
+
+A-5 / A-48 / U-1: 設定ボタン（更新あり時の赤ドットを含む）とバージョン表示をアプリ共通フッター右端へ移動し、マシンリソースが無いときもフッターを常時表示するようにした（#2224）。
+
+A-5 / A-23 / A-50 / A-57 / A-58: 左端の緑サイドバーを廃止し、左ペインを機能ごとのフラットなトグル一覧（開発・メール・Slack・Todo・カレンダー・データベース、開発トグル右端にプロジェクト追加 `+`、下部に AI 使用量ドック）＋右ペインを機能ごとの画面切替にするレイアウトへ変更した（#2225）。
+
 ## v0.116.2
 
 T-1 / A-3: 設定の「Todoist」タブとカード見出しを「Todo」に変更し、Todoist とカスタム API（Todoist API v1 互換のベース URL と Bearer API キー）を接続先ごとに資格情報を保持したまま切り替え・個別解除できるようにした（設定は `todo-settings.json`、カスタム API キーはキーチェーン `(jp.mysis.tsunagiai.todoist, "custom")` に分離保存し、カスタムエンドポイントは `https://` またはローカルループバックのみ許可してリダイレクト追従を無効化。`tsunagiai-mcp` もアクティブな接続先を使用し、Todo 画面の未接続フォームもカスタム API に対応）（#2215、#2216、#2217）。
