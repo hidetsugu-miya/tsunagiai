@@ -1626,6 +1626,22 @@ describe("orca: file pane views, git, database and drop (A-22, A-24, A-25, A-27,
     expect(await dbSqlText()).toBe("");
   });
 
+  it("builds the SQL field of a new query that was left before the editor was read, when the screen is shown again, and takes typing (A-43)", async () => {
+    await openShop();
+    await dbRightPress("p1/d/shop");
+    // One task, so that the script of the editor cannot arrive between the two presses.
+    await browser.execute(() => {
+      document.querySelector<HTMLElement>('.menu button[role="menuitem"]')!.click();
+      document.getElementById("nav-mail")!.click();
+    });
+    await browser.waitUntil(() => browser.execute(`return typeof TsunagiaiCodeMirror !== 'undefined' && document.querySelector('.orca-database-tab') === null`), { timeoutMsg: "the editor was never read while the tab was out of the document" });
+    await $("#nav-orca").click();
+    await waitForDbSql();
+    await browser.waitUntil(() => browser.execute(() => document.activeElement === document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-content")), { timeoutMsg: "the SQL editor was never focused" });
+    await typeSql("select 1");
+    expect(await dbSqlText()).toBe("select 1");
+  });
+
   it("reads the tables of the database for the SQL tab and offers them with the database beside each (A-43, D-6, #1703)", async () => {
     await openShop({ database_schema: databaseSchema(databaseSchemaTable("users", [["id", "bigint"]])) });
     await dbRightPress("p1/d/shop");

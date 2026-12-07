@@ -1,5 +1,5 @@
 // A tab that is not shown keeps its box and what it read; a read that ends after its tab was closed is dropped.
-import { csvFailed, drawTableTab, dropBodyError, focusSqlField, hasOutput, lastResultTab, type RecordsState, type SqlState, type StructureState, type TabActions, writeCsv } from "./database-work.js";
+import { attachSqlField, csvFailed, drawTableTab, dropBodyError, focusSqlField, hasOutput, lastResultTab, type RecordsState, type SqlState, type StructureState, type TabActions, writeCsv } from "./database-work.js";
 import { dropSchemas } from "./database-schema.js";
 import { tag } from "./dom.js";
 import { invoke } from "./ipc.js";
@@ -229,6 +229,7 @@ export function showDatabaseTabs(placements: { id: string; host: HTMLElement }[]
     const t = tabs.get(id);
     if (!t || t.el.parentElement === host) continue;
     host.replaceChildren(t.el);
+    attachSqlField(t.el);
     if (t.wantFocus) {
       t.wantFocus = false;
       focusSqlField(t.el);
