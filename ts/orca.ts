@@ -32,7 +32,7 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { confirmCloseDraft } from "./hint.js";
-import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, setScreen } from "./nav.js";
+import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, restoreFeatureView, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
@@ -1133,6 +1133,11 @@ function workHandlersFor(gpaneId: string) {
       draw();
     },
     dropToGroupBar: (tab: string, x: number, y: number) => dropTabToGroupBar(gpaneId, tab, x, y),
+    canPopout: (tab: string) => {
+      const gt = groupTabOfPane(gpaneId);
+      const found = (gt !== null ? tabsOfGroupTab(gt) : activeTabs()).find((t) => t.id === tab);
+      return found !== undefined && popoutTab(found, found.projectKey) !== null;
+    },
     popoutAt: (tab: string, at: import("./bindings/PopoutPosition").PopoutPosition) => {
       const gt = groupTabOfPane(gpaneId);
       const found = (gt !== null ? tabsOfGroupTab(gt) : activeTabs()).find((t) => t.id === tab);
@@ -1223,6 +1228,7 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
       } else if (kind === "slack") {
         restoreSlackSubView();
       }
+      if (wasHidden) restoreFeatureView(kind);
     } else {
       if (el.parentElement !== content) content.append(el);
       el.hidden = true;
@@ -2268,15 +2274,20 @@ export async function readDestination(environment: string | null, force: boolean
 // `environment` is where the session runs, and only a row of that place is the session: the list holds the rows of this machine beside the target's (A-33), and the same pane key in another place is another session.
 export function openInOrca(paneKey: string | null, environment: string | null, follow?: { handle: string | null }) {
   const row = paneKey === null ? null : (mix.rows.find((r) => r.paneKey === paneKey && placeOf(r) === environment) ?? null);
-  if (row) {
-    selectionSeq++;
-    setProject(row.projectKey);
-    chooseTab(rowTabId(row) ?? claudeTabId(row.paneKey!));
-  } else if (follow !== undefined && (paneKey !== null || follow.handle !== null)) {
-    started = { kind: "claude", paneKey, handle: follow.handle, target: environment, until: Date.now() + START_WAIT_MS };
-    claimStarted();
-  }
-  setScreen("orca");
+  if (row && guardDbForProject(row.projectKey, () => openInOrca(paneKey, environment, follow))) return;
+  const apply = () => {
+    if (row) {
+      selectionSeq++;
+      setProject(row.projectKey);
+      chooseTab(rowTabId(row) ?? claudeTabId(row.paneKey!));
+    } else if (follow !== undefined && (paneKey !== null || follow.handle !== null)) {
+      started = { kind: "claude", paneKey, handle: follow.handle, target: environment, until: Date.now() + START_WAIT_MS };
+      claimStarted();
+    }
+    draw();
+  };
+  if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
+  else apply();
 }
 
 export function showOrca() {
@@ -2598,9 +2609,10 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
       return;
     }
     // Let setScreen() run DB discard confirmation before updating selected tab state in syncWorkspaceScreen().
-    setScreen(tab.feature);
+    setScreen(tab.feature, undefined, undefined, true);
     return;
   }
+  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     focusedGroupPane = paneId;
     if (paneId === "p2") rightSelectedId = tab.id;
@@ -2705,15 +2717,26 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
   if (tab.feature === undefined && tab.groupName !== null) deleteProjectGroup(tab.groupName).catch((e) => showFailure("orca", e));
 }
 
+function renameGroupTabId(oldId: string, newId: string) {
+  if (oldId === newId) return;
+  rightTabIds = rightTabIds.map((id) => (id === oldId ? newId : id));
+  unifiedTabOrder = unifiedTabOrder.map((id) => (id === oldId ? newId : id));
+  if (rightSelectedId === oldId) rightSelectedId = newId;
+  if (leftSelectedId === oldId) leftSelectedId = newId;
+}
+
 async function saveGroupEdit(tab: Pick<GroupTab, "groupName" | "projects">, name: string, color: string) {
   const trimmed = name.trim();
   if (tab.groupName !== null) {
     await updateProjectGroup(tab.groupName, name, color);
     if (trimmed !== "" && trimmed !== tab.groupName) {
-      const remembered = lastProjectInGroup.get(`group:${tab.groupName}`);
+      const oldId = `group:${tab.groupName}`;
+      const newId = `group:${trimmed}`;
+      renameGroupTabId(oldId, newId);
+      const remembered = lastProjectInGroup.get(oldId);
       if (remembered !== undefined) {
-        lastProjectInGroup.delete(`group:${tab.groupName}`);
-        lastProjectInGroup.set(`group:${trimmed}`, remembered);
+        lastProjectInGroup.delete(oldId);
+        lastProjectInGroup.set(newId, remembered);
       }
     }
     return;
@@ -2721,7 +2744,11 @@ async function saveGroupEdit(tab: Pick<GroupTab, "groupName" | "projects">, name
   const projects: GroupProject[] = tab.projects.flatMap((p) => (p.path === null ? [] : [{ environment: p.environment, path: p.path }]));
   if (projects.length === 0) throw "プロジェクトのパスが見つかりません";
   await createProjectGroup(name, color, projects);
-  if (trimmed !== "") lastProjectInGroup.set(`group:${trimmed}`, { environment: tab.projects[0].environment, projectKey: tab.projects[0].key });
+  if (trimmed !== "") {
+    const oldId = groupTabIdOf(null, tab.projects[0].environment, tab.projects[0].key);
+    renameGroupTabId(oldId, `group:${trimmed}`);
+    lastProjectInGroup.set(`group:${trimmed}`, { environment: tab.projects[0].environment, projectKey: tab.projects[0].key });
+  }
 }
 
 // The window of a group cannot read or write the groups (A-58), so its title edit comes here: the screen saves it as the edit of the tab does, and gives the window the tab of the new name and color (A-46, #2159).
@@ -2983,6 +3010,8 @@ function ensureGroups(sessions: Active[]) {
 }
 
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {
+  if (picked.length === 0) return;
+  if (guardDbForProject(picked[0].key, () => void openPickedProjects(picked, groupName, anchor))) return;
   if (picked.length === 1) {
     recordRecentProject(picked[0].environment, picked[0].key);
     selectProject(picked[0].key);
@@ -3072,6 +3101,7 @@ function guardDbForProject(key: string, run: () => void): boolean {
 function selectProject(key: string) {
   if (focusAwayGroup(key)) return;
   if (guardDbForProject(key, () => selectProject(key))) return;
+  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
@@ -3088,6 +3118,7 @@ function selectProject(key: string) {
 function selectSession(key: string, id: string) {
   if (focusAwayGroup(key)) return;
   if (guardDbForProject(key, () => selectSession(key, id))) return;
+  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
@@ -3441,6 +3472,7 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
     if (currentScreen() !== "settings") drawGroupPanes(allUnifiedTabs());
     return;
   }
+  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     if (first !== undefined) {
       setProject(first.projectKey);

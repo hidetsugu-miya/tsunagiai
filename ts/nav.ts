@@ -60,6 +60,14 @@ export function showNewMailScreen() {
   syncWorkspaceScreen("new-mail");
 }
 
+export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+  if (kind === "calendar") {
+    syncCalendarClaude();
+  } else if (kind === "database") {
+    showDatabase();
+  }
+}
+
 export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
   if (kind === "calendar") {
     closeDetail();
@@ -91,32 +99,25 @@ export function focusScreen(name: Screen) {
   syncAppListToggle();
 }
 
-export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) {
+export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, preserveSubView = false) {
   // The changes that the records tab gathered and did not send go when the database screen is actually hidden, so it asks first (D-10).
   const dbStaysVisible = name !== "settings" && isDatabaseMounted(name);
   const gathered = !$("database").hidden && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
   if (gathered > 0) {
     confirmDiscardChanges($(`nav-${name}`), gathered, () => {
       discardDatabaseChanges();
-      setScreen(name, tab, onDone);
+      setScreen(name, tab, onDone, preserveSubView);
     });
     return;
   }
-  screen = name;
+  const keepMailCompose = preserveSubView && name === "mail" && !$("new-mail").hidden;
+  screen = keepMailCompose ? "new-mail" : name;
   closeHint();
-  closeDetail();
-  closeCreate();
-  closeDatabaseForm();
-  if (name !== "todo") {
-    clearTodoNotices();
-  }
-  if (name !== "calendar") hideCalendarClaude();
-  hideThreadClaude();
   hidePromptClaude();
   markNav(name);
   syncAppListToggle();
   closeUsagePopup();
-  syncWorkspaceScreen(name);
+  syncWorkspaceScreen(screen);
   if (name !== "orca" && !isDevPaneVisible()) {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();
@@ -133,7 +134,11 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
     // The backend keeps the completed tasks of the last load; they are fetched again only while `doneStale` is set (until a load has fetched from Todoist).
     loadTodo(false, todoState.todo === null || todoState.kept);
   } else if (name === "slack") {
-    showSlackList();
+    if (preserveSubView && (!$("slack-thread").hidden || !$("slack-channel").hidden)) {
+      show(!$("slack-thread").hidden ? "slack-thread" : "slack-channel");
+    } else {
+      showSlackList();
+    }
   } else if (name === "orca") {
     showOrca();
   } else if (name === "database") {
@@ -143,6 +148,8 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
     selectSettingsTab(tab ?? "google");
     renderGoogleCard();
     loadSettings();
+  } else if (keepMailCompose) {
+    show("new-mail");
   } else {
     show(hasNoAccount() ? "login" : "list");
   }

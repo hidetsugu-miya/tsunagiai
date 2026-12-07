@@ -36,6 +36,7 @@ export interface TreeHandlers {
   move: (tab: string, pane: string, edge: Edge) => void;
   reorder: (tab: string, pane: string, before: string | null) => void;
   dropToGroupBar?: (tab: string, x: number, y: number) => GroupBarDrop | null;
+  canPopout?: (tab: string) => boolean;
   popoutAt?: (tab: string, at: PopoutPosition) => void;
   resize: (before: string, after: string, share: number) => void;
   menu: (anchor: Element, tab: string, pane: string) => void;
@@ -97,7 +98,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     return e.clientX < 0 || e.clientX >= window.innerWidth || e.clientY < 0 || e.clientY >= window.innerHeight;
   }
 
-  function showGhost(title: string | null, e?: PointerEvent) {
+  function showGhost(title: string | null, e?: PointerEvent, allowPopout = false) {
     if (title === null || !e) {
       ghost?.remove();
       ghost = null;
@@ -108,7 +109,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
       document.body.append(ghost);
     }
-    const out = handlers.popoutAt !== undefined && outsideWindow(e);
+    const out = allowPopout && outsideWindow(e);
     const icon = ghost.firstElementChild as HTMLElement;
     if (out && icon.innerHTML === "") icon.innerHTML = POPOUT_SVG;
     if (!out) icon.replaceChildren();
@@ -285,7 +286,8 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
         wrap.classList.add("dragging");
       }
       const label = wrap.querySelector(".orca-tab-name, .orca-tab-proj, .orca-tab-title")?.textContent ?? "";
-      showGhost(label, e);
+      const allowPopout = handlers.popoutAt !== undefined && (handlers.canPopout === undefined || handlers.canPopout(tab));
+      showGhost(label, e, allowPopout);
       clearShift();
       if (outsideWindow(e)) {
         showHint(null);
@@ -306,7 +308,8 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, true), 0);
       if (outsideWindow(e)) {
-        handlers.popoutAt?.(tab, { x: e.screenX, y: e.screenY });
+        const allowPopout = handlers.popoutAt !== undefined && (handlers.canPopout === undefined || handlers.canPopout(tab));
+        if (allowPopout) handlers.popoutAt?.(tab, { x: e.screenX, y: e.screenY });
         return;
       }
       const target = dropAt(e.clientX, e.clientY, from, tab);
