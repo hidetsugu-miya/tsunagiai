@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.11
+
+S-7: 保存した環境（Orca に保存した接続先）の PC の Claude Code から `slack_thread_read` を呼ぶと、この Mac でスレッドを開いていても「つなぎAIが動いていません」で失敗していたのを直した。その PC の `tsunagiai-mcp` がつなぎAIに頼み、つなぎAIが画面で開いているスレッドを答える。書きかけの返信は渡さない（#2284、#2285）。
+
 ## v0.116.10
 
 A-57: 上段のタブを、作業エリア（ファイル欄と右端のアイコンを除いた部分）の右半分へドラッグして離すと右に分割できるようにした。2 ペインのときは、相手のペインの本体へ落とすと、そのペインへ移る（#2275）。
