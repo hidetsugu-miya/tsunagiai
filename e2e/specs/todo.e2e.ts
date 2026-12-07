@@ -3838,6 +3838,20 @@ describe("todo: make a project (T-8)", () => {
     expect(await order()).toEqual([...NAMES, "[top]"]);
   });
 
+  it("hides the count of a project row while the pointer or the focus is on the row, so that it does not lie under the ＋", async () => {
+    await openTodo();
+    // :hover and :focus-within never match in the E2E window, so the rules are read from the stylesheet.
+    const hiding = await browser.execute(() => {
+      const found: string[] = [];
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules) if (rule instanceof CSSStyleRule && rule.selectorText.includes(".proj-line") && rule.selectorText.includes(".count") && rule.style.visibility === "hidden") found.push(rule.selectorText);
+      return found.join(" | ");
+    });
+    expect(hiding).toContain(":hover");
+    expect(hiding).toContain(":focus-within");
+    expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).visibility, "#left-todo-cards .proj-line[data-project] .proj .count")).toBe("visible");
+  });
+
   it("opens the field after the last sub-project of the project that ＋ is pressed on, one level deeper, with no placeholder and with 追加 off while the name is empty or blank", async () => {
     await openTodo();
     await pressHidden(plusOf("p1"));
