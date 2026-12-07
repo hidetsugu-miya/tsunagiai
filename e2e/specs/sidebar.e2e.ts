@@ -1087,7 +1087,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["claude:u3", { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "2%", pctClasses: ["ai-pct", "ai-level-low"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["claude:u4", { label: "Budget", labelClasses: ["ai-stat-label", "ai-stat-budget"], pct: "-4%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["claude:u5", null, ["ai-icon", "ai-name"]],
-      ["claude:u6", null, ["ai-icon", "ai-name"]],
+      ["claude:u6", { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "0%", pctClasses: ["ai-pct", "ai-level-out"] }, ["ai-icon", "ai-name", "ai-stat"]],
       ["antigravity", null, ["ai-icon", "ai-name"]],
     ]);
     await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4", "claude:u5", "claude:u6");
