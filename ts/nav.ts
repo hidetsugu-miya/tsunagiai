@@ -19,7 +19,8 @@ import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, showOrca, syncAp
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
-import { hideThreadClaude } from "./slack-thread.js";
+import { hideThreadClaude, syncThreadClaude } from "./slack-thread.js";
+import { syncMailClaude } from "./mail-claude.js";
 import { clearTodoNotices, loadTodo, renderTodo } from "./todo.js";
 import { fetchOpenComments } from "./todo-comments.js";
 import { hidePromptClaude } from "./todo-prompt.js";
@@ -63,7 +64,11 @@ export function showNewMailScreen() {
 export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
   if (kind === "calendar") {
     syncCalendarClaude();
-  } else if (kind === "database") {
+  } else if (kind === "mail") {
+    syncMailClaude();
+  } else if (kind === "slack") {
+    syncThreadClaude();
+  } else if (kind === "database" && currentScreen() !== "database") {
     showDatabase();
   }
 }
@@ -101,8 +106,9 @@ export function focusScreen(name: Screen) {
 
 export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, preserveSubView = false) {
   // The changes that the records tab gathered and did not send go when the database screen is actually hidden, so it asks first (D-10).
+  const callerGuarded = name === "orca" && onDone !== undefined;
   const dbStaysVisible = name !== "settings" && isDatabaseMounted(name);
-  const gathered = !$("database").hidden && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
+  const gathered = !callerGuarded && !$("database").hidden && name !== "database" && !dbStaysVisible ? databaseChanges() : 0;
   if (gathered > 0) {
     confirmDiscardChanges($(`nav-${name}`), gathered, () => {
       discardDatabaseChanges();
@@ -117,7 +123,7 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, 
   markNav(name);
   syncAppListToggle();
   closeUsagePopup();
-  syncWorkspaceScreen(screen);
+  syncWorkspaceScreen(screen, callerGuarded);
   if (name !== "orca" && !isDevPaneVisible()) {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();

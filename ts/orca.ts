@@ -1228,7 +1228,13 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
       } else if (kind === "slack") {
         restoreSlackSubView();
       }
-      if (wasHidden) restoreFeatureView(kind);
+      if (wasHidden) {
+        if ($("orca").hidden) {
+          if (!pendingFeatureRestores.includes(kind)) pendingFeatureRestores.push(kind);
+        } else {
+          restoreFeatureView(kind);
+        }
+      }
     } else {
       if (el.parentElement !== content) content.append(el);
       el.hidden = true;
@@ -1260,8 +1266,14 @@ export function isDatabaseMounted(nextScreen: import("./nav.js").Screen): boolea
 }
 
 let pendingDevRedrawAfterShow = false;
+let pendingFeatureRestores: FeatureTabKind[] = [];
 
 export function afterScreenShown() {
+  if (pendingFeatureRestores.length > 0) {
+    const kinds = pendingFeatureRestores;
+    pendingFeatureRestores = [];
+    for (const kind of kinds) restoreFeatureView(kind);
+  }
   if (!pendingDevRedrawAfterShow) return;
   pendingDevRedrawAfterShow = false;
   if (devPaneVisible()) {
@@ -1270,7 +1282,7 @@ export function afterScreenShown() {
   }
 }
 
-export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mail") {
+export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mail", skipAutoSelect = false) {
   if (!groupTreeReady) return;
   const wasSettings = $("orca").hidden;
   if (screen === "settings") {
@@ -1279,6 +1291,13 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     return;
   }
   if (screen === "orca") {
+    if (skipAutoSelect) {
+      if (wasSettings) {
+        drawGroupPanes(allUnifiedTabs());
+        pendingDevRedrawAfterShow = true;
+      }
+      return;
+    }
     const all = allUnifiedTabs();
     const rightSet = new Set(rightTabIds);
     const curDev = activeGroupTabId();
@@ -2274,7 +2293,11 @@ export async function readDestination(environment: string | null, force: boolean
 // `environment` is where the session runs, and only a row of that place is the session: the list holds the rows of this machine beside the target's (A-33), and the same pane key in another place is another session.
 export function openInOrca(paneKey: string | null, environment: string | null, follow?: { handle: string | null }) {
   const row = paneKey === null ? null : (mix.rows.find((r) => r.paneKey === paneKey && placeOf(r) === environment) ?? null);
-  if (row && guardDbForProject(row.projectKey, () => openInOrca(paneKey, environment, follow))) return;
+  if (row) {
+    if (guardDbForProject(row.projectKey, () => openInOrca(paneKey, environment, follow))) return;
+  } else if (follow !== undefined && (paneKey !== null || follow.handle !== null) && dbPaneOf() === "p1") {
+    if (confirmCloseDatabase($("nav-orca"), () => openInOrca(paneKey, environment, follow))) return;
+  }
   const apply = () => {
     if (row) {
       selectionSeq++;
@@ -2578,7 +2601,7 @@ function syncFocusedScreen(wasVisible?: Set<FeatureTabKind>) {
     if (alreadyShown) {
       focusScreen(activeTab.feature);
     } else if (currentScreen() !== activeTab.feature) {
-      setScreen(activeTab.feature);
+      setScreen(activeTab.feature, undefined, undefined, true);
     }
   } else {
     if (activeTab !== null) {

@@ -82,6 +82,7 @@ export function show(view: View) {
     $("main").hidden = false;
     const mode = !$("new-mail").hidden ? "new-mail" : !$("threads").hidden ? "list" : "other";
     syncMailSide(mode);
+    syncMailClaude();
   }
 }
 

@@ -470,7 +470,7 @@ function drawThreadClaude() {
   for (const el of [$("reply-term"), $("reply-restart")]) el.hidden = !claude || !consulting;
 }
 
-function syncThreadClaude() {
+export function syncThreadClaude() {
   if (!consulting) return;
   const host = $("reply-term");
   if (document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
