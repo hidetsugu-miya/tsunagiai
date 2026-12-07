@@ -151,27 +151,29 @@ export function syncPanes(environment: string | null, project: string, tabs: () 
   const mine = ++issued;
   latest.set(key, mine);
   asked.set(key, askedWith(now.ids, now.away));
-  chain = chain.then(async () => {
+  chain = chain.catch(() => {}).then(async () => {
     // The windows that Rust made again at the start are taken first, so the call says which tabs are away (`popoutsAnswered`).
     await popoutsAnswered();
     const next = tabs();
     if (next === null) return;
     const { ids, away, handles } = next;
     asked.set(key, askedWith(ids, away));
+    let updated = false;
     try {
       const layout = await invoke("orca_panes", { environment, project, tabs: ids, away, handles, was: known.get(key) ?? {}, op });
       known.set(key, handles);
       if (latest.get(key) === mine) {
         layouts.set(key, layout);
-        done();
+        updated = true;
       }
     } catch (e) {
       if (latest.get(key) === mine) {
         const shown = ids.filter((id) => !away.includes(id));
         layouts.set(key, reconcileFallback(layouts.get(key), shown));
-        done();
+        updated = true;
       }
       fail(e);
     }
+    if (updated) done();
   });
 }
