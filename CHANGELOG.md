@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.4
+
+A-48: 開発の画面の「AI 使用量」で、週の使用率が経過区画の累計割り当てとちょうど一致したとき（`Today` が 0% かつ予備未使用のとき）に行の右端が空になっていたのを、`Today 0%`（赤）を表示するよう修正した（#2230）。
+
 ## v0.116.3
 
 M-2 / M-13 / T-1: メールの Todo 連携（メール詳細・別ウィンドウの「Todo にする」、メール一覧行の「Todo にする」、Todo 画面のメールリンク、`todoist_task_from_mail`）を削除した（Slack の「Todo にする」は維持）（#2223）。
