@@ -173,7 +173,6 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
-  $("left-mail-compose").onclick = () => setScreen("mail", undefined, () => $("mail-compose").click());
   for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");

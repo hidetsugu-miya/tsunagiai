@@ -3900,14 +3900,11 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active-group", 0);
   });
 
-  it("supports left-pane plus, group add plus, group header menu, card close button and card context menu (#2214)", async () => {
+  it("supports group add plus, group header menu, card close button and card context menu (#2214, #2240)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");
-    // 1. Left pane header `+` opens the project picker modal.
-    await $("#orca-list-plus").click();
-    await expect($(".project-picker")).toBeDisplayed();
-    await browser.keys("Escape");
-    await expect($(".project-picker")).not.toExist();
+    // 1. Left pane header has no `#orca-list-plus` (#2240).
+    await expect($("#orca-list-plus")).not.toExist();
     // 2. Group header `+` adds a project to the group.
     const added = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib"), GROUPS[1]]);
     await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-add')!.click());

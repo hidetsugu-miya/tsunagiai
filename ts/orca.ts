@@ -3479,8 +3479,6 @@ export function initOrca() {
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
   $("orca-header").prepend(toggle);
-  const listPlus = $("orca-list-plus");
-  listPlus.onclick = () => openProjectMenu(listPlus);
   $("app-list-toggle").onclick = toggleList;
   syncAppListToggle();
   initGroupTree($("orca-gpanes"), {
