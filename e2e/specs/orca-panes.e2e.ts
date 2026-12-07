@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { askScreen, callsOf, count, databaseRecords, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -1151,37 +1151,20 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     await waitForCalls(reread);
   });
 
-  it("opens database, Jira and Todo tabs in the main work pane when a popout window's right pane asks for them, and focuses an existing Todo popout", async () => {
-    const existingTodo = popoutTab("todo:k2", "", "Plan trip", { project: "todo", label: "", files: null, content: { kind: "todo", id: "k2" } });
+  it("opens Jira tabs in the main work pane when a popout window's right pane asks for them", async () => {
     await open({
-      orca_popout_main: [shell, existingTodo],
-      database_records: databaseRecords(["id"], []),
+      orca_popout_main: [shell],
       jira_issue: jiraDetail("APP-101", { summary: "Search pagination" }),
       jira_sprints: [],
       jira_create_meta: [jiraProject("10000", "APP", "App")],
-      todoist_load: todoData(),
     });
     await awayIs([zsh]);
-
-    await sendPopout({ kind: "openDatabaseTable", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop", table: "orders" });
-    await browser.waitUntil(async () => (await tabTitles()).includes("orders · Local MySQL"), { timeoutMsg: "db table tab never opened" });
-    await sendPopout({ kind: "openDatabaseQuery", tab: zsh, connection: "p1", name: "Local MySQL", database: "shop" });
-    await browser.waitUntil(async () => (await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db query tab never opened" });
-    await sendPopout({ kind: "databaseGone", tab: zsh, connection: "p1" });
-    await browser.waitUntil(async () => !(await tabTitles()).includes("orders · Local MySQL") && !(await tabTitles()).includes("SQL · shop · Local MySQL"), { timeoutMsg: "db tabs never closed" });
 
     await sendPopout({ kind: "openJira", tab: zsh, key: "APP-101", boardId: 7 });
     await browser.waitUntil(async () => (await tabTitles()).includes("APP-101"), { timeoutMsg: "jira tab never opened" });
     await sendPopout({ kind: "openJiraNew", tab: zsh, boardId: 7, sprintId: 42 });
     await browser.waitUntil(async () => (await tabTitles()).includes("新しいチケット"), { timeoutMsg: "new jira tab never opened" });
 
-    await sendPopout({ kind: "openTodo", tab: zsh, id: "k1" });
-    await browser.waitUntil(async () => (await tabTitles()).includes("Write report"), { timeoutMsg: "todo tab never opened" });
-
-    const focused = await mock("orca_popout_focus", null);
-    await sendPopout({ kind: "openTodo", tab: zsh, id: "k2" });
-    expect(await waitForCalls(focused)).toEqual([{ tab: "todo:k2" }]);
-    expect(await tabTitles()).not.toContain("Plan trip");
   });
 
   it("re-resolves language servers and follows a started Claude tab when a popout window's language server pane reports them", async () => {
@@ -4538,6 +4521,85 @@ describe("orca: the groups of the projects (A-58)", () => {
     // 5. Closing the feature tab removes it from the unified bar.
     await $('#orca-ptabs .orca-ptab[data-feature="slack"] .orca-ptab-close').click();
     await expect($('#orca-ptabs .orca-ptab[data-feature="slack"]')).not.toExist();
+  });
+
+  describe("dropping an upper-row group tab on the work area of a pane body (A-57, #2275)", () => {
+    // The work area is `.orca-work`: the body less the file pane and the rail, which sit in the same body.
+    const dragToWork = (tab: string, from: "p1" | "p2", to: "p1" | "p2", share: number, hold = false) =>
+      browser.execute(
+        (name, fromPane, toPane, at, stay, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const fire = (target: EventTarget, type: string, x: number, y: number) =>
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+          const btn = document.querySelector<HTMLElement>(`.orca-gpane[data-gpane="${fromPane}"] .orca-ptab[data-group="${name}"] .orca-ptab-btn`)!;
+          const r = btn.getBoundingClientRect();
+          const work = document.querySelector(`.orca-gpane[data-gpane="${toPane}"] .orca-work`)!.getBoundingClientRect();
+          const tx = work.left + work.width * at;
+          const ty = work.top + work.height / 2;
+          fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+          fire(document, "pointermove", tx, ty);
+          if (!stay) fire(document, "pointerup", tx, ty);
+        },
+        tab,
+        from,
+        to,
+        share,
+        hold,
+        onceId(),
+      );
+    const namesIn = (pane: "p1" | "p2") => textsOf(`.orca-gpane[data-gpane="${pane}"] .orca-ptab:not([data-feature]) .orca-ptab-title`);
+
+    it("draws the frame on the right half of the work area and splits when the tab is released there", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+      await dragToWork("bugfix", "p1", "p1", 0.6, true);
+      await expect($(".orca-drop.orca-drop-split")).toBeDisplayed();
+      // Not getBoundingClientRect: the frame keeps the transform of drop-pulse (scale .98) while the window is not shown, so its inline left and width are read.
+      const [left, width, work] = await browser.execute(() => {
+        const frame = document.querySelector<HTMLElement>(".orca-drop-split")!;
+        const area = document.querySelector('.orca-gpane[data-gpane="p1"] .orca-work')!.getBoundingClientRect();
+        return [parseFloat(frame.style.left), parseFloat(frame.style.width), { right: area.right, width: area.width }] as const;
+      });
+      expect(Math.abs(left + width - work.right)).toBeLessThanOrEqual(1);
+      expect(Math.abs(width - work.width / 2)).toBeLessThanOrEqual(1);
+      await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await waitForCount(".orca-drop", 0);
+      expect(await count(".orca-gpane")).toBe(1);
+      await dragToWork("bugfix", "p1", "p1", 0.6);
+      await waitForCount(".orca-gpane", 2);
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    });
+
+    it("does not split when the tab is released on the left half of the work area", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-lib");
+      await dragToWork("bugfix", "p1", "p1", 0.3, true);
+      expect(await count(".orca-drop")).toBe(0);
+      await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await dragToWork("bugfix", "p1", "p1", 0.3);
+      expect(await count(".orca-drop")).toBe(0);
+      expect(await count(".orca-gpane")).toBe(1);
+    });
+
+    it("moves the tab to the end of the other pane when it is released on that pane's body, and does nothing on its own pane's body", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app", "example-web", "example-lib");
+      await dragToWork("bugfix", "p1", "p1", 0.8);
+      await waitForCount(".orca-gpane", 2);
+      expect(await namesIn("p1")).toEqual(["feature-dev", "example-web"]);
+      expect(await namesIn("p2")).toEqual(["bugfix"]);
+      await dragToWork("bugfix", "p2", "p2", 0.5, true);
+      expect(await count(".orca-drop")).toBe(0);
+      await dragToWork("bugfix", "p2", "p2", 0.5);
+      expect(await namesIn("p1")).toEqual(["feature-dev", "example-web"]);
+      expect(await namesIn("p2")).toEqual(["bugfix"]);
+      await dragToWork("feature-dev", "p1", "p2", 0.1, true);
+      await expect($(".orca-drop:not(.orca-drop-split):not(.orca-drop-line)")).toBeDisplayed();
+      await dragToWork("feature-dev", "p1", "p2", 0.1);
+      await browser.waitUntil(async () => (await namesIn("p2")).length === 2);
+      expect(await namesIn("p1")).toEqual(["example-web"]);
+      expect(await namesIn("p2")).toEqual(["bugfix", "feature-dev"]);
+    });
   });
 
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");

@@ -464,7 +464,7 @@ function creatingRow(job: Creating) {
   return li;
 }
 
-// `plain` leaves out what needs the Todo screen: the linked mail and the grip of a subtask (T-10, T-11, A-49).
+// `plain` leaves out what needs the Todo screen: the linked mail and the grip of a subtask (T-10, T-11).
 // The window of a task opens nothing (it has no strip); the tab of the Orca work pane opens a tab beside it.
 export interface DetailHost {
   open: (id: string) => void;

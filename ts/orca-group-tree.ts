@@ -6,7 +6,7 @@ import { closeGroupEdit, type FeatureTabKind, type GroupTab, syncGroupEdit } fro
 import { statusIcon } from "./orca-status.js";
 
 const DRAG_PX = 5;
-const SPLIT_EDGE_SHARE = 0.25;
+const SPLIT_EDGE_SHARE = 0.5;
 const MIN_SPLIT = 0.25;
 const MAX_SPLIT = 0.75;
 
@@ -384,8 +384,19 @@ export function groupBars(): { paneId: GroupPaneId; bar: HTMLElement; strip: HTM
 }
 
 type GroupDropTarget =
-  | { kind: "reorder"; paneId: GroupPaneId; before: string | null; rect: DOMRect; shiftEl: HTMLElement | null }
+  | { kind: "reorder"; paneId: GroupPaneId; before: string | null; rect: DOMRect; shiftEl: HTMLElement | null; hint: "line" | "box" }
   | { kind: "split"; rect: DOMRect };
+
+// Not the whole body: the file pane and the rail sit in the same body, and the tab is dropped on what is left of it for the work.
+function workAreaOf(p: GroupPaneEl): DOMRect {
+  const body = p.body.getBoundingClientRect();
+  let right = body.right;
+  for (const id of ["orca-files-split", "orca-files", "orca-rail"]) {
+    const el = document.getElementById(id);
+    if (el !== null && el.parentElement === p.body && !el.hidden) right = Math.min(right, el.getBoundingClientRect().left);
+  }
+  return new DOMRect(body.left, body.top, Math.max(0, right - body.left), body.height);
+}
 
 function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneId): GroupDropTarget | null {
   for (const p of activePanes()) {
@@ -395,7 +406,7 @@ function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneI
       const fromIndex = p.id === fromPane ? items.findIndex((el) => el.dataset.groupTab === fromId) : -1;
       if (p.id === fromPane && items.length < 2) return null;
       if (items.length === 0) {
-        return { kind: "reorder", paneId: p.id, before: null, rect: new DOMRect(bar.left + 8, bar.top + 6, 3, Math.max(8, bar.height - 12)), shiftEl: null };
+        return { kind: "reorder", paneId: p.id, before: null, rect: new DOMRect(bar.left + 8, bar.top + 6, 3, Math.max(8, bar.height - 12)), shiftEl: null, hint: "line" };
       }
       const rects = items.map((el) => el.getBoundingClientRect());
       let slot = items.length;
@@ -415,15 +426,25 @@ function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneI
           : slot === items.length
             ? rects[items.length - 1].right - 1
             : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
-      return { kind: "reorder", paneId: p.id, before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl };
+      return { kind: "reorder", paneId: p.id, before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl, hint: "line" };
     }
   }
-  // When in single-pane mode with 2+ tabs, dragging onto the right edge of the body splits right.
-  if (secondary === null && primary.strip.querySelectorAll(".orca-ptab").length >= 2) {
-    const bodyRect = primary.body.getBoundingClientRect();
-    const edgeW = bodyRect.width * SPLIT_EDGE_SHARE;
-    if (x >= bodyRect.right - edgeW && x <= bodyRect.right && y >= bodyRect.top && y <= bodyRect.bottom) {
-      return { kind: "split", rect: new DOMRect(bodyRect.right - edgeW, bodyRect.top, edgeW, bodyRect.height) };
+  // When in single-pane mode with 2+ tabs, dragging onto the right half of the work area splits right.
+  if (secondary === null) {
+    if (primary.strip.querySelectorAll(".orca-ptab").length < 2) return null;
+    const work = workAreaOf(primary);
+    const edgeW = work.width * SPLIT_EDGE_SHARE;
+    if (x >= work.right - edgeW && x <= work.right && y >= work.top && y <= work.bottom) {
+      return { kind: "split", rect: new DOMRect(work.right - edgeW, work.top, edgeW, work.height) };
+    }
+    return null;
+  }
+  // With two panes, the body of the other pane takes the tab at the end of its strip.
+  const other = activePanes().find((p) => p.id !== fromPane);
+  if (other !== undefined) {
+    const body = other.body.getBoundingClientRect();
+    if (x >= body.left && x < body.right && y >= body.top && y < body.bottom) {
+      return { kind: "reorder", paneId: other.id, before: null, rect: body, shiftEl: null, hint: "box" };
     }
   }
   return null;
@@ -474,7 +495,7 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
         shiftedTab = target.shiftEl;
         shiftedTab.classList.add("shift-right");
       }
-      showDropHint(target.rect, "line");
+      showDropHint(target.rect, target.hint);
     }
   };
   const up = (e: PointerEvent) => {

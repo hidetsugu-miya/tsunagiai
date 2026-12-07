@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, claudeReady, copiedTexts, count, databaseCell, databaseColumn, databaseRecords, databaseSqlResult, databaseStructure, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, stubClipboard, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, askScreen, boot, callsOf, claudeReady, count, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -100,7 +100,7 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-label", "最前面に固定");
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira"]);
     expect(await count("#popout-modes")).toBe(0);
     expect(await count("#orca-files-bar")).toBe(0);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
@@ -717,72 +717,6 @@ describe("orca: the window of a tab (A-46)", () => {
     });
   });
 
-  describe("a database", () => {
-    const content = { kind: "database" as const, connection: "p1", name: "Example direct", database: "shop", table: "orders" as string | null, tab: "records", page: 2, sql: "select 1" };
-    const orders = popoutTab("database:2", "", "orders · Example direct", { label: "", content });
-    const records = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], { summary: "1–1 行目", tsv: "id\tname\n1\tAlice" });
-    const cells = () => browser.execute(() => [...document.querySelectorAll(".orca-database-tab .database-grid tbody tr")].map((tr) => [...tr.querySelectorAll("td.database-cell")].map((td) => td.textContent)));
-
-    it("reads the page of the table that the tab had, and draws it with the tabs of the table", async () => {
-      await openWindow(orders, { database_records: records });
-      await expect($("#popout-name")).toHaveText("orders · Example direct");
-      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
-      expect(await waitForCalls("database_records")).toEqual([{ id: "p1", database: "shop", table: "orders", page: 2, estimate: null }]);
-      await waitForCount(".orca-database-tab .database-grid", 1);
-      expect(await cells()).toEqual([["1", "Alice"]]);
-      expect(await textsOf(".orca-database-tab .database-tab")).toEqual(["レコード", "構造", "SQL"]);
-    });
-
-    it("reads the structure too when the tab of the table was the structure", async () => {
-      await openWindow({ ...orders, content: { ...content, tab: "structure" } }, { database_records: records, database_structure: databaseStructure([databaseColumn("id", "int")]) });
-      expect(await waitForCalls("database_structure")).toEqual([{ id: "p1", database: "shop", table: "orders" }]);
-      await waitForCount(".orca-database-tab .database-grid", 1);
-    });
-
-    it("opens the SQL of a database with its text, reads nothing, and runs it on the connection and database of the tab", async () => {
-      await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_sql: databaseSqlResult(["n"], [[databaseCell("1", "number")]]) });
-      await waitForCount(".orca-database-tab [data-key='sql-input'] .cm-content", 1);
-      expect(
-        await browser.execute(() => {
-          const dom = document.querySelector(".orca-database-tab [data-key='sql-input'] .cm-editor");
-          return window.__e2e_editors__.find((editor) => editor.dom === dom)?.text() ?? "";
-        }),
-      ).toBe("select 1");
-      expect(await callsOf("database_records")).toEqual([]);
-      await $('.orca-database-tab [data-key="run"]').click();
-      expect(await waitForCalls("database_sql")).toEqual([{ id: "p1", database: "shop", sql: "select 1" }]);
-    });
-
-    it("writes the result of the SQL to a CSV file and tells it with a toast of the window", async () => {
-      await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_sql: databaseSqlResult(["n"], [[databaseCell("1", "number")]]), database_sql_csv: { name: "shop.csv", rows: "1" } });
-      await $('.orca-database-tab [data-key="run"]').click();
-      await waitForCalls("database_sql");
-      await $(".orca-database-tab [data-key='csv']").click();
-      expect(await waitForCalls("database_sql_csv")).toEqual([{ id: "p1", database: "shop", sql: "select 1" }]);
-      await expect($(".toast")).toHaveText(expect.stringContaining("shop.csv に 1 行を書き出しました"));
-    });
-
-    it("tells Rust which connection was lost, with Rust's words, when the read of the records fails", async () => {
-      await openWindow(orders, { database_records: rejects("接続が切れました"), orca_popout_lost: null });
-      expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
-    });
-
-    it("tells Rust which connection was lost, with Rust's words, when the read of the tables for the completion of the SQL tab fails (D-6)", async () => {
-      await openWindow({ ...orders, title: "SQL · shop · Example direct", content: { ...content, table: null, tab: "sql", page: 0 } }, { database_schema: rejects("接続が切れました"), orca_popout_lost: null });
-      expect(await waitForCalls("orca_popout_lost")).toEqual([{ connection: "p1", error: "接続が切れました" }]);
-    });
-
-    it("copies the list that is shown to the clipboard as Rust made its text, and shows no failure", async () => {
-      await openWindow(orders, { database_records: records });
-      await waitForCount(".orca-database-tab .database-grid", 1);
-      await stubClipboard();
-      await $(".orca-database-tab [data-key='copy']").click();
-      await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "the list was never copied" });
-      expect(await copiedTexts()).toEqual(["id\tname\n1\tAlice"]);
-      expect(await count(CARD)).toBe(0);
-    });
-  });
-
   describe("a task", () => {
     const work = popoutTab("todo:k1", "", "Write report", { project: "todo", label: "", files: null, content: { kind: "todo", id: "k1" } });
     const nameOfDetail = () => browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
@@ -885,7 +819,7 @@ describe("orca: the window of a tab (A-46)", () => {
       total: 2,
     };
 
-    it("toggles the 6 icons on the right rail, lists files, opens file/diff in main, deletes and takes file drops", async () => {
+    it("toggles the 4 icons on the right rail, lists files, opens file/diff in main, deletes and takes file drops", async () => {
       await openWindow(shell, {
         orca_terminal_read: ["$"],
         orca_files_list: rootDir,
@@ -939,7 +873,7 @@ describe("orca: the window of a tab (A-46)", () => {
           environment: null,
           projectKey: "proj_example-app",
           openProjects: [],
-          railTop: ["files", "server", "database", "jira", "todo"],
+          railTop: ["files", "server", "jira"],
           railBottom: ["history"],
         },
         orca_files_list: rootDir,
@@ -1077,43 +1011,6 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(lspStarted)).toEqual([{ paneKey: "p9:l9", handle: "term_lsp", target: null }]);
     });
 
-    it("loads database connections and favorites, and opens table/SQL or notifies disconnect in main (A-43, A-52)", async () => {
-      const profile = { id: "p1", name: "Local MySQL", kind: "mysql", host: "127.0.0.1", port: 3306, user: "root", database: "shop", ssl: false, script: null };
-      await openWindow(shell, {
-        orca_terminal_read: ["$"],
-        database_profiles: [profile],
-        database_connections: [],
-        database_favorites: [{ connection: "p1", database: "shop", table: "orders" }],
-        database_connect: ["shop"],
-        database_tables: [{ name: "orders" }, { name: "users" }],
-        database_disconnect: null,
-      });
-
-      await $("#orca-rail-mode-database").click();
-      await expect($("#orca-database")).toBeDisplayed();
-      await expect($("#orca-files-head")).not.toBeDisplayed();
-      await waitForCount('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]', 1);
-
-      const openTable = await mock("orca_popout_open_database_table", null);
-      await $('#orca-database .database-fav[data-key="fav/p1/d/shop/t/orders"]').click();
-      expect(await waitForCalls(openTable)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop", table: "orders" }]);
-
-      await $('#orca-database .database-btn[data-key="p1/d/shop"]').click();
-      await waitForCount('#orca-database .database-btn[data-key="p1/d/shop/t/users"]', 1);
-      await $('#orca-database .database-btn[data-key="p1/d/shop/t/users"]').click();
-      expect((await waitForCalls(openTable, 2))[1]).toEqual({ connection: "p1", name: "Local MySQL", database: "shop", table: "users" });
-
-      const openQuery = await mock("orca_popout_open_database_query", null);
-      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1/d/shop"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
-      await $(".menu").$("button=新規クエリ").click();
-      expect(await waitForCalls(openQuery)).toEqual([{ connection: "p1", name: "Local MySQL", database: "shop" }]);
-
-      const gone = await mock("orca_popout_database_gone", null);
-      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-database .database-btn[data-key="p1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
-      await $(".menu").$("button=切断").click();
-      expect(await waitForCalls(gone)).toEqual([{ connection: "p1" }]);
-    });
-
     it("loads Jira tickets and opens a ticket or new-ticket tab in main (J-2)", async () => {
       await openWindow(shell, {
         orca_terminal_read: ["$"],
@@ -1137,67 +1034,6 @@ describe("orca: the window of a tab (A-46)", () => {
       const openJiraNew = await mock("orca_popout_open_jira_new", null);
       await $("#orca-jira-new").click();
       expect(await waitForCalls(openJiraNew)).toEqual([{ boardId: 7, sprintId: 42 }]);
-    });
-
-    it("loads Todo tasks via todoist_cached / todoist_load, refreshes cache on tab update, and opens a task in main (A-49)", async () => {
-      await openWindow(shell, {
-        orca_terminal_read: ["$"],
-        todoist_cached: todoData(),
-        todoist_load: todoData(),
-      });
-
-      await $("#orca-rail-mode-todo").click();
-      await expect($("#orca-todo")).toBeDisplayed();
-      await expect($("#orca-files-head")).not.toBeDisplayed();
-      await waitForCount('#orca-todo-list .orca-todo-row[data-id="k1"]', 1);
-      expect(await waitForCalls("todoist_cached")).toHaveLength(1);
-      expect(await waitForCalls("todoist_load")).toEqual([{ withDone: false }]);
-
-      await sendPopoutTodoRead();
-      expect(await waitForCalls("todoist_cached", 2)).toHaveLength(2);
-      expect(await callsOf("todoist_load")).toHaveLength(1);
-      await sendPopoutTab(shell);
-      expect(await callsOf("todoist_cached")).toHaveLength(2);
-
-      const openTodo = await mock("orca_popout_open_todo", null);
-      await $('#orca-todo-list .orca-todo-row[data-id="k1"]').click();
-      expect(await waitForCalls(openTodo)).toEqual([{ id: "k1" }]);
-    });
-
-    it("reads nothing at the notice of the Todo screen while the Todo mode is not shown (A-49)", async () => {
-      await openWindow(shell, {
-        orca_terminal_read: ["$"],
-        todoist_cached: todoData(),
-        todoist_load: todoData(),
-      });
-      await sendPopoutTodoRead();
-      expect(await callsOf("todoist_cached")).toEqual([]);
-      expect(await callsOf("todoist_load")).toEqual([]);
-    });
-
-    it("hides the Todo mode button when Todo is off in side_menu_settings (A-50)", async () => {
-      await openWindow(shell, {
-        orca_terminal_read: ["$"],
-        orca_files_list: rootDir,
-        orca_files_ignored: [],
-        orca_files_changes: [],
-        side_menu_settings: {
-          items: [
-            { screen: "mail", enabled: true },
-            { screen: "calendar", enabled: true },
-            { screen: "todo", enabled: false },
-            { screen: "slack", enabled: true },
-            { screen: "orca", enabled: true },
-            { screen: "database", enabled: true },
-          ],
-        },
-      });
-
-      await expect($("#orca-rail-mode-todo")).not.toBeDisplayed();
-      await $("#orca-rail-mode-files").click();
-      await expect($("#orca-rail-mode-todo")).not.toBeDisplayed();
-      expect(await callsOf("todoist_cached")).toEqual([]);
-      expect(await callsOf("todoist_load")).toEqual([]);
     });
 
     it("refreshes git change marks without re-listing folders on the 10s clock in files mode, and re-lists on focus (#1684)", async () => {
@@ -1363,13 +1199,10 @@ describe("orca: the window of a tab (A-46)", () => {
       orca_overview: orcaOverview([orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" })], [orcaWorktree("example-app", "main")]),
       orca_panes: { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1"], selected: "claude:pane_1" }, focus: "p1" },
       orca_terminal_read: ["$ ready"],
-      database_profiles: [],
       jira_connection_get: null,
-      todoist_cached: todoData(),
-      todoist_load: todoData(),
     });
 
-    it("renders the group work-pane tree with tabs, Row 3 pane tools, header DB/Jira/Todo tools, pin, and restore", async () => {
+    it("renders the group work-pane tree with tabs, Row 3 pane tools, header rail tools, pin, and restore", async () => {
       const ov = orcaOverview(
         [orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" })],
         [orcaWorktree("example-app", "main")],
@@ -1379,16 +1212,13 @@ describe("orca: the window of a tab (A-46)", () => {
         orca_overview: ov,
         orca_panes: { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1", "orca:term_2"], selected: "claude:pane_1" }, focus: "p1" },
         orca_terminal_read: ["$ ready"],
-        database_profiles: [],
         jira_connection_get: null,
-        todoist_cached: todoData(),
-        todoist_load: todoData(),
       });
       await expect($("#popout-group")).toBeDisplayed();
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       await expect($("#popout-name")).toHaveText("feature-dev");
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "database", "jira", "todo"]);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira"]);
       await waitForCount("#popout-group .orca-tab", 2);
       expect(await textsOf("#popout-group .orca-tab-proj")).toEqual(["example-app", "example-app"]);
       expect(await count("#popout-group .orca-tab-title")).toBe(0);
@@ -1396,9 +1226,9 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-group .orca-pane-tools .orca-pane-title")).toHaveText("Build feature");
       expect(await count("#popout-group .orca-plus")).toBe(1);
       expect(await count("#popout-group .orca-pane-tools button")).toBe(0);
-      await $("#orca-rail-mode-todo").click();
+      await $("#orca-rail-mode-files").click();
       await expect($("#orca-files")).toBeDisplayed();
-      await expect($("#orca-rail-mode-todo")).toHaveAttribute("aria-pressed", "true");
+      await expect($("#orca-rail-mode-files")).toHaveAttribute("aria-pressed", "true");
       const pin = await mock("orca_popout_pin", null);
       await $("#popout-pin").click();
       expect(await waitForCalls(pin)).toEqual([{ pinned: true }]);
@@ -1584,10 +1414,7 @@ describe("orca: the window of a tab (A-46)", () => {
         orca_overview: orcaOverview([appRow()], worktrees()),
         orca_panes: layout(APP_TAB),
         orca_terminal_read: ["$ ready"],
-        database_profiles: [],
         jira_connection_get: null,
-        todoist_cached: todoData(),
-        todoist_load: todoData(),
         ...extra,
       });
       const groupOf = (projects: { environment: string | null; projectKey: string }[], groupName: string | null = "feature-dev"): PopoutTab => {

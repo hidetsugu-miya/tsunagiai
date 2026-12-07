@@ -1,8 +1,7 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
-import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog, settle } from "../support";
-import { filesToggle, openOrca, selectProject, selectedTab } from "../orca-support";
+import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "orca" | "menu" | "font" | "update" | "log";
 
@@ -367,39 +366,6 @@ describe("settings: Todo", () => {
     expect(await waitForCalls(load)).toEqual([{ withDone: true }]);
     await expect($("#todoist-items .status")).toHaveText("接続済み");
     await waitForText("#nav-todo .nav-count", "1");
-  });
-
-  it("takes the token form off the Todo screen when a token is saved again, so that the Orca screen's tasks are read on the timed refresh (A-49)", async () => {
-    await openOrca(undefined, { orca_terminal_read: ["$"], orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [], editor_settings: { autosaveMs: 100 }, todo_settings_get: todoSettings({ todoistConnected: true }), todoist_load: todoData(), todoist_comments: [] });
-    await selectProject("example-app");
-    await expect(selectedTab()).toBeDisplayed();
-    await filesToggle().click();
-    await $('#orca-rail [aria-label="Todo"]').click();
-    await waitForCount("#orca-todo-list .orca-todo-row", 1);
-
-    await $("#nav-settings").click();
-    await openTab("todoist");
-    await mocks({ todo_disconnect_provider: todoSettings(), todoist_load: null });
-    await unlinkTodoist().click();
-    await $('[role="alertdialog"]').$("button=解除").click();
-    await expect($("#todoist-add")).toBeDisplayed();
-    expect(await browser.execute(() => document.getElementById("todo-token")!.hidden)).toBe(false);
-
-    const [save, load] = await mocks({ todoist_save_token: null, todoist_load: todoData() });
-    await $("#todoist-token-input").setValue("todoist-secret-token");
-    await $("#todoist-add-button").click();
-    expect(await waitForCalls(save)).toEqual([{ token: "todoist-secret-token" }]);
-    await expect($("#todoist-items .status")).toHaveText("接続済み");
-    expect(await browser.execute(() => document.getElementById("todo-token")!.hidden)).toBe(true);
-
-    // The timed refresh of the Orca screen: the page's visibilitychange makes it load again.
-    await $("#nav-orca").click();
-    await expect($("#orca")).toBeDisplayed();
-    await settle();
-    const before = (await callsOf(load)).length;
-    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
-    await waitForCalls(load, before + 1);
-    await waitForCount("#orca-todo-list .orca-todo-row", 1);
   });
 
   it("shows the error and keeps the row when the token cannot be removed", async () => {

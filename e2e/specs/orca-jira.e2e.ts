@@ -61,7 +61,7 @@ describe("orca: the Jira part of the file pane (J-2)", () => {
     );
   const optionsOf = (id: string) => browser.execute((i) => [...document.querySelectorAll<HTMLOptionElement>(`#${i} option`)].map((o) => [o.value, o.textContent]), id);
 
-  it("has the Jira button after the database one, and reads nothing until the part is shown (J-2)", async () => {
+  it("has the Jira button after the language server one, and reads nothing until the part is shown (J-2)", async () => {
     await openFiles(jiraFixtures());
     await expect(paneMode("Jira")).toHaveAttribute("aria-pressed", "false");
     await expect($("#orca-jira")).not.toBeDisplayed();

@@ -23,7 +23,6 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
           <div id="orca-history-list"></div>
           <div id="orca-history-files"></div>
         </div>
-        <div id="orca-database" hidden></div>
         <div id="orca-jira" hidden>
           <div id="orca-jira-bar">
             <select id="orca-jira-board" aria-label="ボード" hidden></select>
@@ -50,12 +49,6 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
             <div id="orca-jira-conn-state" hidden><span id="orca-jira-conn-status" class="status"></span><span id="orca-jira-conn-user" class="orca-file-note"></span></div>
           </form>
           <div id="orca-jira-list"></div>
-        </div>
-        <div id="orca-todo" hidden>
-          <div id="orca-todo-bar">
-            <select id="orca-todo-project" aria-label="プロジェクト"></select>
-          </div>
-          <div id="orca-todo-list"></div>
         </div>
         <div id="orca-server" hidden>
           <section id="orca-lsp" aria-label="言語サーバー" hidden>

@@ -11,7 +11,6 @@ import { confirmDelete, confirmDeleteMany, confirmRevert } from "./hint.js";
 import { CHEVRON_SVG, COPY_PATH_SVG, DELETE_SVG, DIFF_SVG, DOWNLOAD_SVG, FILE_SVG, FOLDER_SVG, MINUS_CIRCLE_SVG, MOVE_SVG, OPEN_SVG, PLUS_SVG, RETURN_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
-import { whileOn } from "./menu-state.js";
 import { closeBranchDialog, openBranchDialog } from "./orca-branch.js";
 import type { DiffCommit } from "./orca-diff.js";
 import { checkHistory, initHistory, refreshHistory, reloadHistory, syncHistory } from "./orca-history.js";
@@ -102,18 +101,16 @@ let treeAgain = false;
 let switchedTo: string | null = null;
 let gone: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void = () => {};
 let hold: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> = async () => () => {};
-// Optional hooks for the three non-worktree modes (database, Jira, Todo), supplied by the host screen so `popout.html` does not pull in the main-window screen modules.
-let syncDatabase: (visible: boolean) => void = () => {};
+// Optional hook for the one non-worktree mode (Jira), supplied by the host screen so `popout.html` does not pull in the main-window screen modules.
 let syncJira: (visible: boolean, place: { environment: string | null; project: string } | null) => void = () => {};
 let refreshJira: () => void = () => {};
-let syncTodo: (visible: boolean) => void = () => {};
 let onModesChange: (modes: Set<FilesMode>) => void = () => {};
 
 // The heading as it is drawn (the label and the branch), so that the branch button stays while the list under it is open.
 let drawnTitle = "";
 let opened = new Set<string>();
 
-export type FilesMode = "files" | "history" | "server" | "database" | "jira" | "todo";
+export type FilesMode = "files" | "history" | "server" | "jira";
 
 const isProjectMode = (m: FilesMode | null) => m === "files" || m === "history" || m === "server";
 const isModeOpen = (m: FilesMode) => topMode === m || bottomMode === m;
@@ -175,7 +172,7 @@ function syncModes() {
   const topSlot = $("orca-files-top");
   const bottomSlot = $("orca-files-bottom");
   const vsplit = $("orca-files-vsplit");
-  for (const m of ["files", "history", "server", "database", "jira", "todo"] as const) {
+  for (const m of ["files", "history", "server", "jira"] as const) {
     const el = $(panelIdOf(m));
     if (topMode === m) {
       if (el.parentElement !== topSlot) topSlot.append(el);
@@ -203,9 +200,7 @@ function syncModes() {
   const serverCtx = contextOfMode("server");
   syncHistory(historyCtx === null ? null : { target: historyCtx.target, path: historyCtx.path }, isModeOpen("history"));
   syncLsp(serverCtx === null ? null : { target: serverCtx.target, project: serverCtx.project, path: serverCtx.path }, isModeOpen("server"));
-  syncDatabase(isModeOpen("database"));
   syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
-  syncTodo(isModeOpen("todo"));
   drawDrop();
   drawTitle();
   if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
@@ -1348,7 +1343,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>, options:
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncDatabase?: (visible: boolean) => void; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; syncTodo?: (visible: boolean) => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
+export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
   openFile = on.open;
   openDiff = on.diff;
   openCommitDiff = on.commitDiff;
@@ -1359,10 +1354,8 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
   modeChanged = on.watching;
   gone = on.deleted;
   hold = on.moving;
-  syncDatabase = on.syncDatabase ?? (() => {});
   syncJira = on.syncJira ?? (() => {});
   refreshJira = on.refreshJira ?? (() => {});
-  syncTodo = on.syncTodo ?? (() => {});
   onModesChange = on.onModesChange ?? (() => {});
   initHistory({ open: (relative, commit) => openCommitDiff(relative, commit, contextOfMode("history") ?? undefined) });
   $("orca-files-tree").oncontextmenu = openRootMenu;
@@ -1376,15 +1369,4 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
     leave: () => showDrop(null),
     drop: (target, read) => void putDropped(dropDirAt(target), read),
   });
-  whileOn(
-    "todo",
-    () => document.body.classList.remove("menu-todo-off"),
-    () => {
-      document.body.classList.add("menu-todo-off");
-      if (topMode === "todo") topMode = null;
-      if (bottomMode === "todo") bottomMode = null;
-      syncContainerVisibility();
-      syncModes();
-    },
-  );
 }

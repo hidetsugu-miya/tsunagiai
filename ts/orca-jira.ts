@@ -1,4 +1,4 @@
-// The tickets belong to no worktree, so the part hides the heading of the pane, as the database part does (A-43).
+// The tickets belong to no worktree, so the part hides the heading of the pane.
 // Nothing is read at an interval.
 import type { JiraBoard } from "./bindings/JiraBoard";
 import type { JiraConnection } from "./bindings/JiraConnection";

@@ -1,4 +1,4 @@
-//! The key of a project is its key in Orca's list, the key that `lsp-settings.json` (A-34) and `database-favorites.json` (A-52) use.
+//! The key of a project is its key in Orca's list, the key that `lsp-settings.json` (A-34) uses.
 //! The label of a project that is no longer in the list stays in the file. A file that cannot be read is an error and is never replaced, so a save does not wipe it.
 
 use std::{path::Path, sync::Mutex};

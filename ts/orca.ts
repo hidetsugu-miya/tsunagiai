@@ -2,7 +2,6 @@
 // Without a pairing, or while its stream cannot connect, this machine's list is read by the clock and its terminals are mirrors, and no more once the `orca` command was found missing (showing the screen reads again).
 // The files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
-import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
@@ -39,12 +38,7 @@ import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind
 import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
-import { closeTodoTab, initOrcaTodo, openTodoTab as openTaskTab, showTodoTabs, syncOrcaTodo, todoTabsOf, todoTitleOf } from "./orca-todo.js";
-import { todoState } from "./todo-data.js";
-import { loadTodo } from "./todo.js";
 import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
-import { closeConnectionTabs, closeDatabaseTab, conditionOf, databaseTabsOf, initDatabaseTabs, openQuery, openTable, showDatabaseTabs } from "./orca-database-tabs.js";
-import { initOrcaDatabase, lostConnection, syncOrcaDatabase, syncOrcaDatabasePlace } from "./orca-database.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -56,8 +50,8 @@ import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, t
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
-import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
+import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
+import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
@@ -219,7 +213,7 @@ function forgetNotices() {
 
 interface Tab {
   id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition" | "database" | "jira" | "todo";
+  kind: "claude" | "plain" | "file" | "diff" | "definition" | "jira";
   status: OrcaStatus;
   label: string;
   title: string;
@@ -240,8 +234,8 @@ interface Tab {
   gem?: boolean;
 }
 
-// The page of a database, of a Jira ticket or of a task of Todoist has the main worktree of its project, so the file pane keeps its worktree.
-const isDocument = (t: Tab) => t.kind === "file" || t.kind === "diff" || t.kind === "definition" || t.kind === "database" || t.kind === "jira" || t.kind === "todo";
+// The page of a Jira ticket has the main worktree of its project, so the file pane keeps its worktree.
+const isDocument = (t: Tab) => t.kind === "file" || t.kind === "diff" || t.kind === "definition" || t.kind === "jira";
 
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 
@@ -318,14 +312,8 @@ function tabsOf(key: string, environment = projectPlace(key)): Tab[] {
     tabs.push({ id: d.id, kind: "definition", status: "done", label: "", title: `定義 ・ ${d.query.word}`, latest: null, handle: null, path: d.query.path, where: where === undefined ? "" : typeof where === "string" ? where : worktreeLabel(where), environment: d.target, projectKey: key, projectName });
   }
   const main = mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment && w.isMain);
-  for (const d of databaseTabsOf(environment, key)) {
-    tabs.push({ id: d.id, kind: "database", status: "done", label: "", title: d.title, latest: null, handle: null, path: main?.path ?? "", where: main === undefined ? "" : worktreeLabel(main), environment: d.target, projectKey: key, projectName });
-  }
   for (const j of jiraTabsOf(environment, key)) {
     tabs.push({ id: j.id, kind: "jira", status: "done", label: "", title: jiraTitleOf(j), latest: null, handle: null, path: main?.path ?? "", where: main === undefined ? "" : worktreeLabel(main), environment: j.target, projectKey: key, projectName });
-  }
-  for (const k of todoTabsOf(environment, key)) {
-    tabs.push({ id: k.id, kind: "todo", status: "done", label: "", title: todoTitleOf(k), latest: null, handle: null, path: main?.path ?? "", where: main === undefined ? "" : worktreeLabel(main), environment: k.target, projectKey: key, projectName });
   }
   // A Claude row that got its handle after it was first seen keeps the place it had under its id.
   for (const t of tabs) if (!seen.has(keyOfTab(t))) seen.set(keyOfTab(t), seen.get(t.id) ?? seen.size);
@@ -734,7 +722,7 @@ function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; 
   }
   const entry = popoutTab(t, key);
   if (entry !== null) {
-    items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTab(entry, t) });
+    items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTab(entry) });
   }
   if (t.titleKey !== undefined) {
     items.push({ label: "タイトルを編集", color: "var(--accent)", icon: EDIT_SVG, current: false, pick: () => startTitleEdit(t) });
@@ -1037,7 +1025,7 @@ function tabNode(t: Tab, selected: boolean) {
   select.type = "button";
   select.setAttribute("role", "tab");
   select.setAttribute("aria-selected", String(selected));
-  const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : t.kind === "database" ? databaseIcon() : t.kind === "jira" ? ticketIcon() : t.kind === "todo" ? todoIcon() : statusIcon(t.status, t.label);
+  const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : t.kind === "jira" ? ticketIcon() : statusIcon(t.status, t.label);
   select.append(icon);
   if (titleBelow(t)) {
     // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
@@ -1051,7 +1039,6 @@ function tabNode(t: Tab, selected: boolean) {
     }
   } else select.append(tag("span", "orca-tab-title", t.title));
   if (t.kind === "definition") wrap.dataset.definition = "true";
-  if (t.kind === "database") wrap.dataset.database = "true";
   if (t.kind === "jira") wrap.dataset.jira = "true";
   if (t.kind === "file") {
     wrap.dataset.file = "true";
@@ -1150,7 +1137,7 @@ function workHandlersFor(gpaneId: string) {
       const found = (gt !== null ? tabsOfGroupTab(gt) : activeTabs()).find((t) => t.id === tab);
       if (!found) return;
       const entry = popoutTab(found, found.projectKey);
-      if (entry) void popOutTab(entry, found, at);
+      if (entry) void popOutTab(entry, at);
     },
     resize: (before: string, after: string, share: number) => {
       const gt = groupTabOfPane(gpaneId);
@@ -1532,30 +1519,6 @@ function syncDefinition(items: WorkPane[] = visibleWorkPanes()) {
   showDefinitions(placements);
 }
 
-function syncDatabase(items: WorkPane[] = visibleWorkPanes()) {
-  const placements: { id: string; host: HTMLElement }[] = [];
-  const seenIds = new Set<string>();
-  for (const item of items) {
-    if (item.tab.kind === "database" && item.editorHost && !seenIds.has(item.tab.id)) {
-      seenIds.add(item.tab.id);
-      placements.push({ id: item.tab.id, host: item.editorHost });
-    }
-  }
-  showDatabaseTabs(placements);
-}
-
-function syncTodo(items: WorkPane[] = visibleWorkPanes()) {
-  const placements: { id: string; host: HTMLElement }[] = [];
-  const seenIds = new Set<string>();
-  for (const item of items) {
-    if (item.tab.kind === "todo" && item.editorHost && !seenIds.has(item.tab.id)) {
-      seenIds.add(item.tab.id);
-      placements.push({ id: item.tab.id, host: item.editorHost });
-    }
-  }
-  showTodoTabs(placements);
-}
-
 function syncJira(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
@@ -1648,7 +1611,6 @@ function filesGroupOptions(activeCtx: FilesContext | null): FilesProjectOption[]
 
 function drawFiles(tabs: Tab[]) {
   const active = activeProject(tabs);
-  syncOrcaDatabasePlace(active === null ? null : { environment: active.environment, project: active.key });
   const worktree = filesWorktree(tabs);
   const target = worktree?.environment ?? null;
   const project = worktree?.project ?? active?.key ?? "";
@@ -1723,7 +1685,7 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   if (alreadyOpen && !popout) reloadPreview(id);
   const tab = popout ? tabsOf(key, environment).find((t) => t.id === id) : undefined;
   const entry = tab === undefined ? null : popoutTab(tab, key);
-  if (tab !== undefined && entry !== null) await popOutTab(entry, tab);
+  if (tab !== undefined && entry !== null) await popOutTab(entry);
   else if (inActiveGroup(key, environment)) chooseTab(id);
   draw();
 }
@@ -1830,7 +1792,7 @@ async function openCheckedTerminal(path: string, command: string, environment: s
   if (tab === undefined) throw new Error("開いたターミナルが一覧に現れませんでした");
   const entry = popoutTab(tab, worktree.projectKey);
   if (entry === null) throw new Error("開いたターミナルを別ウィンドウにできませんでした");
-  await popOutTab(entry, tab);
+  await popOutTab(entry);
   if (!isAway(tab.id)) return;
   const inputArgs = environment === null ? { handle, text: `${command}\r` } : { handle, text: `${command}\r`, environment };
   const inputDeadline = Date.now() + TERMINAL_WAIT_MS;
@@ -1853,37 +1815,11 @@ registerDraftTarget("terminal-open", {
   write: openTerminal,
 });
 
-function openDatabaseTable(profile: DatabaseProfileView, database: string, table: string) {
-  const active = activeProject(activeTabs());
-  if (active === null || view === null) return;
-  started = null;
-  chooseTab(openTable(active.environment, active.key, profile, database, table).tab.id);
-  draw();
-}
-
-function openDatabaseQuery(profile: DatabaseProfileView, database: string) {
-  const active = activeProject(activeTabs());
-  if (active === null || view === null) return;
-  started = null;
-  chooseTab(openQuery(active.environment, active.key, profile, database).id);
-  draw();
-}
-
 function openJiraIssue(key: string, boardId: number) {
   const active = activeProject(activeTabs());
   if (active === null || view === null) return;
   started = null;
   chooseTab(openJiraTab(active.environment, active.key, key, boardId).tab.id);
-  draw();
-}
-
-// A task that has a window of its own (T-11) brings the window to the front instead.
-function openTodoTask(id: string) {
-  if (focusPopout(`todo:${id}`)) return;
-  const active = activeProject(activeTabs());
-  if (active === null || view === null) return;
-  started = null;
-  chooseTab(openTaskTab(active.environment, active.key, id).id);
   draw();
 }
 
@@ -2005,9 +1941,7 @@ function forgetGone() {
     ...awayIn(m.key, []),
     ...diffsOf(m.environment, m.key).map((d) => d.id),
     ...definitionsOf(m.environment, m.key).map((d) => d.id),
-    ...databaseTabsOf(m.environment, m.key).map((d) => d.id),
     ...jiraTabsOf(m.environment, m.key).map((j) => j.id),
-    ...todoTabsOf(m.environment, m.key).map((k) => k.id),
   ]);
   const live = new Set<string>([...mix.rows.flatMap((r) => (r.paneKey === null ? [] : [r.handle ?? claudeTabId(r.paneKey)])), ...mix.terminals.map((t) => t.handle), ...docs]);
   for (const key of seen.keys()) if (!live.has(key)) seen.delete(key);
@@ -2076,15 +2010,13 @@ function drawScreen() {
   }
   const tabs = focusedDev !== null ? tabsOfGroupTab(focusedDev) : activeTabs();
   drawFiles(tabs);
-  // Found once: the seven syncs read the same panes.
+  // Found once: the five syncs read the same panes.
   const panes = visibleWorkPanes();
   syncTerminal(tabs, panes);
   syncEditor(panes);
   syncDiff(panes);
   syncDefinition(panes);
-  syncDatabase(panes);
   syncJira(panes);
-  syncTodo(panes);
 }
 
 const localStreaming = () => {
@@ -3274,7 +3206,7 @@ function pickTerminal(t: OrcaTerminal) {
   chooseTab(plainTabId(t.handle));
 }
 
-// A file in a window is closed by the page of its window, so it says no. A diff, a definition and a database tab are closed here, whether a window shows them or not.
+// A file in a window is closed by the page of its window, so it says no. A diff, a definition and a Jira tab are closed here, whether a window shows them or not.
 async function closeTab(tab: Tab): Promise<boolean> {
   if (closing.has(tab.id)) return false;
   closing.add(tab.id);
@@ -3286,8 +3218,8 @@ async function closeTab(tab: Tab): Promise<boolean> {
     draw();
     return false;
   }
-  if (tab.kind === "diff" || tab.kind === "definition" || tab.kind === "database" || tab.kind === "jira" || tab.kind === "todo") {
-    (tab.kind === "diff" ? closeDiff : tab.kind === "definition" ? closeDefinition : tab.kind === "jira" ? closeJiraTab : tab.kind === "todo" ? closeTodoTab : closeDatabaseTab)(tab.id);
+  if (tab.kind === "diff" || tab.kind === "definition" || tab.kind === "jira") {
+    (tab.kind === "diff" ? closeDiff : tab.kind === "definition" ? closeDefinition : closeJiraTab)(tab.id);
     closing.delete(tab.id);
     draw();
     return true;
@@ -3316,7 +3248,7 @@ function openTabMenu(anchor: Element, tab: string, pane: string) {
   const file = found === undefined ? undefined : filesOf(found.environment, found.projectKey).find((f) => f.id === tab);
   const items: MenuItem[] = split ? [item("右に分割", COLUMNS_SVG, () => runPaneOp({ kind: "move", tab, pane, edge: "right" })), item("下に分割", ROWS_SVG, () => runPaneOp({ kind: "move", tab, pane, edge: "bottom" }))] : [];
   const entry = found === undefined ? null : popoutTab(found, found.projectKey);
-  if (entry !== null && found !== undefined) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutTab(entry, found)));
+  if (entry !== null && found !== undefined) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutTab(entry)));
   if (file !== undefined && !file.outside) {
     const [path, from] = [`${file.path.replace(/\/+$/, "")}/${file.relative}`, file.relative];
     items.push({ ...item("パスのコピー", COPY_PATH_SVG, () => void copyText(path, "パスをコピーしました")), divider: items.length > 0 }, item("相対パスをコピー", COPY_PATH_SVG, () => void copyText(from, "相対パスをコピーしました")));
@@ -3346,15 +3278,6 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
     if (d === undefined) return null;
     const { tab: _asked, ...query } = d.query;
     return { ...doc, content: { kind: "definition", ...query } };
-  }
-  // A task's tab is the Todo screen's kind of window (T-11): its id, its project `todo` and its place are fixed, and it shows the task as Todoist has it.
-  if (t.kind === "todo") {
-    const k = todoTabsOf(place, project).find((x) => x.id === t.id);
-    return k === undefined ? null : { tab: `todo:${k.taskId}`, project: "todo", title: t.title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id: k.taskId } };
-  }
-  if (t.kind === "database") {
-    const d = databaseTabsOf(place, project).find((x) => x.id === t.id);
-    return d === undefined ? null : { ...doc, content: { kind: "database", ...conditionOf(d) } };
   }
   if (t.kind === "file") {
     const f = filesOf(projectPlace(project), project).find((x) => x.id === t.id);
@@ -3434,9 +3357,9 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
     const files = popoutFilesOf(entry.environment, entry.files.path, entry.files.label);
     return files !== null && files.label === entry.files.label && files.branch === entry.files.branch ? entry : { ...entry, files };
   }
-  const documents = entry.content.kind === "diff" || entry.content.kind === "definition" || entry.content.kind === "database";
+  const documents = entry.content.kind === "diff" || entry.content.kind === "definition";
   // The list that can say is the one of the window's own place (`entry.environment`), not of the place of its project: a project that its list does not hold yet (the first read of this machine failed beside a saved environment's) is taken for the screen's target by `projectPlace`, and that list would end a window of the other place.
-  // A diff, a definition and a database tab are kept by this screen (not read from the list): the window follows the tab, which a new question of the definition tab changes; it is found by the place of its project, so it waits too while neither its place's list nor its project is read.
+  // A diff and a definition tab are kept by this screen (not read from the list): the window follows the tab, which a new question of the definition tab changes; it is found by the place of its project, so it waits too while neither its place's list nor its project is read.
   if (documents ? !listRead(entry.environment) && !mix.projects.some((p) => p.key === entry.project) : !listRead(entry.environment)) return undefined;
   const tabs = tabsOf(entry.project, entry.environment);
   const handle = entry.content.kind === "claude" || entry.content.kind === "terminal" ? entry.content.handle : null;
@@ -3487,7 +3410,7 @@ async function popOutGroupTab(gt: GroupTab, at: PopoutPosition | null = null) {
   const wasSelectedInPane = wasInRight ? rightSelectedId === gt.id : leftSelectedId === gt.id;
   if (wasInRight) rightTabIds = rightTabIds.filter((id) => id !== gt.id);
   if (wasSelectedInPane) selectBesideGroupTab(gt, allUnifiedTabs(), wasInRight);
-  await popOut(entry, false, at);
+  await popOut(entry, at);
   drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen(wasVisible);
   draw();
@@ -3550,15 +3473,9 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
 }
 
 // A file is saved first, as a close saves it, and leaves the editor of this page (the page of the window opens it again, A-46): a save that failed or was refused keeps the tab in its pane.
-async function popOutTab(entry: PopoutTab, tab: Tab, at: import("./bindings/PopoutPosition").PopoutPosition | null = null) {
-  // A task that has a window already, from either screen, brings it to the front and keeps the tab; else the tab leaves the pane and the window shows the task (A-49).
-  if (entry.content.kind === "todo") {
-    if (focusPopout(entry.tab)) return;
-    await closeTab(tab);
-    return popOut(entry, true, at);
-  }
+async function popOutTab(entry: PopoutTab, at: import("./bindings/PopoutPosition").PopoutPosition | null = null) {
   if (entry.content.kind === "file" && !((await saveFile(entry.tab)) && (await closeFile(entry.tab)))) return;
-  await popOut(entry, false, at);
+  await popOut(entry, at);
 }
 
 // A file that a window holds is not opened a second time: the id of its tab is given, and `chooseTab` brings the window to the front.
@@ -3635,31 +3552,6 @@ function popoutFileMoved(entry: PopoutTab, path: string, from: string, to: strin
   });
 }
 
-function openPopoutDatabaseTable(entry: PopoutTab, connection: string, name: string, database: string, table: string) {
-  if (view === null) return;
-  const id = openTable(entry.environment, entry.project, { id: connection, name }, database, table).tab.id;
-  if (focusPopout(id)) return;
-  if (inActiveGroup(entry.project, entry.environment)) {
-    started = null;
-    chooseTab(id);
-  }
-  draw();
-}
-
-function openPopoutDatabaseQuery(entry: PopoutTab, connection: string, name: string, database: string) {
-  if (view === null) return;
-  const id = openQuery(entry.environment, entry.project, { id: connection, name }, database).id;
-  if (inActiveGroup(entry.project, entry.environment)) {
-    started = null;
-    chooseTab(id);
-  }
-  draw();
-}
-
-function popoutDatabaseGone(connection: string) {
-  if (closeConnectionTabs(connection)) draw();
-}
-
 function openPopoutJira(entry: PopoutTab, key: string, boardId: number) {
   if (view === null) return;
   const id = openJiraTab(entry.environment, entry.project, key, boardId).tab.id;
@@ -3677,18 +3569,6 @@ function openPopoutJiraNew(entry: PopoutTab, boardId: number, sprintId: number |
     started = null;
     chooseTab(id);
   }
-  draw();
-}
-
-function openPopoutTodo(entry: PopoutTab, taskId: string) {
-  if (focusPopout(`todo:${taskId}`)) return;
-  if (view === null) return;
-  const id = openTaskTab(entry.environment, entry.project, taskId).id;
-  if (inActiveGroup(entry.project, entry.environment)) {
-    started = null;
-    chooseTab(id);
-  }
-  if (!todoState.taskById.has(taskId)) void loadTodo(false, todoState.todo === null || todoState.kept);
   draw();
 }
 
@@ -3904,15 +3784,6 @@ export function initOrca() {
     (source, target, action) => void openTerminalPath(source, target, action).catch((e) => showFailure("orca", e)),
   );
   initPeek(statusIcon, selectSession);
-  initWorkTodoPopout((id) => {
-    if (todoState.taskById.has(id)) openTodoTask(id);
-  });
-  initOrcaTodo({
-    open: openTodoTask,
-    changed: draw,
-    active: devPaneVisible,
-    load: (withDone) => void loadTodo(false, withDone),
-  });
   initPopout({
     changed: draw,
     close: closeWindowTab,
@@ -3921,19 +3792,14 @@ export function initOrca() {
     endGroup: endGroupWindow,
     definition: askPopoutDefinition,
     place: openPopoutPlace,
-    lost: (id, error) => void lostConnection(id, error),
     openFile: openPopoutFile,
     openDiff: openPopoutDiff,
     branchSwitched: popoutBranchSwitched,
     worktreePicked: popoutWorktreePicked,
     filesDeleted: popoutFilesDeleted,
     fileMoved: popoutFileMoved,
-    openDatabaseTable: openPopoutDatabaseTable,
-    openDatabaseQuery: openPopoutDatabaseQuery,
-    databaseGone: popoutDatabaseGone,
     openJira: openPopoutJira,
     openJiraNew: openPopoutJiraNew,
-    openTodo: openPopoutTodo,
     groupEdit: (entry, name, color) => void editPopoutGroup(entry, name, color),
     railSet: (top, bottom) => {
       const prev = railLayout();
@@ -3975,10 +3841,6 @@ export function initOrca() {
   });
   initLsp({ changed: ({ target, project }) => resolveServers(target, project), started: followLsp });
   initDefinition({ open: openPlace });
-  initDatabaseTabs({ lost: (id, error) => void lostConnection(id, error) });
-  initOrcaDatabase({ table: openDatabaseTable, query: openDatabaseQuery, gone: (id) => {
-      if (closeConnectionTabs(id)) draw();
-    } });
   initJiraTab({
     created: (t) => {
       if (inActiveGroup(t.project, t.target)) chooseTab(t.id);
@@ -3991,7 +3853,7 @@ export function initOrca() {
     active: devPaneVisible,
     projectName: listedProjectName,
   });
-  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncDatabase: syncOrcaDatabase, syncJira: syncOrcaJira, refreshJira: refreshOrcaJira, syncTodo: syncOrcaTodo,
+  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncJira: syncOrcaJira, refreshJira: refreshOrcaJira,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {
