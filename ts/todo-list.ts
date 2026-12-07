@@ -11,20 +11,23 @@ import { type MenuItem, openMenu } from "./menu.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
-import { canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
+import { canMoveUnder, dueLabel, duePassedTodayTasks, editingField, inboxOf, isDueToday, isTaskWindow, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
 import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, renameProject, saveTask, setTaskDone } from "./todo-write.js";
 import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
 import { showFailure } from "./error-card.js";
 
+let inboxAddOpen = false;
+
 function openView(view: string) {
   const open = () => {
     todoState.view = view;
+    inboxAddOpen = false;
     // The tabs stay (T-10).
     clearSearch();
     renderTodo();
   };
-  // The list is in the left menu, so the press may come from another screen (T-1).
+  // The list is in the Todo side pane, and may also be called after creating a project.
   if (currentScreen() === "todo") open();
   else setScreen("todo", undefined, open);
 }
@@ -152,7 +155,7 @@ function movePlaces(p: ProjectItem) {
 }
 
 function editProjectName(p: ProjectItem) {
-  const button = document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`);
+  const button = document.querySelector<HTMLElement>(`#todo-projects .proj[data-view="${CSS.escape(p.id)}"]`);
   if (!button) return;
   closeDraft();
   const line = button.closest(".proj-line");
@@ -201,7 +204,7 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
       { label: "名前を変更", color: "", icon: EDIT_SVG, current: false, pick: () => editProjectName(p) },
       { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
       { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
-      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
+      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#todo-projects .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
     ],
     { at },
   );
@@ -243,7 +246,7 @@ export function renderProjects() {
       line.append(
         toggleButton(p.id, closed ? "サブプロジェクトを開く" : "サブプロジェクトを閉じる", !closed, () =>
           toggleNested(
-            $("left-todo-cards"),
+            $("todo-projects"),
             p.id,
             closed,
             () => (closed ? todoState.closedProjects.delete(p.id) : todoState.closedProjects.add(p.id)),
@@ -256,7 +259,7 @@ export function renderProjects() {
   }
   placeDraft(lines, under);
   const focused = draft?.row.contains(document.activeElement);
-  $("left-todo-cards").replaceChildren(
+  $("todo-projects").replaceChildren(
     projectButton("inbox", INBOX_SVG, "インボックス", counts.get(inbox?.id as string) ?? 0),
     projectButton("today", DAY_SVG, "今日", today),
     tag("h3", "", "プロジェクト"),
@@ -264,6 +267,54 @@ export function renderProjects() {
     addTop(),
   );
   if (focused) draft!.input.focus();
+}
+
+export function renderLeftTodoCards() {
+  if (isTaskWindow()) return;
+  const host = $("left-todo-cards");
+  if (!host) return;
+  const dueNow = duePassedTodayTasks();
+  if (dueNow.length === 0) {
+    host.replaceChildren();
+    return;
+  }
+  const rows = dueNow.map((t) => {
+    const card = tag("div", "left-todo-card");
+    card.dataset.id = t.id;
+    if (todoState.selected === t.id) card.classList.add("selected");
+    const cb = tag("input", "check") as HTMLInputElement;
+    cb.type = "checkbox";
+    cb.style.setProperty("--p", PRIORITY_COLORS[t.priority] ?? PRIORITY_COLORS[4]);
+    cb.setAttribute("aria-label", "完了");
+    cb.onclick = (e) => e.stopPropagation();
+    cb.onchange = () => void setTaskDone(t.id, cb.checked, cb);
+    const body = tag("div", "left-todo-body");
+    body.append(tag("div", "left-todo-title", t.content));
+    const meta = tag("div", "left-todo-meta");
+    if (t.due) {
+      const due = tag("span", "left-todo-due");
+      due.innerHTML = DATE_SVG;
+      due.append(dueLabel(t.due));
+      meta.append(due);
+    }
+    const p = projectOf(t.projectId);
+    if (p && !p.inbox) {
+      const proj = tag("span", "left-todo-proj");
+      const dot = tag("span", "pdot");
+      dot.style.background = p.color;
+      proj.append(dot, tag("span", "pname", p.name));
+      meta.append(proj);
+    }
+    if (meta.childNodes.length) body.append(meta);
+    card.append(cb, body);
+    card.onclick = () => {
+      const open = () => openTodoTab(t.id);
+      if (currentScreen() === "todo") open();
+      else setScreen("todo", undefined, open);
+    };
+    return card;
+  });
+  host.replaceChildren(...rows);
 }
 
 // Shown while the pointer or the focus is on the row (the CSS); the inbox has no row to put it on.
@@ -475,7 +526,7 @@ function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
 }
 
 function projectTarget(el: Element | null | undefined, t: TaskItem) {
-  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
+  const proj = el?.closest<HTMLElement>("#todo-projects .proj");
   if (!proj) return undefined;
   return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
 }
@@ -646,9 +697,9 @@ export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
 }
 
 function projectDropTarget(el: Element | null | undefined, p: ProjectItem, places: Set<string>) {
-  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
+  const proj = el?.closest<HTMLElement>("#todo-projects .proj");
   if (proj) return places.has(proj.dataset.view!) ? proj : null;
-  return p.parentId === null ? null : (el?.closest<HTMLElement>("#left-todo-cards h3") ?? null);
+  return p.parentId === null ? null : (el?.closest<HTMLElement>("#todo-projects h3") ?? null);
 }
 
 // The whole button is the handle, with no grip: the row has no room for one beside the name, the count and the toggle, and a press that moves less than 4px stays the click that opens the project.
@@ -719,6 +770,30 @@ export function renderList() {
   const showProject = view === "today";
   const tasks = viewTasks(view);
   updateAddMode();
+  if (view === "inbox" && tasks.length === 0) {
+    if (!inboxAddOpen) {
+      $("todo-add").hidden = true;
+      const box = tag("div", "inbox-empty-add");
+      const icon = tag("div", "inbox-empty-icon");
+      icon.innerHTML = INBOX_SVG;
+      const btn = tag("button", "text-btn primary");
+      btn.id = "todo-inbox-add-btn";
+      btn.type = "button";
+      btn.innerHTML = PLUS_SVG;
+      btn.append("タスクを追加");
+      btn.onclick = () => {
+        inboxAddOpen = true;
+        renderList();
+        $("todo-add-input").focus();
+      };
+      box.append(icon, btn);
+      $("todo-list").replaceChildren(box);
+      return;
+    }
+    $("todo-list").replaceChildren();
+    return;
+  }
+  if (tasks.length > 0) inboxAddOpen = false;
   const parts: HTMLElement[] = [];
   for (const [bucket, label] of TODO_GROUPS) {
     const items = tasks.filter((t) => t.bucket === bucket);

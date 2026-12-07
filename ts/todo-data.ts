@@ -105,8 +105,17 @@ export const searching = () => todoState.query.trim() !== "";
 
 export const isDueToday = (t: TaskItem) => t.bucket === "overdue" || t.bucket === "today";
 
-// Kept so the count can be made again as time passes without a fetch.
+// Kept so the count and the global left pane can be made again as time passes without a fetch.
 let counted: TaskItem[] = [];
+let afterRecount: (() => void) | null = null;
+
+export function onTodoRecount(fn: () => void) {
+  afterRecount = fn;
+}
+
+export function duePassedTodayTasks(now = Date.now()) {
+  return counted.filter((t) => isDueToday(t) && t.dueAt !== null && t.dueAt <= now);
+}
 
 export function recountTodo() {
   const now = Date.now();
@@ -119,6 +128,7 @@ export function recountTodo() {
     else upcoming.push(at);
   }
   setNavCount("nav-todo", passed, "Todo", "期限到来", upcoming);
+  afterRecount?.();
 }
 
 // The window of a task (T-11) holds one task's detail only: the count of the side menu and of the Dock is the main page's, and the rows that open another tab, a mail or a drag have nowhere to go.

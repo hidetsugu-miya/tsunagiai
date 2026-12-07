@@ -3,8 +3,8 @@ import { callsOf, CARD, count, holds, mock, onceId, openTodo, rejects, release, 
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
 
-const toggleOf = (id: string) => $(`#left-todo-cards .proj-line:has(.proj[data-view="${id}"]) .toggle`);
-const projectOf = (id: string) => $(`#left-todo-cards .proj[data-view="${id}"]`);
+const toggleOf = (id: string) => $(`#todo-projects .proj-line:has(.proj[data-view="${id}"]) .toggle`);
+const projectOf = (id: string) => $(`#todo-projects .proj[data-view="${id}"]`);
 
 // Records every row and project that gets the drop mark from now on (a task's ID or a project's view), since the mark is gone when the drag ends.
 const watchDrops = () =>
@@ -23,7 +23,7 @@ const dropsSeen = () => browser.execute(() => (window as unknown as { __drops__:
 
 describe("todo projects", () => {
   const MENU = '.menu[role="menu"]';
-  const projectRow = (id: string) => `#left-todo-cards .proj[data-view="${id}"]`;
+  const projectRow = (id: string) => `#todo-projects .proj[data-view="${id}"]`;
   const rightClick = (selector: string) =>
     browser.execute(
       (s, once) => {
@@ -41,7 +41,7 @@ describe("todo projects", () => {
     data.tasks = data.tasks.filter((t) => !ids.includes(t.projectId));
     return data;
   };
-  const projectNames = () => textsOf("#left-todo-cards .proj-line .name");
+  const projectNames = () => textsOf("#todo-projects .proj-line .name");
 
   it("opens a menu of 名前を変更, 移動, アーカイブ and 削除 on the right press of a project, and none on インボックス and 今日", async () => {
     await openTodo();
@@ -57,7 +57,7 @@ describe("todo projects", () => {
     }
   });
 
-  const RENAME_FIELD = "#left-todo-cards .proj-rename-input";
+  const RENAME_FIELD = "#todo-projects .proj-rename-input";
 
   it("renames a project inline from 名前を変更 on Enter and calls todoist_update_project with the trimmed name", async () => {
     await openTodo();
@@ -216,7 +216,7 @@ describe("todo projects", () => {
 
   const projectLines = () =>
     browser.execute(() =>
-      [...document.querySelectorAll("#left-todo-cards .proj-line")].map((line) => [line.querySelector(".name")!.textContent, (line as HTMLElement).style.paddingLeft]),
+      [...document.querySelectorAll("#todo-projects .proj-line")].map((line) => [line.querySelector(".name")!.textContent, (line as HTMLElement).style.paddingLeft]),
     );
   const openMoveMenu = async (id: string) => {
     await rightClick(projectRow(id));
@@ -307,7 +307,7 @@ describe("todo projects", () => {
     await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
   });
 
-  const heading = () => $("#left-todo-cards h3");
+  const heading = () => $("#todo-projects h3");
   async function dragProject(id: string, ...over: ChainablePromiseElement[]) {
     const drag = async () => {
       let action = browser.action("pointer").move({ origin: projectOf(id) }).down();
@@ -393,11 +393,11 @@ describe("todo projects", () => {
 });
 
 describe("todo: make a project (T-8)", () => {
-  const FIELD = "#left-todo-cards .proj-new-input";
-  const ROW = "#left-todo-cards .proj-new";
-  const SAVE = "#left-todo-cards .proj-new .proj-new-save";
-  const plusOf = (id: string) => `#left-todo-cards .proj-line[data-project="${id}"] .proj-add`;
-  const TOP = "#left-todo-cards .proj-add-top";
+  const FIELD = "#todo-projects .proj-new-input";
+  const ROW = "#todo-projects .proj-new";
+  const SAVE = "#todo-projects .proj-new .proj-new-save";
+  const plusOf = (id: string) => `#todo-projects .proj-line[data-project="${id}"] .proj-add`;
+  const TOP = "#todo-projects .proj-add-top";
   // The button shows on the pointer or the focus only (the CSS), and the E2E window has neither, so the script presses it.
   const pressHidden = (selector: string) =>
     browser.execute(
@@ -410,7 +410,7 @@ describe("todo: make a project (T-8)", () => {
     );
   const order = () =>
     browser.execute(() =>
-      [...document.querySelector("#left-todo-cards")!.children].map((el) => (el.classList.contains("proj-new") ? "[new]" : el.classList.contains("proj-add-top") ? "[top]" : (el.querySelector(".name")?.textContent ?? el.textContent))),
+      [...document.querySelector("#todo-projects")!.children].map((el) => (el.classList.contains("proj-new") ? "[new]" : el.classList.contains("proj-add-top") ? "[top]" : (el.querySelector(".name")?.textContent ?? el.textContent))),
     );
   const NAMES = ["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home"];
   const created = (parentId: string | null, depth: number) => ({ id: "p5", name: "Errands", color: "#808080", inbox: false, parentId, depth });
@@ -426,9 +426,9 @@ describe("todo: make a project (T-8)", () => {
 
   it("puts a ＋ named サブプロジェクトを追加 on each project, none on インボックス and 今日, hidden until the pointer or the focus is on the row", async () => {
     await openTodo();
-    expect(await count("#left-todo-cards .proj-add")).toBe(4);
-    expect(await count("#left-todo-cards > .proj-add")).toBe(0);
-    expect(await count('#left-todo-cards .proj-line:not([data-project]) .proj-add')).toBe(0);
+    expect(await count("#todo-projects .proj-add")).toBe(4);
+    expect(await count("#todo-projects > .proj-add")).toBe(0);
+    expect(await count('#todo-projects .proj-line:not([data-project]) .proj-add')).toBe(0);
     await expect($(plusOf("p4"))).toHaveAttribute("aria-label", "サブプロジェクトを追加");
     expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).visibility, plusOf("p4"))).toBe("hidden");
     // :hover and :focus-within never match in the E2E window, so the rule that shows the button is read from the stylesheet.
@@ -455,7 +455,7 @@ describe("todo: make a project (T-8)", () => {
     });
     expect(hiding).toContain(":hover");
     expect(hiding).toContain(":focus-within");
-    expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).visibility, "#left-todo-cards .proj-line[data-project] .proj .count")).toBe("visible");
+    expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).visibility, "#todo-projects .proj-line[data-project] .proj .count")).toBe("visible");
   });
 
   it("opens the field after the last sub-project of the project that ＋ is pressed on, one level deeper, with no placeholder and with 追加 off while the name is empty or blank", async () => {
@@ -476,12 +476,12 @@ describe("todo: make a project (T-8)", () => {
 
   it("opens a closed parent first, so that the field shows under it", async () => {
     await openTodo();
-    await $('#left-todo-cards .toggle[data-id="p1"]').click();
+    await $('#todo-projects .toggle[data-id="p1"]').click();
     await browser.waitUntil(async () => (await order()).join() === ["インボックス", "今日", "プロジェクト", "Work", "Home", "[top]"].join(), { timeoutMsg: "Work did not close" });
     await pressHidden(plusOf("p1"));
     await expect($(FIELD)).toBeDisplayed();
     expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
-    await expect($('#left-todo-cards .toggle[data-id="p1"]')).toHaveAttribute("aria-expanded", "true");
+    await expect($('#todo-projects .toggle[data-id="p1"]')).toHaveAttribute("aria-expanded", "true");
   });
 
   it("opens the field at the end of the top level with the button プロジェクトを追加, at no indent, and keeps the button last", async () => {
@@ -503,7 +503,7 @@ describe("todo: make a project (T-8)", () => {
     await expect($("#todo-title")).toHaveText("Errands");
     await expect($(ROW)).not.toExist();
     expect(await order()).toEqual([...NAMES, "Errands", "[top]"]);
-    await expect($('#left-todo-cards .proj[data-view="p5"]')).toHaveAttribute("aria-current", "true");
+    await expect($('#todo-projects .proj[data-view="p5"]')).toHaveAttribute("aria-current", "true");
   });
 
   it("calls todoist_add_project with the parent's id when 追加 is pressed, and shows the new sub-project under its parent", async () => {
@@ -516,20 +516,6 @@ describe("todo: make a project (T-8)", () => {
     expect(await waitForCalls(add)).toEqual([{ name: "Errands", parentId: "p4" }]);
     await expect($("#todo-title")).toHaveText("Errands");
     expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home", "Errands", "[top]"]);
-  });
-
-  it("opens the new project on the Todo screen when the ＋ was pressed on another screen", async () => {
-    await openTodo();
-    await $("#nav-mail").click();
-    await expect($("#todo")).not.toBeDisplayed();
-    const add = await mock("todoist_add_project", created("p4", 1));
-    await mock("todoist_load", withCreated("p4", 1));
-    await pressHidden(plusOf("p4"));
-    await type("Errands");
-    await browser.keys("Enter");
-    await waitForCalls(add);
-    await expect($("#todo")).toBeDisplayed();
-    await expect($("#todo-title")).toHaveText("Errands");
   });
 
   it("cancels with Escape and calls nothing", async () => {
@@ -548,7 +534,7 @@ describe("todo: make a project (T-8)", () => {
     const add = await mock("todoist_add_project", created(null, 0));
     await $(TOP).click();
     await type("Errands");
-    await press($("#left-todo-cards h3"));
+    await press($("#todo-projects h3"));
     await expect($(ROW)).not.toExist();
     expect(await callsOf(add)).toEqual([]);
   });
@@ -572,7 +558,7 @@ describe("todo: make a project (T-8)", () => {
     await waitForCalls(add);
     await expect($(FIELD)).toBeDisabled();
     await expect($(SAVE)).toBeDisabled();
-    await press($("#left-todo-cards h3"));
+    await press($("#todo-projects h3"));
     await expect($(ROW)).toBeDisplayed();
     await mock("todoist_load", withCreated(null, 0));
     await release("todoist_add_project", created(null, 0));
