@@ -409,17 +409,16 @@ mod tests {
 
     #[test]
     fn server_info_declares_skills_and_resources_only_when_mode_has_skills() {
-        for mode in [SkillMode::Default] {
-            let caps = server_info(mode).capabilities;
-            assert!(caps.tools.is_some(), "{mode:?}");
-            assert!(caps.resources.is_some(), "{mode:?}");
-            assert!(
-                caps.extensions
-                    .as_ref()
-                    .is_some_and(|ext| ext.contains_key(SKILLS_EXTENSION_ID)),
-                "{mode:?}"
-            );
-        }
+        let mode = SkillMode::Default;
+        let caps = server_info(mode).capabilities;
+        assert!(caps.tools.is_some(), "{mode:?}");
+        assert!(caps.resources.is_some(), "{mode:?}");
+        assert!(
+            caps.extensions
+                .as_ref()
+                .is_some_and(|ext| ext.contains_key(SKILLS_EXTENSION_ID)),
+            "{mode:?}"
+        );
         let caps = server_info(SkillMode::None).capabilities;
         assert!(caps.tools.is_some());
         assert!(caps.resources.is_none());
