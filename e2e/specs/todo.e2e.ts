@@ -233,11 +233,16 @@ describe("todo", () => {
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(name.bottom);
-    await inWindow(1800, async () => {
-      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
-      const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
-      expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
-      expect(wideSide.top).toBeLessThan(wideMain.bottom);
+    await inWindow(1600, async () => {
+      await $("#orca-list-toggle").click();
+      try {
+        await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
+        const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+        expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+        expect(wideSide.top).toBeLessThan(wideMain.bottom);
+      } finally {
+        await $("#app-list-toggle").click();
+      }
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
