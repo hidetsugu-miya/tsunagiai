@@ -321,11 +321,12 @@ describe("calendar: notice of an event in the left pane (C-8)", () => {
     await expect($(`${LEFT} .left-item-title`)).toHaveText("Team sync");
     await expect($(`${LEFT} .left-item-date`)).toHaveText("5 分後");
     await expect($(`${LEFT} .left-item-sub`)).toHaveText("10:00–11:00");
-    const colors = await browser.execute(() => {
+    const look = await browser.execute(() => {
       const card = document.querySelector("#left-calendar-cards .left-item-card")!;
-      return [getComputedStyle(card).borderLeftColor, getComputedStyle(card.querySelector(".left-item-date")!).color];
+      const style = getComputedStyle(card);
+      return { frame: [style.borderTopWidth, style.borderLeftWidth, style.borderBottomWidth], ground: style.backgroundColor, shadow: style.boxShadow, radius: style.borderRadius, time: getComputedStyle(card.querySelector(".left-item-date")!).color };
     });
-    expect(colors).toEqual(["rgb(26, 115, 232)", "rgb(26, 115, 232)"]);
+    expect(look).toEqual({ frame: ["0px", "0px", "1px"], ground: "rgba(0, 0, 0, 0)", shadow: "none", radius: "0px", time: "rgb(26, 115, 232)" });
   });
 
   it("draws the minutes again with the clock, and takes the card off when Rust no longer answers it", async () => {

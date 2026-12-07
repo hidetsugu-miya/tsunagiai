@@ -811,7 +811,15 @@ export function drawTableTab(box: HTMLElement, state: TabState, actions: TabActi
   }
 }
 
+// The field that was drawn while its script was loading and left the document before the script came is built here, when it is put back.
+export function attachSqlField(box: HTMLElement) {
+  const host = box.querySelector<HTMLElement>('[data-key="sql-input"]');
+  const entry = host ? editorsByHost.get(host) : undefined;
+  if (entry && entry.cm === null && !entry.destroyed && entry.host.isConnected && codeMirrorReady()) mountSqlEditor(entry);
+}
+
 export function focusSqlField(box: HTMLElement = $("database-work")) {
+  attachSqlField(box);
   const host = box.querySelector<HTMLElement>('[data-key="sql-input"]');
   if (!host) return;
   const entry = editorsByHost.get(host);
