@@ -127,30 +127,48 @@ export function todoMode(mode: "token" | "list") {
   }
 }
 
-export function showTokenForm(provider?: TodoProvider) {
-  // No reload is due: the form is what the screen shows now, and a load still in flight must not draw over it.
+export function clearTodoForSwitch() {
+  // No reload is due: the provider changed, and a load still in flight must not draw over it.
   cancelTodoReload();
   todoState.seq++;
+  todoState.text = null;
   todoState.todo = null;
   todoState.kept = false;
-  // The disconnect cleared the backend's completed tasks too.
+  // The switch or disconnect cleared the backend's completed tasks too.
   todoState.doneStale = true;
+  todoState.projectById = new Map();
+  todoState.taskById = new Map();
   setTodoCount([]);
   clearDrafts();
+  for (const id of [...todoState.tabs]) closeTab(id);
   todoState.tabs = [];
   todoState.selected = null;
   clearSearch();
-  setNotice(NOTICE_OFFLINE, null);
+  clearTodoNotices();
+  $("todo-list").replaceChildren();
+  $("todo-tabs").replaceChildren();
+  $("todo-detail").hidden = true;
+  $("todo-detail").replaceChildren();
+  delete $("todo-detail").dataset.task;
+  layoutPanes();
+  drawOrcaTodo();
+}
+
+export function showTokenForm(provider?: TodoProvider) {
+  clearTodoForSwitch();
   todoMode("token");
   $("todo-title").textContent = "Todo";
-  drawOrcaTodo();
   const formSeq = ++tokenFormSeq;
   if (provider) {
     applyTokenFormProvider(provider);
   } else {
     invoke("todo_settings_get").then(
       (s) => {
-        if (formSeq === tokenFormSeq && tokenForm) applyTokenFormProvider(s.provider);
+        if (formSeq !== tokenFormSeq || !tokenForm) return;
+        applyTokenFormProvider(s.provider);
+        if (currentScreen() === "todo" && !$("todo-token").hidden && s.provider === "custom") {
+          $("todo-custom-endpoint-input").focus();
+        }
       },
       () => {},
     );
@@ -415,6 +433,7 @@ export async function ensureTodoData() {
 export async function verifyTodoistToken(): Promise<boolean> {
   const seq = ++todoState.seq;
   const data = await invoke("todoist_load", { withDone: true });
+  if (seq !== todoState.seq) return true;
   if (data === null) return false;
   if (!data.offline) todoState.doneStale = false;
   todoState.text = null;
@@ -426,7 +445,7 @@ export async function verifyTodoistToken(): Promise<boolean> {
   todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
   setTodoCount(data.tasks);
   todoMode("list");
-  drawOrcaTodo();
+  renderTodo();
   return true;
 }
 
@@ -499,7 +518,7 @@ export function initTodo() {
           logError("todo", err);
         }
         showFailure("todo", "接続先または API キーを確認できませんでした。もう一度入力してください");
-      } else {
+      } else if (!tokenForm) {
         endpointInput.value = "";
       }
       return;

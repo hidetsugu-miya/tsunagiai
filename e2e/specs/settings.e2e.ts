@@ -337,6 +337,8 @@ describe("settings: Todo", () => {
     await $("#todoist-custom-add-button").click();
     await expect($(CARD)).toHaveText(expect.stringContaining("エンドポイント URL が正しくありません"));
     await expect($("#todoist-items .status")).toHaveText("未接続");
+    await $("#error-cards .error-card-close").click();
+    await expect($(CARD)).not.toExist();
 
     const saved = todoSettings({ provider: "custom", customConnected: true, customEndpoint: "https://todo.example.com/api/v1" });
     const [saveCustom, load, disconnect] = await mocks({

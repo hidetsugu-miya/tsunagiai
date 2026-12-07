@@ -17,7 +17,7 @@ import { bumpSlackList, setSlackWorkspaces } from "./slack-workspaces.js";
 import { forgetEmojiCatalogs } from "./slack-emoji-picker.js";
 import { workspaceColor } from "./slack-view.js";
 import { updateAddMode } from "./todo-add.js";
-import { showTokenForm, verifyTodoistToken } from "./todo.js";
+import { clearTodoForSwitch, showTokenForm, verifyTodoistToken } from "./todo.js";
 import { loadPromptState } from "./todo-prompt.js";
 import { showConsentCard } from "./formation-consent-settings.js";
 import { showOrcaPairingCard } from "./orca-pairing-settings.js";
@@ -313,28 +313,31 @@ async function switchTodoProvider(provider: TodoProvider) {
   if (!todoConnection || todoConnection.provider === provider || todoBusy) return;
   todoBusy = true;
   renderTodoistCard();
-  let next: TodoConnectionState;
   try {
-    next = await invoke("todo_set_provider", { provider });
-  } catch (e) {
+    let next: TodoConnectionState;
+    try {
+      next = await invoke("todo_set_provider", { provider });
+    } catch (e) {
+      return showFailure("settings", e);
+    }
+    todoistSeq++;
+    todoConnection = next;
+    renderTodoistCard();
+    clearTodoForSwitch();
+    const connected = next.provider === "todoist" ? next.todoistConnected : next.customConnected;
+    if (!connected) {
+      showTokenForm(next.provider);
+      return;
+    }
+    try {
+      const ok = await verifyTodoistToken();
+      if (!ok) showTokenForm(next.provider);
+    } catch (e) {
+      showFailure("settings", e);
+    }
+  } finally {
     todoBusy = false;
     renderTodoistCard();
-    return showFailure("settings", e);
-  }
-  todoistSeq++;
-  todoConnection = next;
-  todoBusy = false;
-  renderTodoistCard();
-  const connected = next.provider === "todoist" ? next.todoistConnected : next.customConnected;
-  if (!connected) {
-    showTokenForm(next.provider);
-    return;
-  }
-  try {
-    const ok = await verifyTodoistToken();
-    if (!ok) showTokenForm(next.provider);
-  } catch (e) {
-    showFailure("settings", e);
   }
 }
 
