@@ -12,7 +12,6 @@ const MARKDOWN_MIME_TYPE: &str = "text/markdown";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkillMode {
     Default,
-    DbRemote,
     None,
 }
 
@@ -66,7 +65,7 @@ const SKILLS: &[EmbeddedSkill] = &[
         uri: "skill://tsunagiai/db-query/SKILL.md",
         name: "db-query",
         description: "Reads a database of the owner's app with tsunagiai-mcp. Use it when a question needs rows, counts or the schema of a saved connection.",
-        modes: &[SkillMode::Default, SkillMode::DbRemote],
+        modes: &[SkillMode::Default],
         files: DB_QUERY_FILES,
     },
     EmbeddedSkill {
@@ -198,21 +197,18 @@ mod tests {
 
     #[test]
     fn modes_expose_expected_skills() {
-        for (mode, expected) in [
-            (
-                SkillMode::Default,
-                vec!["db-query", "db-connect", "teammates", "project-groups"],
-            ),
-            (SkillMode::DbRemote, vec!["db-query"]),
-        ] {
-            assert!(has_skills(mode), "{mode:?}");
-            let names: Vec<String> = list_skills(mode)
-                .skills
-                .into_iter()
-                .map(|s| s.frontmatter.name)
-                .collect();
-            assert_eq!(names, expected, "{mode:?}");
-        }
+        let mode = SkillMode::Default;
+        assert!(has_skills(mode), "{mode:?}");
+        let names: Vec<String> = list_skills(mode)
+            .skills
+            .into_iter()
+            .map(|s| s.frontmatter.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["db-query", "db-connect", "teammates", "project-groups"],
+            "{mode:?}"
+        );
         assert!(!has_skills(SkillMode::None));
         assert!(list_skills(SkillMode::None).skills.is_empty());
         assert!(list_resources(SkillMode::None).resources.is_empty());
@@ -220,7 +216,7 @@ mod tests {
 
     #[test]
     fn every_skill_passes_rmcp_validation_and_frontmatter_matches_body() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote] {
+        for mode in [SkillMode::Default] {
             let listed = skills(mode);
             assert_eq!(validate_skills(&listed), Ok(()));
             for skill in &listed {
@@ -244,7 +240,7 @@ mod tests {
 
     #[test]
     fn every_file_in_manifest_is_readable_and_matches_digest_and_size() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote] {
+        for mode in [SkillMode::Default] {
             for skill in skills(mode) {
                 let SkillResources::Files(files) = &skill.resources else {
                     panic!("expected static file list for {}", skill.uri);
@@ -341,41 +337,31 @@ mod tests {
 
     #[test]
     fn list_resources_lists_skill_md_with_matching_metadata() {
-        let cases = [
-            (
-                SkillMode::Default,
-                vec![
-                    (
-                        "skill://tsunagiai/db-query/SKILL.md",
-                        "db-query",
-                        include_str!("../../../skills/db-query/SKILL.md").len() as u64,
-                    ),
-                    (
-                        "skill://tsunagiai/db-connect/SKILL.md",
-                        "db-connect",
-                        include_str!("../../../skills/db-connect/SKILL.md").len() as u64,
-                    ),
-                    (
-                        "skill://tsunagiai/teammates/SKILL.md",
-                        "teammates",
-                        include_str!("../../../skills/teammates/SKILL.md").len() as u64,
-                    ),
-                    (
-                        "skill://tsunagiai/project-groups/SKILL.md",
-                        "project-groups",
-                        include_str!("../../../skills/project-groups/SKILL.md").len() as u64,
-                    ),
-                ],
-            ),
-            (
-                SkillMode::DbRemote,
-                vec![(
+        let cases = [(
+            SkillMode::Default,
+            vec![
+                (
                     "skill://tsunagiai/db-query/SKILL.md",
                     "db-query",
                     include_str!("../../../skills/db-query/SKILL.md").len() as u64,
-                )],
-            ),
-        ];
+                ),
+                (
+                    "skill://tsunagiai/db-connect/SKILL.md",
+                    "db-connect",
+                    include_str!("../../../skills/db-connect/SKILL.md").len() as u64,
+                ),
+                (
+                    "skill://tsunagiai/teammates/SKILL.md",
+                    "teammates",
+                    include_str!("../../../skills/teammates/SKILL.md").len() as u64,
+                ),
+                (
+                    "skill://tsunagiai/project-groups/SKILL.md",
+                    "project-groups",
+                    include_str!("../../../skills/project-groups/SKILL.md").len() as u64,
+                ),
+            ],
+        )];
         for (mode, expected) in cases {
             let res = list_resources(mode);
             assert_eq!(res.resources.len(), expected.len(), "{mode:?}");
@@ -390,13 +376,13 @@ mod tests {
 
     #[test]
     fn unknown_uri_returns_invalid_params() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote, SkillMode::None] {
+        for mode in [SkillMode::Default, SkillMode::None] {
             let skill_err = get_skill(mode, "skill://tsunagiai/unknown/SKILL.md").unwrap_err();
             assert_eq!(skill_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
             let res_err = read_resource(mode, "skill://tsunagiai/unknown/file.md").unwrap_err();
             assert_eq!(res_err.code, ErrorCode::INVALID_PARAMS, "{mode:?}");
         }
-        for mode in [SkillMode::DbRemote, SkillMode::None] {
+        for mode in [SkillMode::None] {
             for uri in [
                 "skill://tsunagiai/db-connect/SKILL.md",
                 "skill://tsunagiai/teammates/SKILL.md",
@@ -423,7 +409,7 @@ mod tests {
 
     #[test]
     fn server_info_declares_skills_and_resources_only_when_mode_has_skills() {
-        for mode in [SkillMode::Default, SkillMode::DbRemote] {
+        for mode in [SkillMode::Default] {
             let caps = server_info(mode).capabilities;
             assert!(caps.tools.is_some(), "{mode:?}");
             assert!(caps.resources.is_some(), "{mode:?}");
