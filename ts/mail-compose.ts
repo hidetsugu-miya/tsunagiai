@@ -6,7 +6,7 @@ import { initMailClaude, setMailKey } from "./mail-claude.js";
 import { addDraftSide, clearUndo, type DraftSide, refreshUndo } from "./mail-draft.js";
 import { mailAttachments } from "./mail-attach.js";
 import { recipientRows } from "./mail-recipients.js";
-import { currentScreen, setScreen, showNewMailScreen } from "./nav.js";
+import { setScreen, showNewMailScreen } from "./nav.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 

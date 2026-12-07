@@ -2293,18 +2293,26 @@ export async function readDestination(environment: string | null, force: boolean
 // `environment` is where the session runs, and only a row of that place is the session: the list holds the rows of this machine beside the target's (A-33), and the same pane key in another place is another session.
 export function openInOrca(paneKey: string | null, environment: string | null, follow?: { handle: string | null }) {
   const row = paneKey === null ? null : (mix.rows.find((r) => r.paneKey === paneKey && placeOf(r) === environment) ?? null);
+  const willFollow = !row && follow !== undefined && (paneKey !== null || follow.handle !== null);
   if (row) {
     if (guardDbForProject(row.projectKey, () => openInOrca(paneKey, environment, follow))) return;
-  } else if (follow !== undefined && (paneKey !== null || follow.handle !== null) && dbPaneOf() === "p1") {
+  } else if (willFollow && dbPaneOf() !== null) {
     if (confirmCloseDatabase($("nav-orca"), () => openInOrca(paneKey, environment, follow))) return;
+  }
+  if (!row && !willFollow) {
+    if (currentScreen() !== "orca") setScreen("orca");
+    else draw();
+    return;
   }
   const apply = () => {
     if (row) {
       selectionSeq++;
       setProject(row.projectKey);
       chooseTab(rowTabId(row) ?? claudeTabId(row.paneKey!));
-    } else if (follow !== undefined && (paneKey !== null || follow.handle !== null)) {
-      started = { kind: "claude", paneKey, handle: follow.handle, target: environment, until: Date.now() + START_WAIT_MS };
+    } else {
+      syncWorkspaceScreen("orca");
+      pendingDevRedrawAfterShow = false;
+      started = { kind: "claude", paneKey, handle: follow!.handle, target: environment, until: Date.now() + START_WAIT_MS };
       claimStarted();
     }
     draw();

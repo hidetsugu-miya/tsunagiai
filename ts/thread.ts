@@ -11,7 +11,6 @@ import { knownSenders, resetImageBars, type ThreadCtx } from "./mail-images.js";
 import { loadingMessage, type OpenThread, renderMessage } from "./mail-message.js";
 import { clearSummary, initSummary, renderSummary, summaryPressed } from "./mail-summary.js";
 import { openMenu } from "./menu.js";
-import { currentScreen } from "./nav.js";
 import { bindReply, discardReplyDraft, initReply, resetReply, saveReplyDraft, type ReplyTarget } from "./mail-reply.js";
 import { endAccountMailPopouts, focusPopout, initMailPopout, popOut } from "./orca-popout.js";
 import { initSplit, type SplitHandle } from "./split.js";
