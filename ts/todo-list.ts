@@ -165,15 +165,18 @@ function editProjectName(p: ProjectItem) {
   input.setAttribute("aria-label", "プロジェクトの名前");
   box.append(dot, input);
   let finished = false;
-  const finish = (save: boolean) => {
+  const finish = (save: boolean, fromBlur = false) => {
     if (finished) return;
     finished = true;
     line?.classList.remove("renaming");
-    const trimmed = input.value.trim();
-    const changed = save && trimmed !== "" && trimmed !== p.name;
-    if (changed) button.querySelector(".name")!.textContent = trimmed;
+    const next = input.value.trim();
+    const changed = save && next !== "" && next !== p.name;
+    if (changed) {
+      button.querySelector(".name")!.textContent = next;
+      if (fromBlur && todoState.view === p.id) $("todo-title").textContent = next;
+    }
     box.replaceWith(button);
-    if (changed) void renameProject(p.id, trimmed);
+    if (changed) void renameProject(p.id, next, !fromBlur);
     else if (todoState.undrawn && todoState.todo) renderTodo();
   };
   input.onkeydown = (e) => {
@@ -181,7 +184,7 @@ function editProjectName(p: ProjectItem) {
     if (e.key === "Enter") finish(true);
     else if (e.key === "Escape") finish(false);
   };
-  input.onblur = () => finish(true);
+  input.onblur = () => finish(true, true);
   button.replaceWith(box);
   input.focus();
   input.select();

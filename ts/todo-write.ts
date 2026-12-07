@@ -92,7 +92,7 @@ export async function placeTask(id: string, parentId: string | null, projectId: 
 // T-8: nothing changes on the screen first: the answer is the new project, and the reload that the caller makes brings it into the list. `control` (the name field) is held while the call runs.
 export const addProject = (name: string, parentId: string | null, control: HTMLInputElement, fail: (e: unknown) => void) =>
   todoCall("todoist_add_project", { name, parentId }, control, undefined, true, fail);
-export const renameProject = (id: string, name: string) => todoCall("todoist_update_project", { id, name }, null, () => renameProjectLocal(id, name));
+export const renameProject = (id: string, name: string, redraw = true) => todoCall("todoist_update_project", { id, name }, null, () => renameProjectLocal(id, name), redraw);
 // T-8: the project and what is nested under it go from the list at once; the reload brings them back if Todoist refused.
 export const archiveProject = (id: string) => todoCall("todoist_archive_project", { id }, null, () => dropProjectLocal(id));
 export const deleteProject = (id: string) => todoCall("todoist_delete_project", { id }, null, () => dropProjectLocal(id));
