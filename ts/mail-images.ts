@@ -34,10 +34,11 @@ export function showCidImages(doc: Document, uris: Record<string, string>) {
   }
 }
 
-async function showImages(urls: string[], frame: HTMLIFrameElement, ctx: ThreadCtx) {
-  const images = await invoke("fetch_images", { urls });
-  if (ctx.stale()) return;
-  const doc = frame.contentDocument!;
+const shownImages = new WeakMap<HTMLIFrameElement, Record<string, string>>();
+
+function applyImages(images: Record<string, string>, frame: HTMLIFrameElement): boolean {
+  const doc = frame.contentDocument;
+  if (!doc) return false;
   let shown = 0;
   for (const img of queryAll<HTMLImageElement>(doc, "img[src]")) {
     const data = images[img.getAttribute("src")!.trim()];
@@ -50,8 +51,16 @@ async function showImages(urls: string[], frame: HTMLIFrameElement, ctx: ThreadC
     img.setAttribute("src", data);
     shown++;
   }
-  if (!shown) throw "画像を取得できませんでした";
+  if (!shown) return false;
   fitAfterImages(frame);
+  return true;
+}
+
+async function showImages(urls: string[], frame: HTMLIFrameElement, ctx: ThreadCtx) {
+  const images = await invoke("fetch_images", { urls });
+  if (ctx.stale()) return;
+  if (!applyImages(images, frame)) throw "画像を取得できませんでした";
+  shownImages.set(frame, images);
 }
 
 function imagesBar(onClick: () => Promise<void>) {
@@ -96,6 +105,11 @@ const refreshSenders = (ctx: ThreadCtx) => (ctx.senders = knownSenders(ctx.froms
 // Shows the mail's external images: at once when its sender is remembered and Gmail vouches for the sender (a forged From
 // can name a remembered one); otherwise, or when that fetch fails, behind a bar whose button shows them and remembers the sender.
 export async function offerImages(m: MessageDetail, frame: HTMLIFrameElement, urls: string[], ctx: ThreadCtx) {
+  const cached = shownImages.get(frame);
+  if (cached !== undefined) {
+    if (!ctx.stale()) applyImages(cached, frame);
+    return;
+  }
   if (m.authenticated && (await ctx.senders).has(m.from)) {
     try {
       await showImages(urls, frame, ctx);
@@ -103,7 +117,7 @@ export async function offerImages(m: MessageDetail, frame: HTMLIFrameElement, ur
     } catch {
     }
   }
-  if (ctx.stale()) return;
+  if (ctx.stale() || [...waiting].some((w) => w.frame === frame)) return;
   const bar = imagesBar(async () => {
     await showImages(urls, frame, ctx);
     waiting.delete(entry);
