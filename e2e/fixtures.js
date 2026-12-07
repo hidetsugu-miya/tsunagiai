@@ -154,11 +154,11 @@ const answers = {
   font_families: ["Hiragino Sans", "Menlo", "Times New Roman"],
   side_menu_settings: {
     items: [
+      { screen: "orca", enabled: true },
       { screen: "mail", enabled: true },
       { screen: "calendar", enabled: true },
       { screen: "todo", enabled: true },
       { screen: "slack", enabled: true },
-      { screen: "orca", enabled: true },
       { screen: "database", enabled: true },
     ],
   },

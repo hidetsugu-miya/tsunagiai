@@ -18,6 +18,8 @@ export const rowKey = (t: { account: string; id: string }) => `${t.account}/${t.
 
 const countUnread = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =>
   [...rows].filter(([key, r]) => r.t.unread && !pending.has(key)).length;
+const countRead = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =>
+  [...rows].filter(([key, r]) => !r.t.unread && !pending.has(key)).length;
 
 const LEFT_MAIL_CAP = 5;
 
@@ -46,13 +48,26 @@ function drawLeftMailCards() {
 }
 
 let badge = 0;
+let readBadge = 0;
 export function updateBadge() {
   const count = countUnread(rows, pending);
+  const read = countRead(rows, pending);
   drawLeftMailCards();
-  if (count === badge) return;
+  if (count === badge && read === readBadge) return;
+  const unreadChanged = count !== badge;
   badge = count;
-  setNavCount("nav-mail", count, "受信トレイ", "未読");
-  syncMarkAll();
+  readBadge = read;
+  if (unreadChanged) {
+    setNavCount("nav-mail", count, "受信トレイ", "未読");
+    syncMarkAll();
+  }
+  const readEl = $("nav-mail").querySelector<HTMLElement>(".nav-count-read")!;
+  readEl.hidden = read === 0;
+  readEl.textContent = read > 99 ? "99+" : String(read);
+  const parts: string[] = [];
+  if (count > 0) parts.push(`未読 ${count} 件`);
+  if (read > 0) parts.push(`既読 ${read} 件`);
+  $("nav-mail").setAttribute("aria-label", parts.length ? `受信トレイ（${parts.join("・")}）` : "受信トレイ");
 }
 
 let markAllBusy = false;

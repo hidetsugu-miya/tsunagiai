@@ -2508,7 +2508,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 describe("settings: menu (the メニュー tab, A-50)", () => {
   type Entry = [string, boolean];
   const list = (...entries: Entry[]) => ({ items: entries.map(([screen, enabled]) => ({ screen, enabled })) });
-  const FIRST: Entry[] = [["mail", true], ["calendar", true], ["todo", true], ["slack", true], ["orca", true], ["database", true]];
+  const FIRST: Entry[] = [["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["slack", true], ["database", true]];
   const SAVED: Entry[] = [["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false]];
 
   async function openMenuTab(fixtures: Record<string, unknown> = {}) {
@@ -2577,13 +2577,13 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
   it("saves the whole list in the new order when a row is dragged, and the sidebar and the keys follow", async () => {
     await openMenuTab();
     await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["slack", true], ["mail", true], ["calendar", true], ["todo", true], ["orca", true], ["database", true]);
+    const saved = list(["slack", true], ["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["database", true]);
     const set = await mock("side_menu_settings_set", saved);
-    await drag("slack", "mail", "before");
+    await drag("slack", "orca", "before");
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
-    await browser.waitUntil(async () => (await order()).join() === "slack,mail,calendar,todo,orca,database");
+    await browser.waitUntil(async () => (await order()).join() === "slack,orca,mail,calendar,todo,database");
     expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"]);
-    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-mail", "⌘2"], ["nav-calendar", "⌘3"], ["nav-todo", "⌘4"], ["nav-orca", "⌘5"], ["nav-database", "⌘6"]]);
+    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-orca", "⌘2"], ["nav-mail", "⌘3"], ["nav-calendar", "⌘4"], ["nav-todo", "⌘5"], ["nav-database", "⌘6"]]);
   });
 
   it("drags a row to the end of the list, and keeps each row's switch as it was", async () => {
@@ -2602,26 +2602,26 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
     await waitForCount("#menu-items .menu-row", 6);
     const set = await mock("side_menu_settings_set", list(...FIRST));
     await drag("todo", "todo", "before");
-    await drag("todo", "mail", "before", false);
+    await drag("todo", "orca", "before", false);
     await browser.waitUntil(async () => (await order())[0] === "todo");
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), onceId());
-    await browser.waitUntil(async () => (await order()).join() === "mail,calendar,todo,slack,orca,database");
+    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database");
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 6 })), onceId());
     expect(await callsOf(set)).toEqual([]);
-    expect(await order()).toEqual(["mail", "calendar", "todo", "slack", "orca", "database"]);
+    expect(await order()).toEqual(["orca", "mail", "calendar", "todo", "slack", "database"]);
   });
 
   it("saves the list with the screen off when its switch is pressed, and the sidebar drops it and renumbers the keys", async () => {
     await openMenuTab();
     await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["mail", true], ["calendar", false], ["todo", true], ["slack", true], ["orca", true], ["database", true]);
+    const saved = list(["orca", true], ["mail", true], ["calendar", false], ["todo", true], ["slack", true], ["database", true]);
     const set = await mock("side_menu_settings_set", saved);
     await sw("calendar").click();
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
-    await browser.waitUntil(async () => (await rows())[1]!.dimmed);
-    expect((await rows()).map((r) => [r.key, r.on])).toEqual([["⌘1", null], ["—", "false"], ["⌘2", "true"], ["⌘3", "true"], ["⌘4", "true"], ["⌘5", "true"]]);
+    await browser.waitUntil(async () => (await rows())[2]!.dimmed);
+    expect((await rows()).map((r) => [r.key, r.on])).toEqual([["⌘1", "true"], ["⌘2", null], ["—", "false"], ["⌘3", "true"], ["⌘4", "true"], ["⌘5", "true"]]);
     await expect($("#nav-calendar")).not.toBeDisplayed();
-    expect(await sidebar()).toEqual([["nav-mail", "⌘1"], ["nav-todo", "⌘2"], ["nav-slack", "⌘3"], ["nav-orca", "⌘4"], ["nav-database", "⌘5"]]);
+    expect(await sidebar()).toEqual([["nav-orca", "⌘1"], ["nav-mail", "⌘2"], ["nav-todo", "⌘3"], ["nav-slack", "⌘4"], ["nav-database", "⌘5"]]);
     await expect(sw("calendar")).toBeEnabled();
   });
 
@@ -2645,7 +2645,7 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
     await sw("todo").click();
     await waitForCalls(set);
     await expect($(CARD)).toHaveText("side-menu.json を書けません");
-    await browser.waitUntil(async () => (await rows())[2]!.on === "true");
+    await browser.waitUntil(async () => (await rows())[3]!.on === "true");
     expect((await rows()).map((r) => [r.dimmed, r.key])).toEqual([[false, "⌘1"], [false, "⌘2"], [false, "⌘3"], [false, "⌘4"], [false, "⌘5"], [false, "⌘6"]]);
     await expect($("#nav-todo")).toBeDisplayed();
     await expect(sw("todo")).toBeEnabled();
@@ -2655,11 +2655,11 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
     await openMenuTab();
     await waitForCount("#menu-items .menu-row", 6);
     const set = await mock("side_menu_settings_set", rejects("side-menu.json を書けません"));
-    await drag("database", "mail", "before");
+    await drag("database", "orca", "before");
     await waitForCalls(set);
     await expect($(CARD)).toHaveText("side-menu.json を書けません");
-    await browser.waitUntil(async () => (await order()).join() === "mail,calendar,todo,slack,orca,database");
-    expect((await sidebar()).map(([id]) => id)).toEqual(["nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-orca", "nav-database"]);
+    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database");
+    expect((await sidebar()).map(([id]) => id)).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database"]);
   });
 
   it("writes the message of a failed read to the log, and draws no row", async () => {
