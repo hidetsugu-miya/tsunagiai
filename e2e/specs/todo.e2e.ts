@@ -1199,7 +1199,7 @@ describe("todo: moving a task by its grip", () => {
     expect(await count(`${ROWS} .unparent-row`)).toBe(0);
   });
 
-  it("moves a subtask to another project when it is dropped on it, and shows it there as a task of its own", async () => {
+  it("moves a subtask to another project when it is dropped on it, switches to that project, and shows it there as a task of its own", async () => {
     await openWork();
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
@@ -1214,13 +1214,53 @@ describe("todo: moving a task by its grip", () => {
     await mock("todoist_load", moved);
     await dragRow("Book flights", projectOf("p2"));
     expect(await waitForCalls(move)).toEqual([{ id: "k3", projectId: "p2" }]);
-    await waitForCount(ROWS, 2);
-    await expect(rowOf("Plan trip").$(".toggle")).not.toExist();
-    await projectOf("p2").click();
+    await expect($("#todo-title")).toHaveText("Design");
+    await expect(projectOf("p2")).toHaveAttribute("aria-current", "true");
     await waitForCount(ROWS, 1);
     expect(await textsOf(ROWS)).toEqual([expect.stringContaining("Book flights")]);
     expect(await marginsOf()).toEqual(["0px"]);
     expect(await count(`${ROWS} .unparent-row`)).toBe(0);
+    await projectOf("p1").click();
+    await waitForCount(ROWS, 2);
+    await expect(rowOf("Plan trip").$(".toggle")).not.toExist();
+  });
+
+  async function dragBody(name: string, ...over: (ChainablePromiseElement | Spot)[]) {
+    const drag = async () => {
+      let action = browser.action("pointer").move({ origin: rowOf(name).$(".tname") }).down();
+      for (const target of over) action = target instanceof Spot ? action.move({ origin: target.el, x: target.dx, y: target.dy }).pause(150) : action.move({ origin: target });
+      await action.up().perform();
+    };
+    try {
+      await drag();
+    } catch (error) {
+      if (!String(error).includes("no longer attached")) throw error;
+      await browser.execute(() => document.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })));
+      await drag();
+    }
+  }
+
+  it("moves a task by dragging its row body onto a project and switches to that project", async () => {
+    await openWork();
+    const move = await mock("todoist_move", true);
+    const moved = todoData();
+    moved.tasks[0].projectId = "p2";
+    await mock("todoist_load", moved);
+    await dragBody("Write report", projectOf("p2"));
+    expect(await waitForCalls(move)).toEqual([{ id: "k1", projectId: "p2" }]);
+    await expect($("#todo-title")).toHaveText("Design");
+    await expect(projectOf("p2")).toHaveAttribute("aria-current", "true");
+    await waitForCount(ROWS, 1);
+    expect(await textsOf(ROWS)).toEqual([expect.stringContaining("Write report")]);
+    await expect($("#todo-detail")).not.toExist();
+    await expect($(".dragging, .drop")).not.toExist();
+  });
+
+  it("still opens the task detail tab when a row body is pressed without dragging", async () => {
+    await openWork();
+    await press(rowOf("Write report").$(".tname"));
+    await expect($("#todo-detail")).toBeDisplayed();
+    await expect($("#todo-detail .name")).toHaveValue("Write report");
   });
 
   it("puts the row back, closed again, and shows the error when placing it fails", async () => {
@@ -2356,7 +2396,7 @@ describe("todo detail: moving a subtask", () => {
     await expect($("#todo-detail .subs")).not.toHaveText(expect.stringContaining("Pack bag"));
   });
 
-  it("moves a subtask to the project it is dropped on in the side list, marking that project", async () => {
+  it("moves a subtask to the project it is dropped on in the side list, marking that project and switching to it", async () => {
     await openTrip();
     const move = await mock("todoist_move", true);
     await mock("todoist_load", bagOut("p2"));
@@ -2365,6 +2405,8 @@ describe("todo detail: moving a subtask", () => {
     expect(await waitForCalls(move)).toEqual([{ id: "k5", projectId: "p2" }]);
     expect(await dropsSeen()).toEqual(["p2"]);
     await waitForCount(SUBS, 1);
+    await expect($("#todo-title")).toHaveText("Design");
+    await expect(projectOf("p2")).toHaveAttribute("aria-current", "true");
     await expect($(".dragging, .drop")).not.toExist();
   });
 
