@@ -45,7 +45,7 @@ function renderPopup() {
   }
   const root = document.documentElement.style;
   if (pop.hidden) root.removeProperty("--toast-bottom");
-  else root.setProperty("--toast-bottom", `${24 + pop.offsetHeight + 8}px`);
+  else root.setProperty("--toast-bottom", `${48 + pop.offsetHeight + 8}px`);
 }
 
 function render() {

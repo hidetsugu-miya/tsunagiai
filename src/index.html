@@ -31,13 +31,6 @@
     <button id="nav-database" class="nav-item" aria-label="データベース">
       <svg data-svg="database"></svg>
     </button>
-    <div id="sidebar-bottom">
-      <button id="nav-settings" class="nav-item" aria-label="設定">
-        <svg data-svg="settings"></svg>
-        <span class="nav-dot" aria-hidden="true" hidden></span>
-      </button>
-      <span id="app-version"></span>
-    </div>
     <div id="account-popup" role="dialog" aria-label="アカウントの情報" hidden></div>
   </nav>
   <div id="content">
@@ -49,6 +42,16 @@
       </header>
       <div id="resource-pane-list"></div>
     </aside>
+    <footer id="orca-footer">
+      <div id="orca-resources" role="group" aria-label="リソース" hidden></div>
+      <div id="footer-right">
+        <span id="app-version"></span>
+        <button id="nav-settings" class="icon-btn" aria-label="設定">
+          <svg data-svg="settings"></svg>
+          <span class="nav-dot" aria-hidden="true" hidden></span>
+        </button>
+      </div>
+    </footer>
   </div>
   <div id="update-pop" class="pop" role="status" hidden>
     <div class="up-body">

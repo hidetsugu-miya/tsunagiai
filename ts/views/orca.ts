@@ -96,5 +96,4 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
 ${orcaFilesHtml}
       </div>
       </div>
-      <footer id="orca-footer" hidden><div id="orca-resources" role="group" aria-label="リソース" hidden></div></footer>
     </section>`;

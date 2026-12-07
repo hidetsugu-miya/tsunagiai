@@ -16,6 +16,7 @@ let covered: (target: Element) => boolean = () => false;
 function showTip(target: Element) {
   hideTip();
   const inSidebar = target.closest("#sidebar");
+  const inFooter = target.closest("#orca-footer");
   if (covered(target)) return;
   tipTimer = setTimeout(() => {
     const key = (target as HTMLElement).dataset.shortcut;
@@ -23,7 +24,7 @@ function showTip(target: Element) {
     tip.hidden = false;
     const r = target.getBoundingClientRect();
     const left = inSidebar ? r.right + 8 : r.left + (r.width - tip.offsetWidth) / 2;
-    const top = inSidebar ? r.top + (r.height - tip.offsetHeight) / 2 : r.bottom + 6;
+    const top = inSidebar ? r.top + (r.height - tip.offsetHeight) / 2 : inFooter ? r.top - tip.offsetHeight - 6 : r.bottom + 6;
     tip.style.left = `${Math.max(4, Math.min(left, innerWidth - tip.offsetWidth - 4))}px`;
     tip.style.top = `${Math.max(4, Math.min(top, innerHeight - tip.offsetHeight - 4))}px`;
   }, TIP_DELAY_MS);

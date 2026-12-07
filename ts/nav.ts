@@ -126,7 +126,7 @@ export function drawMenu(items: MenuEntry[]) {
   shown = items.filter((entry) => entry.enabled).map((entry) => entry.screen);
   for (const { screen, enabled } of items) {
     const button = $(MENU_BUTTONS[screen]);
-    $("sidebar-bottom").before(button);
+    $("account-popup").before(button);
     button.classList.toggle("menu-off", !enabled);
     if (enabled) button.dataset.shortcut = `${isMac ? "⌘" : "Ctrl+"}${shown.indexOf(screen) + 1}`;
     else delete button.dataset.shortcut;

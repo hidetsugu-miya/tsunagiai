@@ -55,7 +55,6 @@ function drawFooter() {
   const box = $("orca-resources");
   const list = resources ?? [];
   box.hidden = list.length === 0;
-  $("orca-footer").hidden = list.length === 0;
   box.replaceChildren(...list.map(machineRow));
 }
 

@@ -2,8 +2,8 @@ import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
 import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
-const bottomGroup = () =>
-  browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar-bottom > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
+const footerRight = () =>
+  browser.execute(() => [...document.querySelectorAll<HTMLElement>("#footer-right > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
 
 // Every reset is in the future, as Rust leaves out an expired entry.
 const later = (days: number) => Math.floor(Date.now() / 1000) + days * 24 * 3600;
@@ -21,24 +21,26 @@ const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount =
 const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
 
 describe("sidebar", () => {
-  it("shows no AI usage tile and no Claude avatar with no usage, and the bottom group is settings then the version", async () => {
+  it("shows no AI usage tile and no Claude avatar with no usage, and the footer right is the version then settings", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, machine_resources: [] });
     await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
-    await expect($("#sidebar-bottom #ai-usage")).not.toExist();
+    await expect($("#sidebar-bottom")).not.toExist();
+    await expect($("#sidebar #ai-usage")).not.toExist();
     await expect($("#orca-dock")).not.toBeDisplayed();
     await expect($("#ai-usage")).not.toBeDisplayed();
     await expect($("#claude-btn")).not.toExist();
-    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
+    expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
     await expect($("#add-account")).not.toExist();
   });
 
-  it("shows the running version from app_info under settings", async () => {
+  it("shows the running version from app_info beside settings in the footer right", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#app-version")).toHaveText("v1.2.3");
     expect(await callsOf("app_info")).toHaveLength(1);
-    const [settings, version] = await Promise.all([rectOf("#nav-settings"), rectOf("#app-version")]);
-    expect(version.top).toBeGreaterThanOrEqual(settings.bottom);
+    const [version, settings] = await Promise.all([rectOf("#app-version"), rectOf("#nav-settings")]);
+    expect(version.right).toBeLessThanOrEqual(settings.left);
+    expect(Math.abs((version.top + version.bottom) / 2 - (settings.top + settings.bottom) / 2)).toBeLessThanOrEqual(2);
   });
 
   it("starts the icons below the traffic lights, and is a place to drag the window by", async () => {
@@ -81,11 +83,11 @@ describe("sidebar", () => {
     await expect($("#update-later")).toHaveText("あとで");
     await expect($("#update-go")).toHaveText("更新して再起動");
     const rect = await rectOf("#update-pop");
-    expect({ width: rect.width, right: await browser.execute(() => innerWidth), bottom: await browser.execute(() => innerHeight) }).toEqual({ width: 320, right: rect.right + 24, bottom: rect.bottom + 24 });
+    expect({ width: rect.width, right: await browser.execute(() => innerWidth), bottom: await browser.execute(() => innerHeight) }).toEqual({ width: 320, right: rect.right + 24, bottom: rect.bottom + 48 });
     expect(await browser.execute(() => document.getElementById("update-pop")!.contains(document.activeElement))).toBe(false);
     await expect($("#nav-settings .nav-dot")).toBeDisplayed();
     await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定（v9.9.9 があります）");
-    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
+    expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
     expect(await callsOf("install_update")).toEqual([]);
     const install = await mock("install_update", null);
     const restart = await mock("restart_app", null);
@@ -178,14 +180,14 @@ describe("sidebar", () => {
     expect(toast.bottom).toBeLessThanOrEqual(pop.top);
     expect(toast.right).toBe(pop.right);
     await $("#update-later").click();
-    expect(await browser.execute(() => getComputedStyle(document.querySelector(".toast")!).bottom)).toBe("24px");
+    expect(await browser.execute(() => getComputedStyle(document.querySelector(".toast")!).bottom)).toBe("48px");
   });
 
-  it("keeps settings at the bottom edge with no account, no Claude and no update", async () => {
+  it("keeps the version and settings at the bottom right of the footer with no account, no Claude and no update", async () => {
     await boot({ inbox: { ...inbox(), accounts: [], threads: [], historyIds: {} }, claude_status: claudeMissing });
     await waitForCalls("claude_status");
-    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
-    expect(await browser.execute(() => Math.round(innerHeight - document.getElementById("app-version")!.getBoundingClientRect().bottom))).toBe(16);
+    expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
+    expect(await browser.execute(() => Math.round(innerHeight - document.getElementById("orca-footer")!.getBoundingClientRect().bottom))).toBe(0);
   });
 
   const waitForBadge = (args: { count: number; upcoming: number[] }) =>
@@ -242,11 +244,11 @@ describe("sidebar", () => {
     await waitForBadge({ count: 7, upcoming: [] });
   });
 
-  it("orders the sidebar as mail, calendar, Todo, Slack, Orca, the database, then the bottom group", async () => {
+  it("orders the sidebar as mail, calendar, Todo, Slack, Orca and the database", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady });
     await waitForCalls("claude_status");
     const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
-    expect(ids).toEqual(["nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-orca", "nav-database", "sidebar-bottom"]);
+    expect(ids).toEqual(["nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-orca", "nav-database"]);
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
@@ -269,7 +271,7 @@ describe("sidebar", () => {
 describe("sidebar: the saved order and the number keys (A-5)", () => {
   const menu = (...entries: [string, boolean][]) => ({ side_menu_settings: { items: entries.map(([screen, enabled]) => ({ screen, enabled })) } });
   const shownIds = () =>
-    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null && e.id !== "sidebar-bottom").map((e) => e.id));
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
   const current = () => browser.execute(() => document.querySelector("#sidebar [aria-current='page']")?.id);
   // The key is dispatched on the page as the window would give it; the listener is on the document, in the capture phase.
   const press = (key: string, init: KeyboardEventInit = { metaKey: true }) =>
@@ -287,7 +289,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].map((e) => e.id).filter((id) => id !== "account-popup"))).toEqual([
-      "nav-slack", "nav-mail", "nav-database", "nav-calendar", "nav-todo", "nav-orca", "sidebar-bottom",
+      "nav-slack", "nav-mail", "nav-database", "nav-calendar", "nav-todo", "nav-orca",
     ]);
     await expect($("#nav-calendar")).not.toBeDisplayed();
     await expect($("#nav-orca")).not.toBeDisplayed();
@@ -605,10 +607,10 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
 
-  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #sidebar-bottom", async () => {
+  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #sidebar", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
-    await expect($("#sidebar-bottom #ai-usage")).not.toExist();
+    await expect($("#sidebar #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
     await expect($("#ai-usage .orca-dock-head svg")).toExist();
     expect(
@@ -679,7 +681,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         parts: ["ai-head", "ai-detail"],
       },
     ]);
-    expect(await bottomGroup()).toEqual(["nav-settings", "app-version"]);
+    expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
     await expect($("#claude-btn")).not.toExist();
   });
 
