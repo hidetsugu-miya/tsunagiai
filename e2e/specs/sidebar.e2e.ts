@@ -47,9 +47,9 @@ describe("sidebar", () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#orca-header")).toHaveAttribute("data-tauri-drag-region");
     // The traffic lights sit at the top of the column (trafficLightPosition y 20, 14px high); the first icon starts under them.
-    const top = await browser.execute(() => document.getElementById("nav-mail")!.getBoundingClientRect().top);
+    const top = await browser.execute(() => document.getElementById("nav-orca")!.getBoundingClientRect().top);
     expect(top).toBeGreaterThanOrEqual(40);
-    await expect($("#nav-mail")).not.toHaveAttribute("data-tauri-drag-region");
+    await expect($("#nav-orca")).not.toHaveAttribute("data-tauri-drag-region");
   });
 
   for (const [name, status] of [

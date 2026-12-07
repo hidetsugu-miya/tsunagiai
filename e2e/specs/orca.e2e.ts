@@ -1138,7 +1138,7 @@ describe("orca: closing the list (A-23)", () => {
     await expect($("#orca-list")).not.toBeDisplayed();
     await $("#nav-settings").click();
     await expect($("#app-list-toggle")).toBeDisplayed();
-    await browser.execute((id) => window.__e2e_once__(id) && document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "5", metaKey: true, bubbles: true, cancelable: true })), onceId());
+    await browser.execute((id) => window.__e2e_once__(id) && document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "1", metaKey: true, bubbles: true, cancelable: true })), onceId());
     await expect($("#orca")).toBeDisplayed();
     await expect($("#orca-list")).not.toBeDisplayed();
     await openOrca();
