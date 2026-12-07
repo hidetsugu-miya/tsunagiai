@@ -38,15 +38,16 @@ export function showMenu(anchor: Element, node: HTMLElement, onOutside?: () => v
   const footer = document.getElementById("orca-footer");
   const footerRect = footer && !footer.hidden ? footer.getBoundingClientRect() : null;
   const bottomEdge = (footerRect && footerRect.height > 0 ? footerRect.top : innerHeight) - 8;
-  const foot = anchor.closest("#todo-draft")?.querySelector(".draft-foot");
+  const foot = anchor.closest("#todo-draft")?.querySelector(".draft-foot") ?? null;
   const limitBottom = foot ? Math.min(bottomEdge, foot.getBoundingClientRect().top - 4) : bottomEdge;
   const want = point?.y ?? r.bottom + 4;
-  const flipped = !point && want + node.offsetHeight > limitBottom && r.top - node.offsetHeight - 4 >= 8;
-  const preferredTop = flipped ? r.top - node.offsetHeight - 4 : want;
-  const top = Math.max(8, Math.min(preferredTop, bottomEdge - node.offsetHeight));
+  const above = r.top - 4 - 8;
+  const below = limitBottom - want;
+  const flip = !point && want + node.offsetHeight > limitBottom && (above >= node.offsetHeight || (foot !== null && above > below));
+  const top = flip ? Math.max(8, r.top - node.offsetHeight - 4) : Math.max(8, Math.min(want, bottomEdge - node.offsetHeight));
   node.style.top = `${top}px`;
   // The top stays where it is when the menu grows later (the channel list), so the growth stops at the window's edge.
-  const maxBottom = flipped ? Math.min(bottomEdge, r.top - 4) : bottomEdge;
+  const maxBottom = foot !== null && flip ? r.top - 4 : bottomEdge;
   node.style.maxHeight = `${Math.max(0, maxBottom - top)}px`;
 }
 
