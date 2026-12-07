@@ -334,6 +334,27 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
+  it("draws a 2px line under each feature and a 1px line under the head of an open one, and none under the head of a folded one (A-5, #2276)", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await waitForCount(".feat-toggle", 6);
+    const line = await browser.execute(() => {
+      const border = (selector: string) => {
+        const style = getComputedStyle(document.querySelector(selector)!);
+        return [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor];
+      };
+      return {
+        open: border('.feat-toggle[data-screen="mail"]'),
+        openHead: border('.feat-toggle[data-screen="mail"] > .feat-head'),
+        folded: border('.feat-toggle.folded[data-screen="calendar"]'),
+        foldedHead: border('.feat-toggle.folded[data-screen="calendar"] > .feat-head'),
+      };
+    });
+    expect(line.open).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.openHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.folded).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.foldedHead[0]).toBe("0px");
+  });
+
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await expect($("#nav-settings svg")).toHaveAttribute("data-svg", "settings");
