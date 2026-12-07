@@ -52,15 +52,15 @@ describe("orca", () => {
           last: last.id,
         };
       });
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "failed", message: "Orca is not running", ...studio }));
     await showAgain();
     await expect($(CARD)).toHaveText("Studio を読み込めませんでした: Orca is not running");
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
     await mock("orca_overview", orcaOverview([], [], { state: "missing" }));
     await showAgain();
     await expect($(CARD)).toHaveText(expect.stringContaining("orca コマンドが見つかりません"));
-    expect(await absent()).toEqual({ gone: [], prev: "orca-feed", last: "orca-dock" });
+    expect(await absent()).toEqual({ gone: [], prev: "left-nav", last: "orca-dock" });
   });
 
   it("makes the header of the list, the upper tab bar and the bar of a pane a place to drag the window by", async () => {

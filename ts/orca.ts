@@ -995,7 +995,7 @@ function drawFeed() {
   // The time is not part of the key: it moves by the minute and is set in place (`drawTimes`).
   const now = Date.now();
   const sessions = activeSessions();
-  ensureGroups(sessions);
+  if (listShown()) ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
   const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);

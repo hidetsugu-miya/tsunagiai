@@ -57,9 +57,9 @@ function applyTokenFormProvider(provider: TodoProvider) {
   tokenInput.setAttribute("aria-label", isCustom ? "カスタム API の API キー" : "Todoist の API トークン");
 }
 
-// Where the side sits (T-10): on the right of the tasks, or, when their column would be under 440px with the side at its initial width (50% of `#todo-work`), under them, with the divider lying down.
+// Where the side sits (T-10): on the right of the tasks, or, when their column would be under 360px with the side at its initial width (50% of `#todo-work`), under them, with the divider lying down.
 // It follows the screen's width and the project list only, never the side's own width, so that the two places cannot flip each other.
-const TASKS_MIN = 440;
+const TASKS_MIN = 360;
 const SIDE_LEAST = 0.35;
 const SIDE_MOST = 0.5;
 const SIDE_INITIAL = 0.5;

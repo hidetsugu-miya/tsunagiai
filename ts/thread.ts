@@ -34,7 +34,7 @@ interface MailTab {
 let tabs: MailTab[] = [];
 let selectedKey: string | null = null;
 
-const LIST_MIN = 440;
+const LIST_MIN = 380;
 const SIDE_LEAST = 0.35;
 const SIDE_MOST = 0.65;
 const SIDE_INITIAL = 0.55;

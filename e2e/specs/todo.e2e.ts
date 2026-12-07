@@ -233,7 +233,7 @@ describe("todo", () => {
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(name.bottom);
-    await inWindow(1600, async () => {
+    await inWindow(1800, async () => {
       await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
       const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
       expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
@@ -1302,7 +1302,7 @@ describe("todo detail", () => {
   });
 
   it("fills the pane height in wide view and wraps the side pane at full width under 556px", async () => {
-    // In a window of 1600px the side (50% of the screen, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
+    // In a window of 1800px the side (50% of `#todo-work`, T-10) leaves the detail 556px at least with two columns; the side pane goes under the body in a narrower window only.
     await openTodo();
     await $(ROWS).click();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
@@ -1311,7 +1311,7 @@ describe("todo detail", () => {
         const s = getComputedStyle(document.querySelector("#todo-detail .detail-side")!);
         return { borderLeftWidth: s.borderLeftWidth, borderTopWidth: s.borderTopWidth, borderRadius: s.borderRadius };
       });
-    await inWindow(1600, async () => {
+    await inWindow(1800, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width >= 556, { timeoutMsg: "the detail did not widen with the window" });
       const [pane, main, side] = [await place("#todo-pane"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);

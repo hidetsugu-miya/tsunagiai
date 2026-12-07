@@ -1298,7 +1298,7 @@ describe("mail detail tabs and layout (M-14)", () => {
       await expect($("#mail-split")).toHaveAttribute("aria-valuenow", "55");
       await expect($("#mail-screen")).not.toHaveElementClass("below");
 
-      // Narrow window where list column would be < 440px at initial width (55%) -> below layout.
+      // Narrow window where list column would be < 380px at initial width (55%) -> below layout.
       await browser.setWindowSize(1000, 800);
       await browser.waitUntil(() => browser.execute(() => document.getElementById("mail-screen")!.classList.contains("below")));
       await expect($("#mail-split")).toHaveAttribute("aria-label", "詳細の高さ");
