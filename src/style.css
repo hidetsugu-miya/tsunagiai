@@ -59,8 +59,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .left-item-date { flex: none; font-size: calc(12px * var(--fs)); color: var(--muted); font-variant-numeric: tabular-nums; }
 .left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12.5px * var(--fs)); color: var(--ink-soft); }
 .left-item-actions { position: absolute; top: 5px; right: 6px; display: inline-flex; align-items: center; gap: 2px; padding-left: 4px; background: var(--surface); border-radius: 5px; }
-.left-item-card:not(:hover):not(:focus-within) .left-item-actions { opacity: 0; pointer-events: none; }
-.left-item-card:hover .left-item-date, .left-item-card:focus-within .left-item-date { opacity: 0; }
+.left-item-card:not(:hover):not(:focus-within) .left-item-actions { visibility: hidden; }
+.left-item-card:hover .left-item-date, .left-item-card:focus-within .left-item-date { visibility: hidden; }
 .left-item-act { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 .left-item-act:hover:not(:disabled) { background: var(--soft); color: var(--accent-text); }
 .left-item-act.danger:hover:not(:disabled) { background: var(--del-bg); color: var(--danger); }

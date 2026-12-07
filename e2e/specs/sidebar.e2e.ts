@@ -291,6 +291,7 @@ describe("sidebar", () => {
     await waitForCount("#left-slack-cards .left-item-card", 1);
 
     const watchSlack = await mock("slack_watch", null);
+    await mock("slack_timeline", timeline([]));
     await browser.execute(() => document.querySelector<HTMLButtonElement>("#left-slack-cards .left-slack-watch")!.click());
     expect((await waitForCalls(watchSlack)).length).toBe(1);
     await waitForCount("#left-slack-cards .left-item-card", 0);
