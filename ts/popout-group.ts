@@ -143,7 +143,8 @@ function workTabs(): WorkTab[] {
 
     for (const r of rows) {
       if (r.projectKey !== ref.projectKey || placeOf(r) !== ref.environment || r.paneKey === null) continue;
-      const isClaude = r.agent === "claude" || r.handle === null;
+      const isClaude = r.agent === "claude";
+      if (!isClaude && r.handle === null) continue;
       const id = isClaude ? `claude:${r.paneKey}` : `orca:${r.handle}`;
       if (byId.has(id)) continue;
       byId.add(id);

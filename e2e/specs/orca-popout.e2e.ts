@@ -1403,6 +1403,37 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await callsOf("orca_stream_terminal")).toEqual([]);
     });
 
+    it("renders the terminal of a non-Claude agent row and skips a non-Claude row without a handle (#2291)", async () => {
+      const agRow = orcaRow("example-app", "main", "Antigravity task", { agent: "antigravity", paneKey: "pane_ag", handle: "term_ag" });
+      const detachedRow = orcaRow("example-app", "main", "Detached agent", { agent: "antigravity", paneKey: "pane_detached", handle: null });
+      await openWindow(groupPopout(), {
+        orca_overview: orcaOverview([agRow, detachedRow], [orcaWorktree("example-app", "main")]),
+        orca_panes: { root: { kind: "pane", id: "p1", tabs: ["orca:term_ag"], selected: "orca:term_ag" }, focus: "p1" },
+        orca_terminal_read: ["$ antigravity ready"],
+        jira_connection_get: null,
+      });
+      await waitForCount("#popout-group .orca-tab", 1);
+      expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#popout-group .orca-tab")].map((el) => el.dataset.tab))).toEqual(["orca:term_ag"]);
+      await expect($("#popout-group .orca-term")).toBeDisplayed();
+      expect((await waitForCalls("orca_terminal_read"))[0]).toEqual({ handle: "term_ag" });
+      await browser.waitUntil(
+        async () => (await $("#popout-group .orca-term .orca-term-box:not([hidden]) .xterm-rows").getText()).includes("antigravity ready"),
+        { timeoutMsg: "the non-Claude agent terminal never showed" },
+      );
+    });
+
+    it("does not render a blank pane when a group only has a non-Claude row with no handle (#2291)", async () => {
+      const detachedRow = orcaRow("example-app", "main", "Detached agent", { agent: "antigravity", paneKey: "pane_detached", handle: null });
+      await openWindow(groupPopout(), {
+        orca_overview: orcaOverview([detachedRow], [orcaWorktree("example-app", "main")]),
+        orca_panes: { root: { kind: "pane", id: "p1", tabs: [], selected: null }, focus: "p1" },
+        jira_connection_get: null,
+      });
+      await expect($("#popout-group .orca-empty")).toBeDisplayed();
+      await expect($("#popout-group .orca-empty")).toHaveText("セッションがありません");
+      expect(await count("#popout-group .orca-tab")).toBe(0);
+    });
+
     describe("the plus menu (A-16, #2068)", () => {
       const PLUS = "#popout-group .orca-plus";
       const APP_TAB = "claude:tab_example-app:leaf_1";
