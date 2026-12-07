@@ -15,7 +15,7 @@ import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { closeLabelEdit } from "./project-labels.js";
-import { showOrca, syncAppListToggle, watchFiles } from "./orca.js";
+import { showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
@@ -46,6 +46,7 @@ export function showPromptScreen() {
   closeUsagePopup(); // the popup of a usage tile closes with the screen
   closeHint();
   show("prompt");
+  syncWorkspaceScreen("settings");
 }
 
 // The sidebar stays on the inbox, but `currentScreen()` is not "mail", so a list load or a sync does not draw the list over it.
@@ -56,6 +57,7 @@ export function showNewMailScreen() {
   closeUsagePopup();
   closeHint();
   show("new-mail");
+  syncWorkspaceScreen("new-mail");
 }
 
 export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) {
@@ -111,6 +113,7 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
   } else {
     show(hasNoAccount() ? "login" : "list");
   }
+  syncWorkspaceScreen(name);
   onDone?.();
 }
 

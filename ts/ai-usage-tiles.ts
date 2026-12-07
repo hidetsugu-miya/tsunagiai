@@ -37,13 +37,13 @@ function formatTime(unixSecs: number): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
-export const orcaShown = () => !$("orca").hidden;
+export const orcaShown = () => !$("orca").hidden && $("orca").dataset.devVisible === "true";
 
-// `show("orca")` takes `hidden` off `#orca`, from whichever screen and by whichever way, so the attribute is watched.
+// `show("orca")` takes `hidden` off `#orca`, and `data-dev-visible` tracks whether a development group tab is shown.
 export function onOrcaShown(run: () => void) {
   new MutationObserver(() => {
     if (orcaShown()) run();
-  }).observe($("orca"), { attributes: true, attributeFilter: ["hidden"] });
+  }).observe($("orca"), { attributes: true, attributeFilter: ["hidden", "data-dev-visible"] });
 }
 
 export async function refreshAiUsage() {

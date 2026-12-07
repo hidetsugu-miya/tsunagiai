@@ -928,7 +928,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls("ai_usage_all");
     await waitForCalls("machine_resources");
     await $("#nav-mail").click();
-    await expect($("#orca")).not.toBeDisplayed();
+    await expect($("#orca-work")).not.toBeDisplayed();
     const usage = await mock("ai_usage_all", answer());
     const machines = await mock("machine_resources", []);
     await wait(400);

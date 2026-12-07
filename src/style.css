@@ -1047,6 +1047,14 @@ button.status:hover { filter: brightness(.95); }
 .orca-ptab-btn[aria-selected="true"] { font-weight: 600; }
 .orca-ptab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-ptab-dot { flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--g, var(--muted)); }
+.orca-ptab-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; }
+.orca-ptab-ic svg { width: 15px; height: 15px; }
+.orca-ptab-ic[data-feature="mail"] { color: var(--google); }
+.orca-ptab-ic[data-feature="calendar"] { color: var(--accent); }
+.orca-ptab-ic[data-feature="todo"] { color: var(--todoist); }
+.orca-ptab-ic[data-feature="slack"] { color: var(--slack); }
+.orca-ptab-ic[data-feature="database"] { color: var(--muted); }
+.orca-gpane-body > #mail-screen, .orca-gpane-body > #calendar, .orca-gpane-body > #todo, .orca-gpane-body > #slack-screen, .orca-gpane-body > #database { flex: 1; min-width: 0; min-height: 0; }
 .orca-ptab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-ptab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-ptab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -1118,8 +1126,8 @@ button.status:hover { filter: brightness(.95); }
 #app-list-toggle { position: fixed; z-index: 9; top: calc((var(--header-h) - var(--header-btn)) / 2); left: 78px; }
 .orca-gpane-bar .list-toggle { margin-left: 6px; align-self: center; }
 body.list-closed .orca-gpane-bar { padding-left: 72px; }
-body.list-closed #inbox-header, body.list-closed #new-mail-header, body.list-closed #cal-bar, body.list-closed #todo-body > header, body.list-closed #slack-header, body.list-closed #sc-head, body.list-closed #st-head, body.list-closed #prompt > header, body.list-closed #database-header { padding-left: 114px; }
-body.list-closed #projects, body.list-closed #slack-side, body.list-closed #database-side, body.list-closed #settings-side { padding-top: var(--header-h); }
+body.list-closed #prompt > header { padding-left: 114px; }
+body.list-closed #settings-side { padding-top: var(--header-h); }
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
 .picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }

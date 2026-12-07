@@ -21,30 +21,51 @@ export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt
 // #main scrolls the inbox list and the new mail compose screen, so the list keeps its own position.
 let listScroll = 0;
 
+let visibleFeatures = new Set<string>();
+export function setVisibleFeatures(features: Iterable<string>) {
+  visibleFeatures = new Set(features);
+}
+
 export function show(view: View) {
   if (!$("threads").hidden) listScroll = $("main").scrollTop;
-  const own = ["calendar", "todo", "settings", "prompt", "slack-list", "slack-channel", "slack-thread", "orca", "database"].includes(view);
-  $("calendar").hidden = view !== "calendar";
-  $("todo").hidden = view !== "todo";
+  const isSettings = view === "settings" || view === "prompt";
+  const isMail = view === "list" || view === "login" || view === "new-mail";
+  const isSlack = view === "slack-list" || view === "slack-channel" || view === "slack-thread";
+  const showMail = !isSettings && (isMail || visibleFeatures.has("mail"));
+  const showCal = !isSettings && (view === "calendar" || visibleFeatures.has("calendar"));
+  const showTodo = !isSettings && (view === "todo" || visibleFeatures.has("todo"));
+  const showSlack = !isSettings && (isSlack || visibleFeatures.has("slack"));
+  const showDb = !isSettings && (view === "database" || visibleFeatures.has("database"));
+
   $("settings").hidden = view !== "settings";
   $("prompt").hidden = view !== "prompt";
-  $("slack-screen").hidden = view !== "slack-list" && view !== "slack-channel" && view !== "slack-thread";
-  $("slack-list").hidden = view !== "slack-list";
-  $("slack-channel").hidden = view !== "slack-channel";
-  $("slack-thread").hidden = view !== "slack-thread";
-  $("orca").hidden = view !== "orca";
-  $("database").hidden = view !== "database";
-  $("inbox-header").hidden = view !== "list";
-  $("new-mail-header").hidden = view !== "new-mail";
-  $("new-mail").hidden = view !== "new-mail";
-  $("main").hidden = own;
-  $("mail-screen").hidden = own;
-  $("login").hidden = view !== "login";
-  $("inbox-state").hidden = view !== "list";
-  $("threads").hidden = view !== "list";
-  syncMailSide(view === "list" ? "list" : view === "new-mail" ? "new-mail" : "other");
-  $("main").scrollTop = view === "list" ? listScroll : 0;
-  syncMailClaude();
+  $("orca").hidden = isSettings;
+  $("calendar").hidden = !showCal;
+  $("todo").hidden = !showTodo;
+  $("slack-screen").hidden = !showSlack;
+  if (isSlack) {
+    $("slack-list").hidden = view !== "slack-list";
+    $("slack-channel").hidden = view !== "slack-channel";
+    $("slack-thread").hidden = view !== "slack-thread";
+  }
+  $("database").hidden = !showDb;
+  $("mail-screen").hidden = !showMail;
+  if (isMail) {
+    $("inbox-header").hidden = view !== "list";
+    $("new-mail-header").hidden = view !== "new-mail";
+    $("new-mail").hidden = view !== "new-mail";
+    $("main").hidden = false;
+    $("login").hidden = view !== "login";
+    $("inbox-state").hidden = view !== "list";
+    $("threads").hidden = view !== "list";
+    syncMailSide(view === "list" ? "list" : view === "new-mail" ? "new-mail" : "other");
+    $("main").scrollTop = view === "list" ? listScroll : 0;
+    syncMailClaude();
+  } else if (!showMail) {
+    $("main").hidden = true;
+    syncMailSide("other");
+    syncMailClaude();
+  }
 }
 
 // Call it straight from the click: nothing may be awaited before writeText, or WKWebView refuses it.

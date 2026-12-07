@@ -1,9 +1,17 @@
 import { $, tag } from "./dom.js";
-import { CLOSE_SVG, PLUS_SVG, POPOUT_SVG } from "./icons.js";
+import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG, SLACK_SVG, TASK_SVG } from "./icons.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
-import { closeGroupEdit, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
+import { closeGroupEdit, type FeatureTabKind, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
 import { statusIcon } from "./orca-status.js";
+
+const FEATURE_ICONS: Record<FeatureTabKind, string> = {
+  mail: INBOX_SVG,
+  calendar: CALENDAR_SVG,
+  todo: TASK_SVG,
+  slack: SLACK_SVG,
+  database: DATABASE_SVG,
+};
 
 const DRAG_PX = 5;
 
@@ -30,6 +38,7 @@ interface GroupPaneEl {
   list: HTMLButtonElement;
   strip: HTMLElement;
   body: HTMLElement;
+  work: HTMLElement;
   panesHost: HTMLElement;
   drawn: string;
   lastTabs: GroupTab[];
@@ -86,21 +95,31 @@ function showGhost(title: string | null, e?: PointerEvent) {
 
 function updateTabNode(wrap: HTMLElement, t: GroupTab) {
   wrap.dataset.groupTab = t.id;
+  if (t.feature !== undefined) wrap.dataset.feature = t.feature;
+  else delete wrap.dataset.feature;
   if (t.groupName !== null) wrap.dataset.group = t.groupName;
   else delete wrap.dataset.group;
   if (t.color !== null) wrap.dataset.groupColor = t.color;
   else delete wrap.dataset.groupColor;
-  if (t.groupName === null && t.projects.length === 1) wrap.dataset.project = t.projects[0].key;
+  if (t.feature === undefined && t.groupName === null && t.projects.length === 1) wrap.dataset.project = t.projects[0].key;
   else delete wrap.dataset.project;
 
   const select = wrap.querySelector<HTMLButtonElement>(".orca-ptab-btn")!;
   select.setAttribute("aria-selected", String(t.selected));
-  const title = t.projects.length === 1 && t.projects[0].environment !== null ? t.projects[0].environment : "";
+  const title = t.feature === undefined && t.projects.length === 1 && t.projects[0].environment !== null ? t.projects[0].environment : "";
   if (title !== "") select.title = title;
   else select.removeAttribute("title");
-  select.replaceChildren(tag("span", "orca-ptab-dot"), statusIcon(t.status), tag("span", "orca-ptab-title", t.name));
+  if (t.feature !== undefined) {
+    const ic = tag("span", "orca-ptab-ic");
+    ic.dataset.feature = t.feature;
+    ic.innerHTML = FEATURE_ICONS[t.feature];
+    select.replaceChildren(ic, tag("span", "orca-ptab-title", t.name));
+    select.ondblclick = null;
+  } else {
+    select.replaceChildren(tag("span", "orca-ptab-dot"), statusIcon(t.status), tag("span", "orca-ptab-title", t.name));
+    select.ondblclick = () => handlers.edit(t, wrap);
+  }
   select.onclick = () => handlers.select(t);
-  select.ondblclick = () => handlers.edit(t, wrap);
   select.oncontextmenu = (e) => {
     e.preventDefault();
     handlers.menu(t, wrap);
@@ -157,7 +176,7 @@ function newGroupPane(): GroupPaneEl {
 
   strip.addEventListener("pointerdown", startTabDrag);
 
-  return { el, bar, list, strip, body, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
+  return { el, bar, list, strip, body, work, panesHost, drawn: "", lastTabs: [], lastSelectedId: null };
 }
 
 function drawGroupPane(p: GroupPaneEl, m: GroupPaneModel) {
@@ -209,11 +228,11 @@ function placeFilesPane() {
   if (files.parentElement !== pane.body || rail.parentElement !== pane.body) pane.body.append(split, files, rail);
 }
 
-export function drawGroupTree(model: GroupPaneModel): HTMLElement {
+export function drawGroupTree(model: GroupPaneModel): { panesHost: HTMLElement; body: HTMLElement; work: HTMLElement } {
   placeFilesPane();
   drawGroupPane(pane, model);
   syncGroupEdit(root);
-  return pane.panesHost;
+  return { panesHost: pane.panesHost, body: pane.body, work: pane.work };
 }
 
 export function groupBar(): { bar: HTMLElement; strip: HTMLElement } {
@@ -281,7 +300,10 @@ function startTabDrag(down: PointerEvent) {
     const swallow = (c: Event) => c.stopPropagation();
     window.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => window.removeEventListener("click", swallow, true), 0);
-    if (outsideWindow(e)) return handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
+    if (outsideWindow(e)) {
+      if (wrap.dataset.feature !== undefined) return;
+      return handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
+    }
     const target = reorderAt(e.clientX, e.clientY, fromId);
     if (!target) return;
     handlers.reorder(fromId, target.before);
