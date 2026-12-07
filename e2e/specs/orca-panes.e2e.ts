@@ -4359,7 +4359,8 @@ describe("orca: the groups of the projects (A-58)", () => {
     await sendPopout({ kind: "close", tab: soloId });
     expect(await waitForCalls(ended, 2)).toEqual([{ tab: "group:feature-dev" }, { tab: soloId }]);
     expect(await callsOf(del)).toEqual([]);
-    expect(await ptabNamesOf()).toEqual(["feature-dev", "bugfix"]);
+    // A restored group tab returns at the end of the strip (returnGroupTab), and the close is handled after orca_popout_end answers.
+    await browser.waitUntil(async () => JSON.stringify(await ptabNamesOf()) === JSON.stringify(["bugfix", "feature-dev"]));
   });
 
   describe("the red button of a group's window of its own ends the group (A-46, #2261)", () => {
