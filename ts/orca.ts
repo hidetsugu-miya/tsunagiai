@@ -65,7 +65,7 @@ import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
-import { copyText, setNavCount, setVisibleFeatures, show } from "./view.js";
+import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
 export const THIS_MACHINE = "このマシン";
@@ -1216,7 +1216,10 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
       el.hidden = false;
       if (kind === "mail") {
         $("main").hidden = false;
-        syncMailSide(currentScreen() === "new-mail" ? "new-mail" : "list");
+        const mode = !$("new-mail").hidden ? "new-mail" : !$("threads").hidden ? "list" : "other";
+        syncMailSide(mode);
+      } else if (kind === "slack") {
+        restoreSlackSubView();
       }
     } else {
       if (el.parentElement !== content) content.append(el);
@@ -1228,6 +1231,7 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
 
 export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mail") {
   if (!groupTreeReady) return;
+  const wasSettings = $("orca").hidden;
   if (screen === "settings") {
     $("orca").dataset.devVisible = "false";
     mountFeatureElements(new Map());
@@ -1237,14 +1241,20 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     const all = allUnifiedTabs();
     const rightSet = new Set(rightTabIds);
     const curDev = activeGroupTabId();
-    if (focusedGroupPane === "p2" && curDev !== null && rightSet.has(curDev)) {
+    const rightHasDev = rightSelectedId !== null && all.some((t) => t.id === rightSelectedId && t.feature === undefined);
+    const leftIsFeature = leftSelectedId !== null && all.some((t) => t.id === leftSelectedId && t.feature !== undefined);
+    if (curDev !== null && rightSet.has(curDev)) {
       rightSelectedId = curDev;
+      focusedGroupPane = "p2";
+    } else if (rightHasDev && (focusedGroupPane === "p2" || leftIsFeature)) {
+      focusedGroupPane = "p2";
     } else {
       focusedGroupPane = "p1";
       const leftDevs = all.filter((t) => t.feature === undefined && !rightSet.has(t.id));
       leftSelectedId = curDev !== null && leftDevs.some((t) => t.id === curDev) ? curDev : (leftDevs[0]?.id ?? null);
     }
     drawGroupPanes(all);
+    if (wasSettings || visibleGroupPanes.some((vp) => vp.groupTab !== null)) draw();
     return;
   }
   const kind: FeatureTabKind = screen === "new-mail" ? "mail" : screen;
@@ -1259,6 +1269,7 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
     focusedGroupPane = "p1";
   }
   drawGroupPanes(allUnifiedTabs());
+  if (wasSettings && visibleGroupPanes.some((vp) => vp.groupTab !== null)) draw();
 }
 
 function drawGroupPanes(allTabs: GroupTab[]) {
@@ -1969,7 +1980,8 @@ function drawScreen() {
     return pauseLsp();
   }
   drawGroupPanes(allUnifiedTabs());
-  const tabs = activeTabs();
+  const focusedDev = visibleGroupPanes.find((vp) => vp.focused && vp.groupTab !== null)?.groupTab ?? visibleGroupPanes.find((vp) => vp.groupTab !== null)?.groupTab ?? null;
+  const tabs = focusedDev !== null ? tabsOfGroupTab(focusedDev) : activeTabs();
   drawFiles(tabs);
   // Found once: the seven syncs read the same panes.
   const panes = visibleWorkPanes();
@@ -2549,6 +2561,12 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
     } else if (wasSelectedInPane) {
       rightSelectedId = resolvedNext;
     }
+    if (tab.feature === undefined) {
+      const nextRightDev = rightSelectedId !== null ? remainingAll.find((t) => t.id === rightSelectedId && t.feature === undefined) : undefined;
+      const nextAnyDev = nextRightDev ?? remainingDev[0];
+      projectKey = nextAnyDev !== undefined ? pickProjectOfGroupTab(nextAnyDev) : null;
+      persistSelection();
+    }
   } else if (wasSelectedInPane) {
     selectionSeq++;
     started = null;
@@ -2570,6 +2588,8 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
     persistSelection();
   }
 
+  // Collapse panes first so syncFocusedScreen reads the post-collapse active tab.
+  drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen();
   draw();
   if (tab.feature === undefined && tab.groupName !== null) deleteProjectGroup(tab.groupName).catch((e) => showFailure("orca", e));
@@ -2662,7 +2682,8 @@ function reorderGroupTab(fromGroupId: string, targetPaneId: GroupPaneId, before:
     openProjects = reordered;
     persistSelection();
   }
-  if (movedFromRight) syncFocusedScreen();
+  drawGroupPanes(allUnifiedTabs());
+  syncFocusedScreen();
   draw();
 }
 
@@ -3799,6 +3820,8 @@ export function initOrca() {
       if (focusedGroupPane === paneId) return;
       focusedGroupPane = paneId;
       drawGroupPanes(allUnifiedTabs());
+      syncFocusedScreen();
+      draw();
     },
     plus: (anchor) => openProjectMenu(anchor),
     list: toggleList,

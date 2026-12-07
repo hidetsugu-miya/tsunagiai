@@ -398,7 +398,7 @@ async function loadSelectedTab() {
   $("mail-pane").scrollTop = 0;
   drawTabs();
   syncMailRowClasses();
-  if (!$("mail-screen").hidden && currentScreen() !== "new-mail") syncMailSide("list");
+  if (!$("mail-screen").hidden && $("new-mail").hidden) syncMailSide("list");
   $("thread").setAttribute("aria-busy", "true");
   for (const button of ACTIONS) $<HTMLButtonElement>(button).disabled = true;
   // A thread opened from Todo may be out of the list; with no row there is nothing to take out of it.
@@ -450,7 +450,7 @@ function clearDetailPane() {
   $("messages").replaceChildren();
   drawTabs();
   syncMailRowClasses();
-  if (!$("mail-screen").hidden && currentScreen() !== "new-mail") syncMailSide("list");
+  if (!$("mail-screen").hidden && $("new-mail").hidden) syncMailSide("list");
 }
 
 export async function openThread(
@@ -460,7 +460,7 @@ export async function openThread(
   if (focusPopout(windowOf(account, id))) return;
   const key = `${account}/${id}`;
   if (key === selectedKey && (opened.current !== null || loading.current !== null)) {
-    if (!$("mail-screen").hidden && currentScreen() !== "new-mail") syncMailSide("list");
+    if (!$("mail-screen").hidden && $("new-mail").hidden) syncMailSide("list");
     drawTabs();
     return;
   }

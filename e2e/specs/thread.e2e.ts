@@ -1508,6 +1508,7 @@ describe("mail popout (M-15)", () => {
     expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Second unread", "First unread"]);
 
     // Drag the first tab outside the viewport to pop it out with release position.
+    await mock("thread", threadDetail("First unread", "Body 1", true));
     const opened = await mock("orca_popout_open", "tab-1");
     await browser.execute((once) => {
       if (!window.__e2e_once__(once)) return;

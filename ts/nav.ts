@@ -81,16 +81,16 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) 
   if (name !== "calendar") hideCalendarClaude();
   hideThreadClaude();
   hidePromptClaude();
+  markNav(name);
+  syncAppListToggle();
+  closeUsagePopup();
+  syncWorkspaceScreen(name);
   if (name !== "orca") {
     // The popup of a project's label (A-56) closes with the screen, also when no press came (the keys moved to the sidebar).
     closeLabelEdit();
     pauseLsp();
     watchFiles();
   }
-  markNav(name);
-  syncAppListToggle();
-  closeUsagePopup();
-  syncWorkspaceScreen(name);
   if (name === "calendar") {
     showCalendar();
     syncCalendarClaude();

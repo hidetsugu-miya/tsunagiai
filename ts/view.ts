@@ -22,8 +22,15 @@ export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt
 let listScroll = 0;
 
 let visibleFeatures = new Set<string>();
+let lastSlackView: "slack-list" | "slack-channel" | "slack-thread" = "slack-list";
 export function setVisibleFeatures(features: Iterable<string>) {
   visibleFeatures = new Set(features);
+}
+
+export function restoreSlackSubView() {
+  $("slack-list").hidden = lastSlackView !== "slack-list";
+  $("slack-channel").hidden = lastSlackView !== "slack-channel";
+  $("slack-thread").hidden = lastSlackView !== "slack-thread";
 }
 
 export function show(view: View) {
@@ -31,6 +38,7 @@ export function show(view: View) {
   const isSettings = view === "settings" || view === "prompt";
   const isMail = view === "list" || view === "login" || view === "new-mail";
   const isSlack = view === "slack-list" || view === "slack-channel" || view === "slack-thread";
+  if (isSlack) lastSlackView = view;
   const showMail = !isSettings && (isMail || visibleFeatures.has("mail"));
   const showCal = !isSettings && (view === "calendar" || visibleFeatures.has("calendar"));
   const showTodo = !isSettings && (view === "todo" || visibleFeatures.has("todo"));
@@ -43,11 +51,12 @@ export function show(view: View) {
   $("calendar").hidden = !showCal;
   $("todo").hidden = !showTodo;
   $("slack-screen").hidden = !showSlack;
-  if (isSlack) {
-    $("slack-list").hidden = view !== "slack-list";
-    $("slack-channel").hidden = view !== "slack-channel";
-    $("slack-thread").hidden = view !== "slack-thread";
-  } else if (!showSlack) {
+  if (showSlack) {
+    const activeSlack = isSlack ? view : lastSlackView;
+    $("slack-list").hidden = activeSlack !== "slack-list";
+    $("slack-channel").hidden = activeSlack !== "slack-channel";
+    $("slack-thread").hidden = activeSlack !== "slack-thread";
+  } else {
     $("slack-list").hidden = true;
     $("slack-channel").hidden = true;
     $("slack-thread").hidden = true;
