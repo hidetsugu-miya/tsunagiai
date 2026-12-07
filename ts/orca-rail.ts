@@ -33,6 +33,15 @@ let bottom: FilesMode[] = [];
 let handlers: RailHandlers = { press: () => {}, reorder: () => {} };
 let dropHint: HTMLElement | null = null;
 let activeModes = new Set<FilesMode>();
+const layoutListeners = new Set<() => void>();
+
+export const isRailModeActive = (mode: FilesMode): boolean => activeModes.has(mode);
+
+export const railLayoutKey = (): string => `${top.join(",")}|${bottom.join(",")}`;
+
+export function onRailLayoutChange(fn: () => void) {
+  layoutListeners.add(fn);
+}
 
 export function normalizeRail(rawTop?: string[], rawBottom?: string[]): RailLayout {
   const seen = new Set<FilesMode>();
@@ -79,26 +88,52 @@ function showDropHint(rect: DOMRect | null) {
   Object.assign(dropHint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
 }
 
-function makeButton(zone: RailZone, mode: FilesMode): HTMLButtonElement {
+function makeRailButton(
+  zone: RailZone,
+  mode: FilesMode,
+  pressed: boolean,
+  onPress: (zone: RailZone, mode: FilesMode) => void,
+  withId: boolean,
+): HTMLButtonElement {
   const meta = ITEMS[mode];
   const btn = tag("button", "icon-btn orca-rail-btn");
-  btn.id = `orca-rail-mode-${mode}`;
+  if (withId) btn.id = `orca-rail-mode-${mode}`;
   btn.type = "button";
   btn.dataset.mode = mode;
   btn.dataset.zone = zone;
   btn.setAttribute("aria-label", meta.label);
-  btn.setAttribute("aria-pressed", String(activeModes.has(mode)));
+  btn.setAttribute("aria-pressed", String(pressed));
   btn.innerHTML = meta.svg;
-  btn.onclick = () => handlers.press(zone, mode);
+  btn.onclick = () => onPress(zone, mode);
   return btn;
+}
+
+function makeButton(zone: RailZone, mode: FilesMode): HTMLButtonElement {
+  return makeRailButton(zone, mode, activeModes.has(mode), handlers.press, true);
+}
+
+export function renderAuxRail(railEl: HTMLElement, onPress: (zone: RailZone, mode: FilesMode) => void) {
+  let topEl = railEl.querySelector<HTMLElement>(".orca-rail-top");
+  let bottomEl = railEl.querySelector<HTMLElement>(".orca-rail-bottom");
+  if (!topEl || !bottomEl) {
+    topEl = tag("div", "orca-rail-zone orca-rail-top");
+    topEl.dataset.zone = "top";
+    bottomEl = tag("div", "orca-rail-zone orca-rail-bottom");
+    bottomEl.dataset.zone = "bottom";
+    railEl.replaceChildren(topEl, bottomEl);
+  }
+  topEl.replaceChildren(...top.map((mode) => makeRailButton("top", mode, false, onPress, false)));
+  bottomEl.replaceChildren(...bottom.map((mode) => makeRailButton("bottom", mode, false, onPress, false)));
 }
 
 function drawRail() {
   const topEl = document.getElementById("orca-rail-top");
   const bottomEl = document.getElementById("orca-rail-bottom");
-  if (!topEl || !bottomEl) return;
-  topEl.replaceChildren(...top.map((mode) => makeButton("top", mode)));
-  bottomEl.replaceChildren(...bottom.map((mode) => makeButton("bottom", mode)));
+  if (topEl && bottomEl) {
+    topEl.replaceChildren(...top.map((mode) => makeButton("top", mode)));
+    bottomEl.replaceChildren(...bottom.map((mode) => makeButton("bottom", mode)));
+  }
+  for (const fn of layoutListeners) fn();
 }
 
 export function setRailLayout(rawTop?: string[], rawBottom?: string[]) {

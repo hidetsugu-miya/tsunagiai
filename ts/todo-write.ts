@@ -1,6 +1,6 @@
 import { invoke, type Commands } from "./ipc.js";
 import { loadTodo, renderTodo } from "./todo.js";
-import { addLabelLocal, addReminderLocal, closedChain, deleteReminderLocal, dropProjectLocal, editingField, moveLocal, moveProjectLocal, moveUnderLocal, patchTask, placeLocal, setTodoCount, settleLocal, todoState, type TaskFields } from "./todo-data.js";
+import { addLabelLocal, addReminderLocal, closedChain, deleteReminderLocal, dropProjectLocal, editingField, moveLocal, moveProjectLocal, moveUnderLocal, patchTask, placeLocal, renameProjectLocal, setTodoCount, settleLocal, todoState, type TaskFields } from "./todo-data.js";
 import { showFailure } from "./error-card.js";
 
 // Completed tasks are fetched again only when asked for by one of the changes.
@@ -23,7 +23,7 @@ export function scheduleTodoReload(withDone: boolean) {
   }, 300);
 }
 
-type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_project" | "todoist_add_reminder" | "todoist_delete_reminder";
+type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_project" | "todoist_update_project" | "todoist_add_reminder" | "todoist_delete_reminder";
 const send = invoke as (command: Write, args: unknown) => Promise<unknown>;
 
 // `apply` first changes `todo` and draws it, so the screen does not wait for Todoist; a failed call is undone by the reload, as a removed mail row comes back.
@@ -92,6 +92,7 @@ export async function placeTask(id: string, parentId: string | null, projectId: 
 // T-8: nothing changes on the screen first: the answer is the new project, and the reload that the caller makes brings it into the list. `control` (the name field) is held while the call runs.
 export const addProject = (name: string, parentId: string | null, control: HTMLInputElement, fail: (e: unknown) => void) =>
   todoCall("todoist_add_project", { name, parentId }, control, undefined, true, fail);
+export const renameProject = (id: string, name: string, redraw = true) => todoCall("todoist_update_project", { id, name }, null, () => renameProjectLocal(id, name), redraw);
 // T-8: the project and what is nested under it go from the list at once; the reload brings them back if Todoist refused.
 export const archiveProject = (id: string) => todoCall("todoist_archive_project", { id }, null, () => dropProjectLocal(id));
 export const deleteProject = (id: string) => todoCall("todoist_delete_project", { id }, null, () => dropProjectLocal(id));

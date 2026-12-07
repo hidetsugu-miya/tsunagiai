@@ -43,9 +43,9 @@ import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
 import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncContainerVisibility, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
-import { focusRail, initOrcaRail, isDefaultRail, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
+import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
-import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn } from "./orca-group-tree.js";
+import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -1391,6 +1391,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   const mounted = new Map<FeatureTabKind, HTMLElement>();
   const nextVisible: { gpaneId: string; groupTab: GroupTab | null; focused: boolean }[] = [];
   let devPaneForFiles: GroupPaneId | null = null;
+  const devPanes = new Set<GroupPaneId>();
   let anyDevVisible = false;
 
   for (const slice of panes) {
@@ -1404,6 +1405,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
       continue;
     }
     anyDevVisible = true;
+    devPanes.add(slice.id);
     if (devPaneForFiles === null || slice.focused) devPaneForFiles = slice.id;
     handle.work.hidden = false;
     const devGt = selectedTab;
@@ -1445,6 +1447,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
     $("orca-files").hidden = true;
     $("orca-rail").hidden = true;
   }
+  syncAuxRails(devPanes, devPaneForFiles, pressAuxRailTool);
   $("orca").dataset.devVisible = anyDevVisible && currentScreen() !== "settings" ? "true" : "false";
 }
 
@@ -3729,6 +3732,17 @@ function followLsp(launched: OrcaStarted, target: string | null) {
 
 function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
   toggleRailMode(zone, next);
+  draw();
+  focusRail(next);
+}
+
+function pressAuxRailTool(paneId: GroupPaneId, zone: RailZone, next: FilesMode) {
+  if (focusedGroupPane !== paneId) {
+    focusedGroupPane = paneId;
+    drawGroupPanes(allUnifiedTabs());
+    syncFocusedScreen();
+  }
+  if (!isRailModeActive(next)) toggleRailMode(zone, next);
   draw();
   focusRail(next);
 }

@@ -687,7 +687,7 @@ fn running_shell(agent: &Value) -> Option<String> {
 /// The worktrees of an SSH host have no row (A-6 counts none of their sessions). A field that is absent or of another type is left out, not an error.
 pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
     // The pane of an agent is "{tabId}:{leafId}" of its terminal. A terminal that lost its tab is orphaned and still runs:
-    // its ids are made up from the pty, and the pane it had is `recordedPaneKey`. Only one Orca says is Claude's is used, and not when two recorded the same pane,
+    // its ids are made up from the pty, and the pane it had is `recordedPaneKey`. Only one Orca says is an agent's is used, and not when two recorded the same pane,
     // for a post must not reach a shell or the wrong session. A live terminal of the pane comes first.
     let (orphaned, live): (Vec<&Value>, Vec<&Value>) = terminals["terminals"]
         .as_array()
@@ -696,7 +696,7 @@ pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
         .partition(|t| t["orphaned"] == true);
     let orphaned: Vec<&Value> = orphaned
         .into_iter()
-        .filter(|t| t["agentIdentity"] == "claude")
+        .filter(|t| text_of(t, "agentIdentity").is_some())
         .collect();
     let recorded = |t: &Value| text_of(t, "recordedPaneKey").map(str::to_owned);
     let handles: Vec<(String, &str, Option<&str>)> = live
@@ -5074,6 +5074,33 @@ mod tests {
             ])),
             None
         );
+    }
+
+    #[test]
+    fn an_orphaned_non_claude_agent_terminal_is_found_by_the_pane_it_recorded() {
+        let mut ag = agent("tabA:leaf1", "working");
+        ag["agentType"] = json!("antigravity");
+        let terminals = json!({"terminals": [{
+            "handle": "term_ag",
+            "tabId": "pty:p",
+            "leafId": "pty:p",
+            "orphaned": true,
+            "agentIdentity": "antigravity",
+            "recordedPaneKey": "tabA:leaf1",
+        }]});
+        let rows = rows_of(&ps(std::slice::from_ref(&ag)), &terminals);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].agent.as_deref(), Some("antigravity"));
+        assert_eq!(rows[0].handle.as_deref(), Some("term_ag"));
+        let blank_identity = json!({"terminals": [{
+            "handle": "term_shell",
+            "tabId": "pty:p",
+            "leafId": "pty:p",
+            "orphaned": true,
+            "agentIdentity": "  ",
+            "recordedPaneKey": "tabA:leaf1",
+        }]});
+        assert_eq!(rows_of(&ps(&[ag]), &blank_identity)[0].handle, None);
     }
 
     #[test]
