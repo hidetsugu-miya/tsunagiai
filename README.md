@@ -59,7 +59,7 @@ Slack のスレッドは、開いたまま横のペインに指示を書きま�
   <tr>
     <td width="50%" valign="top">
       <strong>Todo</strong><br />
-      Todoist のタスクを、期限が来たものから順に。メールからも作れます。タスクは右のタブで開き、別ウィンドウにも出せます。<br /><br />
+      Todoist やカスタム API（Todoist API v1 互換）のタスクを、期限が来たものから順に。メールからも作れます。タスクは右のタブで開き、別ウィンドウにも出せます。<br /><br />
       <img src="docs/assets/readme/todo.png" alt="今日のタスクの一覧" />
     </td>
     <td width="50%" valign="top">
@@ -100,7 +100,7 @@ Apple の公証を受けていないので、ブラウザでダウンロード�
 | OS | macOS（Apple Silicon） |
 | メール | Gmail と iCloud。返信は書式つきで、新規作成はテキストで送れます。ファイルは、Gmail では合計 25 MB まで、iCloud では 19 MB まで添付できます。下書きの保存はできません |
 | Claude の機能 | [Claude Code](docs/claude-integration.md) と [Orca](docs/orca.md) が必要です。なくても、メール、カレンダー、Todo、Slack は使えます |
-| 連携 | Google Calendar（閲覧と、予定の作成・編集・削除。組織の人の予定を重ねて見ることもできます）、Todoist、Slack、MySQL（閲覧と SQL の実行。ポートフォワードなどを開く事前スクリプトも使えます）、Notion（ワークスペースの連携だけ）、Jira Cloud（開発の画面でスプリントとチケットを見て、変え、足す） |
+| 連携 | Google Calendar（閲覧と、予定の作成・編集・削除。組織の人の予定を重ねて見ることもできます）、Todoist（および Todoist API v1 互換のカスタム API）、Slack、MySQL（閲覧と SQL の実行。ポートフォワードなどを開く事前スクリプトも使えます）、Notion（ワークスペースの連携だけ）、Jira Cloud（開発の画面でスプリントとチケットを見て、変え、足す） |
 
 ## ドキュメント
 

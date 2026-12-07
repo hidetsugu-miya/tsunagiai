@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.2
+
+T-1 / A-3: 設定の「Todoist」タブとカード見出しを「Todo」に変更し、Todoist とカスタム API（Todoist API v1 互換のベース URL と Bearer API キー）を接続先ごとに資格情報を保持したまま切り替え・個別解除できるようにした（設定は `todo-settings.json`、カスタム API キーはキーチェーン `(jp.mysis.tsunagiai.todoist, "custom")` に分離保存し、カスタムエンドポイントは `https://` またはローカルループバックのみ許可してリダイレクト追従を無効化。`tsunagiai-mcp` もアクティブな接続先を使用し、Todo 画面の未接続フォームもカスタム API に対応）（#2215、#2216、#2217）。
+
 ## v0.116.1
 
 A-57: プロジェクト選択モーダルの高さを固定（`min(540px, 76vh)`、現状の約2倍）にして左右カラムを内部スクロールとし、検索未入力時に最近よく使う未オープンプロジェクトを最大5件表示するようにした（利用履歴は `orca-project-recent.json` に保存）（#2211）。
