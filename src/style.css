@@ -10,7 +10,7 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #left-todo-cards { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#todo-body, #todo-side, #popout-todo { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-list, #orca-resources, .project-picker { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 .orca-gpane-bar, .orca-work, #orca-files, #popout-group { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -18,9 +18,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 /* A-5 / A-23: the left pane holds the feature toggles; traffic lights sit on the left of #orca-header. */
 #left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
-.feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
+.feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 2px solid var(--chip-line); }
 .feat-toggle.folded .feat-body { display: none; }
-.feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px 3px 4px; background: var(--tab-bg); transition: background .12s; }
+.feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px 3px 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
+.feat-toggle.folded > .feat-head { border-bottom: 0; }
 .feat-head:hover { background: linear-gradient(var(--nav-hover), var(--nav-hover)) var(--tab-bg); }
 .feat-toggle:has(.nav-item[aria-current="page"]) > .feat-head { background: linear-gradient(var(--nav-active), var(--nav-active)) var(--tab-bg); }
 .feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
@@ -475,6 +476,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .proj-line .proj-add { position: absolute; right: 6px; top: 50%; margin-top: -11px; width: 22px; height: 22px; padding: 0; color: var(--ink-faint); background: var(--row-hover); visibility: hidden; }
 .proj-line.parent .proj-add { right: 30px; }
 .proj-line:is(:hover, :focus-within) .proj-add { visibility: visible; }
+.proj-line:is(:hover, :focus-within) .proj .count { visibility: hidden; }
 .proj-add svg { width: 14px; height: 14px; }
 .proj-new { display: flex; align-items: center; gap: 6px; }
 .proj-new-input { flex: 1; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 14px; background: var(--surface); font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink); }
@@ -649,14 +651,14 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 30; max-width: 280px; padding: 6px 12px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px var(--shadow-drag); font-size: calc(13px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .task.tall .chips .parent { display: block; flex: 0 1 auto; min-width: 0; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
 
-:is(#todo-detail, .orca-todo-detail) { display: flex; flex-wrap: nowrap; min-height: 100%; box-sizing: border-box; }
-:is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 1 1 320px; min-width: 0; padding: 8px 16px 32px; box-sizing: border-box; }
-:is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 0 0 220px; box-sizing: border-box; padding: 4px 16px 32px; border-left: 1px solid var(--line); }
+#todo-detail { display: flex; flex-wrap: nowrap; min-height: 100%; box-sizing: border-box; }
+#todo-detail > .detail-main { flex: 1 1 320px; min-width: 0; padding: 8px 16px 32px; box-sizing: border-box; }
+#todo-detail > .detail-side { flex: 0 0 220px; box-sizing: border-box; padding: 4px 16px 32px; border-left: 1px solid var(--line); }
 .detail-side { background: var(--bar); }
 @container (max-width: 555.99px) {
-  :is(#todo-detail, .orca-todo-detail) { flex-direction: column; }
-  :is(#todo-detail, .orca-todo-detail) > .detail-main { flex: 0 0 auto; }
-  :is(#todo-detail, .orca-todo-detail) > .detail-side { flex: 1 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+  #todo-detail { flex-direction: column; }
+  #todo-detail > .detail-main { flex: 0 0 auto; }
+  #todo-detail > .detail-side { flex: 1 0 auto; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
 }
 .priority-flag { color: var(--p, var(--priority-4)); }
 .priority-flag.p1 { --p: var(--priority-1); }
@@ -709,23 +711,23 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .reminder-pop button.reminder-add-btn { width: 100%; height: 30px; justify-content: center; border-radius: 15px; background: var(--accent); color: var(--on-accent); font-size: calc(13px * var(--fs)); }
 .reminder-pop button.reminder-add-btn:hover { opacity: 0.9; background: var(--accent); }
 /* A button may hold no checkbox, so the checkbox sits beside the button that opens the parent. */
-:is(#todo-detail, .orca-todo-detail) .parent-chip { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: calc(100% - 32px); margin: 0 0 4px 16px; padding: 3px 6px; border-radius: 8px; background: var(--hover); }
-:is(#todo-detail, .orca-todo-detail) .parent-chip:hover { background: var(--soft); }
-:is(#todo-detail, .orca-todo-detail) .parent-chip .check { width: 14px; height: 14px; flex: none; }
-:is(#todo-detail, .orca-todo-detail) .parent-chip .check:hover::after, :is(#todo-detail, .orca-todo-detail) .parent-chip .check:checked::after { width: 4px; height: 6px; margin-top: -1px; }
-:is(#todo-detail, .orca-todo-detail) .parent-link { display: flex; flex: none; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: calc(12px * var(--fs)); text-align: left; cursor: pointer; }
-:is(#todo-detail, .orca-todo-detail) .parent-link:focus-visible { outline: 2px solid var(--accent); }
-:is(#todo-detail, .orca-todo-detail) .parent-link svg { width: 14px; height: 14px; flex: none; }
+#todo-detail .parent-chip { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: calc(100% - 32px); margin: 0 0 4px 16px; padding: 3px 6px; border-radius: 8px; background: var(--hover); }
+#todo-detail .parent-chip:hover { background: var(--soft); }
+#todo-detail .parent-chip .check { width: 14px; height: 14px; flex: none; }
+#todo-detail .parent-chip .check:hover::after, #todo-detail .parent-chip .check:checked::after { width: 4px; height: 6px; margin-top: -1px; }
+#todo-detail .parent-link { display: flex; flex: none; align-items: center; gap: 6px; margin: 0; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: calc(12px * var(--fs)); text-align: left; cursor: pointer; }
+#todo-detail .parent-link:focus-visible { outline: 2px solid var(--accent); }
+#todo-detail .parent-link svg { width: 14px; height: 14px; flex: none; }
 .parent-link .pl-label { flex: none; color: var(--muted); }
-:is(#todo-detail, .orca-todo-detail) .parent-name { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; color: var(--ink-soft); font-size: calc(12px * var(--fs)); }
+#todo-detail .parent-name { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; color: var(--ink-soft); font-size: calc(12px * var(--fs)); }
 .parent-name .pl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
-:is(#todo-detail, .orca-todo-detail) .parent-desc { margin: 0 16px 4px; padding: 6px 8px; border-radius: 8px; background: var(--hover); }
-:is(#todo-detail, .orca-todo-detail) .parent-desc-text { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--ink-soft); font-size: calc(12px * var(--fs)); line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-:is(#todo-detail, .orca-todo-detail) .head { display: flex; gap: 14px; align-items: flex-start; padding: 4px 16px 0; }
-:is(#todo-detail, .orca-todo-detail) .head .check { margin-top: 4px; }
-:is(#todo-detail, .orca-todo-detail) .name, #todo-draft .name { flex: 1; min-width: 0; box-sizing: border-box; margin: 0; font-size: calc(18px * var(--fs)); font-weight: bold; border: 0; padding: 2px 4px; border-radius: 6px; font-family: inherit; line-height: 1.3; resize: none; overflow: hidden; overflow-wrap: anywhere; }
-:is(#todo-detail, .orca-todo-detail) .name:hover, #todo-draft .name:hover { background: var(--hover); }
-:is(#todo-detail, .orca-todo-detail) .name:focus, #todo-draft .name:focus { outline: 2px solid var(--accent); background: var(--surface); }
+#todo-detail .parent-desc { margin: 0 16px 4px; padding: 6px 8px; border-radius: 8px; background: var(--hover); }
+#todo-detail .parent-desc-text { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--ink-soft); font-size: calc(12px * var(--fs)); line-height: 1.6; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#todo-detail .head { display: flex; gap: 14px; align-items: flex-start; padding: 4px 16px 0; }
+#todo-detail .head .check { margin-top: 4px; }
+#todo-detail .name, #todo-draft .name { flex: 1; min-width: 0; box-sizing: border-box; margin: 0; font-size: calc(18px * var(--fs)); font-weight: bold; border: 0; padding: 2px 4px; border-radius: 6px; font-family: inherit; line-height: 1.3; resize: none; overflow: hidden; overflow-wrap: anywhere; }
+#todo-detail .name:hover, #todo-draft .name:hover { background: var(--hover); }
+#todo-detail .name:focus, #todo-draft .name:focus { outline: 2px solid var(--accent); background: var(--surface); }
 .chip-input { box-sizing: border-box; height: 28px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 14px; font: inherit; font-size: calc(12px * var(--fs)); }
 .due-pop { gap: 8px; padding: 10px; width: 280px; }
 .due-pop .chip-input { width: 100%; height: 34px; border-radius: 17px; font-size: calc(14px * var(--fs)); }
@@ -746,40 +748,40 @@ body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-sel
 .due-time-select { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(13px * var(--fs)); cursor: pointer; }
 .due-time-select:focus-visible { outline: 2px solid var(--accent); border-color: transparent; }
 .chip-input:focus { outline: none; }
-:is(#todo-detail, .orca-todo-detail) .desc-wrap { position: relative; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
-:is(#todo-detail, .orca-todo-detail) .desc { box-sizing: border-box; padding: 8px; border-radius: 8px; color: var(--ink-body); line-height: 1.6; overflow-wrap: anywhere; cursor: text; user-select: text; -webkit-user-select: text; }
-:is(#todo-detail, .orca-todo-detail) .desc-wrap.copyable .desc { padding-right: 40px; }
-:is(#todo-detail, .orca-todo-detail) .desc-copy { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; user-select: none; -webkit-user-select: none; }
-:is(#todo-detail, .orca-todo-detail) .desc-copy svg { width: 16px; height: 16px; }
-:is(#todo-detail, .orca-todo-detail) .desc-wrap:not(:hover):not(:focus-within) .desc-copy { visibility: hidden; }
-:is(#todo-detail, .orca-todo-detail) .md > :first-child { margin-top: 0; }
-:is(#todo-detail, .orca-todo-detail) .md > :last-child { margin-bottom: 0; }
-:is(#todo-detail, .orca-todo-detail) .md p, :is(#todo-detail, .orca-todo-detail) .md ul, :is(#todo-detail, .orca-todo-detail) .md ol, :is(#todo-detail, .orca-todo-detail) .md pre, :is(#todo-detail, .orca-todo-detail) .md blockquote { margin: 0 0 8px; }
-:is(#todo-detail, .orca-todo-detail) .md h1, :is(#todo-detail, .orca-todo-detail) .md h2, :is(#todo-detail, .orca-todo-detail) .md h3 { margin: 12px 0 6px; font-size: calc(15px * var(--fs)); }
-:is(#todo-detail, .orca-todo-detail) .md ul { list-style: disc; }
-:is(#todo-detail, .orca-todo-detail) .md ul, :is(#todo-detail, .orca-todo-detail) .md ol { padding-left: 22px; }
-:is(#todo-detail, .orca-todo-detail) .md a { color: var(--accent); }
-:is(#todo-detail, .orca-todo-detail) .md code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
-:is(#todo-detail, .orca-todo-detail) .md pre { padding: 8px 10px; border: 1px solid var(--code-line); border-radius: 6px; background: var(--code); overflow-x: auto; }
-:is(#todo-detail, .orca-todo-detail) .md pre code { padding: 0; background: none; }
-:is(#todo-detail, .orca-todo-detail) .md blockquote { padding-left: 10px; border-left: 3px solid var(--chip-line); color: var(--ink-subtle); }
-:is(#todo-detail, .orca-todo-detail) .md table { margin: 0 0 8px; border-collapse: collapse; }
-:is(#todo-detail, .orca-todo-detail) .md th, :is(#todo-detail, .orca-todo-detail) .md td { padding: 4px 8px; border: 1px solid var(--chip-line); }
+#todo-detail .desc-wrap { position: relative; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
+#todo-detail .desc { box-sizing: border-box; padding: 8px; border-radius: 8px; color: var(--ink-body); line-height: 1.6; overflow-wrap: anywhere; cursor: text; user-select: text; -webkit-user-select: text; }
+#todo-detail .desc-wrap.copyable .desc { padding-right: 40px; }
+#todo-detail .desc-copy { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; user-select: none; -webkit-user-select: none; }
+#todo-detail .desc-copy svg { width: 16px; height: 16px; }
+#todo-detail .desc-wrap:not(:hover):not(:focus-within) .desc-copy { visibility: hidden; }
+#todo-detail .md > :first-child { margin-top: 0; }
+#todo-detail .md > :last-child { margin-bottom: 0; }
+#todo-detail .md p, #todo-detail .md ul, #todo-detail .md ol, #todo-detail .md pre, #todo-detail .md blockquote { margin: 0 0 8px; }
+#todo-detail .md h1, #todo-detail .md h2, #todo-detail .md h3 { margin: 12px 0 6px; font-size: calc(15px * var(--fs)); }
+#todo-detail .md ul { list-style: disc; }
+#todo-detail .md ul, #todo-detail .md ol { padding-left: 22px; }
+#todo-detail .md a { color: var(--accent); }
+#todo-detail .md code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
+#todo-detail .md pre { padding: 8px 10px; border: 1px solid var(--code-line); border-radius: 6px; background: var(--code); overflow-x: auto; }
+#todo-detail .md pre code { padding: 0; background: none; }
+#todo-detail .md blockquote { padding-left: 10px; border-left: 3px solid var(--chip-line); color: var(--ink-subtle); }
+#todo-detail .md table { margin: 0 0 8px; border-collapse: collapse; }
+#todo-detail .md th, #todo-detail .md td { padding: 4px 8px; border: 1px solid var(--chip-line); }
 /* FOLD_LINES in ts/todo-detail.ts sets the max-height that cuts the description at its 10th line. */
-:is(#todo-detail, .orca-todo-detail) .desc.folded { overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
-:is(#todo-detail, .orca-todo-detail) .desc-fold { height: auto; margin-top: 4px; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: var(--accent); font: inherit; font-size: calc(13px * var(--fs)); }
-:is(#todo-detail, .orca-todo-detail) .desc-fold:hover { background: var(--hover); }
-:is(#todo-detail, .orca-todo-detail) .desc-fold:focus-visible { outline: 2px solid var(--accent); }
+#todo-detail .desc.folded { overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent); }
+#todo-detail .desc-fold { height: auto; margin-top: 4px; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: var(--accent); font: inherit; font-size: calc(13px * var(--fs)); }
+#todo-detail .desc-fold:hover { background: var(--hover); }
+#todo-detail .desc-fold:focus-visible { outline: 2px solid var(--accent); }
 /* Not while the fold button is hovered: the highlight says that a press on the text edits it. */
-:is(#todo-detail, .orca-todo-detail) .desc-wrap:hover:not(:has(.desc-fold:hover)) .desc { background: var(--hover); }
-:is(#todo-detail, .orca-todo-detail) .desc:focus-visible { outline: 2px solid var(--accent); }
-:is(#todo-detail, .orca-todo-detail) .desc.empty { color: var(--ink-placeholder); }
-:is(#todo-detail, .orca-todo-detail) .desc-edit { display: block; box-sizing: border-box; width: calc(100% - 66px); margin: 8px 16px 0 46px; min-height: 96px; padding: 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accent); font: inherit; color: var(--ink-body); line-height: 1.6; resize: none; overflow: hidden; }
-:is(#todo-detail, .orca-todo-detail) .desc-actions { display: flex; justify-content: flex-end; gap: 8px; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
+#todo-detail .desc-wrap:hover:not(:has(.desc-fold:hover)) .desc { background: var(--hover); }
+#todo-detail .desc:focus-visible { outline: 2px solid var(--accent); }
+#todo-detail .desc.empty { color: var(--ink-placeholder); }
+#todo-detail .desc-edit { display: block; box-sizing: border-box; width: calc(100% - 66px); margin: 8px 16px 0 46px; min-height: 96px; padding: 8px; border: 0; border-radius: 8px; outline: 2px solid var(--accent); font: inherit; color: var(--ink-body); line-height: 1.6; resize: none; overflow: hidden; }
+#todo-detail .desc-actions { display: flex; justify-content: flex-end; gap: 8px; width: calc(100% - 66px); margin: 8px 16px 0 46px; }
 .section-title { display: flex; align-items: center; gap: 8px; margin: 24px 16px 4px 50px; font-size: calc(12px * var(--fs)); color: var(--ink-faint); }
 .section-title .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .section-title .bar i { display: block; height: 100%; background: var(--accent); }
-:is(#todo-detail, .orca-todo-detail) .subs .task, .add-sub { margin-left: 34px; }
+#todo-detail .subs .task, .add-sub { margin-left: 34px; }
 .task.creating .spin { justify-self: center; }
 .task.creating .t { color: var(--muted); }
 .task.creating .creating-label { color: var(--ink-subtle); font-size: calc(12px * var(--fs)); padding-right: 8px; }
@@ -1472,7 +1474,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-rail-btn { flex: none; width: 32px; height: 32px; color: var(--ink-soft); }
 .orca-rail-btn svg { width: 20px; height: 20px; }
 .orca-rail-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
-.menu-todo-off #orca-rail-mode-todo { display: none; }
 #orca-history { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); }
 #orca-history-list, #orca-history-files { min-height: 0; overflow: auto; padding: 4px 4px 8px; }
 #orca-history-files { border-top: 1px solid var(--line); }
@@ -1497,7 +1498,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-hfile-add { color: var(--ins); }
 .orca-hfile-del { color: var(--del); }
 #orca-server { flex: 1; min-height: 0; overflow: auto; }
-#orca-database { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 4px; }
 #orca-jira { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #orca-jira-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
 #orca-jira-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); color: inherit; }
@@ -1596,19 +1596,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-jira-new-select, .orca-jira-new-summary { box-sizing: border-box; width: 100%; min-width: 0; height: 30px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 15px; background: var(--surface); font: inherit; font-size: calc(13px * var(--fs)); color: inherit; }
 .orca-jira-new-select:disabled, .orca-jira-new-summary:disabled { opacity: 0.6; }
 .orca-jira-new .orca-jira-edit-bar { margin-top: 0; }
-/* A-49: the rules of #todo-detail apply to .orca-todo-detail. */
-#orca-todo { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#orca-todo-bar { flex: none; display: flex; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
-#orca-todo-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); }
-#orca-todo-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 4px 8px; }
-.orca-todo-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; font-size: calc(12.5px * var(--fs)); cursor: pointer; }
-.orca-todo-row:hover { background: var(--hover); }
-.orca-todo-name { min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.orca-todo-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
-.orca-todo-due { color: var(--muted); font-size: calc(11.5px * var(--fs)); }
-.orca-todo-due.over { color: var(--danger); }
-.orca-todo-tab { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0; background: var(--surface); container-type: inline-size; }
-.orca-todo-tab ul { list-style: none; margin: 0; padding: 0; }
 .orca-definition { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-definition-head { gap: 6px; font-size: calc(13px * var(--fs)); }
 .orca-def-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--editor-family, ui-monospace, Menlo, monospace); font-weight: 600; }
@@ -2348,15 +2335,10 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-dot[data-state="connecting"] { background: var(--agent-working); }
 .database-note { margin: 0; padding: 2px 8px 2px calc(26px + var(--depth, 0) * 16px); font-size: calc(12px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
 .database-head { margin: 0; padding: 4px 10px 2px; font-size: calc(11px * var(--fs)); letter-spacing: .06em; color: var(--muted); }
-.database-fav { gap: 6px; padding-left: 10px; }
-.database-fav .database-name { flex: none; max-width: 60%; }
-.database-sub { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--fs)); color: var(--muted); }
-.database-star { flex: none; margin-left: auto; font-size: calc(13px * var(--fs)); line-height: 1; color: var(--agent-working); }
-.database-fav .database-star { margin-left: 0; }
 .database-sep { height: 1px; margin: 6px 8px; background: var(--line); }
-#database-work, .orca-database-tab { padding: 16px 24px; font-size: calc(13px * var(--fs)); }
+#database-work { padding: 16px 24px; font-size: calc(13px * var(--fs)); }
 .database-work-title { margin: 0 0 12px; font-size: calc(15px * var(--fs)); overflow-wrap: anywhere; }
-#database-work .database-note, .orca-database-tab .database-note { padding: 0; }
+#database-work .database-note { padding: 0; }
 .database-tables { width: 100%; border-collapse: collapse; }
 .database-tables th, .database-tables td { padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .database-tables th { color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: normal; border-top: 1px solid var(--line); }
@@ -2364,8 +2346,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-tables tbody tr:hover { background: var(--hover); }
 .database-tables tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .database-tables .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#database-work.database-fill, .orca-database-tab.database-fill { display: flex; flex-direction: column; }
-.orca-database-tab { flex: 1; min-height: 0; overflow: auto; }
+#database-work.database-fill { display: flex; flex-direction: column; }
 .database-tabs { flex: none; display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .database-tab { height: 32px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: transparent; font: inherit; color: var(--muted); cursor: pointer; }
 .database-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: inherit; font-weight: 600; }

@@ -23,7 +23,6 @@ import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import type { DatabaseRecords } from "./bindings/DatabaseRecords";
 import type { DatabaseCsvSaved } from "./bindings/DatabaseCsvSaved";
 import type { DatabaseSqlRun } from "./bindings/DatabaseSqlRun";
-import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { ProjectGroup } from "./bindings/ProjectGroup";
@@ -517,7 +516,7 @@ export interface Commands {
   orca_popout_main: { args: { channel: unknown }; result: PopoutTab[] };
   orca_popout_update: { args: { was: string; tab: PopoutTab }; result: null };
   orca_popout_reload_preview: { args: { tab: string; replyTerminal: string | null }; result: null };
-  // A-49, T-11: the Todo screen has read the tasks; Rust tells the page of every window but a mail thread's (`PopoutPage` `todoRead`), which reads what that read kept.
+  // T-11: the Todo screen has read the tasks; Rust tells the page of every window of a task (`PopoutPage` `todoRead`), which reads what that read kept.
   orca_popout_todo_read: { args: undefined; result: null };
   orca_popout_attach: { args: { channel: unknown }; result: PopoutTab };
   orca_popout_pin: { args: { pinned: boolean }; result: null };
@@ -526,19 +525,14 @@ export interface Commands {
   orca_popout_close: { args: undefined; result: null };
   orca_popout_definition: { args: { query: PopoutDefinition }; result: null };
   orca_popout_place: { args: { path: string; outside: boolean; line: number; character: number }; result: null };
-  orca_popout_lost: { args: { connection: string; error: string }; result: null };
   orca_popout_open_file: { args: { path: string; relative: string }; result: null };
   orca_popout_open_diff: { args: { path: string; relative: string; commit: PopoutCommit | null }; result: null };
   orca_popout_branch_switched: { args: { path: string; branch: string }; result: null };
   orca_popout_worktree_picked: { args: { path: string; name: string; gitBranch: string }; result: null };
   orca_popout_files_deleted: { args: { path: string; deleted: OrcaDeleteEntry[] }; result: null };
   orca_popout_file_moved: { args: { path: string; from: string; to: string }; result: null };
-  orca_popout_open_database_table: { args: { connection: string; name: string; database: string; table: string }; result: null };
-  orca_popout_open_database_query: { args: { connection: string; name: string; database: string }; result: null };
-  orca_popout_database_gone: { args: { connection: string }; result: null };
   orca_popout_open_jira: { args: { key: string; boardId: number }; result: null };
   orca_popout_open_jira_new: { args: { boardId: number; sprintId: number | null }; result: null };
-  orca_popout_open_todo: { args: { id: string }; result: null };
   orca_popout_group_edit: { args: { name: string; color: string }; result: null };
   orca_popout_rail_set: { args: { top: string[]; bottom: string[] }; result: null };
   orca_popout_lsp_changed: { args: { target: string | null; project: string }; result: null };
@@ -696,8 +690,6 @@ export interface Commands {
   // D-6 (#1438): writes the rows of the one statement `sql` (the text of the last run, with one statement only) to a CSV file, every row and every character: Rust opens the save dialog, runs the statement in `database` of the open connection `id` and writes the rows as they come to a temporary file that it renames onto the place chosen. `null` when the dialog is cancelled (nothing is run).
   database_sql_csv: { args: { id: string; database: string; sql: string }; result: DatabaseCsvSaved | null };
   database_disconnect: { args: { id: string }; result: null };
-  database_favorites: { args: { environment: string | null; project: string }; result: DatabaseFavorite[] };
-  database_favorite_set: { args: { environment: string | null; project: string; connection: string; database: string; table: string; on: boolean }; result: DatabaseFavorite[] };
   database_connections: { args: undefined; result: string[] };
   // A-56 (#1899, #1900): the labels of the projects of the development screen, of this machine and of every saved environment (read from this Mac's settings only, never from Orca).
   project_labels: { args: undefined; result: ProjectLabel[] };
