@@ -17,6 +17,7 @@ export interface PopoutHost {
   close: (project: string, tab: string) => Promise<boolean>;
   reopen: (entry: PopoutTab) => void;
   returnGroup?: (entry: PopoutTab, select: boolean) => void;
+  endGroup?: (entry: PopoutTab) => void;
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
   lost: (connection: string, error: string) => void;
@@ -189,7 +190,9 @@ async function act(action: PopoutAction) {
     if (action.kind !== "close" && action.kind !== "restore") return;
     windows.delete(action.tab);
     await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
-    host.returnGroup?.(entry, action.kind === "restore");
+    // The window's page asked the owner first (A-46): the red button ends the group, and only the restore returns its tab.
+    if (action.kind === "close") host.endGroup?.(entry);
+    else host.returnGroup?.(entry, true);
     host.changed();
     return;
   }

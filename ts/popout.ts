@@ -1,6 +1,6 @@
 // A-46: a page of its own, since `index.html` would start every screen again and answer the questions of the screen bridge twice.
 // It loads only what draws a terminal, and the window has no permission of its own: what it does goes through the commands `orca_popout_*`.
-// The red button is not handled here: Rust stops it and asks the Orca screen to close the tab, except for a file, whose text and save this page holds.
+// The red button is not handled here: Rust stops it and asks the Orca screen to close the tab, except for a file, whose text and save this page holds, and a group, which asks the owner here first (end, return to the screen, or stay).
 // A file is read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock, because the watch of the disk belongs to the Orca screen.
 // A place that a definition tab opens (A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -34,7 +34,7 @@ import { initLsp } from "./orca-lsp.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { drawOrcaTodoList, initOrcaTodo, orcaTodoShown, syncOrcaTodo } from "./orca-todo.js";
 import { showMail } from "./mail-window.js";
-import { cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { askEndGroup, cleanupGroup, closeGroupDatabaseConnection, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDatabaseQuery, openGroupDatabaseTable, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, openGroupTodo, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { todoState } from "./todo-data.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -321,7 +321,12 @@ async function drawLook() {
 
 async function closeWindow() {
   if (current?.content.kind === "file" && !(await closeFile(current.tab))) return;
-  if (current?.content.kind === "group" && !(await cleanupGroup())) return;
+  if (current?.content.kind === "group") {
+    const answer = await askEndGroup();
+    if (answer === "cancel") return;
+    if (answer === "restore") return restore();
+    if (!(await cleanupGroup())) return;
+  }
   invoke("orca_popout_close").catch(fail);
 }
 

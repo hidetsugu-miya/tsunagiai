@@ -926,6 +926,56 @@ export function discardGroupFiles(target: string | null, project: string, path: 
   if (discardFiles(target, project, path, relative, folder)) draw();
 }
 
+export type GroupEnd = "cancel" | "restore" | "end";
+
+let endDialog: HTMLElement | null = null;
+
+// A-46: asked when the red button is pressed. A second press while it is open does nothing, so one answer acts once.
+export function askEndGroup(): Promise<GroupEnd> {
+  if (endDialog !== null || groupTab === null) return Promise.resolve("cancel");
+  const { groupName, projects: refs } = groupTab.content;
+  const name = groupName ?? groupTab.title;
+  return new Promise((resolve) => {
+    const backdrop = tag("div", "preview-reply-modal");
+    const pop = tag("div", "pop pop-confirm preview-reply-dialog");
+    pop.setAttribute("role", "alertdialog");
+    pop.setAttribute("aria-modal", "true");
+    pop.setAttribute("aria-label", "グループの終了の確認");
+    const list = tag("ul", "pop-lost");
+    for (const ref of refs) list.append(tag("li", "", projectNameOf(ref)));
+    const cancel = tag("button", "text-btn group-end-cancel", "キャンセル");
+    const back = tag("button", "text-btn group-end-restore", "本体に戻す");
+    const end = tag("button", "text-btn danger group-end-confirm", "終了");
+    cancel.type = back.type = end.type = "button";
+    const actions = tag("div", "popup-actions");
+    actions.append(cancel, back, end);
+    pop.append(tag("h3", "", `${name} を終了しますか？`), list, actions);
+    backdrop.append(pop);
+    const finish = (answer: GroupEnd) => {
+      document.removeEventListener("keydown", onKey, true);
+      backdrop.remove();
+      endDialog = null;
+      resolve(answer);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish("cancel");
+    };
+    cancel.onclick = () => finish("cancel");
+    back.onclick = () => finish("restore");
+    end.onclick = () => finish("end");
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) finish("cancel");
+    };
+    endDialog = backdrop;
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(backdrop);
+    cancel.focus();
+  });
+}
+
 export async function cleanupGroup(): Promise<boolean> {
   if (groupTab === null) return true;
   follow = null;
