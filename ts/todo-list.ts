@@ -4,17 +4,30 @@ import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { ARCHIVE_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
+import { currentScreen, setScreen } from "./nav.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
 import { canMoveUnder, dueLabel, editingField, inboxOf, isDueToday, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
-import { archiveProject, deleteProject, moveProject, moveTask, moveUnder, placeTask, saveTask, setTaskDone } from "./todo-write.js";
-import { openTodoTab, renderTodo, todoMode } from "./todo.js";
+import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, saveTask, setTaskDone } from "./todo-write.js";
+import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
 import { showFailure } from "./error-card.js";
+
+function openView(view: string) {
+  const open = () => {
+    todoState.view = view;
+    // The tabs stay (T-10).
+    clearSearch();
+    renderTodo();
+  };
+  // The list is in the left menu, so the press may come from another screen (T-1).
+  if (currentScreen() === "todo") open();
+  else setScreen("todo", undefined, open);
+}
 
 function projectButton(view: string, icon: string, name: string, count: number) {
   const b = tag("button", "proj");
@@ -27,13 +40,107 @@ function projectButton(view: string, icon: string, name: string, count: number) 
     b.append(dot);
   }
   b.append(tag("span", "name", name), tag("span", "count", String(count)));
-  b.onclick = () => {
-    todoState.view = view;
-    // The tabs stay (T-10).
-    clearSearch();
-    renderTodo();
-  };
+  b.onclick = () => openView(view);
   return b;
+}
+
+// T-8: the row that takes the name of the project to make, under `parentId` (null: at the end of the top level). One at a time.
+// The row is kept across the redraws, which a refresh makes, so that the text and the focus stay.
+interface ProjectDraft {
+  parentId: string | null;
+  row: HTMLElement;
+  input: HTMLInputElement;
+  add: HTMLButtonElement;
+  busy: boolean;
+}
+let draft: ProjectDraft | null = null;
+
+// Not while the project is being made: the answer closes the row or gives it back.
+const pressedOutside = (e: PointerEvent) => {
+  if (draft && !draft.busy && !draft.row.contains(e.target as Node)) closeDraft();
+};
+
+function closeDraft() {
+  document.removeEventListener("pointerdown", pressedOutside, true);
+  draft?.row.remove();
+  draft = null;
+}
+
+// The list of the left menu is drawn from the data of the Todo screen, which is read again only while that screen is shown.
+// The reload that the write schedules is cancelled, or it would drop this one.
+async function showCreated(id: string) {
+  const reload = async () => {
+    cancelTodoReload();
+    await loadTodo(false, false);
+    if (projectOf(id)) openView(id);
+  };
+  // setScreen does not switch while the question of D-10 is shown, so the reload waits for its onDone.
+  if (currentScreen() !== "todo") setScreen("todo", undefined, () => void reload());
+  else await reload();
+}
+
+async function makeProject(d: ProjectDraft) {
+  const name = d.input.value.trim();
+  if (!name || d.busy) return;
+  d.busy = true;
+  d.add.disabled = true;
+  let failed = false;
+  const created = await addProject(name, d.parentId, d.input, (e) => {
+    failed = true;
+    showFailure("todo-write", e);
+  });
+  d.busy = false;
+  if (draft !== d) return;
+  if (failed) {
+    d.add.disabled = !d.input.value.trim();
+    d.input.focus();
+    return;
+  }
+  closeDraft();
+  if (created) await showCreated(created.id);
+}
+
+function openDraft(parentId: string | null) {
+  if (draft?.parentId === parentId) {
+    draft.input.focus();
+    return;
+  }
+  closeDraft();
+  // The parent opens first, so that the row shows.
+  if (parentId !== null) todoState.closedProjects.delete(parentId);
+  const input = tag("input", "proj-new-input");
+  input.setAttribute("aria-label", "プロジェクトの名前");
+  const add = tag("button", "text-btn primary", "追加");
+  add.disabled = true;
+  const d: ProjectDraft = { parentId, row: tag("div", "proj-new"), input, add, busy: false };
+  d.row.append(input, add);
+  input.oninput = () => (add.disabled = d.busy || !input.value.trim());
+  input.onkeydown = (e) => {
+    if (composing(e)) return;
+    if (e.key === "Enter") void makeProject(d);
+    else if (e.key === "Escape" && !d.busy) closeDraft();
+  };
+  add.onclick = () => void makeProject(d);
+  draft = d;
+  document.addEventListener("pointerdown", pressedOutside, true);
+  renderProjects();
+  input.focus();
+}
+
+// Puts the row of the draft in `lines`, after the last row under its parent. A parent that has no row (gone, or under a closed project) takes the draft with it.
+function placeDraft(lines: HTMLElement[], under: Map<string, string>) {
+  if (!draft) return;
+  const { parentId, row } = draft;
+  let at = lines.length - 1;
+  if (parentId !== null) {
+    const parent = todoState.projectById.get(parentId);
+    at = -1;
+    for (const [i, line] of lines.entries()) if (line.dataset.project === parentId || line.dataset.under?.split(" ").includes(parentId)) at = i;
+    if (!parent || at < 0) return closeDraft();
+    row.dataset.under = `${under.get(parentId) ?? ""} ${parentId}`.trim();
+  } else row.dataset.under = "";
+  row.style.paddingLeft = `${(parentId === null ? 0 : todoState.projectById.get(parentId)!.depth + 1) * 16}px`;
+  lines.splice(at + 1, 0, row);
 }
 
 function movePlaces(p: ProjectItem) {
@@ -52,7 +159,7 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
     [
       { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
       { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
-      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#projects .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
+      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#left-todo-cards .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
     ],
     { at },
   );
@@ -82,18 +189,19 @@ export function renderProjects() {
     if (p === inbox) continue;
     const line = tag("div", "proj-line");
     line.dataset.under = under.get(p.id);
+    line.dataset.project = p.id;
     line.style.paddingLeft = `${p.depth * 16}px`;
     const button = projectButton(p.id, p.color, p.name, counts.get(p.id) ?? 0);
     button.oncontextmenu = (e) => openProjectActions(button, p, e);
     projectDrag(button, line, p);
-    line.append(button);
+    line.append(button, addSub(p));
     if (parents.has(p.id)) {
       line.classList.add("parent");
       const closed = todoState.closedProjects.has(p.id);
       line.append(
         toggleButton(p.id, closed ? "サブプロジェクトを開く" : "サブプロジェクトを閉じる", !closed, () =>
           toggleNested(
-            $("projects"),
+            $("left-todo-cards"),
             p.id,
             closed,
             () => (closed ? todoState.closedProjects.delete(p.id) : todoState.closedProjects.add(p.id)),
@@ -104,14 +212,33 @@ export function renderProjects() {
     }
     lines.push(line);
   }
-  // The button that closes the list (A-23) is the list's first child and stays.
-  $("projects").replaceChildren(
-    ...$("projects").querySelectorAll(":scope > .list-toggle"),
+  placeDraft(lines, under);
+  const focused = draft?.row.contains(document.activeElement);
+  $("left-todo-cards").replaceChildren(
     projectButton("inbox", INBOX_SVG, "インボックス", counts.get(inbox?.id as string) ?? 0),
     projectButton("today", DAY_SVG, "今日", today),
     tag("h3", "", "プロジェクト"),
     ...lines,
+    addTop(),
   );
+  if (focused) draft!.input.focus();
+}
+
+// Shown while the pointer or the focus is on the row (the CSS); the inbox has no row to put it on.
+function addSub(p: ProjectItem) {
+  const b = tag("button", "icon-btn proj-add");
+  b.setAttribute("aria-label", "サブプロジェクトを追加");
+  b.innerHTML = PLUS_SVG;
+  b.onclick = () => openDraft(p.id);
+  return b;
+}
+
+function addTop() {
+  const b = tag("button", "proj-add-top");
+  b.innerHTML = PLUS_SVG;
+  b.append(tag("span", "name", "プロジェクトを追加"));
+  b.onclick = () => openDraft(null);
+  return b;
 }
 
 // The chevron that opens or closes what is nested under a project or a task. It must not reach the row or button it sits on.
@@ -300,7 +427,7 @@ function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
 }
 
 function projectTarget(el: Element | null | undefined, t: TaskItem) {
-  const proj = el?.closest<HTMLElement>("#projects .proj");
+  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
   if (!proj) return undefined;
   return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
 }
@@ -460,9 +587,9 @@ export function gripOf(li: HTMLElement, t: TaskItem, root?: TaskItem) {
 }
 
 function projectDropTarget(el: Element | null | undefined, p: ProjectItem, places: Set<string>) {
-  const proj = el?.closest<HTMLElement>("#projects .proj");
+  const proj = el?.closest<HTMLElement>("#left-todo-cards .proj");
   if (proj) return places.has(proj.dataset.view!) ? proj : null;
-  return p.parentId === null ? null : (el?.closest<HTMLElement>("#projects h3") ?? null);
+  return p.parentId === null ? null : (el?.closest<HTMLElement>("#left-todo-cards h3") ?? null);
 }
 
 // The whole button is the handle, with no grip: the row has no room for one beside the name, the count and the toggle, and a press that moves less than 4px stays the click that opens the project.

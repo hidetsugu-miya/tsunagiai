@@ -181,6 +181,8 @@ export function reminderLabel(r: ReminderItem) {
 export function editingField() {
   if (todoState.dragging) return true;
   const a = document.activeElement as HTMLElement;
+  // The name of a project being made (T-8) is in the left menu, which a refresh draws again.
+  if (a.matches(".proj-new-input")) return true;
   // The window of a task (T-11) has no list.
   if ($("todo-list")?.contains(a)) return a.matches(".row-edit");
   return !!a.closest("#todo-detail, .orca-todo-detail") && a.matches("textarea, input:not([type=checkbox])") && ((a.dataset.field !== "sub" && a.dataset.field !== "comment") || (a as HTMLInputElement).value !== "");

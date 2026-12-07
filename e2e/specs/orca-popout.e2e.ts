@@ -1407,6 +1407,84 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
 
+    describe("the red button (A-46, #2261)", () => {
+      const DIALOG = '[role="alertdialog"]';
+      const openDialog = async (tab: PopoutTab = groupPopout()) => {
+        await openWindow(tab, claudeFixtures());
+        await expect($("#popout-name")).toHaveText(tab.title);
+        await sendPopoutClose();
+        await expect($(DIALOG)).toBeDisplayed();
+      };
+
+      it("asks before it ends the group, with the name, the projects and the three answers, and calls nothing yet", async () => {
+        const close = await mock("orca_popout_close", null);
+        const restore = await mock("orca_popout_restore", null);
+        await openDialog();
+        await expect($(`${DIALOG} h3`)).toHaveText("feature-dev を終了しますか？");
+        expect(await textsOf(`${DIALOG} li`)).toEqual(["example-app"]);
+        expect(await textsOf(`${DIALOG} button`)).toEqual(["キャンセル", "本体に戻す", "終了"]);
+        await expect($(`${DIALOG} .group-end-confirm`)).toHaveElementClass("danger");
+        await expect($(DIALOG)).toHaveAttribute("aria-modal", "true");
+        expect(await callsOf(close)).toEqual([]);
+        expect(await callsOf(restore)).toEqual([]);
+      });
+
+      it("shows no second dialog when the red button is pressed while one is open", async () => {
+        await openDialog();
+        await sendPopoutClose();
+        await sendPopoutClose();
+        expect(await count(DIALOG)).toBe(1);
+      });
+
+      it("keeps the window and calls nothing on キャンセル", async () => {
+        const close = await mock("orca_popout_close", null);
+        const restore = await mock("orca_popout_restore", null);
+        await openDialog();
+        await $(`${DIALOG} .group-end-cancel`).click();
+        await expect($(DIALOG)).not.toExist();
+        expect(await callsOf(close)).toEqual([]);
+        expect(await callsOf(restore)).toEqual([]);
+      });
+
+      it("keeps the window and calls nothing on Escape", async () => {
+        const close = await mock("orca_popout_close", null);
+        const restore = await mock("orca_popout_restore", null);
+        await openDialog();
+        await browser.keys("Escape");
+        await expect($(DIALOG)).not.toExist();
+        expect(await callsOf(close)).toEqual([]);
+        expect(await callsOf(restore)).toEqual([]);
+      });
+
+      it("puts the tab back on 本体に戻す, as the button of the header does", async () => {
+        const close = await mock("orca_popout_close", null);
+        const restore = await mock("orca_popout_restore", null);
+        await openDialog();
+        await $(`${DIALOG} .group-end-restore`).click();
+        expect(await waitForCalls(restore)).toHaveLength(1);
+        await expect($(DIALOG)).not.toExist();
+        expect(await callsOf(close)).toEqual([]);
+      });
+
+      it("asks the screen to end the group on 終了", async () => {
+        const close = await mock("orca_popout_close", null);
+        const restore = await mock("orca_popout_restore", null);
+        await openDialog();
+        await $(`${DIALOG} .group-end-confirm`).click();
+        expect(await waitForCalls(close)).toEqual([null]);
+        expect(await callsOf(restore)).toEqual([]);
+      });
+
+      it("asks the same way in the window of a single project, with the name of its tab", async () => {
+        const id = "solo:proj_example-app";
+        const close = await mock("orca_popout_close", null);
+        await openDialog({ ...groupPopout(), tab: id, project: "proj_example-app", title: "example-app", content: { kind: "group", groupId: id, groupName: null, color: null, projects: [{ environment: null, projectKey: "proj_example-app" }], streamed: [] } });
+        await expect($(`${DIALOG} h3`)).toHaveText("example-app を終了しますか？");
+        await $(`${DIALOG} .group-end-confirm`).click();
+        expect(await waitForCalls(close)).toEqual([null]);
+      });
+    });
+
     describe("the title of the window (A-46, #2159)", () => {
       const dispatchOnTitle = (type: string) =>
         browser.execute((once, t) => window.__e2e_once__(once) && document.getElementById("popout-title")!.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, button: t === "contextmenu" ? 2 : 0 })), onceId(), type);

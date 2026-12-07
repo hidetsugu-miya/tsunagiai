@@ -544,9 +544,9 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
 describe("sidebar: the button that closes a list (A-23)", () => {
   const shown = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".list-toggle")].filter((b) => b.offsetParent !== null).length);
 
-  it("shows the shared left-pane toggle on every screen, plus the screen's own toggle on calendar and Todo", async () => {
+  it("shows the shared left-pane toggle on every screen, plus the screen's own toggle on calendar only", async () => {
     await boot({ inbox: inbox(), calendar_week: weekOfToday(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
-    for (const nav of ["#nav-mail", "#nav-slack", "#nav-settings"]) {
+    for (const nav of ["#nav-mail", "#nav-slack", "#nav-settings", "#nav-todo"]) {
       await $(nav).click();
       await expect($(nav)).toHaveAttribute("aria-current", "page");
       expect(await shown()).toBe(1);
@@ -554,9 +554,6 @@ describe("sidebar: the button that closes a list (A-23)", () => {
     await $("#nav-calendar").click();
     await expect($("#nav-calendar")).toHaveAttribute("aria-current", "page");
     await expect($("#cal-bar-toggle")).toBeDisplayed();
-    expect(await shown()).toBe(2);
-    await $("#nav-todo").click();
-    await expect($("#projects-toggle")).toBeDisplayed();
     expect(await shown()).toBe(2);
   });
 });
@@ -657,10 +654,13 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
-    await expect($("#ai-usage .orca-dock-head svg")).toExist();
+    await expect($("#ai-usage .ai-head-toggle > svg")).toExist();
     expect(
-      await browser.execute(() => document.querySelector("#ai-usage .orca-dock-head svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
+      await browser.execute(() => document.querySelector("#ai-usage .ai-head-toggle > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
     ).toBe(true);
+    // The heading and each account open with a chevron that CSS turns, not with a character.
+    await expect($("#ai-usage .ai-head-toggle > .ai-fold svg")).toExist();
+    expect(await browser.execute(() => document.querySelectorAll("#ai-usage .ai-toggle > svg").length)).toBe(4);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
     expect(await drawn()).toEqual(["AI 使用量", "Claude@Example.com ●", "home@example.com", "only@example.com", "Antigravity"]);
@@ -944,6 +944,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     const head = $("#ai-usage .ai-head-toggle");
     await expect(head).toHaveAttribute("aria-expanded", "true");
+    await expect($("#ai-usage .ai-head-toggle .ai-fold svg")).toExist();
     await openAccounts("claude:u1");
     await tileOf("claude:u2").click();
     await expect($("#account-popup")).toBeDisplayed();

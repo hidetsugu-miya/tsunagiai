@@ -1,7 +1,6 @@
 import { CLOSE_SVG, SEARCH_SVG } from "../icons.js";
 
 export const todoHtml = `    <section id="todo" class="split-main side-off" hidden>
-      <aside id="projects"></aside>
       <div id="todo-work" class="split-main">
         <div id="todo-body">
           <header data-tauri-drag-region="deep">

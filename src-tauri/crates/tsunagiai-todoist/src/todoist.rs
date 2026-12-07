@@ -691,6 +691,34 @@ fn project_api_url(id: &str, action: Option<&str>) -> Result<String, String> {
     })
 }
 
+/// The body of `POST /projects`. `parent_id` is sent only for a sub-project. The name and the ID come from the frontend.
+fn add_project_body(name: &str, parent_id: Option<&str>) -> Result<Value, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("プロジェクト名を入力してください".into());
+    }
+    let mut body = json!({ "name": name });
+    if let Some(parent_id) = parent_id {
+        valid_id(parent_id, "プロジェクト ID")?;
+        body["parent_id"] = json!(parent_id);
+    }
+    Ok(body)
+}
+
+/// The reply of `POST /projects` as the screen's project. The reply has no depth, so a sub-project is given 1, which is exact under a top-level parent
+/// and short under a deeper one; the screen reads the list again after a change, which gives the true depth.
+fn created_project(reply: Value) -> Result<ProjectItem, String> {
+    let project: ApiProject = serde_json::from_value(reply).map_err(|e| e.to_string())?;
+    Ok(ProjectItem {
+        color: color_hex(&project.color).to_owned(),
+        depth: u32::from(project.parent_id.is_some()),
+        id: project.id,
+        name: project.name,
+        inbox: project.inbox_project,
+        parent_id: project.parent_id,
+    })
+}
+
 /// `/comments/{id}`. The ID comes from the frontend; Todoist's are alphanumeric, so anything else is refused.
 fn comment_api_url(id: &str) -> Result<String, String> {
     valid_id(id, "コメント ID")?;
@@ -3074,6 +3102,27 @@ pub async fn todoist_delete_project(
     let url = project_api_url(&id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(&dir, &state, command, Method::DELETE, &url, None).await?;
     Ok(done.map(|_| true))
+}
+
+/// Creates a project, under `parent_id` when it is given (T-8). Todoist refuses a tree that would be too deep; its refusal is the error. `None` means a token is needed.
+#[tauri::command]
+pub async fn todoist_add_project(
+    app: AppHandle,
+    state: State<'_, TodoistState>,
+    name: String,
+    parent_id: Option<String>,
+) -> Result<Option<ProjectItem>, String> {
+    let command = "todoist_add_project";
+    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let body = add_project_body(&name, parent_id.as_deref())
+        .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let Some(reply) = request(&dir, &state, command, Method::POST, "/projects", Some(body)).await?
+    else {
+        return Ok(None);
+    };
+    created_project(reply)
+        .map(Some)
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
 /// Todoist refuses a parent that is below the project, or a tree that would be too deep; its refusal is the error.
@@ -5813,6 +5862,74 @@ mod tests {
         assert!(update_comment_body(&format!(" {at_limit} ")).is_ok());
         let over = update_comment_body(&format!("{at_limit}あ"));
         assert!(over.unwrap_err().contains("15000"));
+    }
+
+    #[test]
+    fn an_add_project_body_trims_the_name_and_sends_the_parent_only_when_given() {
+        assert_eq!(
+            add_project_body("  買い物 \n", None).unwrap(),
+            json!({"name": "買い物"})
+        );
+        assert_eq!(
+            add_project_body("買い物", Some("p1")).unwrap(),
+            json!({"name": "買い物", "parent_id": "p1"})
+        );
+    }
+
+    #[test]
+    fn an_add_project_body_refuses_a_blank_name_and_a_bad_parent_id() {
+        assert_eq!(
+            add_project_body(" \n ", None),
+            Err("プロジェクト名を入力してください".to_owned())
+        );
+        assert!(add_project_body("買い物", Some("a/b")).is_err());
+        assert!(add_project_body("買い物", Some("")).is_err());
+    }
+
+    #[test]
+    fn a_created_project_takes_its_color_and_parent_from_the_reply() {
+        let top = created_project(json!({"id": "p1", "name": "買い物", "color": "berry_red", "parent_id": null, "inbox_project": false})).unwrap();
+        assert_eq!(top.id, "p1");
+        assert_eq!(top.name, "買い物");
+        assert_eq!(top.color, color_hex("berry_red"));
+        assert!(!top.inbox);
+        assert_eq!((top.parent_id, top.depth), (None, 0));
+        let sub = created_project(
+            json!({"id": "p2", "name": "食品", "color": "unknown", "parent_id": "p1"}),
+        )
+        .unwrap();
+        assert_eq!(sub.color, DEFAULT_COLOR);
+        assert_eq!((sub.parent_id.as_deref(), sub.depth), (Some("p1"), 1));
+        assert!(created_project(json!({"name": "id がない"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn adding_a_project_posts_json_to_projects_and_reads_the_created_project() {
+        let created =
+            json!({"id": "p9", "name": "買い物", "color": "berry_red", "parent_id": "p1"})
+                .to_string();
+        let (api_url, seen) = serve_api(vec![http_response("200 OK", &created)]).await;
+        let body = add_project_body("  買い物 ", Some("p1")).unwrap();
+        let reply = send_json_at(
+            &reqwest::Client::new(),
+            &api_url,
+            "tok123",
+            "todoist_add_project",
+            Method::POST,
+            "/projects",
+            Some(body),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let project = created_project(reply).unwrap();
+        assert_eq!(
+            (project.id.as_str(), project.parent_id.as_deref()),
+            ("p9", Some("p1"))
+        );
+        let requests = seen.await.unwrap();
+        assert!(requests[0].starts_with("POST /api/v1/projects "));
+        assert!(requests[0].ends_with(r#"{"name":"買い物","parent_id":"p1"}"#));
     }
 
     async fn serve_api(answers: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {

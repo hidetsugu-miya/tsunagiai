@@ -56,7 +56,7 @@ import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, t
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
-import { awayFile, awayFileIn, awayGroupForProject, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
+import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, initWorkTodoPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
 import { databaseIcon, definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon, todoIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -865,6 +865,13 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
       head.append(groupDot(group));
     }
     head.append(tag("span", "orca-active-group-name", name));
+    if (isGroupAway(id)) {
+      const away = tag("span", "orca-active-group-away");
+      away.setAttribute("role", "img");
+      away.setAttribute("aria-label", "別ウィンドウ");
+      away.innerHTML = POPOUT_SVG;
+      head.append(away);
+    }
     if (folded) {
       const working = items.filter((item) => item.tab.status === "working").length;
       const count = tag("span", "orca-active-group-count");
@@ -1000,7 +1007,7 @@ function drawFeed() {
   const sessions = activeSessions();
   if (listShown()) ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
@@ -2747,6 +2754,29 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
   if (tab.feature === undefined && tab.groupName !== null) deleteProjectGroup(tab.groupName).catch((e) => showFailure("orca", e));
 }
 
+// A-46: the red button of a group's window, once the owner agreed in the window, ends the group as the × of its tab does. The window is away already, so no pane holds the tab and no selection has to move off it.
+function endGroupWindow(entry: PopoutTab) {
+  if (entry.content.kind !== "group") return;
+  const { groupName, projects } = entry.content;
+  const id = entry.tab;
+  openProjects = openProjects.filter((p) => groupTabIdOf(groupOfProject(p.environment, p.projectKey)?.name ?? null, p.environment, p.projectKey) !== id);
+  unifiedTabOrder = unifiedTabOrder.filter((x) => x !== id);
+  lastProjectInGroup.delete(id);
+  if (groupName !== null) closedGroupTabs.add(id);
+  const selected = projectKey;
+  if (selected !== null) {
+    const place = projectPlace(selected);
+    if (projects.some((ref) => sameProject(ref, selected, place))) {
+      const next = groupTabs()[0];
+      projectKey = next !== undefined ? pickProjectOfGroupTab(next) : null;
+    }
+  }
+  persistSelection();
+  if (currentScreen() !== "settings") drawGroupPanes(allUnifiedTabs());
+  draw();
+  if (groupName !== null) deleteProjectGroup(groupName).catch((e) => showFailure("orca", e));
+}
+
 function renameGroupTabId(oldId: string, newId: string) {
   if (oldId === newId) return;
   rightTabIds = rightTabIds.map((id) => (id === oldId ? newId : id));
@@ -3837,6 +3867,8 @@ function toggleList() {
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
   document.body.classList.toggle("list-closed", !listOpen);
+  // The event notices of C-8 are drawn in the left pane while it is open and at the bottom right while it is closed (`ts/calendar-notice.ts`).
+  document.dispatchEvent(new Event("list-toggle"));
   drawListToggle($("orca-list-toggle"), listOpen);
   syncAppListToggle();
   draw();
@@ -3886,6 +3918,7 @@ export function initOrca() {
     close: closeWindowTab,
     reopen: reopenFile,
     returnGroup: returnGroupTab,
+    endGroup: endGroupWindow,
     definition: askPopoutDefinition,
     place: openPopoutPlace,
     lost: (id, error) => void lostConnection(id, error),

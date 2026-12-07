@@ -21,9 +21,9 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   </div>
   <div class="feat-body"><div id="left-calendar-cards"></div></div>
 </section>
-<section class="feat-toggle folded" data-screen="todo">
+<section class="feat-toggle" data-screen="todo">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="Todo を開く" aria-expanded="false">${CHEVRON_SVG}</button>
+    <button class="icon-btn feat-fold" type="button" aria-label="Todo を折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
     <button id="nav-todo" class="nav-item" type="button" aria-label="Todo">${TASK_SVG}<span class="nav-label">Todo</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-todo-cards"></div></div>

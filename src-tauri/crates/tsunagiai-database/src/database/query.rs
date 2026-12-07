@@ -1331,7 +1331,7 @@ pub async fn run(
     .await
 }
 
-/// The methods of the pushes that `tsunagiai-mcp --db-remote` sends. The hidden columns have no method: only this Mac's `tsunagiai-mcp` reads and writes them (D-11).
+/// The methods of the pushes that `tsunagiai-mcp` sends on the PC of a saved environment. The hidden columns have no method: only this Mac's `tsunagiai-mcp` reads and writes them (D-11).
 pub const PROFILES_METHOD: &str = "db.profiles";
 pub const QUERY_METHOD: &str = "db.query";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";

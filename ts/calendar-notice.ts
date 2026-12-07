@@ -3,10 +3,11 @@ import type { EventNotice } from "./bindings/EventNotice";
 import type { Week } from "./bindings/Week";
 import { accountList } from "./accounts.js";
 import { calendarFirstDay, openCalendarEvent } from "./calendar.js";
-import { tag } from "./dom.js";
+import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { card, logError } from "./error-card.js";
 import { addDays, hhmm, isoDate } from "./format.js";
+import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { setNavCount } from "./view.js";
@@ -27,7 +28,12 @@ let nextFor = "";
 let drawSeq = 0;
 const pressed = new Set<string>();
 let pressedLoaded: Promise<void> | null = null;
-const cards = new Map<string, { root: HTMLElement; when: HTMLElement; n: EventNotice }>();
+// A card is drawn in the calendar section of the left pane while the pane is open, and at the bottom right while it is closed (C-8).
+type Place = "left" | "float";
+type Shown = { root: HTMLElement; when: HTMLElement; n: EventNotice; at: Place };
+const cards = new Map<string, Shown>();
+
+const placeNow = (): Place => (document.body.classList.contains("list-closed") ? "float" : "left");
 
 function loadPressed(): Promise<void> {
   pressedLoaded ??= invoke("calendar_notices_pressed")
@@ -48,6 +54,8 @@ const leftText = ({ minutes, started }: EventNotice) => (!started ? `${minutes} 
 
 const whenText = (n: EventNotice) => `${leftText(n)} · ${hhmm(n.event.startMin)}–${hhmm(n.event.endMin)}`;
 
+const whenOf = ({ at }: { at: Place }, n: EventNotice) => (at === "left" ? leftText(n) : whenText(n));
+
 const showCount = () => setNavCount("nav-calendar", cards.size, "カレンダー", "予定");
 
 function press(key: string, end: string) {
@@ -63,7 +71,7 @@ function openNoticeEvent(n: EventNotice) {
   openCalendarEvent(n.event);
 }
 
-function makeCard(key: string, n: EventNotice) {
+function makeCard(key: string, n: EventNotice): Shown {
   const e = n.event;
   const actions = tag("div", "event-card-actions");
   if (e.meetUrl) {
@@ -81,7 +89,54 @@ function makeCard(key: string, n: EventNotice) {
   const when = root.querySelector<HTMLElement>(".error-card-text")!;
   when.classList.add("event-card-when");
   close.onclick = () => press(key, e.end);
-  return { root, when, n };
+  return { root, when, n, at: "float" };
+}
+
+// A button never holds a button, so the join link and the close button sit beside the one that opens the event, as in the cards of the mail and Slack.
+function makeLeftCard(key: string, n: EventNotice): Shown {
+  const e = n.event;
+  const root = tag("div", "left-item-card");
+  root.setAttribute("role", "status");
+  const shown: Shown = { root, when: tag("span", "left-item-date event-notice-left", leftText(n)), n, at: "left" };
+  const open = tag("button", "left-item-open");
+  open.type = "button";
+  const head = tag("span", "left-item-head");
+  head.append(tag("span", "left-item-title", e.summary || "(件名なし)"), shown.when);
+  open.append(head, tag("span", "left-item-sub", `${hhmm(e.startMin)}–${hhmm(e.endMin)}`));
+  open.onclick = () => openNoticeEvent(shown.n);
+  root.append(open);
+  if (e.meetUrl) {
+    const join = tag("a", "text-btn primary event-notice-join", "参加");
+    join.href = e.meetUrl;
+    join.onclick = () => press(key, e.end);
+    const row = tag("div", "event-notice-join-row");
+    row.append(join);
+    root.append(row);
+  }
+  const close = tag("button", "left-item-act event-notice-close");
+  close.type = "button";
+  close.setAttribute("aria-label", "閉じる");
+  close.innerHTML = CLOSE_SVG;
+  close.onclick = () => press(key, e.end);
+  const actions = tag("div", "left-item-actions");
+  actions.append(close);
+  root.append(actions);
+  const section = $("left-calendar-cards").closest<HTMLElement>(".feat-toggle");
+  if (section?.classList.contains("folded")) section.querySelector<HTMLButtonElement>(".feat-fold")?.click();
+  $("left-calendar-cards").prepend(root);
+  return shown;
+}
+
+const build = (key: string, n: EventNotice, at: Place) => (at === "left" ? makeLeftCard(key, n) : makeCard(key, n));
+
+// The pane was opened or closed: the cards move to the place that is shown now, with no read and no sound.
+function replace() {
+  const at = placeNow();
+  for (const [key, c] of cards) {
+    if (c.at === at) continue;
+    c.root.remove();
+    cards.set(key, build(key, c.n, at));
+  }
 }
 
 // The timed events of the week after the one read, when 5 minutes ahead is in it: those of its first minutes are told of at the end of the day before.
@@ -127,15 +182,17 @@ async function draw() {
     c.root.remove();
     cards.delete(key);
   }
+  replace();
+  const at = placeNow();
   let sound = false;
   for (const n of due) {
     const key = keyOf(n);
     const kept = cards.get(key);
     if (kept) {
-      kept.when.textContent = whenText(n);
+      kept.when.textContent = whenOf(kept, n);
       kept.n = n;
     } else {
-      cards.set(key, makeCard(key, n));
+      cards.set(key, build(key, n, at));
       if (!n.started) sound = true;
     }
   }
@@ -196,12 +253,14 @@ export function initCalendarNotice() {
     () => {
       timer = window.setInterval(syncCalendarNotice, tickMs());
       document.addEventListener("visibilitychange", onVisible);
+      document.addEventListener("list-toggle", replace);
       syncCalendarNotice();
     },
     () => {
       if (timer !== null) window.clearInterval(timer);
       timer = null;
       document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("list-toggle", replace);
       drawSeq++;
       week = null;
       nextWeek = null;
