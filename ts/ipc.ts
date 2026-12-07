@@ -27,6 +27,7 @@ import type { DatabaseFavorite } from "./bindings/DatabaseFavorite";
 import type { GroupProject } from "./bindings/GroupProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { ProjectGroup } from "./bindings/ProjectGroup";
+import type { ProjectItem } from "./bindings/ProjectItem";
 import type { ProjectLabel } from "./bindings/ProjectLabel";
 import type { DatabaseSchema } from "./bindings/DatabaseSchema";
 import type { DatabaseStructure } from "./bindings/DatabaseStructure";
@@ -241,6 +242,8 @@ export interface Commands {
     result: boolean | null;
   };
   todoist_delete: { args: { id: string }; result: boolean | null };
+  // T-8: creates a project (a sub-project of `parentId` when it is given) and answers it; its `depth` is 0, or 1 for a sub-project, and the reload gives the true one. null: a token is needed.
+  todoist_add_project: { args: { name: string; parentId: string | null }; result: ProjectItem | null };
   // T-8: archives the project (its sub-projects with it); its tasks are kept in Todoist. null: a token is needed.
   todoist_archive_project: { args: { id: string }; result: boolean | null };
   // T-8: deletes the project for good, with its sub-projects, sections and tasks. null: a token is needed.

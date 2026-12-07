@@ -9,7 +9,7 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 #app-body { flex: 1; min-height: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
-#projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#left-todo-cards { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #todo-body, #todo-side, #popout-todo, .orca-todo-tab { --fs: var(--fs-todo-work, 1); font-family: var(--ff-todo-work, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #slack-side, #slack-list, #slack-channel, #slack-thread { --fs: var(--fs-slack, 1); font-family: var(--ff-slack, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #orca-list, #orca-resources, .project-picker { --fs: var(--fs-orca-list, 1); font-family: var(--ff-orca-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -129,6 +129,11 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .event-card-title { max-width: 100%; font-weight: 600; overflow-wrap: anywhere; }
 .event-card-actions { display: flex; gap: 6px; }
 .error-card .text-btn.event-card-join { display: inline-flex; align-items: center; text-decoration: none; }
+/* C-8: the card in the left pane. The hovered rule is repeated because the one of .left-item-card sets the left side too. */
+#left-calendar-cards .left-item-card, #left-calendar-cards .left-item-card:hover, #left-calendar-cards .left-item-card:focus-within { border-left-color: var(--event-notice); }
+.event-notice-left { color: var(--event-notice); font-weight: 600; }
+.event-notice-join-row { padding: 0 8px 6px; }
+.text-btn.event-notice-join { display: inline-flex; align-items: center; height: 26px; font-size: calc(12px * var(--fs)); text-decoration: none; }
 /* C-8: the pulse stands still where the system asks for less motion (#1457). */
 #nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--bar); animation: nav-count-pulse 1.6s ease-in-out infinite; }
 @keyframes nav-count-pulse { 50% { transform: scale(1.15); } }
@@ -463,11 +468,11 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .toast .spin { border-color: var(--side-fg); border-top-color: var(--on-accent); }
 .toast button { margin-left: 12px; padding: 0; border: 0; background: transparent; color: var(--side-fg); font: inherit; cursor: pointer; }
 #todo { flex: 1; min-height: 0; display: flex; }
-#projects { width: 220px; flex: none; border-right: 1px solid var(--line); padding: 0 12px 20px; box-sizing: border-box; overflow-y: auto; }
-#projects h3 { font-size: calc(12px * var(--fs)); color: var(--ink-faint); font-weight: normal; margin: 16px 8px 4px; }
-.proj { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: var(--ink-body); cursor: pointer; text-align: left; }
-.proj:hover { background: var(--hover); }
-.proj[aria-current="true"] { background: var(--soft); color: var(--accent); font-weight: bold; }
+#left-todo-cards { gap: 1px; }
+#left-todo-cards h3 { margin: 10px 6px 3px; font-size: calc(11.5px * var(--fs)); font-weight: 700; color: var(--muted); }
+.proj { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); cursor: pointer; text-align: left; }
+.proj:hover { background: var(--row-hover); }
+.proj[aria-current="true"] { background: var(--row-active); color: var(--ink); font-weight: 700; }
 .proj .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj .count { color: var(--ink-faint); font-size: calc(12px * var(--fs)); font-weight: normal; }
 .proj-line { position: relative; }
@@ -478,7 +483,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 /* In the list's left padding, so the rows do not move. */
 .task > .toggle { position: absolute; left: -26px; top: 50%; margin-top: -11px; }
-.proj svg { width: 18px; height: 18px; flex: none; }
+.proj svg { width: 16px; height: 16px; flex: none; }
 .pdot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 #todo-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* T-10, A-9: the height of every header (--header-h, a minimum), so that the two lines meet. */
@@ -632,7 +637,7 @@ button.review-chip:hover { background: var(--hover); }
 .proj.drop, .task.drop { background: var(--soft); box-shadow: inset 0 0 0 2px var(--accent); }
 .drop-line { position: fixed; z-index: 30; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
 .drop-line::before { content: ""; position: absolute; left: -3px; top: -3px; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--accent); background: var(--surface); }
-#projects h3.drop { background: var(--soft); box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
+#left-todo-cards h3.drop { background: var(--soft); box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
 .proj-line.dragging { opacity: .4; }
 body.dragging-task, body.dragging-task * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 30; max-width: 280px; padding: 6px 12px; border: 1px solid var(--chip-line); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 14px var(--shadow-drag); font-size: calc(13px * var(--fs)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
@@ -1136,7 +1141,6 @@ button.status:hover { filter: brightness(.95); }
 body.list-closed #orca-ptabbar { padding-left: 72px; }
 body.list-closed #prompt > header { padding-left: 114px; }
 body.list-closed #settings-side { padding-top: var(--header-h); }
-#projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
 .picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
 .picker-search:focus-within { border-color: var(--accent); }

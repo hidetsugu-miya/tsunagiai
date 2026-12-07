@@ -403,6 +403,7 @@ pub fn run() {
             todoist::todoist_move_under,
             todoist::todoist_place,
             todoist::todoist_delete,
+            todoist::todoist_add_project,
             todoist::todoist_archive_project,
             todoist::todoist_delete_project,
             todoist::todoist_move_project,
