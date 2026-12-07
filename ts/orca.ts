@@ -1232,19 +1232,25 @@ function mountFeatureElements(mounted: Map<FeatureTabKind, HTMLElement>) {
   setVisibleFeatures(mounted.keys());
 }
 
+function dbPaneOf(): GroupPaneId | null {
+  if (!groupTreeReady || $("database").hidden) return null;
+  const dbId = featureTabId("database");
+  if (rightTabIds.includes(dbId)) return rightSelectedId === dbId ? "p2" : null;
+  return leftSelectedId === dbId ? "p1" : null;
+}
+
 export function isDatabaseMounted(nextScreen: import("./nav.js").Screen): boolean {
   if (!groupTreeReady || rightTabIds.length === 0) return false;
-  const dbId = featureTabId("database");
+  const dbPane = dbPaneOf();
+  if (dbPane === null) return false;
   const nextId = nextScreen === "orca" ? null : featureTabId(nextScreen as FeatureTabKind);
-  const inRight = rightTabIds.includes(dbId);
   const hasRightDev = rightTabIds.some((id) => !id.startsWith("feat:"));
-  if (inRight) {
-    if (rightSelectedId !== dbId) return false;
+  const hasLeftDev = allUnifiedTabs().some((t) => t.feature === undefined && !rightTabIds.includes(t.id));
+  if (dbPane === "p2") {
     if (nextId === null) return !hasRightDev;
     return !rightTabIds.includes(nextId);
   }
-  if (leftSelectedId !== dbId) return false;
-  if (nextId === null) return hasRightDev;
+  if (nextId === null) return hasRightDev && !hasLeftDev;
   return rightTabIds.includes(nextId);
 }
 
@@ -2577,6 +2583,11 @@ function syncFocusedScreen(wasVisible?: Set<FeatureTabKind>) {
 }
 
 function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
+  const dbPane = dbPaneOf();
+  if (dbPane !== null && paneId === dbPane && tab.id !== featureTabId("database")) {
+    const anchor = document.querySelector<HTMLElement>(`.orca-ptab[data-group-tab="${CSS.escape(tab.id)}"]`) ?? $("nav-database");
+    if (confirmCloseDatabase(anchor, () => selectGroupTab(tab, paneId))) return;
+  }
   if (tab.feature !== undefined) {
     // If the feature is already mounted and visible in a split pane, focus it without resetting sub-views (#new-mail, #slack-thread).
     if (!$(FEATURE_ROOT_ID[tab.feature]).hidden) {
@@ -2598,10 +2609,6 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     selectProject(pickProjectOfGroupTab(tab));
   };
   if (currentScreen() !== "orca") {
-    if (paneId === "p2") {
-      focusedGroupPane = "p2";
-      rightSelectedId = tab.id;
-    }
     setScreen("orca", undefined, apply);
   } else apply();
 }
@@ -2609,6 +2616,10 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
 function splitRightGroupTab(tabId: string) {
   const all = allUnifiedTabs();
   if (all.length < 2 || !all.some((t) => t.id === tabId)) return;
+  if (dbPaneOf() === "p2" && tabId !== featureTabId("database")) {
+    const anchor = document.querySelector<HTMLElement>(`.orca-ptab[data-group-tab="${CSS.escape(tabId)}"]`) ?? $("nav-database");
+    if (confirmCloseDatabase(anchor, () => splitRightGroupTab(tabId))) return;
+  }
   const wasVisible = visibleFeatureSnapshot();
   if (!rightTabIds.includes(tabId)) rightTabIds.push(tabId);
   rightSelectedId = tabId;
@@ -2734,6 +2745,14 @@ async function editPopoutGroup(entry: PopoutTab, name: string, color: string) {
 }
 
 function reorderGroupTab(fromGroupId: string, targetPaneId: GroupPaneId, before: string | null) {
+  const dbPane = dbPaneOf();
+  if (dbPane !== null && dbPane === targetPaneId && fromGroupId !== featureTabId("database")) {
+    const movedAcross = (targetPaneId === "p2") !== rightTabIds.includes(fromGroupId);
+    if (movedAcross) {
+      const anchor = document.querySelector<HTMLElement>(`.orca-ptab[data-group-tab="${CSS.escape(fromGroupId)}"]`) ?? $("nav-database");
+      if (confirmCloseDatabase(anchor, () => reorderGroupTab(fromGroupId, targetPaneId, before))) return;
+    }
+  }
   const wasVisible = visibleFeatureSnapshot();
   if (targetPaneId === "p2") {
     rightTabIds = rightTabIds.filter((id) => id !== fromGroupId);
