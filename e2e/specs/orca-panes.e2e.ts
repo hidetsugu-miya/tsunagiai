@@ -4594,6 +4594,31 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
     });
 
+    it("splits when a feature tab (Todo) is dragged horizontally into the empty right half of the upper tab bar (#2300)", async () => {
+      await openOrca(all(), { project_groups: GROUPS });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-ptab[data-feature="todo"]')).toExist();
+      const dropShown = await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return false;
+        const fire = (target: EventTarget, type: string, x: number, y: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+        const btn = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p1"] .orca-ptab[data-feature="todo"] .orca-ptab-btn')!;
+        const r = btn.getBoundingClientRect();
+        const bar = document.getElementById("orca-ptabbar")!.getBoundingClientRect();
+        const tx = bar.left + bar.width * 0.8;
+        const ty = bar.top + bar.height / 2;
+        fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+        fire(document, "pointermove", tx, ty);
+        const shown = document.querySelector(".orca-drop.orca-drop-split") !== null;
+        fire(document, "pointerup", tx, ty);
+        return shown;
+      }, onceId());
+      expect(dropShown).toBe(true);
+      await waitForCount(".orca-gpane", 2);
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-feature="todo"]')).toExist();
+    });
+
     it("does not split when the tab is released on the left half of the work area", async () => {
       await openOrca(all(), { project_groups: GROUPS });
       await open("example-app", "example-lib");
