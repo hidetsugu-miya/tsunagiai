@@ -89,10 +89,10 @@ export async function placeTask(id: string, parentId: string | null, projectId: 
   if (answer === null && parentId !== null && !wasOpen) todoState.openTasks.delete(parentId);
   return answer;
 }
-// T-8: the project and what is nested under it go from the list at once; the reload brings them back if Todoist refused.
 // T-8: nothing changes on the screen first: the answer is the new project, and the reload that the caller makes brings it into the list. `control` (the name field) is held while the call runs.
 export const addProject = (name: string, parentId: string | null, control: HTMLInputElement, fail: (e: unknown) => void) =>
   todoCall("todoist_add_project", { name, parentId }, control, undefined, true, fail);
+// T-8: the project and what is nested under it go from the list at once; the reload brings them back if Todoist refused.
 export const archiveProject = (id: string) => todoCall("todoist_archive_project", { id }, null, () => dropProjectLocal(id));
 export const deleteProject = (id: string) => todoCall("todoist_delete_project", { id }, null, () => dropProjectLocal(id));
 // T-8: the project and what is nested under it move at once to the end of the new parent's sub-projects (null: the top level); the reload undoes it if Todoist refused.

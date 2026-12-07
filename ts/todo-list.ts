@@ -69,10 +69,14 @@ function closeDraft() {
 // The list of the left menu is drawn from the data of the Todo screen, which is read again only while that screen is shown.
 // The reload that the write schedules is cancelled, or it would drop this one.
 async function showCreated(id: string) {
-  if (currentScreen() !== "todo") setScreen("todo");
-  cancelTodoReload();
-  await loadTodo(false, false);
-  if (projectOf(id)) openView(id);
+  const reload = async () => {
+    cancelTodoReload();
+    await loadTodo(false, false);
+    if (projectOf(id)) openView(id);
+  };
+  // setScreen does not switch while the question of D-10 is shown, so the reload waits for its onDone.
+  if (currentScreen() !== "todo") setScreen("todo", undefined, () => void reload());
+  else await reload();
 }
 
 async function makeProject(d: ProjectDraft) {
