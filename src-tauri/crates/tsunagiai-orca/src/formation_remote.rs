@@ -1145,7 +1145,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). The request to open a preview gives no value back. Every other push is refused.
+/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). The request to open a preview gives no value back. Every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1213,6 +1213,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                     .await
                     .map(Some);
             }
+            if let Some(parsed) = crate::screen_bridge::slack_thread_of_push(&request) {
+                parsed?;
+                let fields = crate::screen_bridge::read_screen(&app, "slack-thread").await?;
+                return thread_answer(fields).map(Some);
+            }
             if let Some(parsed) = mail_push::MailPush::of(&request) {
                 let auth = tauri::Manager::state::<crate::auth::Auth>(&app);
                 return mail_answer(&config, &environment, parsed, &auth)
@@ -1235,6 +1240,16 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(|()| None)
         })
     })
+}
+
+const THREAD_NOT_READ: &str = "スレッドの欄を読めませんでした";
+
+/// Only the field `thread` goes back: `reply` is the draft the owner is writing, and no PC is let read it (S-7).
+fn thread_answer(mut fields: crate::screen_bridge::Fields) -> Result<Value, String> {
+    fields
+        .remove("thread")
+        .map(Value::String)
+        .ok_or_else(|| THREAD_NOT_READ.to_owned())
 }
 
 const MAIL_NOT_ALLOWED: &str = "この PC にはメールの読み取りが許可されていません";
@@ -3259,5 +3274,30 @@ mod tests {
         let inputs = ConnectInputs::read_with(["PC 1"], || Ok([7; 32]));
         assert_eq!(inputs.secret, Ok([7; 32]));
         assert!(inputs.hosts.contains_key("PC 1"));
+    }
+
+    #[test]
+    fn the_thread_is_the_only_field_answered_of_the_slack_thread_screen() {
+        let fields = |pairs: &[(&str, &str)]| -> crate::screen_bridge::Fields {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            thread_answer(fields(&[
+                ("thread", "BEGIN x\na\nEND x"),
+                ("reply", "draft")
+            ])),
+            Ok(Value::String("BEGIN x\na\nEND x".to_owned()))
+        );
+        assert_eq!(
+            thread_answer(fields(&[("reply", "draft")])),
+            Err("スレッドの欄を読めませんでした".to_owned())
+        );
+        assert_eq!(
+            thread_answer(fields(&[])),
+            Err("スレッドの欄を読めませんでした".to_owned())
+        );
     }
 }
