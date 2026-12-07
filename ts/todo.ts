@@ -1,6 +1,5 @@
 import type { Offline } from "./bindings/Offline";
 import type { PopoutTab } from "./bindings/PopoutTab";
-import type { TaskItem } from "./bindings/TaskItem";
 import type { Todo } from "./bindings/Todo";
 import type { TodoProvider } from "./bindings/TodoProvider";
 import { $, tag } from "./dom.js";
@@ -307,9 +306,13 @@ export async function loadTodo(quiet = false, withDone = true) {
     if (data && !data.offline) todoState.doneStale = false;
     // Not while a change is in flight: the reload after the last one draws.
     const here = currentScreen() === "todo" || !$("todo").hidden;
-    if (seq !== todoState.seq || !here || todoState.writes) return false;
+    if (seq !== todoState.seq || todoState.writes) return false;
     if (data === null) {
-      showTokenForm();
+      if (here) showTokenForm();
+      else {
+        todoState.countOff = true;
+        setTodoCount([]);
+      }
       return true;
     }
     const text = quiet ? JSON.stringify(data) : null;
@@ -319,10 +322,10 @@ export async function loadTodo(quiet = false, withDone = true) {
     todoState.loaded = seq;
     todoState.kept = false;
     todoState.countOff = false;
-    // Also while a field is being typed in, when nothing is drawn below.
-    setTodoCount(data.tasks);
     todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
     todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+    // Also while a field is being typed in, when nothing is drawn below.
+    setTodoCount(data.tasks);
     if (here) drawTodoNotice(data.offline);
     // A field being typed in keeps what was typed; the detail is drawn after the focus leaves, by the next save's load or the next refresh.
     if (editingField()) {
@@ -355,30 +358,33 @@ async function showKeptTodo() {
   else renderProjects();
 }
 
-// Fetches only for the Todo count on the sidebar while another screen is shown: `todo` and the Todo screen stay as they are, a missing token shows no count, and nothing shows a message.
+// Fetches for the Todo count and due-passed cards on the sidebar while another screen is shown: a missing token shows no count, and nothing shows a message.
 async function loadTodoCount() {
   // A window of a task (T-11) is read for while the main window is hidden.
   if (currentScreen() === "todo" || (document.hidden && !hasTodoPopouts()) || todoState.countOff || todoState.writes) return;
   // A change that started or ended while fetching makes the answer older than the screen's count.
   const seq = todoState.seq;
-  let tasks: TaskItem[] = [];
+  let data: Todo | null = null;
   try {
-    const data = await invoke("todoist_load", { withDone: todoState.doneStale });
+    data = await invoke("todoist_load", { withDone: todoState.doneStale });
     if (data) {
       if (!data.offline) todoState.doneStale = false;
-      tasks = data.tasks;
-      if (!todoState.todo) {
-        todoState.todo = data;
-        todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
-        todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
-      }
     } else todoState.countOff = true;
   } catch {
     // A failure keeps the last count, so the Dock badge does not drop the Todo part meanwhile.
     return;
   }
   // The Todo screen sets the count itself, and its data is newer than this fetch.
-  if (currentScreen() !== "todo" && !todoState.writes && seq === todoState.seq) setTodoCount(tasks);
+  if (currentScreen() !== "todo" && !todoState.writes && seq === todoState.seq) {
+    if (data) {
+      todoState.todo = data;
+      todoState.kept = false;
+      todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
+      todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+      setTodoCount(data.tasks);
+      renderProjects();
+    } else setTodoCount([]);
+  }
 }
 
 // Todo data for a screen other than Todo (the Slack thread's summary card needs the projects): what is held (the kept content or an earlier load), else one read of Todoist.

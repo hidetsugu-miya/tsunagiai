@@ -224,25 +224,22 @@ describe("todo", () => {
   it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 and 追加 right-aligned in the foot", async () => {
     await openSummaryCard();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    // In the default 1200px window the right pane is narrow enough that the side column wraps under .draft-main, keeping the inputs editable.
-    const [main, name, side, foot, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-foot"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
-    expect(main.width).toBeGreaterThanOrEqual(200);
-    expect(name.width).toBeGreaterThanOrEqual(200);
-    expect(side.top).toBeGreaterThanOrEqual(main.bottom);
-    expect(side.width).toBe(220);
+    // In the default 1200px window the bottom detail pane spans the full width of `#todo-work`, so `.detail-side` sits beside `.draft-main`.
+    await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen" });
+    const [wideMain, wideName, wideSide, foot, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-foot"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
+    expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+    expect(wideSide.top).toBeLessThan(wideMain.bottom);
+    expect(wideSide.width).toBe(220);
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
-    expect(drop.top).toBeGreaterThan(name.bottom);
-    await inWindow(1600, async () => {
-      await $("#orca-list-toggle").click();
-      try {
-        await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
-        const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
-        expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
-        expect(wideSide.top).toBeLessThan(wideMain.bottom);
-      } finally {
-        await $("#orca-ptab-list-toggle").click();
-      }
+    expect(drop.top).toBeGreaterThan(wideName.bottom);
+    await inWindow(800, async () => {
+      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width < 596, { timeoutMsg: "the draft body did not narrow with the window" });
+      const [main, name, side] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+      expect(main.width).toBeGreaterThanOrEqual(200);
+      expect(name.width).toBeGreaterThanOrEqual(200);
+      expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+      expect(side.width).toBe(220);
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
@@ -902,12 +899,36 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await expandFeat("todo");
     await waitForCount("#left-todo-cards .left-todo-card", 1);
     expect(await textsOf("#left-todo-cards .left-todo-title")).toEqual(["Past due task"]);
+    await expect($("#left-todo-cards .left-todo-due")).toHaveText("12:00");
     await $("#nav-mail").click();
     await expect($("#todo")).not.toBeDisplayed();
     await $("#left-todo-cards .left-todo-card").click();
     await expect($("#todo")).toBeDisplayed();
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Past due task");
+    const complete = await mock("todoist_complete", true);
+    await $("#left-todo-cards .left-todo-card .check").click();
+    expect(await waitForCalls(complete)).toEqual([{ id: "k-past" }]);
+    await setClock(`${today}T15:01:00`);
+    await waitForCount("#left-todo-cards .left-todo-card", 1);
+    expect(await textsOf("#left-todo-cards .left-todo-title")).toEqual(["Future today task"]);
+  });
+
+  it("resizes the Todo left pane with #todo-nav-split within 15% to 40%", async () => {
+    await openTodo();
+    const bar = $("#todo-nav-split");
+    await expect(bar).toHaveAttribute("aria-orientation", "vertical");
+    await expect(bar).toHaveAttribute("aria-valuenow", "20");
+    await browser.execute(() => {
+      const el = document.getElementById("todo-nav-split")!;
+      for (let i = 0; i < 15; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    await expect(bar).toHaveAttribute("aria-valuenow", "40");
+    await browser.execute(() => {
+      const el = document.getElementById("todo-nav-split")!;
+      for (let i = 0; i < 20; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    await expect(bar).toHaveAttribute("aria-valuenow", "15");
   });
 
   it("shows a centered add button when インボックス is empty and opens the add input on click", async () => {
@@ -1324,8 +1345,8 @@ describe("todo detail", () => {
       expect(side.height).toBeGreaterThanOrEqual(pane.height - 1);
       expect(await sideStyle()).toEqual({ borderLeftWidth: "1px", borderTopWidth: "0px", borderRadius: "0px" });
     });
-    // In the 1200px window the side (50% of `#todo-work`, T-10) leaves the detail less than 556px.
-    await inWindow(1200, async () => {
+    // In an 800px window `#todo-work` leaves `#todo-detail` less than 556px.
+    await inWindow(800, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
@@ -2478,6 +2499,7 @@ describe("todo detail: moving a subtask", () => {
     after.tasks[1].subtasks.reverse();
     await mock("todoist_load", after);
     await watchLines();
+    await subRowOf("Pack bag").scrollIntoView();
     const box = await subBoxOf("Pack bag");
     await dragSub("Book flights", await spot(subRowOf("Pack bag"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
