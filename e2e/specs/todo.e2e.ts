@@ -40,11 +40,11 @@ describe("todo", () => {
   it("lists the projects and today's tasks, and a project's tasks when it is picked", async () => {
     await openTodo();
     await expect($("#todo-title")).toHaveText("今日");
-    await waitForText("#left-todo-cards .proj .name", "Work");
-    await expect($("#left-todo-cards")).toHaveText(expect.stringContaining("インボックス"));
+    await waitForText("#todo-projects .proj .name", "Work");
+    await expect($("#todo-projects")).toHaveText(expect.stringContaining("インボックス"));
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Write report"));
     await expect($("#todo-list")).not.toHaveText(expect.stringContaining("Plan trip"));
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await expect($("#todo-title")).toHaveText("Work");
     await waitForCount("#todo-list li.task", 2);
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Plan trip"));
@@ -224,25 +224,22 @@ describe("todo", () => {
   it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 and 追加 right-aligned in the foot", async () => {
     await openSummaryCard();
     const place = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-    // In the default 1200px window the right pane is narrow enough that the side column wraps under .draft-main, keeping the inputs editable.
-    const [main, name, side, foot, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-foot"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
-    expect(main.width).toBeGreaterThanOrEqual(200);
-    expect(name.width).toBeGreaterThanOrEqual(200);
-    expect(side.top).toBeGreaterThanOrEqual(main.bottom);
-    expect(side.width).toBe(220);
+    // In the default 1200px window the bottom detail pane spans the full width of `#todo-work`, so `.detail-side` sits beside `.draft-main`.
+    await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen" });
+    const [wideMain, wideName, wideSide, foot, drop, add] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side"), await place("#todo-draft .draft-foot"), await place("#todo-draft .draft-drop"), await place("#todo-draft .draft-add")];
+    expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
+    expect(wideSide.top).toBeLessThan(wideMain.bottom);
+    expect(wideSide.width).toBe(220);
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
-    expect(drop.top).toBeGreaterThan(name.bottom);
-    await inWindow(1600, async () => {
-      await $("#orca-list-toggle").click();
-      try {
-        await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width >= 596, { timeoutMsg: "the draft body did not widen with the window" });
-        const [wideMain, wideName, wideSide] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
-        expect(wideName.right).toBeLessThanOrEqual(wideSide.left);
-        expect(wideSide.top).toBeLessThan(wideMain.bottom);
-      } finally {
-        await $("#orca-ptab-list-toggle").click();
-      }
+    expect(drop.top).toBeGreaterThan(wideName.bottom);
+    await inWindow(800, async () => {
+      await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width < 596, { timeoutMsg: "the draft body did not narrow with the window" });
+      const [main, name, side] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
+      expect(main.width).toBeGreaterThanOrEqual(200);
+      expect(name.width).toBeGreaterThanOrEqual(200);
+      expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+      expect(side.width).toBe(220);
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("日付"));
@@ -480,7 +477,7 @@ describe("todo", () => {
 
   it("says 期限なし on the date field when the draft is for a project and the date is empty", async () => {
     await openTodo();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await mock("todoist_summarize_slack", { ...slackSummary, due: null });
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
@@ -682,31 +679,31 @@ describe("todo", () => {
 
 const ROWS = "#todo-list li.task";
 const rowOf = (name: string) => $(`//div[@id="todo-list"]//li[contains(., "${name}")]`);
-const toggleOf = (id: string) => $(`#left-todo-cards .proj-line:has(.proj[data-view="${id}"]) .toggle`);
+const toggleOf = (id: string) => $(`#todo-projects .proj-line:has(.proj[data-view="${id}"]) .toggle`);
 describe("todo projects and subtasks", () => {
   it("nests the projects by their parents and closes the children of one", async () => {
     await openTodo();
-    await waitForText("#left-todo-cards .proj .name", "Sketch");
-    expect(await textsOf("#left-todo-cards .proj .name")).toEqual(["インボックス", "今日", "Work", "Design", "Sketch", "Home"]);
-    const [work, design, sketch, home] = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-todo-cards .proj-line")].map((l) => parseInt(l.style.paddingLeft || "0", 10)));
+    await waitForText("#todo-projects .proj .name", "Sketch");
+    expect(await textsOf("#todo-projects .proj .name")).toEqual(["インボックス", "今日", "Work", "Design", "Sketch", "Home"]);
+    const [work, design, sketch, home] = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-projects .proj-line")].map((l) => parseInt(l.style.paddingLeft || "0", 10)));
     expect(design).toBeGreaterThan(work);
     expect(sketch).toBeGreaterThan(design);
     expect(home).toBe(work);
-    expect(await count("#left-todo-cards .toggle")).toBe(2);
+    expect(await count("#todo-projects .toggle")).toBe(2);
     await toggleOf("p1").click();
-    await waitForCount('#left-todo-cards .proj[data-view="p2"]', 0);
-    await expect($('#left-todo-cards .proj[data-view="p3"]')).not.toExist();
+    await waitForCount('#todo-projects .proj[data-view="p2"]', 0);
+    await expect($('#todo-projects .proj[data-view="p3"]')).not.toExist();
     await expect(toggleOf("p1")).toHaveAttribute("aria-expanded", "false");
     await toggleOf("p1").click();
-    await waitForCount("#left-todo-cards .proj-line", 4);
+    await waitForCount("#todo-projects .proj-line", 4);
     await toggleOf("p2").click();
-    await waitForCount('#left-todo-cards .proj[data-view="p3"]', 0);
-    await expect($('#left-todo-cards .proj[data-view="p2"]')).toExist();
+    await waitForCount('#todo-projects .proj[data-view="p3"]', 0);
+    await expect($('#todo-projects .proj[data-view="p2"]')).toExist();
   });
 
   it("shows the subtasks of a task, closed at first, under it and keeps them open over a reload", async () => {
     await openTodo();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     expect(await count(`${ROWS} > .toggle`)).toBe(1);
     await expect(rowOf("Plan trip").$(".toggle")).toHaveAttribute("aria-expanded", "false");
@@ -731,7 +728,7 @@ describe("todo projects and subtasks", () => {
 
   it("keeps the subtasks closed when the toggle is pressed again while they are closing", async () => {
     await openTodo();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
@@ -749,7 +746,7 @@ describe("todo projects and subtasks", () => {
 
   it("opens a subtask row as its own task and completes it from its checkbox", async () => {
     await openTodo();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").$(".toggle").click();
     await waitForCount(ROWS, 3);
@@ -768,7 +765,7 @@ describe("todo projects and subtasks", () => {
 
   it("opens the detail of a subtask row, not of the task that holds it", async () => {
     await openTodo();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").$(".toggle").click();
     await rowOf("Book flights").click();
@@ -861,7 +858,7 @@ const boxOf = (name: string) =>
 const listLeft = async () => (await boxOf("Write report")).left;
 const INDENT = 28;
 const marginsOf = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].map((l) => l.style.marginLeft));
-const projectOf = (id: string) => $(`#left-todo-cards .proj[data-view="${id}"]`);
+const projectOf = (id: string) => $(`#todo-projects .proj[data-view="${id}"]`);
 
 function reportUnderTrip(data = todoData()) {
   const [report, trip] = data.tasks;
@@ -880,39 +877,84 @@ function flightsAlone() {
   return data;
 }
 
-describe("todo: the projects in the left menu (T-1, A-5)", () => {
-  it("draws the projects under Todo in the left menu, and none in the Todo screen", async () => {
+describe("todo: the projects in the Todo left pane and due-passed tasks in the left menu (T-1, A-5)", () => {
+  it("draws the projects in the Todo left pane and keeps the global left menu for due-passed today tasks", async () => {
     await openTodo();
-    await waitForText("#left-todo-cards .proj .name", "Work");
-    expect(await count("#projects")).toBe(0);
-    expect(await count("#projects-toggle")).toBe(0);
-    expect(await count("#todo-list-toggle")).toBe(0);
-    expect(await browser.execute(() => document.querySelector("#left-nav .feat-toggle[data-screen=todo] #left-todo-cards") !== null)).toBe(true);
-    expect(await browser.execute(() => document.querySelector("#todo #left-todo-cards") === null)).toBe(true);
-    await expect($("#left-todo-cards h3")).toHaveText("プロジェクト");
+    await waitForText("#todo-projects .proj .name", "Work");
+    expect(await browser.execute(() => document.querySelector("#todo #todo-nav #todo-projects") !== null)).toBe(true);
+    await expect($("#todo-projects h3")).toHaveText("プロジェクト");
+    expect(await count("#left-todo-cards .proj")).toBe(0);
+    expect(await count("#left-todo-cards h3")).toBe(0);
   });
 
-  it("opens the list of a project on the Todo screen from another screen", async () => {
-    await openTodo();
-    await waitForText("#left-todo-cards .proj .name", "Work");
+  it("shows only due-passed today tasks in the global left menu and opens a tab from another screen", async () => {
+    const data = todoData();
+    data.tasks = [
+      dueToday(task("k-past", "Past due task", "p1", "today"), "12:00"),
+      dueToday(task("k-future", "Future today task", "p1", "today"), "15:00"),
+      task("k-nodue", "No due task", "p1", "none"),
+    ];
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock(`${today}T12:30:00`);
+    await expandFeat("todo");
+    await waitForCount("#left-todo-cards .left-todo-card", 1);
+    expect(await textsOf("#left-todo-cards .left-todo-title")).toEqual(["Past due task"]);
+    await expect($("#left-todo-cards .left-todo-due")).toHaveText("12:00");
     await $("#nav-mail").click();
     await expect($("#todo")).not.toBeDisplayed();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $("#left-todo-cards .left-todo-card").click();
     await expect($("#todo")).toBeDisplayed();
-    await expect($("#todo-title")).toHaveText("Work");
-    await waitForCount("#todo-list li.task", 2);
+    await expect($("#todo-side")).toBeDisplayed();
+    await expect($("#todo-detail .name")).toHaveValue("Past due task");
+    const done = await mock("todoist_set_done", true);
+    const afterDone = todoData();
+    afterDone.tasks = data.tasks.filter((t) => t.id !== "k-past");
+    await mock("todoist_load", afterDone);
+    await $("#left-todo-cards .left-todo-card .check").click();
+    expect(await waitForCalls(done)).toEqual([{ id: "k-past", done: true }]);
+    await setClock(`${today}T15:01:00`);
+    await waitForCount("#left-todo-cards .left-todo-card", 1);
+    expect(await textsOf("#left-todo-cards .left-todo-title")).toEqual(["Future today task"]);
+  });
+
+  it("resizes the Todo left pane with #todo-nav-split within 15% to 40%", async () => {
+    await openTodo();
+    const bar = $("#todo-nav-split");
+    await expect(bar).toHaveAttribute("aria-orientation", "vertical");
+    await expect(bar).toHaveAttribute("aria-valuenow", "20");
+    await browser.execute(() => {
+      const el = document.getElementById("todo-nav-split")!;
+      for (let i = 0; i < 15; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    await expect(bar).toHaveAttribute("aria-valuenow", "40");
+    await browser.execute(() => {
+      const el = document.getElementById("todo-nav-split")!;
+      for (let i = 0; i < 20; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    await expect(bar).toHaveAttribute("aria-valuenow", "15");
+  });
+
+  it("shows a centered add button when インボックス is empty and opens the add input on click", async () => {
+    await openTodo();
+    await $('#todo-projects .proj[data-view="inbox"]').click();
+    await expect($("#todo-title")).toHaveText("インボックス");
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-inbox-add-btn")).toBeDisplayed();
+    await $("#todo-inbox-add-btn").click();
+    await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-inbox-add-btn")).not.toExist();
   });
 
   it("keeps the projects and their counts when the list is drawn again", async () => {
     await openTodo();
-    await waitForText("#left-todo-cards .proj .name", "Work");
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await waitForText("#todo-projects .proj .name", "Work");
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount("#todo-list li.task", 2);
-    expect(await count("#left-todo-cards h3")).toBe(1);
-    expect(await count("#left-todo-cards .proj")).toBe(6);
+    expect(await count("#todo-projects h3")).toBe(1);
+    expect(await count("#todo-projects .proj")).toBe(6);
   });
 
-  it("still takes a task dropped on a project (T-2) in the left menu", async () => {
+  it("still takes a task dropped on a project (T-2) in the Todo left pane", async () => {
     await openTodo();
     const move = await mock("todoist_move", true);
     await dragRow("Write report", projectOf("p2"));
@@ -986,7 +1028,7 @@ describe("todo: the rows of the list in three lines", () => {
     data.tasks = [task("k7", "Quiet note", "p1", "none"), dueToday(task("k1", "Write report", "p1", "today"), "13:45")];
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     const quiet = await linesOf("Quiet note");
     expect(quiet.desc).toBeNull();
@@ -1128,7 +1170,7 @@ describe("todo: moving a task by its grip", () => {
     data.tasks.push(task("k7", "Buy milk", "p1", "none"));
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 3);
     const place = await mock("todoist_place", true);
     const after = todoData();
@@ -1306,8 +1348,8 @@ describe("todo detail", () => {
       expect(side.height).toBeGreaterThanOrEqual(pane.height - 1);
       expect(await sideStyle()).toEqual({ borderLeftWidth: "1px", borderTopWidth: "0px", borderRadius: "0px" });
     });
-    // In the 1200px window the side (50% of `#todo-work`, T-10) leaves the detail less than 556px.
-    await inWindow(1200, async () => {
+    // In an 800px window `#todo-work` leaves `#todo-detail` less than 556px.
+    await inWindow(800, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
@@ -1571,7 +1613,7 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await $(`${ROWS}[data-id="k1"]`).click();
     const update2 = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -1585,7 +1627,7 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await $(`${ROWS}[data-id="k1"]`).click();
     const update = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -1597,7 +1639,7 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await $(`${ROWS}[data-id="k1"]`).click();
     const update2 = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -1612,7 +1654,7 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await $(`${ROWS}[data-id="k1"]`).click();
     const update3 = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -1625,7 +1667,7 @@ describe("todo detail", () => {
     await boot({ inbox: inbox(), todoist_load: noDue, slack_load: slackLoad, claude_status: claudeReady });
     await setClock("2026-12-03T10:00:00");
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await $(`${ROWS}[data-id="k1"]`).click();
     const update4 = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
@@ -2129,7 +2171,7 @@ describe("todo completed tasks after an offline answer", () => {
 const subRowOf = (name: string) => $(`//section[@id="todo-detail"]//ul[contains(@class,"subs")]/li[contains(., "${name}")]`);
 async function openTask(...path: string[]) {
   await openTodo();
-  await $('#left-todo-cards .proj[data-view="p1"]').click();
+  await $('#todo-projects .proj[data-view="p1"]').click();
   await waitForCount(ROWS, 2);
   await rowOf("Plan trip").click();
   for (const name of path) await subRowOf(name).click();
@@ -2203,7 +2245,7 @@ async function openFlightsUnder(description: string) {
   await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
   await $("#nav-todo").click();
   await waitForCount(ROWS, 1);
-  await $('#left-todo-cards .proj[data-view="p1"]').click();
+  await $('#todo-projects .proj[data-view="p1"]').click();
   await waitForCount(ROWS, 2);
   await rowOf("Plan trip").click();
   await subRowOf("Book flights").click();
@@ -2235,7 +2277,7 @@ describe("todo detail of a subtask: the parent's description", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await waitForCount(ROWS, 1);
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf(data.tasks[1].content).click();
     await subRowOf("Book flights").click();
@@ -2332,7 +2374,7 @@ describe("todo detail: moving a subtask", () => {
     await $("#nav-todo").click();
     await expandFeat("todo");
     await waitForCount(ROWS, 1);
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").click();
     await waitForCount(SUBS, 2);
@@ -2354,7 +2396,7 @@ describe("todo detail: moving a subtask", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await waitForCount(ROWS, 1);
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").click();
     await waitForCount(SUBS, 2);
@@ -2460,6 +2502,10 @@ describe("todo detail: moving a subtask", () => {
     after.tasks[1].subtasks.reverse();
     await mock("todoist_load", after);
     await watchLines();
+    await browser.execute((n) => {
+      const li = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].find((l) => l.textContent!.includes(n))!;
+      li.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+    }, "Pack bag");
     const box = await subBoxOf("Pack bag");
     await dragSub("Book flights", await spot(subRowOf("Pack bag"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
@@ -3501,7 +3547,7 @@ describe("todo count by due moment", () => {
     await $("#nav-todo").click();
     await waitForCount(ROWS, 1);
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Write report"));
-    await expect($('#left-todo-cards .proj[data-view="today"] .count')).toHaveText("1");
+    await expect($('#todo-projects .proj[data-view="today"] .count')).toHaveText("1");
     await expect($(badge)).not.toBeDisplayed();
     await expect($(button)).toHaveAttribute("aria-label", "Todo");
     // From now on a load never answers, so only the clock can change the button.
@@ -3509,7 +3555,7 @@ describe("todo count by due moment", () => {
     await setClock(`${today}T12:00:00`);
     await browser.waitUntil(async () => (await $(button).getAttribute("aria-label")) === "Todo（期限到来 1 件）", { timeoutMsg: "the count never saw 12:00" });
     await expect($(badge)).toHaveText("1");
-    await expect($('#left-todo-cards .proj[data-view="today"] .count')).toHaveText("1");
+    await expect($('#todo-projects .proj[data-view="today"] .count')).toHaveText("1");
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Write report"));
   });
 
@@ -3550,16 +3596,14 @@ describe("todo: search (T-9)", () => {
     return search;
   }
 
-  it("has the field in the header with a name and no placeholder, and the × only while it holds text", async () => {
+  it("has the field in the Todo left pane header with a name and no placeholder, and the × only while it holds text", async () => {
     await openSearch();
-    await expect($("#todo-body > header #todo-search")).toBeDisplayed();
+    await expect($("#todo-nav-head #todo-search")).toBeDisplayed();
     await expect($("#todo-search")).toHaveAttribute("role", "search");
     await expect($(input)).toHaveAttribute("aria-label", "タスクを検索");
     await expect($(input)).not.toHaveAttribute("placeholder");
     await expect($(clear)).not.toBeDisplayed();
     await expect($(clear)).toHaveAttribute("aria-label", "検索を消す");
-    const [title, search] = await browser.execute(() => [document.getElementById("todo-title")!.getBoundingClientRect().right, document.getElementById("todo-search")!.getBoundingClientRect().left]);
-    expect(title).toBeLessThanOrEqual(search);
     await $(input).setValue("a");
     await expect($(clear)).toBeDisplayed();
   });
@@ -3645,7 +3689,7 @@ describe("todo: search (T-9)", () => {
     const hits = await openSearch();
     await searchFor("report", hits);
     await waitForCount("#todo-list li.task", 2);
-    await $('#left-todo-cards .proj[data-view="p4"]').click();
+    await $('#todo-projects .proj[data-view="p4"]').click();
     await expect($("#todo-title")).toHaveText("Home");
     await expect($(input)).toHaveValue("");
     await waitForCount("#todo-list li.task", 1);
@@ -3729,7 +3773,7 @@ describe("todo: tabs of task details (T-10)", () => {
   async function openWork(data = todoData()) {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
   }
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
@@ -3965,11 +4009,11 @@ describe("todo: tabs of task details (T-10)", () => {
   it("keeps the tabs when another project is picked, and opens a task of the new list in a new tab", async () => {
     await openWork();
     await rowOf("Write report").click();
-    await $('#left-todo-cards .proj[data-view="p4"]').click();
+    await $('#todo-projects .proj[data-view="p4"]').click();
     await expect($("#todo-title")).toHaveText("Home");
     expect(await tabTitles()).toEqual(["Write report"]);
     expect(await nameOfDetail()).toBe("Write report");
-    await $('#left-todo-cards .proj[data-view="today"]').click();
+    await $('#todo-projects .proj[data-view="today"]').click();
     await rowOf("Write report").click();
     expect(await count(tabs)).toBe(1);
   });
@@ -3986,71 +4030,24 @@ describe("todo: tabs of task details (T-10)", () => {
     expect(await count("#todo-detail .name")).toBe(1);
   });
 
-  it("starts at 1:1 in #todo-work with the divider between 35% and 50%, and moves it with the arrow keys", async () => {
-    await inWindow(1600, async () => {
-      await openTodo();
-      await rowOf("Write report").click();
-      const split = $("#todo-split");
-      await expect(split).toBeDisplayed();
-      await expect(split).toHaveAttribute("aria-label", "詳細の幅");
-      await expect(split).toHaveAttribute("aria-orientation", "vertical");
-      await expect(split).toHaveAttribute("aria-valuemin", "35");
-      await expect(split).toHaveAttribute("aria-valuemax", "50");
-      await expect(split).toHaveAttribute("aria-valuenow", "50");
-      const share = async () => (await rect("#todo-side")).width / (await rect("#todo-work")).width;
-      const widths = async () => Promise.all(["#todo-body", "#todo-side"].map(rect));
-      const [body0, side0] = await widths();
-      expect(Math.abs(side0.width - body0.width)).toBeLessThanOrEqual(1);
-      expect(await share()).toBeCloseTo(0.5, 2);
-      await key("ArrowLeft", 10);
-      await expect(split).toHaveAttribute("aria-valuenow", "50");
-      const [bodyMax, sideMax] = await widths();
-      expect(sideMax.width).toBeLessThanOrEqual(bodyMax.width + 1);
-      expect(await share()).toBeCloseTo(0.5, 2);
-      await key("ArrowRight", 20);
-      await expect(split).toHaveAttribute("aria-valuenow", "35");
-      const [bodyMin, sideMin] = await widths();
-      expect(sideMin.width).toBeLessThan(bodyMin.width);
-      expect(await share()).toBeCloseTo(0.35, 2);
-    });
-  });
-
-  it("moves the divider by dragging it, within the range", async () => {
-    await inWindow(1600, async () => {
-      await openTodo();
-      await rowOf("Write report").click();
-      const bar = $("#todo-split");
-      const work = await rect("#todo-work");
-      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.3), y: 400 }).up().perform();
-      await expect(bar).toHaveAttribute("aria-valuenow", "50");
-      const [bodyMax, sideMax] = await Promise.all(["#todo-body", "#todo-side"].map(rect));
-      expect(sideMax.width).toBeLessThanOrEqual(bodyMax.width + 1);
-      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.6), y: 400 }).up().perform();
-      await expect(bar).toHaveAttribute("aria-valuenow", "40");
-      await browser.action("pointer").move({ origin: bar }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.9), y: 400 }).up().perform();
-      await expect(bar).toHaveAttribute("aria-valuenow", "35");
-    });
-  });
-
-  it("puts the side under the tasks in a narrow window, with the divider lying down and its own range, and back on the right when the window is widened", async () => {
+  it("stacks the detail pane under the tasks at 1:1 with the horizontal divider between 35% and 65%, and moves it with the arrow keys and drag", async () => {
     const places = () =>
       browser.execute(() => {
         const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
         const [body, split, side] = ["#todo-body", "#todo-split", "#todo-side"].map(r);
         return {
-          below: document.getElementById("todo")!.classList.contains("below"),
           under: Math.abs(body.bottom - split.top) <= 1 && Math.abs(split.bottom - side.top) <= 1 && Math.abs(side.left - body.left) <= 1 && Math.abs(side.width - body.width) <= 1,
-          beside: Math.abs(body.right - split.left) <= 1 && Math.abs(split.right - side.left) <= 1 && Math.abs(side.top - body.top) <= 1,
           splitHeight: split.height,
           tools: document.querySelector("#todo-side > #todo-tools") !== null,
         };
       });
-    await inWindow(800, async () => {
+    await inWindow(1600, async () => {
       await openTodo();
       await rowOf("Write report").click();
       expect(await nameOfDetail()).toBe("Write report");
-      expect(await places()).toMatchObject({ below: true, under: true, splitHeight: 1, tools: true });
+      expect(await places()).toMatchObject({ under: true, splitHeight: 1, tools: true });
       const split = $("#todo-split");
+      await expect(split).toBeDisplayed();
       await expect(split).toHaveAttribute("aria-orientation", "horizontal");
       await expect(split).toHaveAttribute("aria-label", "詳細の高さ");
       await expect(split).toHaveAttribute("aria-valuemin", "35");
@@ -4060,19 +4057,16 @@ describe("todo: tabs of task details (T-10)", () => {
         const [body, side] = await Promise.all([rect("#todo-body"), rect("#todo-side")]);
         return side.height / (body.height + side.height);
       };
+      expect(await heightShare()).toBeCloseTo(0.5, 2);
       await key("ArrowUp", 20);
       await expect(split).toHaveAttribute("aria-valuenow", "65");
       expect(await heightShare()).toBeCloseTo(0.65, 2);
       await key("ArrowDown", 30);
       await expect(split).toHaveAttribute("aria-valuenow", "35");
       expect(await heightShare()).toBeCloseTo(0.35, 2);
-    });
-    await inWindow(1200, async () => {
-      await browser.waitUntil(async () => (await places()).beside, { timeoutMsg: "the side did not go back to the right" });
-      expect(await places()).toMatchObject({ below: false, beside: true });
-      await expect($("#todo-split")).toHaveAttribute("aria-label", "詳細の幅");
-      await expect($("#todo-split")).toHaveAttribute("aria-orientation", "vertical");
-      await expect($("#todo-split")).toHaveAttribute("aria-valuemax", "50");
+      const work = await rect("#todo-work");
+      await browser.action("pointer").move({ origin: split }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.5), y: Math.round(work.top + work.height * 0.45) }).up().perform();
+      await expect(split).toHaveAttribute("aria-valuenow", "55");
     });
   });
 });
@@ -4093,7 +4087,7 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   async function openTabs() {
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Write report").click();
     await rowOf("Plan trip").click();
@@ -4257,7 +4251,7 @@ describe("todo detail: the subtasks in three lines (T-1)", () => {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await waitForCount("#todo-list li.task", 1);
-    await $('#left-todo-cards .proj[data-view="p1"]').click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount("#todo-list li.task", 2);
     await rowOf("Plan trip").click();
     await waitForCount(SUBS, 3);

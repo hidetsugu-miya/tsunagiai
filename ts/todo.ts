@@ -1,6 +1,5 @@
 import type { Offline } from "./bindings/Offline";
 import type { PopoutTab } from "./bindings/PopoutTab";
-import type { TaskItem } from "./bindings/TaskItem";
 import type { Todo } from "./bindings/Todo";
 import type { TodoProvider } from "./bindings/TodoProvider";
 import { $, tag } from "./dom.js";
@@ -16,8 +15,8 @@ import { initSplit, type SplitHandle } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
 import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices } from "./todo-comments.js";
-import { closeTab, editingField, isDraftTab, openTab, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
-import { renderList, renderProjects } from "./todo-list.js";
+import { closeTab, editingField, isDraftTab, onTodoRecount, openTab, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
+import { renderLeftTodoCards, renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
 import { cancelTodoReload, scheduleTodoReload } from "./todo-write.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
@@ -54,32 +53,11 @@ function applyTokenFormProvider(provider: TodoProvider) {
   tokenInput.setAttribute("aria-label", isCustom ? "カスタム API の API キー" : "Todoist の API トークン");
 }
 
-// Where the side sits (T-10): on the right of the tasks, or, when their column would be under 360px with the side at its initial width (50% of `#todo-work`), under them, with the divider lying down.
-// It follows the screen's width only, never the side's own width, so that the two places cannot flip each other.
-const TASKS_MIN = 360;
-const SIDE_LEAST = 0.35;
-const SIDE_MOST = 0.5;
-const SIDE_INITIAL = 0.5;
+// The detail pane (T-10) is always stacked under the task list, with a horizontal divider between 35% and 65%.
 const LYING_LEAST = 0.35;
 const LYING_MOST = 0.65;
-const DIVIDER = 1;
-let below = false;
+const SPLIT_INITIAL = 0.5;
 let split: SplitHandle | undefined;
-
-function setBelow(on: boolean) {
-  if (on === below) return;
-  below = on;
-  $("todo").classList.toggle("below", on);
-  split?.lie(on);
-  $("todo-split").setAttribute("aria-label", on ? "詳細の高さ" : "詳細の幅");
-}
-
-function layoutSide() {
-  const width = $("todo").getBoundingClientRect().width;
-  // The screen is not shown: its size is not known, and it is read again when it is.
-  if (width === 0) return;
-  setBelow((width - DIVIDER) * (1 - SIDE_INITIAL) < TASKS_MIN);
-}
 
 function layoutPanes() {
   const show = sideUsable && todoState.tabs.length > 0;
@@ -91,7 +69,8 @@ function layoutPanes() {
 export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
   tokenForm = mode === "token";
-  layoutSide();
+  $("todo-nav").hidden = mode === "token";
+  $("todo-nav-split").hidden = mode === "token";
   $("todo-add").hidden = mode !== "list";
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
@@ -125,6 +104,7 @@ export function clearTodoForSwitch() {
   clearSearch();
   clearTodoNotices();
   $("left-todo-cards").replaceChildren();
+  $("todo-projects").replaceChildren();
   $("todo-list").replaceChildren();
   $("todo-tabs").replaceChildren();
   $("todo-detail").hidden = true;
@@ -281,7 +261,7 @@ export function renderTodo() {
   // Another screen is shown: the screen is drawn when it is shown again, by the load that comes with it.
   if (currentScreen() !== "todo" && $("todo").hidden) {
     pruneTabs();
-    // The projects are in the left menu, which every screen shows.
+    renderLeftTodoCards();
     if (todoState.todo) renderProjects();
     syncTodoPopouts(lookTask);
     return;
@@ -289,6 +269,7 @@ export function renderTodo() {
   if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
   pruneTabs();
   renderProjects();
+  renderLeftTodoCards();
   renderList();
   renderSide();
   syncTodoPopouts(lookTask);
@@ -325,9 +306,13 @@ export async function loadTodo(quiet = false, withDone = true) {
     if (data && !data.offline) todoState.doneStale = false;
     // Not while a change is in flight: the reload after the last one draws.
     const here = currentScreen() === "todo" || !$("todo").hidden;
-    if (seq !== todoState.seq || !here || todoState.writes) return false;
+    if (seq !== todoState.seq || todoState.writes) return false;
     if (data === null) {
-      showTokenForm();
+      if (here) showTokenForm();
+      else {
+        todoState.countOff = true;
+        setTodoCount([]);
+      }
       return true;
     }
     const text = quiet ? JSON.stringify(data) : null;
@@ -337,10 +322,10 @@ export async function loadTodo(quiet = false, withDone = true) {
     todoState.loaded = seq;
     todoState.kept = false;
     todoState.countOff = false;
-    // Also while a field is being typed in, when nothing is drawn below.
-    setTodoCount(data.tasks);
     todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
     todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+    // Also while a field is being typed in, when nothing is drawn below.
+    setTodoCount(data.tasks);
     if (here) drawTodoNotice(data.offline);
     // A field being typed in keeps what was typed; the detail is drawn after the focus leaves, by the next save's load or the next refresh.
     if (editingField()) {
@@ -373,25 +358,33 @@ async function showKeptTodo() {
   else renderProjects();
 }
 
-// Fetches only for the Todo count on the sidebar while another screen is shown: `todo` and the Todo screen stay as they are, a missing token shows no count, and nothing shows a message.
+// Fetches for the Todo count and due-passed cards on the sidebar while another screen is shown: a missing token shows no count, and nothing shows a message.
 async function loadTodoCount() {
   // A window of a task (T-11) is read for while the main window is hidden.
   if (currentScreen() === "todo" || (document.hidden && !hasTodoPopouts()) || todoState.countOff || todoState.writes) return;
   // A change that started or ended while fetching makes the answer older than the screen's count.
   const seq = todoState.seq;
-  let tasks: TaskItem[] = [];
+  let data: Todo | null = null;
   try {
-    const data = await invoke("todoist_load", { withDone: todoState.doneStale });
+    data = await invoke("todoist_load", { withDone: todoState.doneStale });
     if (data) {
       if (!data.offline) todoState.doneStale = false;
-      tasks = data.tasks;
     } else todoState.countOff = true;
   } catch {
     // A failure keeps the last count, so the Dock badge does not drop the Todo part meanwhile.
     return;
   }
   // The Todo screen sets the count itself, and its data is newer than this fetch.
-  if (currentScreen() !== "todo" && !todoState.writes && seq === todoState.seq) setTodoCount(tasks);
+  if (currentScreen() !== "todo" && !todoState.writes && seq === todoState.seq) {
+    if (data) {
+      todoState.todo = data;
+      todoState.kept = false;
+      todoState.projectById = new Map(data.projects.map((p) => [p.id, p]));
+      todoState.taskById = new Map(data.tasks.map((t) => [t.id, t]));
+      setTodoCount(data.tasks);
+      renderProjects();
+    } else setTodoCount([]);
+  }
 }
 
 // Todo data for a screen other than Todo (the Slack thread's summary card needs the projects): what is held (the kept content or an earlier load), else one read of Todoist.
@@ -461,14 +454,14 @@ export function initTodo() {
     },
     failed: (e) => showFailure("todo", e),
   });
-  layoutSide();
+  onTodoRecount(renderLeftTodoCards);
   initTodoSearch();
   // A task that Claude Code adds through the tools of tsunagiai-mcp (A-36): the list is read again as after any change of a task.
   onScreenChanged("todo", () => scheduleTodoReload(false));
-  // 50% of `#todo-work` at first (1:1 with the tasks' column); the divider keeps it between 35% and 50% (the CSS holds the same range). Under the tasks it is the height, 35% to 65%, kept apart from the width.
-  split = initSplit($("todo-work"), $("todo-split"), { min: SIDE_LEAST, max: SIDE_MOST, initial: SIDE_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: 0.5 } });
-  split.lie(below);
-  new ResizeObserver(layoutSide).observe($("todo"));
+  initSplit($("todo"), $("todo-nav-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
+  // Always stacked vertically under the task list: height between 35% and 65%, starting at 50%.
+  split = initSplit($("todo-work"), $("todo-split"), { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL } });
+  split.lie(true);
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-token-input");
