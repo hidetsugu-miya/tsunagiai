@@ -17,7 +17,7 @@ use ts_rs::TS;
 use url::Url;
 
 use crate::{
-    accounts::{self, write_atomic, Account, AccountKind},
+    accounts::write_atomic,
     auth::{config_dir, KEYRING_SERVICE},
     claude::{self, Summary},
     gmail::{log_failure, ApiError},
@@ -26,9 +26,6 @@ use crate::{
 
 const API_URL: &str = "https://api.todoist.com/api/v1";
 const WEB_TASK_URL: &str = "https://app.todoist.com/app/task";
-const GMAIL_URL: &str = "https://mail.google.com/mail/u/";
-/// iCloud has no web page to point at, so the link is the app's own (M-13).
-const ICLOUD_LINK: &str = "tsunagiai://mail/";
 pub const TOKEN_USER: &str = "todoist";
 pub const CUSTOM_TOKEN_USER: &str = "custom";
 /// The token has a service of its own: under the Gmail accounts' one, a name from outside could reach it as an account.
@@ -320,15 +317,6 @@ pub struct Subtask {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
-#[serde(rename_all = "camelCase")]
-pub struct MailRef {
-    account: String,
-    thread_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
-#[cfg_attr(test, derive(TS))]
-#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct ParentRef {
     id: String,
     content: String,
@@ -367,7 +355,6 @@ pub struct TaskItem {
     subtasks: Vec<Subtask>,
     sub_done: usize,
     sub_total: usize,
-    mail: Option<MailRef>,
     parent: Option<ParentRef>,
     /// Empty in a cache written before this field existed, and for an ID `task_web_url` refuses.
     #[serde(default)]
@@ -684,63 +671,6 @@ fn bucket_of(due: Option<NaiveDate>, today: NaiveDate) -> Bucket {
         Some(d) if d == today => Bucket::Today,
         Some(_) => Bucket::Upcoming,
     }
-}
-
-fn mail_url(accounts: &[Account], account: &str, thread_id: &str) -> Result<String, String> {
-    let Some(registered) = accounts.iter().find(|a| a.address == account) else {
-        return Err("登録されていないアカウントです".into());
-    };
-    valid_id(thread_id, "スレッド ID")?;
-    match registered.kind {
-        AccountKind::Gmail => Ok(format!("{GMAIL_URL}{account}/#all/{thread_id}")),
-        AccountKind::Icloud if icloud_address(account) => {
-            Ok(format!("{ICLOUD_LINK}{account}/{thread_id}"))
-        }
-        AccountKind::Icloud => Err("このアカウントのメールは Todo のリンクにできません".into()),
-    }
-}
-
-/// Whether an iCloud address can stand in `tsunagiai://mail/{account}/{thread}` as it is: letters, digits and `. _ + - @` only, so that no character needs escaping and the link reads back as it was written.
-fn icloud_address(account: &str) -> bool {
-    account.contains('@')
-        && account
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._+-@".contains(c))
-}
-
-fn mail_of(description: &str) -> Option<MailRef> {
-    gmail_mail_of(description).or_else(|| icloud_mail_of(description))
-}
-
-fn gmail_mail_of(description: &str) -> Option<MailRef> {
-    let start = description.find(GMAIL_URL)?;
-    let link = description[start..].split_whitespace().next()?;
-    let url = Url::parse(link).ok()?;
-    // `/mail/u/{account}/`
-    let account = url.path_segments()?.nth(2)?;
-    let (_, thread_id) = url.fragment()?.split_once('/')?;
-    if !account.contains('@') || valid_id(thread_id, "").is_err() {
-        return None;
-    }
-    Some(MailRef {
-        account: account.to_owned(),
-        thread_id: thread_id.to_owned(),
-    })
-}
-
-fn icloud_mail_of(description: &str) -> Option<MailRef> {
-    let start = description.find(ICLOUD_LINK)?;
-    let link = description[start + ICLOUD_LINK.len()..]
-        .split_whitespace()
-        .next()?;
-    let (account, thread_id) = link.split_once('/')?;
-    if !icloud_address(account) || valid_id(thread_id, "").is_err() {
-        return None;
-    }
-    Some(MailRef {
-        account: account.to_owned(),
-        thread_id: thread_id.to_owned(),
-    })
 }
 
 /// `…/tasks/{id}` (plus `/{action}`). The ID comes from the frontend; Todoist's are alphanumeric, so anything else is refused.
@@ -1508,7 +1438,6 @@ fn build_todo_for<Tz: TimeZone>(
             sub_done: subtasks.iter().filter(|s| s.done).count(),
             sub_total: subtasks.len(),
             subtasks,
-            mail: mail_of(&t.description),
             due,
             parent,
             url: if provider == TodoProvider::Todoist {
@@ -2675,32 +2604,6 @@ pub async fn todoist_add_subtask(
     Ok(done.map(|_| true))
 }
 
-#[tauri::command]
-pub async fn todoist_task_from_mail(
-    app: AppHandle,
-    state: State<'_, TodoistState>,
-    account: String,
-    thread_id: String,
-    subject: String,
-) -> Result<Option<bool>, String> {
-    let command = "todoist_task_from_mail";
-    let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let accounts = accounts::load_accounts(&dir)
-        .map_err(|e| log_failure(command, TOKEN_USER, e))?
-        .unwrap_or_default();
-    let url = mail_url(&accounts, &account, &thread_id)
-        .map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let subject = subject.trim();
-    let content = if subject.is_empty() {
-        "(件名なし)"
-    } else {
-        subject
-    };
-    let body = json!({ "content": content, "description": url });
-    let done = request(&dir, &state, command, Method::POST, "/tasks", Some(body)).await?;
-    Ok(done.map(|_| true))
-}
-
 /// `None` means a token is needed and nothing was read. The thread's messages (a long one in several calls) and the names of the projects are sent to Anthropic through Claude Code.
 impl TodoistState {
     pub async fn has_active_token(&self, dir: &Path) -> Result<bool, String> {
@@ -3814,13 +3717,6 @@ mod tests {
         assert_eq!((m.token, m.copy, m.delete_old), (None, false, false));
     }
 
-    fn accounts() -> Vec<Account> {
-        vec![
-            Account::gmail("a@example.com"),
-            Account::icloud("me@icloud.com"),
-        ]
-    }
-
     fn task(v: Value) -> ApiTask {
         serde_json::from_value(v).unwrap()
     }
@@ -4133,124 +4029,6 @@ mod tests {
         assert_eq!(bucket_of(Some(today), today), Bucket::Today);
         assert_eq!(bucket_of(Some(date("2026-10-30")), today), Bucket::Upcoming);
         assert_eq!(bucket_of(None, today), Bucket::NoDue);
-    }
-
-    #[test]
-    fn mail_url_names_the_account_and_thread() {
-        assert_eq!(
-            mail_url(&accounts(), "a@example.com", "18c3f0a1b2").unwrap(),
-            "https://mail.google.com/mail/u/a@example.com/#all/18c3f0a1b2"
-        );
-    }
-
-    #[test]
-    fn mail_url_refuses_a_bad_thread_id() {
-        assert!(mail_url(&accounts(), "a@example.com", "").is_err());
-        assert!(mail_url(&accounts(), "a@example.com", "x/y").is_err());
-    }
-
-    #[test]
-    fn mail_url_refuses_an_unregistered_account() {
-        assert!(mail_url(&accounts(), "b@example.com", "18c3f0a1b2").is_err());
-        assert!(mail_url(&[], "a@example.com", "18c3f0a1b2").is_err());
-    }
-
-    #[test]
-    fn mail_is_read_back_from_the_description() {
-        let url = mail_url(&accounts(), "a@example.com", "18c3f0a1b2").unwrap();
-        for description in [
-            url.clone(),
-            format!("メモ\n{url}\n続き"),
-            format!("see {url} ok"),
-        ] {
-            assert_eq!(
-                mail_of(&description),
-                Some(MailRef {
-                    account: "a@example.com".into(),
-                    thread_id: "18c3f0a1b2".into()
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn links_that_tsunagiai_did_not_make_are_not_mail() {
-        for description in [
-            "",
-            "https://example.com/",
-            // Gmail's own links name the account by index, not by address.
-            "https://mail.google.com/mail/u/0/#inbox/18c3f0a1b2",
-            "https://mail.google.com/mail/u/a@example.com/#all/",
-            "https://mail.google.com/mail/u/a@example.com/",
-        ] {
-            assert_eq!(mail_of(description), None, "{description}");
-        }
-    }
-
-    #[test]
-    fn an_icloud_thread_gets_the_link_of_the_app() {
-        assert_eq!(
-            mail_url(&accounts(), "me@icloud.com", "3c6162").unwrap(),
-            "tsunagiai://mail/me@icloud.com/3c6162"
-        );
-    }
-
-    #[test]
-    fn the_link_of_an_icloud_thread_is_refused_for_a_bad_thread_id_an_unregistered_account_or_an_address_that_needs_escaping(
-    ) {
-        assert!(mail_url(&accounts(), "me@icloud.com", "").is_err());
-        assert!(mail_url(&accounts(), "me@icloud.com", "x/y").is_err());
-        assert!(mail_url(&accounts(), "you@icloud.com", "3c6162").is_err());
-        let odd = [
-            Account::icloud("a%2Fb@icloud.com"),
-            Account::icloud("a b@icloud.com"),
-        ];
-        assert!(mail_url(&odd, "a%2Fb@icloud.com", "3c6162").is_err());
-        assert!(mail_url(&odd, "a b@icloud.com", "3c6162").is_err());
-    }
-
-    #[test]
-    fn an_icloud_link_is_read_back_from_the_description() {
-        let url = mail_url(&accounts(), "me@icloud.com", "3c6162").unwrap();
-        for description in [
-            url.clone(),
-            format!("メモ\n{url}\n続き"),
-            format!("see {url} ok"),
-        ] {
-            assert_eq!(
-                mail_of(&description),
-                Some(MailRef {
-                    account: "me@icloud.com".into(),
-                    thread_id: "3c6162".into()
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn a_description_with_both_kinds_of_link_reads_the_gmail_one() {
-        let gmail = mail_url(&accounts(), "a@example.com", "18c3f0a1b2").unwrap();
-        let icloud = mail_url(&accounts(), "me@icloud.com", "3c6162").unwrap();
-        assert_eq!(
-            mail_of(&format!("{icloud} {gmail}")).unwrap().thread_id,
-            "18c3f0a1b2"
-        );
-    }
-
-    #[test]
-    fn links_of_the_app_that_are_not_a_thread_are_not_mail() {
-        for description in [
-            "tsunagiai://mail/",
-            "tsunagiai://mail/me@icloud.com",
-            "tsunagiai://mail/me@icloud.com/",
-            "tsunagiai://mail/me@icloud.com/x/y",
-            "tsunagiai://mail/me@icloud.com/abc?x=1",
-            "tsunagiai://mail/not-an-address/3c6162",
-            "tsunagiai://mail//3c6162",
-            "tsunagiai://other/me@icloud.com/3c6162",
-        ] {
-            assert_eq!(mail_of(description), None, "{description}");
-        }
     }
 
     #[test]
@@ -5104,18 +4882,16 @@ mod tests {
     }
 
     #[test]
-    fn task_fields_carry_priority_and_mail() {
-        let url = mail_url(&accounts(), "a@example.com", "abc123").unwrap();
+    fn task_fields_carry_priority_and_project() {
         let t = todo(
             vec![task(
-                json!({"id": "A", "content": "件名", "priority": 4, "description": url, "project_id": "p"}),
+                json!({"id": "A", "content": "件名", "priority": 4, "project_id": "p"}),
             )],
             vec![],
         );
         let a = &t.tasks[0];
         assert_eq!(a.priority, 1);
         assert_eq!(a.project_id, "p");
-        assert_eq!(a.mail.as_ref().unwrap().thread_id, "abc123");
     }
 
     #[test]

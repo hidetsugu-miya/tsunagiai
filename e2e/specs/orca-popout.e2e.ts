@@ -799,7 +799,6 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-file")).not.toBeDisplayed();
       expect(await count(".orca-term, .orca-diff")).toBe(0);
       expect(await textsOf("#todo-detail .field-label")).toEqual(["プロジェクト", "日付", "優先度", "ラベル", "リマインダー"]);
-      expect(await count("#todo-detail .mail-link")).toBe(0);
       expect(await count("#popout-head button")).toBe(2);
     });
 
@@ -1287,12 +1286,11 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("set_read")).toEqual([{ account, id: "t1", read: true }]);
     });
 
-    it("runs AI summary, Todo creation, reply, restore, and closes on trash or archive", async () => {
+    it("runs AI summary, reply, restore, and closes on trash or archive", async () => {
       await openWindow(mailTab("t1", "First unread"), {
         thread: threadDetail("First unread", "Hello in popout", false),
         claude_status: claudeReady,
         claude_summarize_mail: { points: ["Point 1", "Point 2"] },
-        todoist_task_from_mail: true,
         send_mail: true,
       });
       await threadLoaded();
@@ -1301,9 +1299,6 @@ describe("orca: the window of a tab (A-46)", () => {
       await $("#thread-summary").click();
       await waitForCount("#mail-summary li", 2);
       expect(await textsOf("#mail-summary li")).toEqual(["Point 1", "Point 2"]);
-
-      await $("#thread-todo").click();
-      expect(await waitForCalls("todoist_task_from_mail")).toEqual([{ account, threadId: "t1", subject: "First unread" }]);
 
       await $("#mail-reply-open").click();
       await expect($("#mail-reply")).toBeDisplayed();

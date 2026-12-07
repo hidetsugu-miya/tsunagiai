@@ -218,7 +218,6 @@ export interface Commands {
   todoist_search: { args: { query: string }; result: TaskHit[] };
   todoist_add: { args: { text: string; projectId?: string | null; today: boolean }; result: boolean | null };
   todoist_add_subtask: { args: { parentId: string; content: string }; result: boolean | null };
-  todoist_task_from_mail: { args: Account & { threadId: string; subject: string }; result: boolean | null };
   todoist_summarize_slack: { args: { url: string }; result: Summary | null };
   todoist_add_from_slack: {
     args: { url: string; content: string; description: string; due: string; projectId?: string | null; today: boolean };

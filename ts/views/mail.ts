@@ -1,4 +1,4 @@
-import { ARCHIVE_FLAT_SVG, BACK_SVG, CLAUDE_SVG, CLIP_SVG, DOT_SVG, EDIT_SVG, EYE_SVG, SUMMARY_SVG, TODO_SVG, TRASH_SVG } from "../icons.js";
+import { ARCHIVE_FLAT_SVG, BACK_SVG, CLAUDE_SVG, CLIP_SVG, DOT_SVG, EDIT_SVG, EYE_SVG, SUMMARY_SVG, TRASH_SVG } from "../icons.js";
 
 export const mailHtml = `    <div id="mail-screen" class="split-main side-off">
     <div id="mail-col">
@@ -71,9 +71,6 @@ export const mailHtml = `    <div id="mail-screen" class="split-main side-off">
           <div id="thread-actions">
             <button id="thread-summary" class="icon-btn" aria-label="AI 要約" hidden>
               ${SUMMARY_SVG}
-            </button>
-            <button id="thread-todo" class="icon-btn" aria-label="Todo にする">
-              ${TODO_SVG}
             </button>
             <button id="trash" class="icon-btn" aria-label="ゴミ箱へ移動">
               ${TRASH_SVG}

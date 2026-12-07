@@ -7,7 +7,7 @@ import { rows, setReadState, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { frameObserver } from "./mail-frame.js";
 import { knownSenders, resetImageBars, type ThreadCtx } from "./mail-images.js";
-import { loadingMessage, makeMailTodo, type OpenThread, renderMessage } from "./mail-message.js";
+import { loadingMessage, type OpenThread, renderMessage } from "./mail-message.js";
 import { clearSummary, initSummary, renderSummary, summaryPressed } from "./mail-summary.js";
 import { openMenu } from "./menu.js";
 import { currentScreen } from "./nav.js";
@@ -136,8 +136,6 @@ const popoutOf = (account: string, id: string, title: string): PopoutTab => ({
   content: { kind: "mail", account, id },
 });
 
-export const focusMailPopout = (account: string, id: string) => focusPopout(windowOf(account, id));
-
 async function popOutMailTab(key: string) {
   const tab = tabs.find((t) => t.key === key);
   if (!tab) return;
@@ -162,7 +160,7 @@ async function markRead(account: string, id: string) {
   }
 }
 
-const ACTIONS = ["thread-summary", "thread-todo", "trash", "archive"];
+const ACTIONS = ["thread-summary", "trash", "archive"];
 
 interface ThreadTarget {
   id: string;
@@ -198,9 +196,8 @@ function draw(t: ThreadDetail, { id, account, li }: ThreadTarget, seq: number) {
   $("messages").replaceChildren(
     ...[...t.messages].reverse().map((m, i) => renderMessage(m, ctx, several && i > 0, several, i === 0)),
   );
-  // A Todo still being made from the thread opened before keeps its button until it ends.
   for (const button of ACTIONS) {
-    $<HTMLButtonElement>(button).disabled = button === "thread-todo" && $(button).classList.contains("busy");
+    $<HTMLButtonElement>(button).disabled = false;
   }
   renderSummary(thread);
   bindReply({ id, account, subject: t.subject }, t.reply);
@@ -389,11 +386,6 @@ export function initThread() {
     lying: { min: LYING_LEAST, max: LYING_MOST, initial: LYING_INITIAL },
   });
   new ResizeObserver(layoutMailSide).observe($("mail-screen"));
-  $("thread-todo").onclick = () => {
-    const current = opened.current;
-    if (!current) return;
-    makeMailTodo(current.account, current.id, $("thread-subject").textContent!, $<HTMLButtonElement>("thread-todo"));
-  };
   $("thread-summary").onclick = () => summaryPressed(opened.current!);
   $("trash").onclick = () => removeCurrent("trash");
   $("archive").onclick = () => removeCurrent("archive");

@@ -4,7 +4,7 @@ import { logError } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { frameObserver } from "./mail-frame.js";
 import { knownSenders, resetImageBars, type ThreadCtx } from "./mail-images.js";
-import { loadingMessage, makeMailTodo, type OpenThread, renderMessage } from "./mail-message.js";
+import { loadingMessage, type OpenThread, renderMessage } from "./mail-message.js";
 import { bindReply, initReply, resetReply, type ReplyTarget } from "./mail-reply.js";
 import { clearSummary, initSummary, renderSummary, summaryPressed } from "./mail-summary.js";
 
@@ -14,7 +14,7 @@ export interface MailWindowPage {
   gone: () => void;
 }
 
-const ACTIONS = ["thread-summary", "thread-todo", "trash", "archive"];
+const ACTIONS = ["thread-summary", "trash", "archive"];
 
 let page: MailWindowPage | null = null;
 let currentKey: string | null = null;
@@ -44,8 +44,7 @@ function draw(t: ThreadDetail, account: string, id: string, seq: number) {
   );
   for (const button of ACTIONS) {
     const el = $<HTMLButtonElement>(button);
-    if (button === "thread-todo") el.disabled = el.classList.contains("busy");
-    else if (button === "trash" || button === "archive") el.disabled = removing;
+    if (button === "trash" || button === "archive") el.disabled = removing;
     else el.disabled = false;
   }
   renderSummary(thread);
@@ -117,10 +116,6 @@ function start(shown: MailWindowPage) {
   initReply(reloadSent, () => page?.fail("再ログインが必要です"));
   $("thread-summary").onclick = () => {
     if (opened) summaryPressed(opened);
-  };
-  $("thread-todo").onclick = () => {
-    if (!opened) return;
-    void makeMailTodo(opened.account, opened.id, $("thread-subject").textContent!, $<HTMLButtonElement>("thread-todo"));
   };
   $("trash").onclick = () => void remove("trash");
   $("archive").onclick = () => void remove("archive");

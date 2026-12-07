@@ -18,9 +18,6 @@ let accounts: string[] = [];
 
 export const accountList = () => accounts;
 
-// `Inbox.accounts` holds the Google accounts only, and `historyIds` has an entry for each account that loaded (an unlink takes its entry out), so the iCloud accounts are read from it (M-13).
-export const mailAccountSet = () => new Set([...accounts, ...historyIds.keys()]);
-
 export function renderAccounts({ accounts: list, needsLogin, failed }: { accounts: string[]; needsLogin: string[]; failed: Record<string, string> }) {
   inboxIssues = { needsLogin, failed };
   const changed = list.join("\n") !== accounts.join("\n");

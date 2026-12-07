@@ -392,7 +392,6 @@ pub fn run() {
             jira::jira_create_issue,
             todoist::todoist_add,
             todoist::todoist_add_subtask,
-            todoist::todoist_task_from_mail,
             todoist::todoist_summarize_slack,
             todoist::todoist_add_from_slack,
             todoist::todoist_add_task,
