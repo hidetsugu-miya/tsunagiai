@@ -2612,7 +2612,6 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     setScreen(tab.feature, undefined, undefined, true);
     return;
   }
-  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     focusedGroupPane = paneId;
     if (paneId === "p2") rightSelectedId = tab.id;
@@ -3101,7 +3100,6 @@ function guardDbForProject(key: string, run: () => void): boolean {
 function selectProject(key: string) {
   if (focusAwayGroup(key)) return;
   if (guardDbForProject(key, () => selectProject(key))) return;
-  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
@@ -3118,7 +3116,6 @@ function selectProject(key: string) {
 function selectSession(key: string, id: string) {
   if (focusAwayGroup(key)) return;
   if (guardDbForProject(key, () => selectSession(key, id))) return;
-  if (select && first !== undefined && guardDbForProject(first.projectKey, () => returnGroupTab(entry, select))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
