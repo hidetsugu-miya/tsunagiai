@@ -26,7 +26,7 @@ use super::{
     masks::{self, MaskedColumn},
     mysql::{self, Endpoint},
     open_saved,
-    records::{cell_of, cell_of_uncut, cut_text, DatabaseCell, DatabaseCellKind},
+    records::{binary_string_text, cell_of, cell_of_uncut, DatabaseCell, DatabaseCellKind},
     saved_login,
     script::Scripts,
     session::Sessions,
@@ -1003,21 +1003,13 @@ fn row_columns(row: &MySqlRow) -> Vec<(String, Source)> {
 
 /// Binary which is valid UTF-8 is its text, because MySQL 8 gives the names of SHOW as binary. A BIT and a type that is not a binary string are left as they are.
 fn answer_cell_with_cut(type_name: &str, bytes: Option<&[u8]>, cut: bool) -> DatabaseCell {
-    let cell = if cut {
+    if let Some(text) = bytes.and_then(|bytes| binary_string_text(type_name, bytes, cut)) {
+        return text;
+    }
+    if cut {
         cell_of(type_name, bytes)
     } else {
         cell_of_uncut(type_name, bytes)
-    };
-    let binary_string = matches!(
-        type_name,
-        "BINARY" | "VARBINARY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB"
-    );
-    match (cell.kind, bytes.map(std::str::from_utf8)) {
-        (DatabaseCellKind::Binary, Some(Ok(text))) if binary_string => DatabaseCell {
-            kind: DatabaseCellKind::Text,
-            text: if cut { cut_text(text) } else { text.to_owned() },
-        },
-        _ => cell,
     }
 }
 
@@ -1416,6 +1408,7 @@ impl DbPush {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::database::records::cut_text;
     use mysql::tests::{serve, Server};
 
     fn mask(database: &str, table: &str, column: &str) -> MaskedColumn {

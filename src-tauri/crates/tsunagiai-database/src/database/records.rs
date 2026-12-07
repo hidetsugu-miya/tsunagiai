@@ -334,6 +334,21 @@ pub fn cell_of_uncut(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     cell_of_with_cut(type_name, bytes, false)
 }
 
+/// MySQL 8 marks some string columns BINARY (the names of `information_schema` and of SHOW), which sqlx reads as a binary string type, so bytes of such a type that read as UTF-8 are text. A BIT, a GEOMETRY and bytes that are not UTF-8 are not.
+pub fn binary_string_text(type_name: &str, bytes: &[u8], cut: bool) -> Option<DatabaseCell> {
+    if !matches!(
+        type_name,
+        "BINARY" | "VARBINARY" | "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB"
+    ) {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(cell(
+        DatabaseCellKind::Text,
+        if cut { cut_text(text) } else { text.to_owned() },
+    ))
+}
+
 /// The number types, whose value in the text protocol is the digits as characters.
 fn is_number_type(type_name: &str) -> bool {
     matches!(
@@ -357,7 +372,7 @@ fn is_number_type(type_name: &str) -> bool {
 }
 
 /// The SQL tab sends its statements as text, so that `PREPARE` and `EXECUTE` run.
-/// BIT and the binary types are the same bytes in both protocols, so `cell_of` reads them.
+/// BIT and the binary types are the same bytes in both protocols, so `cell_of` reads them, after `binary_string_text`.
 pub fn text_cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
     let Some(bytes) = bytes else {
         return cell(DatabaseCellKind::Null, "NULL".to_owned());
@@ -367,6 +382,9 @@ pub fn text_cell_of(type_name: &str, bytes: Option<&[u8]>) -> DatabaseCell {
             Ok(number) => cell(DatabaseCellKind::Number, number.to_owned()),
             Err(_) => binary_cell(bytes.len()),
         };
+    }
+    if let Some(text) = binary_string_text(type_name, bytes, true) {
+        return text;
     }
     if is_binary_type(type_name) {
         return cell_of(type_name, Some(bytes));
@@ -778,7 +796,40 @@ mod tests {
     }
 
     #[test]
-    fn binary_and_bit_values_are_the_same_bytes_in_the_text_protocol() {
+    fn binary_strings_that_read_as_utf8_are_text_in_the_text_protocol() {
+        for name in [
+            "BINARY",
+            "VARBINARY",
+            "TINYBLOB",
+            "BLOB",
+            "MEDIUMBLOB",
+            "LONGBLOB",
+        ] {
+            let c = text_cell_of(name, Some("TABLE_NAME 顧客".as_bytes()));
+            assert_eq!(
+                (c.kind, c.text.as_str()),
+                (DatabaseCellKind::Text, "TABLE_NAME 顧客"),
+                "{name}"
+            );
+        }
+        let long = "x".repeat(5000);
+        let c = text_cell_of("VARBINARY", Some(long.as_bytes()));
+        assert_eq!(c.text.chars().count(), TEXT_MAX + 1);
+        assert!(c.text.ends_with('…'));
+        assert_eq!(
+            text_cell_of("VARBINARY", Some(b"")).kind,
+            DatabaseCellKind::Text
+        );
+        assert_eq!(text_cell_of("VARBINARY", None).kind, DatabaseCellKind::Null);
+        let geometry = text_cell_of("GEOMETRY", Some(b"abc"));
+        assert_eq!(
+            (geometry.kind, geometry.text.as_str()),
+            (DatabaseCellKind::Binary, "バイナリ 3 B")
+        );
+    }
+
+    #[test]
+    fn binary_that_is_not_utf8_and_bit_are_the_same_bytes_in_the_text_protocol() {
         for name in [
             "BINARY",
             "VARBINARY",
@@ -788,17 +839,13 @@ mod tests {
             "LONGBLOB",
             "GEOMETRY",
         ] {
-            let c = text_cell_of(name, Some(&[0xde, 0xad]));
+            let c = text_cell_of(name, Some(&[0xff, 0xad]));
             assert_eq!(
                 (c.kind, c.text.as_str()),
                 (DatabaseCellKind::Binary, "バイナリ 2 B"),
                 "{name}"
             );
         }
-        assert_eq!(
-            text_cell_of("VARBINARY", Some(b"abc")).kind,
-            DatabaseCellKind::Binary
-        );
         let bit = text_cell_of("BIT", Some(&[0x01, 0x00]));
         assert_eq!(
             (bit.kind, bit.text.as_str()),
