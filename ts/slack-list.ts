@@ -111,7 +111,7 @@ function drawLeftSlackCards() {
       const card = tag("button", "left-item-card");
       card.type = "button";
       const head = tag("span", "left-item-head");
-      const title = tag("span", "left-item-title", m.channelName || m.user);
+      const title = tag("span", "left-item-title", m.channelName || m.user || undefined);
       const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
       head.append(title, date);
       const sub = tag("span", "left-item-sub", m.user ? `${m.user}: ${m.text}` : m.text);

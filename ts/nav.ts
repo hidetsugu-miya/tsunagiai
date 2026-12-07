@@ -58,13 +58,13 @@ export function showNewMailScreen() {
   show("new-mail");
 }
 
-export function setScreen(name: Screen, tab?: SettingsTab) {
+export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void) {
   // The changes that the records tab gathered and did not send go when the database screen is left, so it asks first (D-10).
   const gathered = screen === "database" && name !== "database" ? databaseChanges() : 0;
   if (gathered > 0) {
     confirmDiscardChanges($(`nav-${name}`), gathered, () => {
       discardDatabaseChanges();
-      setScreen(name, tab);
+      setScreen(name, tab, onDone);
     });
     return;
   }
@@ -111,6 +111,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
   } else {
     show(hasNoAccount() ? "login" : "list");
   }
+  onDone?.();
 }
 
 const MENU_BUTTONS: Record<MenuScreen, string> = {
@@ -172,10 +173,7 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
-  $("left-mail-compose").onclick = () => {
-    setScreen("mail");
-    $("mail-compose").click();
-  };
+  $("left-mail-compose").onclick = () => setScreen("mail", undefined, () => $("mail-compose").click());
   for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");

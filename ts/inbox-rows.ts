@@ -39,10 +39,7 @@ function drawLeftMailCards() {
       const head = tag("span", "left-item-head");
       head.append(span("left-item-title", t.fromName || t.fromAddress), span("left-item-date", formatDate(t.dateMs)));
       card.append(head, span("left-item-sub", t.subject || "(件名なし)"));
-      card.onclick = () => {
-        setScreen("mail");
-        openThread(t, li);
-      };
+      card.onclick = () => setScreen("mail", undefined, () => openThread(t, li));
       return card;
     }),
   );

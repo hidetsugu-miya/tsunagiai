@@ -1741,7 +1741,7 @@ function syncPeek() {
   const at = peeking();
   if (at === null) return;
   const place = projectPlace(at.project);
-  const t = listShown() && !inActiveGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
+  const t = listOpen && !inActiveGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
   // A session in a window of its own (A-46) has its terminal there, and a terminal is shown in one place at a time.
   if (t === undefined || t.handle === null || isAway(t.id)) return closePeek();
   const name = mix.projects.find((p) => p.key === at.project)?.name ?? "";
@@ -2607,27 +2607,33 @@ function focusAwayGroup(key: string): boolean {
 
 function selectProject(key: string) {
   if (focusAwayGroup(key)) return;
-  selectionSeq++;
-  started = null;
-  setProject(key);
+  const apply = () => {
+    selectionSeq++;
+    started = null;
+    setProject(key);
+    draw();
+  };
   if (currentScreen() !== "orca") {
-    setScreen("orca");
+    setScreen("orca", undefined, apply);
     return;
   }
-  draw();
+  apply();
 }
 
 function selectSession(key: string, id: string) {
   if (focusAwayGroup(key)) return;
-  selectionSeq++;
-  started = null;
-  setProject(key);
-  chooseTab(id);
+  const apply = () => {
+    selectionSeq++;
+    started = null;
+    setProject(key);
+    chooseTab(id);
+    draw();
+  };
   if (currentScreen() !== "orca") {
-    setScreen("orca");
+    setScreen("orca", undefined, apply);
     return;
   }
-  draw();
+  apply();
 }
 
 function selectTab(id: string) {
@@ -3441,7 +3447,7 @@ export function initOrca() {
   const onVisible = () => {
     drawBadge();
     // The clock does not draw the list (`tickTimes`), so it is drawn once here, as the window comes back.
-    if (listShown()) drawFeed();
+    if (listOpen) drawFeed();
     refresh();
     watchFiles();
   };
@@ -3491,7 +3497,7 @@ export function initOrca() {
     },
   });
   onProjectLabelsChange(() => {
-    if (listShown()) drawFeed();
+    if (listOpen) drawFeed();
   });
   onProjectGroupsChange(() => {
     // A closed tab ends with its group. While a list of an open project is not read, the groups of its projects cannot be told, so none ends.
@@ -3499,7 +3505,7 @@ export function initOrca() {
       const names = new Set([...groupMap(mix.worktrees).values()].map((g) => `group:${g.name}`));
       for (const id of closedGroupTabs) if (!names.has(id)) closedGroupTabs.delete(id);
     }
-    if (!listShown()) return;
+    if (!listShown() && !listOpen) return;
     draw();
   });
   initProjectGroups();
