@@ -4605,11 +4605,33 @@ describe("orca: the groups of the projects (A-58)", () => {
       await openOrca(all(), { project_groups: GROUPS });
       await open("example-app", "example-lib");
 
+      const dragTabToBody = (selector: string, from: "p1" | "p2", to: "p1" | "p2", share: number) =>
+        browser.execute(
+          (tabSel, fromPane, toPane, at, once) => {
+            if (!window.__e2e_once__(once)) return;
+            const fire = (target: EventTarget, type: string, x: number, y: number) =>
+              target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
+            const btn = document.querySelector<HTMLElement>(`.orca-gpane[data-gpane="${fromPane}"] ${tabSel} .orca-ptab-btn`)!;
+            const r = btn.getBoundingClientRect();
+            const body = document.querySelector(`.orca-gpane[data-gpane="${toPane}"] .orca-gpane-body`)!.getBoundingClientRect();
+            const tx = body.left + body.width * at;
+            const ty = body.top + body.height / 2;
+            fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
+            fire(document, "pointermove", tx, ty);
+            fire(document, "pointerup", tx, ty);
+          },
+          selector,
+          from,
+          to,
+          share,
+          onceId(),
+        );
+
       // Split a dev tab to p2 and drag it back to p1 twice.
       for (let round = 0; round < 2; round++) {
         await dragToWork("bugfix", "p1", "p1", 0.8);
         await waitForCount(".orca-gpane", 2);
-        await dragToWork("bugfix", "p2", "p1", 0.5);
+        await dragTabToBody('.orca-ptab[data-group="bugfix"]', "p2", "p1", 0.5);
         await waitForCount(".orca-gpane", 1);
         const alive = await browser.execute(() => ({
           filesSplit: document.getElementById("orca-files-split") !== null,
@@ -4627,21 +4649,11 @@ describe("orca: the groups of the projects (A-58)", () => {
       await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
       await pickItem("右に分割");
       await waitForCount(".orca-gpane", 2);
-      await browser.execute((id) => {
-        if (!window.__e2e_once__(id)) return;
-        const fire = (target: EventTarget, type: string, x: number, y: number) =>
-          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 17, isPrimary: true }));
-        const btn = document.querySelector<HTMLElement>('.orca-gpane[data-gpane="p2"] .orca-ptab[data-feature="mail"] .orca-ptab-btn')!;
-        const r = btn.getBoundingClientRect();
-        const body = document.querySelector('.orca-gpane[data-gpane="p1"] .orca-gpane-body')!.getBoundingClientRect();
-        fire(btn, "pointerdown", r.left + r.width / 2, r.top + r.height / 2);
-        fire(document, "pointermove", body.left + body.width / 2, body.top + body.height / 2);
-        fire(document, "pointerup", body.left + body.width / 2, body.top + body.height / 2);
-      }, onceId());
+      await dragTabToBody('.orca-ptab[data-feature="mail"]', "p2", "p1", 0.5);
       await waitForCount(".orca-gpane", 1);
       expect(await browser.execute(() => document.getElementById("mail-screen") !== null)).toBe(true);
 
-      await dragToWork("bugfix", "p1", "p1", 0.8);
+      await dragTabToBody('.orca-ptab[data-group="bugfix"]', "p1", "p1", 0.8);
       await waitForCount(".orca-gpane", 2);
       await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
     });
