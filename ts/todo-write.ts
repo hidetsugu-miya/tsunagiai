@@ -23,8 +23,8 @@ export function scheduleTodoReload(withDone: boolean) {
   }, 300);
 }
 
-type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_reminder" | "todoist_delete_reminder";
-const send = invoke as (command: Write, args: unknown) => Promise<boolean | null>;
+type Write = "todoist_add" | "todoist_add_task" | "todoist_add_subtask" | "todoist_set_done" | "todoist_update" | "todoist_create_label" | "todoist_move" | "todoist_move_under" | "todoist_place" | "todoist_delete" | "todoist_archive_project" | "todoist_delete_project" | "todoist_move_project" | "todoist_add_project" | "todoist_add_reminder" | "todoist_delete_reminder";
+const send = invoke as (command: Write, args: unknown) => Promise<unknown>;
 
 // `apply` first changes `todo` and draws it, so the screen does not wait for Todoist; a failed call is undone by the reload, as a removed mail row comes back.
 // A load sent before a change started or ended is dropped (todoSeq): it could hold the state from before the change.
@@ -42,7 +42,7 @@ export async function todoCall<C extends Write>(
   if (control) control.disabled = true;
   todoState.writes++;
   todoState.seq++;
-  let answer: boolean | null = null;
+  let answer = null as Commands[C]["result"];
   try {
     if (apply) {
       apply();
@@ -54,7 +54,7 @@ export async function todoCall<C extends Write>(
       if (!redraw || editingField()) todoState.undrawn = true;
       else renderTodo();
     }
-    answer = await send(command, args);
+    answer = (await send(command, args)) as Commands[C]["result"];
   } catch (e) {
     fail(e);
   } finally {
@@ -90,6 +90,9 @@ export async function placeTask(id: string, parentId: string | null, projectId: 
   return answer;
 }
 // T-8: the project and what is nested under it go from the list at once; the reload brings them back if Todoist refused.
+// T-8: nothing changes on the screen first: the answer is the new project, and the reload that the caller makes brings it into the list. `control` (the name field) is held while the call runs.
+export const addProject = (name: string, parentId: string | null, control: HTMLInputElement, fail: (e: unknown) => void) =>
+  todoCall("todoist_add_project", { name, parentId }, control, undefined, true, fail);
 export const archiveProject = (id: string) => todoCall("todoist_archive_project", { id }, null, () => dropProjectLocal(id));
 export const deleteProject = (id: string) => todoCall("todoist_delete_project", { id }, null, () => dropProjectLocal(id));
 // T-8: the project and what is nested under it move at once to the end of the new parent's sub-projects (null: the top level); the reload undoes it if Todoist refused.

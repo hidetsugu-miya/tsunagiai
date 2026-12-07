@@ -3786,6 +3786,207 @@ describe("todo projects", () => {
   });
 });
 
+describe("todo: make a project (T-8)", () => {
+  const FIELD = "#left-todo-cards .proj-new-input";
+  const ROW = "#left-todo-cards .proj-new";
+  const SAVE = "#left-todo-cards .proj-new .text-btn";
+  const plusOf = (id: string) => `#left-todo-cards .proj-line[data-project="${id}"] .proj-add`;
+  const TOP = "#left-todo-cards .proj-add-top";
+  // The button shows on the pointer or the focus only (the CSS), and the E2E window has neither, so the script presses it.
+  const pressHidden = (selector: string) =>
+    browser.execute(
+      (s, once) => {
+        if (!window.__e2e_once__(once)) return;
+        (document.querySelector(s) as HTMLElement).click();
+      },
+      selector,
+      onceId(),
+    );
+  const order = () =>
+    browser.execute(() =>
+      [...document.querySelector("#left-todo-cards")!.children].map((el) => (el.classList.contains("proj-new") ? "[new]" : el.classList.contains("proj-add-top") ? "[top]" : (el.querySelector(".name")?.textContent ?? el.textContent))),
+    );
+  const NAMES = ["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home"];
+  const created = (parentId: string | null, depth: number) => ({ id: "p5", name: "Errands", color: "#808080", inbox: false, parentId, depth });
+  const withCreated = (parentId: string | null, depth: number) => {
+    const data = todoData();
+    const at = parentId === null ? data.projects.length : data.projects.findIndex((p) => p.id === parentId) + 1;
+    data.projects.splice(at, 0, created(parentId, depth));
+    return data;
+  };
+  const type = async (text: string) => {
+    await $(FIELD).setValue(text);
+  };
+
+  it("puts a ＋ named サブプロジェクトを追加 on each project, none on インボックス and 今日, hidden until the pointer or the focus is on the row", async () => {
+    await openTodo();
+    expect(await count("#left-todo-cards .proj-add")).toBe(4);
+    expect(await count("#left-todo-cards > .proj-add")).toBe(0);
+    expect(await count('#left-todo-cards .proj-line:not([data-project]) .proj-add')).toBe(0);
+    await expect($(plusOf("p4"))).toHaveAttribute("aria-label", "サブプロジェクトを追加");
+    expect(await browser.execute((s) => getComputedStyle(document.querySelector(s)!).visibility, plusOf("p4"))).toBe("hidden");
+    // :hover and :focus-within never match in the E2E window, so the rule that shows the button is read from the stylesheet.
+    const shown = await browser.execute(() => {
+      const found: string[] = [];
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules) if (rule instanceof CSSStyleRule && rule.selectorText.includes(".proj-add") && rule.style.visibility === "visible") found.push(rule.selectorText);
+      return found.join(" | ");
+    });
+    expect(shown).toContain(":hover");
+    expect(shown).toContain(":focus-within");
+    await expect($(TOP)).toHaveText("プロジェクトを追加");
+    expect(await order()).toEqual([...NAMES, "[top]"]);
+  });
+
+  it("opens the field after the last sub-project of the project that ＋ is pressed on, one level deeper, with no placeholder and with 追加 off while the name is empty or blank", async () => {
+    await openTodo();
+    await pressHidden(plusOf("p1"));
+    await expect($(FIELD)).toBeDisplayed();
+    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("16px");
+    await expect($(FIELD)).toHaveAttribute("aria-label", "プロジェクトの名前");
+    await expect($(FIELD)).not.toHaveAttribute("placeholder");
+    await expect($(SAVE)).toHaveText("追加");
+    await expect($(SAVE)).toBeDisabled();
+    await type("   ");
+    await expect($(SAVE)).toBeDisabled();
+    await type("Errands");
+    await expect($(SAVE)).toBeEnabled();
+  });
+
+  it("opens a closed parent first, so that the field shows under it", async () => {
+    await openTodo();
+    await $('#left-todo-cards .toggle[data-id="p1"]').click();
+    await browser.waitUntil(async () => (await order()).join() === ["インボックス", "今日", "プロジェクト", "Work", "Home", "[top]"].join(), { timeoutMsg: "Work did not close" });
+    await pressHidden(plusOf("p1"));
+    await expect($(FIELD)).toBeDisplayed();
+    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
+    await expect($('#left-todo-cards .toggle[data-id="p1"]')).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("opens the field at the end of the top level with the button プロジェクトを追加, at no indent, and keeps the button last", async () => {
+    await openTodo();
+    await $(TOP).click();
+    await expect($(FIELD)).toBeDisplayed();
+    expect(await order()).toEqual([...NAMES, "[new]", "[top]"]);
+    expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("0px");
+  });
+
+  it("calls todoist_add_project with the trimmed name and parentId null on Enter, then reads the list again and opens the new project", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", created(null, 0));
+    await mock("todoist_load", withCreated(null, 0));
+    await $(TOP).click();
+    await type("  Errands  ");
+    await browser.keys("Enter");
+    expect(await waitForCalls(add)).toEqual([{ name: "Errands", parentId: null }]);
+    await expect($("#todo-title")).toHaveText("Errands");
+    await expect($(ROW)).not.toExist();
+    expect(await order()).toEqual([...NAMES, "Errands", "[top]"]);
+    await expect($('#left-todo-cards .proj[data-view="p5"]')).toHaveAttribute("aria-current", "true");
+  });
+
+  it("calls todoist_add_project with the parent's id when 追加 is pressed, and shows the new sub-project under its parent", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", created("p4", 1));
+    await mock("todoist_load", withCreated("p4", 1));
+    await pressHidden(plusOf("p4"));
+    await type("Errands");
+    await $(SAVE).click();
+    expect(await waitForCalls(add)).toEqual([{ name: "Errands", parentId: "p4" }]);
+    await expect($("#todo-title")).toHaveText("Errands");
+    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home", "Errands", "[top]"]);
+  });
+
+  it("opens the new project on the Todo screen when the ＋ was pressed on another screen", async () => {
+    await openTodo();
+    await $("#nav-mail").click();
+    await expect($("#todo")).not.toBeDisplayed();
+    const add = await mock("todoist_add_project", created("p4", 1));
+    await mock("todoist_load", withCreated("p4", 1));
+    await pressHidden(plusOf("p4"));
+    await type("Errands");
+    await browser.keys("Enter");
+    await waitForCalls(add);
+    await expect($("#todo")).toBeDisplayed();
+    await expect($("#todo-title")).toHaveText("Errands");
+  });
+
+  it("cancels with Escape and calls nothing", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", created(null, 0));
+    await pressHidden(plusOf("p1"));
+    await type("Errands");
+    await browser.keys("Escape");
+    await expect($(ROW)).not.toExist();
+    expect(await callsOf(add)).toEqual([]);
+    expect(await order()).toEqual([...NAMES, "[top]"]);
+  });
+
+  it("cancels with a press outside the row and calls nothing", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", created(null, 0));
+    await $(TOP).click();
+    await type("Errands");
+    await press($("#left-todo-cards h3"));
+    await expect($(ROW)).not.toExist();
+    expect(await callsOf(add)).toEqual([]);
+  });
+
+  it("calls nothing on Enter with an empty or blank name", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", created(null, 0));
+    await $(TOP).click();
+    await type("   ");
+    await browser.keys("Enter");
+    expect(await callsOf(add)).toEqual([]);
+    await expect($(FIELD)).toBeDisplayed();
+  });
+
+  it("holds the field and 追加 while the call runs, and a press outside does not cancel it", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", holds);
+    await $(TOP).click();
+    await type("Errands");
+    await browser.keys("Enter");
+    await waitForCalls(add);
+    await expect($(FIELD)).toBeDisabled();
+    await expect($(SAVE)).toBeDisabled();
+    await press($("#left-todo-cards h3"));
+    await expect($(ROW)).toBeDisplayed();
+    await mock("todoist_load", withCreated(null, 0));
+    await release("todoist_add_project", created(null, 0));
+    await expect($("#todo-title")).toHaveText("Errands");
+    await expect($(ROW)).not.toExist();
+  });
+
+  it("shows Todoist's error in a card and gives the field back with the text when the call fails", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", rejects("Todoist に接続できません"));
+    await $(TOP).click();
+    await type("Errands");
+    await browser.keys("Enter");
+    await waitForCalls(add);
+    await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
+    await expect($(FIELD)).toBeEnabled();
+    await expect($(FIELD)).toHaveValue("Errands");
+    await expect($(SAVE)).toBeEnabled();
+    await expect($("#todo-title")).toHaveText("今日");
+    expect(await order()).toEqual([...NAMES, "[new]", "[top]"]);
+  });
+
+  it("closes the field and opens nothing when the answer is null (a token is needed)", async () => {
+    await openTodo();
+    const add = await mock("todoist_add_project", null);
+    await $(TOP).click();
+    await type("Errands");
+    await browser.keys("Enter");
+    await waitForCalls(add);
+    await expect($(ROW)).not.toExist();
+    await expect($("#todo-title")).toHaveText("今日");
+  });
+});
+
 describe("todo: search (T-9)", () => {
   const input = "#todo-search-input";
   const clear = "#todo-search-clear";
