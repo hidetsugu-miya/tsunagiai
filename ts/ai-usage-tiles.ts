@@ -120,17 +120,10 @@ function subOf(label: string, when: string, pct: string, pctClass: string) {
 function statOf(s: Shown): HTMLElement | null {
   const b = s.dayBudget;
   if (!b) return null;
-  let kind: "today" | "budget";
-  let label: string;
-  let pct: number;
-  let level: string | null;
-  if (b.today > 0) {
-    [kind, label, pct, level] = ["today", "Today", b.today, b.todayLevel];
-  } else if (b.reserve != null) {
-    [kind, label, pct, level] = ["budget", "Budget", b.reserve, b.reserveLevel ?? null];
-  } else {
-    return null;
-  }
+  const [kind, label, pct, level]: ["today" | "budget", string, number, string | null] =
+    b.today === 0 && b.reserve != null
+      ? ["budget", "Budget", b.reserve, b.reserveLevel ?? null]
+      : ["today", "Today", b.today, b.todayLevel];
   const stat = span("ai-stat", "");
   stat.append(span(`ai-stat-label ai-stat-${kind}`, label), span(`ai-pct${level ? ` ai-level-${level}` : ""}`, `${pct}%`));
   return stat;
