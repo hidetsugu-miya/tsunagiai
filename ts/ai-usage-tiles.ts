@@ -6,7 +6,7 @@ import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CLAUDE_SVG, GAUGE_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, GAUGE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 
@@ -180,6 +180,7 @@ function accountOf(s: Shown) {
   toggle.dataset.focus = `toggle:${s.key}`;
   toggle.setAttribute("aria-label", `${s.name} の詳細`);
   toggle.setAttribute("aria-expanded", String(open));
+  toggle.innerHTML = CHEVRON_SVG;
   toggle.onclick = () => {
     if (open) openAccounts.delete(s.key);
     else openAccounts.add(s.key);
@@ -206,7 +207,10 @@ function drawTiles(shown: Shown[]) {
   toggle.type = "button";
   toggle.dataset.focus = "head";
   toggle.setAttribute("aria-expanded", String(usageOpen));
-  toggle.innerHTML = GAUGE_SVG;
+  const fold = span("ai-fold", "");
+  fold.innerHTML = CHEVRON_SVG;
+  toggle.append(fold);
+  toggle.insertAdjacentHTML("beforeend", GAUGE_SVG);
   toggle.append(span("ai-head-label", "AI 使用量"));
   toggle.onclick = () => {
     usageOpen = !usageOpen;
