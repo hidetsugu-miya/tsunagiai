@@ -1,3 +1,4 @@
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { ThreadDetail } from "./bindings/ThreadDetail";
 import { $, tag } from "./dom.js";
@@ -95,6 +96,8 @@ export function syncMailSide(mode: "list" | "new-mail" | "other") {
   if (showTabs && opened.current) renderSummary(opened.current);
 }
 
+let lastPoppedMailKey: string | null = null;
+
 function drawTabs() {
   const focused = document.activeElement?.closest<HTMLElement>("#mail-tabs [data-tab]")?.dataset.tab;
   const nodes = tabs.map((tab) => {
@@ -120,8 +123,154 @@ function drawTabs() {
     return wrap;
   });
   $("mail-tabs").replaceChildren(...nodes);
+  if (lastPoppedMailKey !== null) {
+    const popped = $("mail-tabs").querySelector<HTMLElement>(`[data-tab="${CSS.escape(lastPoppedMailKey)}"]`);
+    if (popped) {
+      popped.classList.add("pop-in");
+      popped.addEventListener("animationend", () => popped.classList.remove("pop-in"), { once: true });
+    }
+    lastPoppedMailKey = null;
+  }
   if (focused) $("mail-tabs").querySelector<HTMLElement>(`[data-tab="${CSS.escape(focused)}"] .orca-tab-btn`)?.focus({ preventScroll: true });
   $("mail-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function reorderMailTab(fromKey: string, beforeKey: string | null) {
+  const fromIdx = tabs.findIndex((t) => t.key === fromKey);
+  if (fromIdx < 0) return;
+  const [moved] = tabs.splice(fromIdx, 1);
+  const targetIdx = beforeKey === null ? tabs.length : tabs.findIndex((t) => t.key === beforeKey);
+  tabs.splice(targetIdx < 0 ? tabs.length : targetIdx, 0, moved);
+  lastPoppedMailKey = fromKey;
+  drawTabs();
+}
+
+function initMailTabDrag() {
+  const DRAG_PX = 5;
+  let dropHint: HTMLElement | null = null;
+  let ghost: HTMLElement | null = null;
+  let shifted: HTMLElement | null = null;
+
+  const clearShift = () => {
+    shifted?.classList.remove("shift-right");
+    shifted = null;
+  };
+  const outside = (e: PointerEvent) => e.clientX < 0 || e.clientX >= window.innerWidth || e.clientY < 0 || e.clientY >= window.innerHeight;
+  const showHint = (rect: DOMRect | null) => {
+    if (!rect) {
+      dropHint?.remove();
+      dropHint = null;
+      return;
+    }
+    if (!dropHint) {
+      dropHint = tag("div", "orca-drop orca-drop-line");
+      document.body.append(dropHint);
+    }
+    Object.assign(dropHint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  };
+  const showGhost = (title: string | null, e?: PointerEvent) => {
+    if (title === null || !e) {
+      ghost?.remove();
+      ghost = null;
+      return;
+    }
+    if (!ghost) {
+      ghost = tag("div", "orca-tab-ghost");
+      ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
+      document.body.append(ghost);
+    }
+    const out = outside(e);
+    const ic = ghost.firstElementChild as HTMLElement;
+    if (out && ic.innerHTML === "") ic.innerHTML = POPOUT_SVG;
+    if (!out) ic.replaceChildren();
+    ghost.dataset.out = String(out);
+    const { width, height } = ghost.getBoundingClientRect();
+    Object.assign(ghost.style, {
+      left: `${Math.min(Math.max(e.clientX + 8, 0), Math.max(0, window.innerWidth - width))}px`,
+      top: `${Math.min(Math.max(e.clientY + 8, 0), Math.max(0, window.innerHeight - height))}px`,
+    });
+  };
+  const reorderAt = (x: number, y: number, fromKey: string) => {
+    const bar = $("mail-tabbar").getBoundingClientRect();
+    if (x < bar.left || x >= bar.right || y < bar.top || y >= bar.bottom) return null;
+    const items = [...$("mail-tabs").querySelectorAll<HTMLElement>("[data-tab]")];
+    const fromIdx = items.findIndex((el) => el.dataset.tab === fromKey);
+    if (items.length < 2 || fromIdx < 0) return null;
+    const rects = items.map((el) => el.getBoundingClientRect());
+    let slot = items.length;
+    for (let i = 0; i < rects.length; i++) {
+      if (x < rects[i].left + rects[i].width / 2) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot === fromIdx || slot === fromIdx + 1) return null;
+    const before = slot < items.length ? items[slot].dataset.tab! : null;
+    const shiftEl = slot < items.length && items[slot].dataset.tab !== fromKey ? items[slot] : null;
+    const ref = rects[Math.min(slot, rects.length - 1)];
+    const lx = slot === 0 ? rects[0].left - 1 : slot === items.length ? rects[items.length - 1].right - 1 : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
+    return { before, shiftEl, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)) };
+  };
+
+  $("mail-tabs").addEventListener("pointerdown", (down: PointerEvent) => {
+    const wrap = (down.target as Element).closest<HTMLElement>("[data-tab]");
+    if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-tab-close")) return;
+    const fromKey = wrap.dataset.tab!;
+    let dragging = false;
+    const end = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", cancel);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("blur", cancel);
+      document.body.classList.remove("orca-dragging");
+      wrap.classList.remove("dragging");
+      clearShift();
+      showHint(null);
+      showGhost(null);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.isTrusted && (e.buttons & 1) === 0) return end();
+      if (!dragging) {
+        if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
+        dragging = true;
+        document.body.classList.add("orca-dragging");
+        wrap.classList.add("dragging");
+      }
+      showGhost(wrap.querySelector(".orca-tab-title")?.textContent ?? "", e);
+      clearShift();
+      if (outside(e)) {
+        showHint(null);
+        return;
+      }
+      const target = reorderAt(e.clientX, e.clientY, fromKey);
+      if (target?.shiftEl) {
+        shifted = target.shiftEl;
+        shifted.classList.add("shift-right");
+      }
+      showHint(target?.rect ?? null);
+    };
+    const up = (e: PointerEvent) => {
+      end();
+      if (!dragging) return;
+      const swallow = (c: Event) => c.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      if (outside(e)) {
+        void popOutMailTab(fromKey, { x: e.screenX, y: e.screenY });
+        return;
+      }
+      const target = reorderAt(e.clientX, e.clientY, fromKey);
+      if (target) reorderMailTab(fromKey, target.before);
+    };
+    const cancel = () => end();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && end();
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", cancel);
+    document.addEventListener("keydown", key);
+    window.addEventListener("blur", cancel);
+  });
 }
 
 const windowOf = (account: string, id: string) => `mail:${account}/${id}`;
@@ -136,12 +285,12 @@ const popoutOf = (account: string, id: string, title: string): PopoutTab => ({
   content: { kind: "mail", account, id },
 });
 
-async function popOutMailTab(key: string) {
+async function popOutMailTab(key: string, at: PopoutPosition | null = null) {
   const tab = tabs.find((t) => t.key === key);
   if (!tab) return;
   const title = tab.subject || "(件名なし)";
   closeMailTab(key);
-  await popOut(popoutOf(tab.account, tab.id, title));
+  await popOut(popoutOf(tab.account, tab.id, title), false, at);
 }
 
 async function markRead(account: string, id: string) {
@@ -389,4 +538,5 @@ export function initThread() {
   $("thread-summary").onclick = () => summaryPressed(opened.current!);
   $("trash").onclick = () => removeCurrent("trash");
   $("archive").onclick = () => removeCurrent("archive");
+  initMailTabDrag();
 }

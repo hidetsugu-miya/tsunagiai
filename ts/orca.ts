@@ -1122,6 +1122,13 @@ function workHandlersFor(gpaneId: string) {
       draw();
     },
     dropToGroupBar: (tab: string, x: number, y: number) => dropTabToGroupBar(gpaneId, tab, x, y),
+    popoutAt: (tab: string, at: import("./bindings/PopoutPosition").PopoutPosition) => {
+      const gt = groupTabOfPane(gpaneId);
+      const found = (gt !== null ? tabsOfGroupTab(gt) : activeTabs()).find((t) => t.id === tab);
+      if (!found) return;
+      const entry = popoutTab(found, found.projectKey);
+      if (entry) void popOutTab(entry, found, at);
+    },
     resize: (before: string, after: string, share: number) => {
       const gt = groupTabOfPane(gpaneId);
       if (gt === null) return;
@@ -3195,15 +3202,15 @@ function returnGroupTab(entry: PopoutTab, select: boolean) {
 }
 
 // A file is saved first, as a close saves it, and leaves the editor of this page (the page of the window opens it again, A-46): a save that failed or was refused keeps the tab in its pane.
-async function popOutTab(entry: PopoutTab, tab: Tab) {
+async function popOutTab(entry: PopoutTab, tab: Tab, at: import("./bindings/PopoutPosition").PopoutPosition | null = null) {
   // A task that has a window already, from either screen, brings it to the front and keeps the tab; else the tab leaves the pane and the window shows the task (A-49).
   if (entry.content.kind === "todo") {
     if (focusPopout(entry.tab)) return;
     await closeTab(tab);
-    return popOut(entry, true);
+    return popOut(entry, true, at);
   }
   if (entry.content.kind === "file" && !((await saveFile(entry.tab)) && (await closeFile(entry.tab)))) return;
-  await popOut(entry);
+  await popOut(entry, false, at);
 }
 
 // A file that a window holds is not opened a second time: the id of its tab is given, and `chooseTab` brings the window to the front.

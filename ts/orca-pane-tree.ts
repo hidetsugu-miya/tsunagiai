@@ -1,8 +1,9 @@
 // The pane elements are kept from one drawing to the next while their pane stays, so a terminal in a pane is not made again when the tree changes elsewhere; the structure is built again only when the tree's shape changes.
 import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
+import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { tag } from "./dom.js";
-import { PLUS_SVG } from "./icons.js";
+import { PLUS_SVG, POPOUT_SVG } from "./icons.js";
 import { MIN_SHARE } from "./orca-panes.js";
 
 const EDGE_SHARE = 0.25;
@@ -35,6 +36,7 @@ export interface TreeHandlers {
   move: (tab: string, pane: string, edge: Edge) => void;
   reorder: (tab: string, pane: string, before: string | null) => void;
   dropToGroupBar?: (tab: string, x: number, y: number) => GroupBarDrop | null;
+  popoutAt?: (tab: string, at: PopoutPosition) => void;
   resize: (before: string, after: string, share: number) => void;
   menu: (anchor: Element, tab: string, pane: string) => void;
 }
@@ -61,7 +63,7 @@ interface PaneEl {
 
 type DropTarget =
   | { kind: "move"; pane: string; edge: Edge; rect: DOMRect }
-  | { kind: "reorder"; pane: string; before: string | null; rect: DOMRect }
+  | { kind: "reorder"; pane: string; before: string | null; rect: DOMRect; shiftEl: HTMLElement | null }
   | { kind: "group"; rect: DOMRect; line: boolean; run: () => void };
 
 const shapeOf = (tree: TreeModel): unknown => (tree.kind === "pane" ? tree.pane.id : [tree.direction, tree.children.map(shapeOf)]);
@@ -79,7 +81,43 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
   const root = host;
   let shape = "";
   let hint: HTMLElement | null = null;
+  let ghost: HTMLElement | null = null;
+  let shiftedTab: HTMLElement | null = null;
+  let lastPoppedId: string | null = null;
   let stopResize: (() => void) | null = null;
+
+  function clearShift() {
+    if (shiftedTab !== null) {
+      shiftedTab.classList.remove("shift-right");
+      shiftedTab = null;
+    }
+  }
+
+  function outsideWindow(e: PointerEvent) {
+    return e.clientX < 0 || e.clientX >= window.innerWidth || e.clientY < 0 || e.clientY >= window.innerHeight;
+  }
+
+  function showGhost(title: string | null, e?: PointerEvent) {
+    if (title === null || !e) {
+      ghost?.remove();
+      ghost = null;
+      return;
+    }
+    if (!ghost) {
+      ghost = tag("div", "orca-tab-ghost");
+      ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
+      document.body.append(ghost);
+    }
+    const out = handlers.popoutAt !== undefined && outsideWindow(e);
+    const icon = ghost.firstElementChild as HTMLElement;
+    if (out && icon.innerHTML === "") icon.innerHTML = POPOUT_SVG;
+    if (!out) icon.replaceChildren();
+    ghost.dataset.out = String(out);
+    const { width, height } = ghost.getBoundingClientRect();
+    const left = Math.min(Math.max(e.clientX + 8, 0), Math.max(0, window.innerWidth - width));
+    const top = Math.min(Math.max(e.clientY + 8, 0), Math.max(0, window.innerHeight - height));
+    Object.assign(ghost.style, { left: `${left}px`, top: `${top}px` });
+  }
 
   function showHint(rect: DOMRect | null, line = false) {
     if (!rect) {
@@ -172,7 +210,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     });
   }
 
-  function samePaneReorder(p: PaneEl, x: number, tab: string): { before: string | null; rect: DOMRect } | null {
+  function samePaneReorder(p: PaneEl, x: number, tab: string): { before: string | null; rect: DOMRect; shiftEl: HTMLElement | null } | null {
     const items = [...p.strip.querySelectorAll<HTMLElement>("[data-tab]")];
     const fromIndex = items.findIndex((el) => el.dataset.tab === tab);
     if (items.length < 2 || fromIndex < 0) return null;
@@ -186,9 +224,10 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     }
     if (slot === fromIndex || slot === fromIndex + 1) return null;
     const before = slot < items.length ? items[slot].dataset.tab! : null;
+    const shiftEl = slot < items.length && items[slot].dataset.tab !== tab ? items[slot] : null;
     const ref = rects[Math.min(slot, rects.length - 1)];
     const lx = slot === 0 ? rects[0].left - 1 : slot === items.length ? rects[items.length - 1].right - 1 : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
-    return { before, rect: new DOMRect(lx, ref.top + 2, 2, Math.max(4, ref.height - 4)) };
+    return { before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl };
   }
 
   function dropAt(x: number, y: number, from: string, tab: string): DropTarget | null {
@@ -230,16 +269,33 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", cancel);
       document.removeEventListener("keydown", key);
+      window.removeEventListener("blur", cancel);
       document.body.classList.remove("orca-dragging");
+      wrap.classList.remove("dragging");
+      clearShift();
       showHint(null);
+      showGhost(null);
     };
     const move = (e: PointerEvent) => {
+      if (e.isTrusted && (e.buttons & 1) === 0) return end();
       if (!dragging) {
         if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
         dragging = true;
         document.body.classList.add("orca-dragging");
+        wrap.classList.add("dragging");
+      }
+      const label = wrap.querySelector(".orca-tab-name, .orca-tab-proj, .orca-tab-title")?.textContent ?? "";
+      showGhost(label, e);
+      clearShift();
+      if (outsideWindow(e)) {
+        showHint(null);
+        return;
       }
       const target = dropAt(e.clientX, e.clientY, from, tab);
+      if (target?.kind === "reorder" && target.shiftEl) {
+        shiftedTab = target.shiftEl;
+        shiftedTab.classList.add("shift-right");
+      }
       showHint(target?.rect ?? null, target?.kind === "reorder" || (target?.kind === "group" && target.line));
     };
     const up = (e: PointerEvent) => {
@@ -249,8 +305,13 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       const swallow = (c: Event) => c.stopPropagation();
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      if (outsideWindow(e)) {
+        handlers.popoutAt?.(tab, { x: e.screenX, y: e.screenY });
+        return;
+      }
       const target = dropAt(e.clientX, e.clientY, from, tab);
       if (!target) return;
+      lastPoppedId = tab;
       if (target.kind === "move") handlers.move(tab, target.pane, target.edge);
       else if (target.kind === "reorder") handlers.reorder(tab, target.pane, target.before);
       else target.run();
@@ -261,6 +322,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", key);
+    window.addEventListener("blur", cancel);
   }
 
   function divider(direction: Direction, before: string, after: string): HTMLElement {
@@ -356,6 +418,14 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
         drawSizes(tree, top);
       }
       for (const m of models) drawPane(paneEls.get(m.id)!, m);
+      if (lastPoppedId !== null) {
+        const popped = root.querySelector<HTMLElement>(`.orca-tab[data-tab="${CSS.escape(lastPoppedId)}"]`);
+        if (popped) {
+          popped.classList.add("pop-in");
+          popped.addEventListener("animationend", () => popped.classList.remove("pop-in"), { once: true });
+          lastPoppedId = null;
+        }
+      }
       return new Map(models.map((m) => [m.id, paneEls.get(m.id)!.host]));
     },
     editorHostOf(id: string) {
