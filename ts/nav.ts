@@ -123,7 +123,7 @@ const MENU_BUTTONS: Record<MenuScreen, string> = {
   database: "nav-database",
 };
 
-let shown: MenuScreen[] = ["mail", "calendar", "todo", "slack", "orca", "database"];
+let shown: MenuScreen[] = ["orca", "mail", "calendar", "todo", "slack", "database"];
 
 const FOLD_NAMES: Record<MenuScreen, string> = {
   mail: "メール",

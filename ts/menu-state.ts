@@ -2,7 +2,7 @@
 import type { MenuEntry } from "./bindings/MenuEntry";
 import type { MenuScreen } from "./bindings/MenuScreen";
 
-const SCREENS: MenuScreen[] = ["mail", "calendar", "todo", "slack", "orca", "database"];
+const SCREENS: MenuScreen[] = ["orca", "mail", "calendar", "todo", "slack", "database"];
 
 let on = new Set<MenuScreen>(SCREENS);
 let read = false;

@@ -244,12 +244,27 @@ describe("sidebar", () => {
     await waitForBadge({ count: 7, upcoming: [] });
   });
 
-  it("orders the sidebar as mail, calendar, Todo, Slack, Orca and the database", async () => {
+  it("orders the sidebar as Orca, mail, calendar, Todo, Slack and the database", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady });
     await waitForCalls("claude_status");
     const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].filter((e) => e.offsetParent !== null).map((e) => e.id));
-    expect(ids).toEqual(["nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-orca", "nav-database"]);
+    expect(ids).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database"]);
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
+  });
+
+  it("shows both unread and read mail counts on #nav-mail while keeping the Dock badge unread-only (#2233)", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).toHaveText("2");
+    await expect($("#nav-mail .nav-count-read")).toHaveText("1");
+    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（未読 2 件・既読 1 件）");
+    await waitForBadge({ count: 2, upcoming: [] });
+
+    // Read-only inbox: unread badge hidden, read badge shown, Dock badge 0.
+    const readOnly = inbox().threads.filter((t) => !t.unread);
+    await boot({ inbox: inbox(readOnly), claude_status: claudeReady });
+    await expect($("#nav-mail .nav-count:not(.nav-count-read)")).not.toBeDisplayed();
+    await expect($("#nav-mail .nav-count-read")).toHaveText("1");
+    await expect($("#nav-mail")).toHaveAttribute("aria-label", "受信トレイ（既読 1 件）");
   });
 
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
@@ -299,7 +314,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     expect(await tip("nav-slack")).toBe("Slack ⌘1");
-    expect(await tip("nav-mail")).toBe("受信トレイ（未読 2 件） ⌘2");
+    expect(await tip("nav-mail")).toBe("受信トレイ（未読 2 件・既読 1 件） ⌘2");
     expect(await tip("nav-database")).toBe("データベース ⌘3");
     expect(await tip("nav-todo")).toBe("Todo ⌘4");
     expect(await browser.execute(() => document.getElementById("nav-orca")!.hasAttribute("data-shortcut"))).toBe(false);
@@ -309,7 +324,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
   it("numbers the icons ⌘1 to ⌘6 in the first order, and the tooltip of settings has none", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-database")!.dataset.shortcut)) === "⌘6");
-    expect(await tip("nav-orca")).toBe("開発 ⌘5");
+    expect(await tip("nav-orca")).toBe("開発 ⌘1");
     expect(await tip("nav-settings")).toBe("設定");
   });
 
@@ -345,15 +360,15 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await boot({ inbox: { ...inbox(), accounts: [] }, claude_status: claudeReady });
     await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-database")!.dataset.shortcut)) === "⌘6");
     await expect($("#nav-calendar")).toBeDisabled();
-    await press("2");
     await press("3");
+    await press("4");
     await browser.waitUntil(async () => (await current()) === "nav-todo");
   });
 });
 
 // Rust's side (Slack's Socket Mode, the pushes of the development screen) is a unit test (`side_menu.rs`).
 describe("sidebar: the reads of a screen that is off (A-50)", () => {
-  const SCREENS = ["mail", "calendar", "todo", "slack", "orca", "database"];
+  const SCREENS = ["orca", "mail", "calendar", "todo", "slack", "database"];
   const list = (on: string[]) => ({ items: SCREENS.map((screen) => ({ screen, enabled: screen === "mail" || on.includes(screen) })) });
   const TICK = 300;
   const reads = { calendar: ["calendar_week", "calendar_notices"], todo: ["todoist_cached", "todoist_load"], slack: ["slack_load"], orca: ["orca_overview", "orca_stream_open"] };

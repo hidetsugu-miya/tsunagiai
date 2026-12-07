@@ -120,7 +120,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["mail", "calendar", "todo", "slack", "orca", "database"]
+            ["orca", "mail", "calendar", "todo", "slack", "database"]
         );
         assert_eq!(value["items"][0]["enabled"], json!(true));
         let _ = std::fs::remove_dir_all(&dir);
@@ -203,7 +203,11 @@ mod tests {
     #[test]
     fn the_mail_screen_cannot_be_turned_off() {
         let mut items = MenuSettings::default().items;
-        items[0].enabled = false;
+        items
+            .iter_mut()
+            .find(|e| e.screen == MenuScreen::Mail)
+            .unwrap()
+            .enabled = false;
         assert_eq!(checked(items), Err("受信トレイは外せません".to_string()));
     }
 
@@ -231,7 +235,12 @@ mod tests {
     #[test]
     fn a_screen_is_on_when_its_entry_is_enabled() {
         let mut settings = MenuSettings::default();
-        settings.items[2].enabled = false;
+        settings
+            .items
+            .iter_mut()
+            .find(|e| e.screen == MenuScreen::Todo)
+            .unwrap()
+            .enabled = false;
         assert!(is_on(&settings, MenuScreen::Slack));
         assert!(!is_on(&settings, MenuScreen::Todo));
         assert!(!is_on(
@@ -245,7 +254,12 @@ mod tests {
         let dir = temp_dir("on");
         assert!(screen_on(&dir, MenuScreen::Slack));
         let mut settings = MenuSettings::default();
-        settings.items[3].enabled = false;
+        settings
+            .items
+            .iter_mut()
+            .find(|e| e.screen == MenuScreen::Slack)
+            .unwrap()
+            .enabled = false;
         save_settings(&dir, &settings).unwrap();
         assert!(!screen_on(&dir, MenuScreen::Slack));
         assert!(screen_on(&dir, MenuScreen::Orca));
@@ -256,9 +270,19 @@ mod tests {
     fn a_save_names_the_screens_it_turns_on_or_off_and_only_those() {
         let all_on = MenuSettings::default();
         let mut slack_off = all_on.clone();
-        slack_off.items[3].enabled = false;
+        slack_off
+            .items
+            .iter_mut()
+            .find(|e| e.screen == MenuScreen::Slack)
+            .unwrap()
+            .enabled = false;
         let mut orca_off_too = slack_off.clone();
-        orca_off_too.items[4].enabled = false;
+        orca_off_too
+            .items
+            .iter_mut()
+            .find(|e| e.screen == MenuScreen::Orca)
+            .unwrap()
+            .enabled = false;
         assert_eq!(
             switched(&all_on, &slack_off),
             vec![(MenuScreen::Slack, false)]
@@ -269,7 +293,7 @@ mod tests {
         );
         assert_eq!(
             switched(&orca_off_too, &all_on),
-            vec![(MenuScreen::Slack, true), (MenuScreen::Orca, true)]
+            vec![(MenuScreen::Orca, true), (MenuScreen::Slack, true)]
         );
         let mut moved = slack_off.clone();
         moved.items.reverse();

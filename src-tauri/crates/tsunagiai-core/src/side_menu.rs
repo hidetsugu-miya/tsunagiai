@@ -24,11 +24,11 @@ pub enum MenuScreen {
 }
 
 pub const SCREENS: [MenuScreen; 6] = [
+    MenuScreen::Orca,
     MenuScreen::Mail,
     MenuScreen::Calendar,
     MenuScreen::Todo,
     MenuScreen::Slack,
-    MenuScreen::Orca,
     MenuScreen::Database,
 ];
 
