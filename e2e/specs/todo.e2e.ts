@@ -906,9 +906,12 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await expect($("#todo")).toBeDisplayed();
     await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Past due task");
-    const complete = await mock("todoist_complete", true);
+    const done = await mock("todoist_set_done", true);
+    const afterDone = todoData();
+    afterDone.tasks = data.tasks.filter((t) => t.id !== "k-past");
+    await mock("todoist_load", afterDone);
     await $("#left-todo-cards .left-todo-card .check").click();
-    expect(await waitForCalls(complete)).toEqual([{ id: "k-past" }]);
+    expect(await waitForCalls(done)).toEqual([{ id: "k-past", done: true }]);
     await setClock(`${today}T15:01:00`);
     await waitForCount("#left-todo-cards .left-todo-card", 1);
     expect(await textsOf("#left-todo-cards .left-todo-title")).toEqual(["Future today task"]);
@@ -2499,7 +2502,7 @@ describe("todo detail: moving a subtask", () => {
     after.tasks[1].subtasks.reverse();
     await mock("todoist_load", after);
     await watchLines();
-    await subRowOf("Pack bag").scrollIntoView();
+    await subRowOf("Pack bag").scrollIntoView({ block: "center" });
     const box = await subBoxOf("Pack bag");
     await dragSub("Book flights", await spot(subRowOf("Pack bag"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
