@@ -478,6 +478,18 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .proj-line { position: relative; }
 .proj-line.parent .proj { padding-right: 34px; }
 .proj-line .toggle { position: absolute; right: 6px; top: 50%; margin-top: -11px; }
+.proj-line .proj-add { position: absolute; right: 6px; top: 50%; margin-top: -11px; width: 22px; height: 22px; padding: 0; color: var(--ink-faint); background: var(--row-hover); visibility: hidden; }
+.proj-line.parent .proj-add { right: 30px; }
+.proj-line:is(:hover, :focus-within) .proj-add { visibility: visible; }
+.proj-add svg { width: 14px; height: 14px; }
+.proj-new { display: flex; align-items: center; gap: 6px; }
+.proj-new-input { flex: 1; min-width: 0; box-sizing: border-box; height: 28px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 14px; background: var(--surface); font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink); }
+.proj-new-input:focus { outline: none; }
+.proj-new-input:disabled, .proj-new .text-btn:disabled { opacity: .4; cursor: default; }
+.proj-add-top { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-faint); cursor: pointer; text-align: left; }
+.proj-add-top:hover { background: var(--row-hover); }
+.proj-add-top .name { flex: 1; }
+.proj-add-top svg { width: 16px; height: 16px; flex: none; }
 .toggle { width: 22px; height: 22px; padding: 0; color: var(--ink-faint); }
 .toggle svg { width: 14px; height: 14px; }
 .toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
