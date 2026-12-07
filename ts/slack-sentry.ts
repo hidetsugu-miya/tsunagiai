@@ -55,7 +55,7 @@ function openDialog(kind: { title: string; name: string; choices: Choice[] }, an
   const scrim = tag("div", "scrim sentry-scrim");
   scrim.append(dialog);
 
-  const behind = [...document.querySelectorAll<HTMLElement>("#sidebar, #content")];
+  const behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
   const close = () => {
     scrim.remove();
     for (const el of behind) el.inert = false;

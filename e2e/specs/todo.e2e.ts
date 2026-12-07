@@ -131,12 +131,12 @@ describe("todo", () => {
     await expect($("#todo-add")).toBeDisplayed();
     await expect($("#todo-search")).toBeDisplayed();
     await expect($("#todo")).toBeDisplayed();
-    await expect($("#sidebar")).toBeDisplayed();
+    await expect($("#orca-list")).toBeDisplayed();
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
     await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
     expect(await count("#todo-more")).toBe(0);
-    expect(await browser.execute(() => document.getElementById("sidebar")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
+    expect(await browser.execute(() => document.getElementById("orca-list")!.inert || document.getElementById("content")!.inert || document.getElementById("projects")!.inert)).toBe(false);
     await browser.execute(() => {
       document.querySelector("#todo-tabs .orca-tab.todo-tab-draft")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
@@ -915,7 +915,7 @@ describe("todo: closing the list of projects (A-23)", () => {
       expect(button.left).toBeGreaterThanOrEqual(header.left);
       expect(Math.abs((button.top + button.bottom) / 2 - (title.top + title.bottom) / 2)).toBeLessThan(6);
       await expect(closed).not.toHaveAttribute("data-tauri-drag-region");
-      await expect($("#sidebar")).toBeDisplayed();
+      await expect($("#orca-list")).toBeDisplayed();
       await closed.click();
       await expect($("#projects")).toBeDisplayed();
       await expect($("#todo-list-toggle")).not.toBeDisplayed();

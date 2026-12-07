@@ -5,7 +5,8 @@ html, body { height: 100%; }
 :root { --ff-base: var(--ff-app, -apple-system, sans-serif); --fs: var(--fs-app, 1); }
 /* A-23: --header-h is a minimum: a larger font stretches the header. */
 :root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
-body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; }
+body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; flex-direction: column; }
+#app-body { flex: 1; min-height: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #calendar { --fs: var(--fs-calendar, 1); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 #projects { --fs: var(--fs-todo-list, 1); font-family: var(--ff-todo-list, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -15,17 +16,36 @@ body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0
 .orca-gpane-bar, .orca-work, #orca-files, #popout-group { --fs: var(--fs-orca-pane, 1); font-family: var(--ff-orca-pane, var(--ff-base)); font-size: calc(14px * var(--fs)); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* A-23: the title bar is an overlay, so the traffic lights (trafficLightPosition in tauri.conf.json) sit on the top of this column; the icons start below them. */
-#sidebar { width: 78px; flex: none; background: var(--side); display: flex; flex-direction: column; align-items: center; padding-top: 48px; gap: 8px; }
-.nav-item { position: relative; width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--side-fg); cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.nav-item:hover { background: var(--side-hover); }
+/* A-5 / A-23: the left pane holds the feature toggles; traffic lights sit on the left of #orca-header. */
+#left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 1px solid var(--line); }
+.feat-toggle.folded .feat-body { display: none; }
+.feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 6px 3px 4px; }
+.feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
+.feat-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
+.feat-toggle.folded .feat-fold svg { transform: rotate(0deg); }
+#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(13px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; text-align: left; }
+#left-nav .nav-item:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+#left-nav .nav-item svg { flex: none; width: 15px; height: 15px; }
+.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The button's aria-label carries the count for screen readers. */
-.nav-count { position: absolute; top: -4px; right: -8px; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: calc(18px * var(--fs)); text-align: center; }
+.nav-count { flex: none; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--dot); color: var(--on-accent); font-size: calc(11px * var(--fs)); font-weight: bold; line-height: 18px; text-align: center; }
 .nav-item:disabled { opacity: .4; cursor: default; }
 /* A-6: the icon stays yellow where motion is reduced. */
 #nav-orca.working svg { stroke: var(--agent-working); animation: nav-working 2s ease-in-out infinite; }
 @keyframes nav-working { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) { #nav-orca.working svg { animation: none; } }
+.feat-plus { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+.feat-plus svg { width: 14px; height: 14px; }
+.feat-body { display: flex; flex-direction: column; }
+#left-mail-cards, #left-slack-cards, #left-todo-cards, #left-calendar-cards, #left-database-cards { display: flex; flex-direction: column; gap: 2px; padding: 2px 6px 6px 8px; }
+#left-mail-cards:empty, #left-slack-cards:empty, #left-todo-cards:empty, #left-calendar-cards:empty, #left-database-cards:empty { display: none; }
+.left-item-card { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; font-size: calc(12.5px * var(--fs)); text-align: left; cursor: pointer; }
+.left-item-card:hover { background: var(--hover); }
+.left-item-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.left-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.left-item-date { flex: none; font-size: calc(11px * var(--fs)); color: var(--muted); }
+.left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(11.5px * var(--fs)); color: var(--ink-subtle); }
 .menu-off { display: none !important; }
 .av-img { display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 #account-popup, .pop { position: fixed; z-index: 10; box-sizing: border-box; padding: 16px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
@@ -52,7 +72,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .popup-kv-val b.ai-level-low { color: var(--ai-level-low); }
 .popup-kv-val b.ai-level-out { color: var(--ai-level-out); }
 .popup-kv-reset { margin-left: 6px; color: var(--muted); font-size: calc(12px * var(--fs)); }
-.nav-item[aria-current="page"] { background: var(--accent); color: var(--on-accent); }
+#left-nav .nav-item[aria-current="page"] { background: var(--soft); color: var(--accent-text); }
 
 /* pointer-events: none so the tooltip never takes a click from the control under it. */
 .tooltip { position: fixed; z-index: 20; pointer-events: none; padding: 4px 8px; border-radius: 6px; background: var(--side); color: var(--on-accent); font-size: calc(12px * var(--fs)); white-space: nowrap; }
@@ -91,16 +111,16 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .event-card-actions { display: flex; gap: 6px; }
 .error-card .text-btn.event-card-join { display: inline-flex; align-items: center; text-decoration: none; }
 /* C-8: the pulse stands still where the system asks for less motion (#1457). */
-#nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--side); animation: nav-count-pulse 1.6s ease-in-out infinite; }
+#nav-calendar .nav-count { box-shadow: 0 0 0 2px var(--bar); animation: nav-count-pulse 1.6s ease-in-out infinite; }
 @keyframes nav-count-pulse { 50% { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { #nav-calendar .nav-count { animation: none; } }
 
 /* Only the main area scrolls; the scrollbar is styled explicitly because macOS WebView hides the overlay one. */
 #main { flex: 1; overflow-y: auto; padding: 8px 24px 32px 32px; }
-#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar, , #slack-side-feed::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
-#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track, , #slack-side-feed::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
-#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb, , #slack-side-feed::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
-#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover, , #slack-side-feed::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
+#main::-webkit-scrollbar, #mail-pane::-webkit-scrollbar, #cal-scroll::-webkit-scrollbar, #todo-main::-webkit-scrollbar, #todo-pane::-webkit-scrollbar, #settings::-webkit-scrollbar, #slack-feed::-webkit-scrollbar, #slack-side-feed::-webkit-scrollbar, #left-nav::-webkit-scrollbar, #orca-feed::-webkit-scrollbar, #st-msgs::-webkit-scrollbar { width: 12px; }
+#main::-webkit-scrollbar-track, #mail-pane::-webkit-scrollbar-track, #cal-scroll::-webkit-scrollbar-track, #todo-main::-webkit-scrollbar-track, #todo-pane::-webkit-scrollbar-track, #settings::-webkit-scrollbar-track, #slack-feed::-webkit-scrollbar-track, #slack-side-feed::-webkit-scrollbar-track, #left-nav::-webkit-scrollbar-track, #orca-feed::-webkit-scrollbar-track, #st-msgs::-webkit-scrollbar-track { background: var(--bar); }
+#main::-webkit-scrollbar-thumb, #mail-pane::-webkit-scrollbar-thumb, #cal-scroll::-webkit-scrollbar-thumb, #todo-main::-webkit-scrollbar-thumb, #todo-pane::-webkit-scrollbar-thumb, #settings::-webkit-scrollbar-thumb, #slack-feed::-webkit-scrollbar-thumb, #slack-side-feed::-webkit-scrollbar-thumb, #left-nav::-webkit-scrollbar-thumb, #orca-feed::-webkit-scrollbar-thumb, #st-msgs::-webkit-scrollbar-thumb { background: var(--chip-line); border-radius: 6px; border: 3px solid var(--bar); }
+#main::-webkit-scrollbar-thumb:hover, #mail-pane::-webkit-scrollbar-thumb:hover, #cal-scroll::-webkit-scrollbar-thumb:hover, #todo-main::-webkit-scrollbar-thumb:hover, #todo-pane::-webkit-scrollbar-thumb:hover, #settings::-webkit-scrollbar-thumb:hover, #slack-feed::-webkit-scrollbar-thumb:hover, #slack-side-feed::-webkit-scrollbar-thumb:hover, #left-nav::-webkit-scrollbar-thumb:hover, #orca-feed::-webkit-scrollbar-thumb:hover, #st-msgs::-webkit-scrollbar-thumb:hover { background: var(--side-fg); }
 
 #login { display: flex; justify-content: center; padding: 64px; }
 #threads ul { list-style: none; margin: 0; padding: 0; }
@@ -1070,13 +1090,17 @@ button.status:hover { filter: brightness(.95); }
 #nav-settings:hover .nav-dot, #nav-settings[aria-current="page"] .nav-dot { box-shadow: 0 0 0 2px var(--soft); }
 #orca-list { flex: none; width: clamp(15%, var(--list-w, 19%), 50%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-split { flex: none; }
-#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px; border-bottom: 1px solid var(--line); }
+#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px 0 78px; border-bottom: 1px solid var(--line); }
 #orca-header .icon-btn { flex: none; width: auto; min-width: var(--header-btn); gap: 3px; padding: 0 4px; color: var(--ink-soft); }
 #orca-header .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
 .list-toggle svg { width: var(--header-ic); height: var(--header-ic); }
 #orca-header .list-toggle { margin-right: auto; }
+#app-list-toggle { position: fixed; z-index: 9; top: calc((var(--header-h) - var(--header-btn)) / 2); left: 78px; }
 .orca-gpane-bar .list-toggle { margin-left: 6px; align-self: center; }
+body.list-closed .orca-gpane-bar { padding-left: 72px; }
+body.list-closed #inbox-header, body.list-closed #new-mail-header, body.list-closed #cal-bar, body.list-closed #todo-body > header, body.list-closed #slack-header, body.list-closed #sc-head, body.list-closed #st-head, body.list-closed #settings > header, body.list-closed #prompt > header, body.list-closed #database-header { padding-left: 114px; }
+body.list-closed #projects, body.list-closed #slack-side, body.list-closed #database-side { padding-top: var(--header-h); }
 #projects .list-toggle { display: flex; margin: calc((var(--header-h) - var(--header-btn)) / 2) 0 8px; }
 button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cursor: pointer; }
 .picker-search { display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box; margin: 2px 8px; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: 16px; background: var(--surface); color: var(--muted); }
@@ -1127,7 +1151,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker-add:hover { background: var(--soft); color: var(--ink); }
 .project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#orca-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 4px 8px 8px; }
+#orca-feed { padding: 4px 4px 6px 8px; }
 #orca-dock { flex: none; display: flex; flex-direction: column; gap: 8px; max-height: 45%; box-sizing: border-box; padding: 8px; border-top: 1px solid var(--chip-line); overflow-y: auto; }
 .orca-dock-head { flex: none; display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px 4px; color: var(--muted); font-size: calc(12px * var(--fs)); font-weight: 700; letter-spacing: .04em; }
 .orca-dock-head svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

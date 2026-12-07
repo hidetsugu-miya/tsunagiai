@@ -15,7 +15,7 @@ let covered: (target: Element) => boolean = () => false;
 
 function showTip(target: Element) {
   hideTip();
-  const inSidebar = target.closest("#sidebar");
+  const inSidebar = target.closest("#left-nav");
   const inFooter = target.closest("#orca-footer");
   if (covered(target)) return;
   tipTimer = setTimeout(() => {

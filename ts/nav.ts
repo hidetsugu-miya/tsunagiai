@@ -15,7 +15,7 @@ import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { closeLabelEdit } from "./project-labels.js";
-import { showOrca, watchFiles } from "./orca.js";
+import { showOrca, syncAppListToggle, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
@@ -42,6 +42,7 @@ function markNav(name: Screen) {
 export function showPromptScreen() {
   screen = "settings";
   markNav("settings");
+  syncAppListToggle();
   closeUsagePopup(); // the popup of a usage tile closes with the screen
   closeHint();
   show("prompt");
@@ -51,6 +52,7 @@ export function showPromptScreen() {
 export function showNewMailScreen() {
   screen = "new-mail";
   markNav("mail");
+  syncAppListToggle();
   closeUsagePopup();
   closeHint();
   show("new-mail");
@@ -84,6 +86,7 @@ export function setScreen(name: Screen, tab?: SettingsTab) {
     watchFiles();
   }
   markNav(name);
+  syncAppListToggle();
   closeUsagePopup();
   if (name === "calendar") {
     showCalendar();
@@ -121,13 +124,26 @@ const MENU_BUTTONS: Record<MenuScreen, string> = {
 
 let shown: MenuScreen[] = ["mail", "calendar", "todo", "slack", "orca", "database"];
 
+const FOLD_NAMES: Record<MenuScreen, string> = {
+  mail: "メール",
+  calendar: "カレンダー",
+  todo: "Todo",
+  slack: "Slack",
+  orca: "開発",
+  database: "データベース",
+};
+
 export function drawMenu(items: MenuEntry[]) {
   applyMenu(items);
   shown = items.filter((entry) => entry.enabled).map((entry) => entry.screen);
+  const nav = $("left-nav");
   for (const { screen, enabled } of items) {
+    const section = nav.querySelector<HTMLElement>(`.feat-toggle[data-screen="${screen}"]`);
+    if (section) {
+      nav.append(section);
+      section.classList.toggle("menu-off", !enabled);
+    }
     const button = $(MENU_BUTTONS[screen]);
-    $("account-popup").before(button);
-    button.classList.toggle("menu-off", !enabled);
     if (enabled) button.dataset.shortcut = `${isMac ? "⌘" : "Ctrl+"}${shown.indexOf(screen) + 1}`;
     else delete button.dataset.shortcut;
   }
@@ -156,6 +172,20 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
+  $("left-mail-compose").onclick = () => {
+    setScreen("mail");
+    $("mail-compose").click();
+  };
+  for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
+    btn.onclick = () => {
+      const sec = btn.closest<HTMLElement>(".feat-toggle");
+      if (!sec) return;
+      const folded = sec.classList.toggle("folded");
+      btn.setAttribute("aria-expanded", String(!folded));
+      const label = FOLD_NAMES[sec.dataset.screen as MenuScreen];
+      if (label) btn.setAttribute("aria-label", folded ? `${label}を開く` : `${label}を折りたたむ`);
+    };
+  }
   closeUsagePopup();
   $("nav-settings").onclick = () => setScreen("settings");
   initMenuKeys();

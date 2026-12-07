@@ -80,14 +80,6 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
 
 export const orcaHtml = `    <section id="orca" class="split-main" hidden>
       <div id="orca-body">
-      <aside id="orca-list" aria-label="一覧">
-        <header id="orca-header" data-tauri-drag-region></header>
-        <div id="orca-feed"></div>
-        <div id="orca-dock" hidden>
-          <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
-        </div>
-      </aside>
-      <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
       <div id="orca-session" class="split-main">
         <div id="orca-gpanes-row">
           <div id="orca-gpanes"></div>

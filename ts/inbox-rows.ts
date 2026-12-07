@@ -1,9 +1,10 @@
 import type { ThreadItem } from "./bindings/ThreadItem";
-import { $, span } from "./dom.js";
+import { $, span, tag } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
 import { CHECK_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
+import { setScreen } from "./nav.js";
 import { applyTabClasses, openThread } from "./thread.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
@@ -18,9 +19,39 @@ export const rowKey = (t: { account: string; id: string }) => `${t.account}/${t.
 const countUnread = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>) =>
   [...rows].filter(([key, r]) => r.t.unread && !pending.has(key)).length;
 
+const LEFT_MAIL_CAP = 5;
+
+function drawLeftMailCards() {
+  const host = $("left-mail-cards");
+  const unread = [...rows]
+    .filter(([key, r]) => r.t.unread && !pending.has(key))
+    .map(([, r]) => r)
+    .sort((a, b) => b.t.dateMs - a.t.dateMs)
+    .slice(0, LEFT_MAIL_CAP);
+  if (!unread.length) {
+    host.replaceChildren();
+    return;
+  }
+  host.replaceChildren(
+    ...unread.map(({ t, li }) => {
+      const card = tag("button", "left-item-card");
+      card.type = "button";
+      const head = tag("span", "left-item-head");
+      head.append(span("left-item-title", t.fromName || t.fromAddress), span("left-item-date", formatDate(t.dateMs)));
+      card.append(head, span("left-item-sub", t.subject || "(件名なし)"));
+      card.onclick = () => {
+        setScreen("mail");
+        openThread(t, li);
+      };
+      return card;
+    }),
+  );
+}
+
 let badge = 0;
 export function updateBadge() {
   const count = countUnread(rows, pending);
+  drawLeftMailCards();
   if (count === badge) return;
   badge = count;
   setNavCount("nav-mail", count, "受信トレイ", "未読");

@@ -25,8 +25,8 @@ describe("sidebar", () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, machine_resources: [] });
     await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
-    await expect($("#sidebar-bottom")).not.toExist();
-    await expect($("#sidebar #ai-usage")).not.toExist();
+    await expect($("#sidebar")).not.toExist();
+    await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).not.toBeDisplayed();
     await expect($("#ai-usage")).not.toBeDisplayed();
     await expect($("#claude-btn")).not.toExist();
@@ -45,7 +45,7 @@ describe("sidebar", () => {
 
   it("starts the icons below the traffic lights, and is a place to drag the window by", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await expect($("#sidebar")).toHaveAttribute("data-tauri-drag-region");
+    await expect($("#orca-header")).toHaveAttribute("data-tauri-drag-region");
     // The traffic lights sit at the top of the column (trafficLightPosition y 20, 14px high); the first icon starts under them.
     const top = await browser.execute(() => document.getElementById("nav-mail")!.getBoundingClientRect().top);
     expect(top).toBeGreaterThanOrEqual(40);
@@ -247,14 +247,14 @@ describe("sidebar", () => {
   it("orders the sidebar as mail, calendar, Todo, Slack, Orca and the database", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady });
     await waitForCalls("claude_status");
-    const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
+    const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].filter((e) => e.offsetParent !== null).map((e) => e.id));
     expect(ids).toEqual(["nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-orca", "nav-database"]);
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
   it("fills every svg of the page with its shape from the name in data-svg", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await expect($("#nav-mail svg")).toHaveAttribute("data-svg", "inbox");
+    await expect($("#nav-settings svg")).toHaveAttribute("data-svg", "settings");
     const empty = await browser.execute(() => [...document.querySelectorAll("svg[data-svg]")].filter((svg) => svg.childElementCount === 0 || !svg.getAttribute("viewBox")).map((svg) => svg.getAttribute("data-svg")));
     expect(empty).toEqual([]);
   });
@@ -271,8 +271,8 @@ describe("sidebar", () => {
 describe("sidebar: the saved order and the number keys (A-5)", () => {
   const menu = (...entries: [string, boolean][]) => ({ side_menu_settings: { items: entries.map(([screen, enabled]) => ({ screen, enabled })) } });
   const shownIds = () =>
-    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
-  const current = () => browser.execute(() => document.querySelector("#sidebar [aria-current='page']")?.id);
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].filter((e) => e.offsetParent !== null).map((e) => e.id));
+  const current = () => browser.execute(() => document.querySelector("#left-nav [aria-current='page']")?.id);
   // The key is dispatched on the page as the window would give it; the listener is on the document, in the capture phase.
   const press = (key: string, init: KeyboardEventInit = { metaKey: true }) =>
     browser.execute((k, i, once) => window.__e2e_once__(once) && document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...i })), key, init, onceId());
@@ -288,7 +288,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
   it("draws the saved order, and leaves out the screens that are off", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
-    expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#sidebar > *")].map((e) => e.id).filter((id) => id !== "account-popup"))).toEqual([
+    expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].map((e) => e.id))).toEqual([
       "nav-slack", "nav-mail", "nav-database", "nav-calendar", "nav-todo", "nav-orca",
     ]);
     await expect($("#nav-calendar")).not.toBeDisplayed();
@@ -499,26 +499,26 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
 describe("sidebar: the button that closes a list (A-23)", () => {
   const shown = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".list-toggle")].filter((b) => b.offsetParent !== null).length);
 
-  it("shows none on the mail, Slack and settings screens, and one on the calendar, the panel's", async () => {
+  it("shows the shared left-pane toggle on every screen, plus the screen's own toggle on calendar and Todo", async () => {
     await boot({ inbox: inbox(), calendar_week: weekOfToday(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
     for (const nav of ["#nav-mail", "#nav-slack", "#nav-settings"]) {
       await $(nav).click();
       await expect($(nav)).toHaveAttribute("aria-current", "page");
-      expect(await shown()).toBe(0);
+      expect(await shown()).toBe(1);
     }
     await $("#nav-calendar").click();
     await expect($("#nav-calendar")).toHaveAttribute("aria-current", "page");
     await expect($("#cal-bar-toggle")).toBeDisplayed();
-    expect(await shown()).toBe(1);
+    expect(await shown()).toBe(2);
     await $("#nav-todo").click();
     await expect($("#projects-toggle")).toBeDisplayed();
-    expect(await shown()).toBe(1);
+    expect(await shown()).toBe(2);
   });
 });
 
 describe("sidebar: no account icons", () => {
   const exists = (selector: string) => browser.execute((q) => document.querySelector(q) !== null, selector);
-  const noTrays = async () => [await exists("#account-list"), await exists("#slack-workspace-list"), await exists("#sidebar .tray")];
+  const noTrays = async () => [await exists("#account-list"), await exists("#slack-workspace-list"), await exists("#orca-list .tray")];
   const messages = () => [timelineMessage(slackTs(5, 1), "Alice Example", "dev", "Please review the deploy notes.")];
 
   async function start(fixtures: Record<string, unknown> = {}) {
@@ -607,10 +607,10 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
 
-  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #sidebar", async () => {
+  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #left-nav", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
-    await expect($("#sidebar #ai-usage")).not.toExist();
+    await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
     await expect($("#ai-usage .orca-dock-head svg")).toExist();
     expect(

@@ -7,52 +7,38 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav id="sidebar" data-tauri-drag-region>
-    <button id="nav-mail" class="nav-item" aria-label="受信トレイ" aria-current="page">
-      <svg data-svg="inbox"></svg>
-      <span class="nav-count" aria-hidden="true" hidden></span>
-    </button>
-    <button id="nav-calendar" class="nav-item" aria-label="カレンダー" disabled>
-      <svg data-svg="calendar"></svg>
-      <span class="nav-count" aria-hidden="true" hidden></span>
-    </button>
-    <button id="nav-todo" class="nav-item" aria-label="Todo">
-      <svg data-svg="task"></svg>
-      <span class="nav-count" aria-hidden="true" hidden></span>
-    </button>
-    <button id="nav-slack" class="nav-item" aria-label="Slack">
-      <svg data-svg="slack"></svg>
-      <span class="nav-count" aria-hidden="true" hidden></span>
-    </button>
-    <button id="nav-orca" class="nav-item" aria-label="開発">
-      <svg data-svg="develop"></svg>
-      <span class="nav-count" aria-hidden="true" hidden></span>
-    </button>
-    <button id="nav-database" class="nav-item" aria-label="データベース">
-      <svg data-svg="database"></svg>
-    </button>
-    <div id="account-popup" role="dialog" aria-label="アカウントの情報" hidden></div>
-  </nav>
-  <div id="content">
-    <div id="error-cards"></div>
-    <aside id="resource-pane" aria-label="リソース" hidden>
-      <header>
-        <h2>リソース</h2>
-        <button id="resource-pane-close" class="icon-btn" type="button" aria-label="閉じる"><svg data-svg="close"></svg></button>
-      </header>
-      <div id="resource-pane-list"></div>
-    </aside>
-    <footer id="orca-footer">
-      <div id="orca-resources" role="group" aria-label="リソース" hidden></div>
-      <div id="footer-right">
-        <span id="app-version"></span>
-        <button id="nav-settings" class="icon-btn" aria-label="設定">
-          <svg data-svg="settings"></svg>
-          <span class="nav-dot" aria-hidden="true" hidden></span>
-        </button>
+  <div id="app-body">
+    <aside id="orca-list" aria-label="一覧">
+      <header id="orca-header" data-tauri-drag-region></header>
+      <div id="left-nav" role="navigation" aria-label="メニュー"></div>
+      <div id="orca-dock" hidden>
+        <div id="ai-usage" role="group" aria-label="AI 使用量" hidden></div>
       </div>
-    </footer>
+    </aside>
+    <div id="orca-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="一覧の幅" aria-valuemin="15" aria-valuemax="50" aria-valuenow="19" tabindex="0"><span></span></div>
+    <div id="content">
+      <button id="app-list-toggle" class="icon-btn list-toggle" type="button" aria-label="プロジェクト一覧" aria-expanded="false" hidden><svg data-svg="sidebar"></svg></button>
+      <div id="error-cards"></div>
+      <aside id="resource-pane" aria-label="リソース" hidden>
+        <header>
+          <h2>リソース</h2>
+          <button id="resource-pane-close" class="icon-btn" type="button" aria-label="閉じる"><svg data-svg="close"></svg></button>
+        </header>
+        <div id="resource-pane-list"></div>
+      </aside>
+    </div>
   </div>
+  <footer id="orca-footer">
+    <div id="orca-resources" role="group" aria-label="リソース" hidden></div>
+    <div id="footer-right">
+      <span id="app-version"></span>
+      <button id="nav-settings" class="icon-btn" aria-label="設定">
+        <svg data-svg="settings"></svg>
+        <span class="nav-dot" aria-hidden="true" hidden></span>
+      </button>
+    </div>
+  </footer>
+  <div id="account-popup" role="dialog" aria-label="アカウントの情報" hidden></div>
   <div id="update-pop" class="pop" role="status" hidden>
     <div class="up-body">
       <span class="up-icon"><svg data-svg="update"></svg></span>

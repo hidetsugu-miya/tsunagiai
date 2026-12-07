@@ -1,5 +1,6 @@
 import { calendarHtml } from "./calendar.js";
 import { databaseHtml } from "./database.js";
+import { leftNavHtml } from "./left-nav.js";
 import { mailHtml } from "./mail.js";
 import { orcaHtml } from "./orca.js";
 import { promptHtml } from "./prompt.js";
@@ -21,5 +22,6 @@ const VIEWS: readonly { after: string; html: string }[] = [
 
 // Before fillIcons and every init*: they look for the elements of the views.
 export function mountViews() {
+  document.getElementById("left-nav")!.insertAdjacentHTML("beforeend", leftNavHtml);
   for (const { after, html } of VIEWS) document.getElementById(after)!.insertAdjacentHTML("afterend", html);
 }

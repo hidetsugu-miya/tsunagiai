@@ -1767,11 +1767,11 @@ function drawScreen() {
   // Before the terminals of the screen are shown, so that a terminal the project selected now owns is not held by the modal.
   syncPeek();
   drawNotice(listShown());
+  drawFeed();
   if (!listShown()) {
     closeGroupEdit();
     return pauseLsp();
   }
-  drawFeed();
   drawGroupPanes(groupTabs());
   const tabs = activeTabs();
   drawFiles(tabs);
@@ -2610,6 +2610,10 @@ function selectProject(key: string) {
   selectionSeq++;
   started = null;
   setProject(key);
+  if (currentScreen() !== "orca") {
+    setScreen("orca");
+    return;
+  }
   draw();
 }
 
@@ -2619,6 +2623,10 @@ function selectSession(key: string, id: string) {
   started = null;
   setProject(key);
   chooseTab(id);
+  if (currentScreen() !== "orca") {
+    setScreen("orca");
+    return;
+  }
   draw();
 }
 
@@ -3239,6 +3247,12 @@ function pressRailTool(zone: "top" | "bottom", next: FilesMode) {
   focusRail(next);
 }
 
+export function syncAppListToggle() {
+  const button = $("app-list-toggle");
+  button.hidden = listOpen || currentScreen() === "orca";
+  drawListToggle(button, listOpen);
+}
+
 // The divider's ratio is kept, so the list opens at the width it had. The pressed button is hidden by it, so the focus goes on to the button that is shown now.
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
@@ -3246,9 +3260,14 @@ function toggleList() {
   if (!listOpen) closeUsagePopup();
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
+  document.body.classList.toggle("list-closed", !listOpen);
   drawListToggle($("orca-list-toggle"), listOpen);
+  syncAppListToggle();
   draw();
-  if (focused) $(listOpen ? "orca-list-toggle" : "orca-ptab-list-toggle").focus({ preventScroll: true });
+  if (focused) {
+    const next = listOpen ? "orca-list-toggle" : currentScreen() === "orca" ? "orca-ptab-list-toggle" : "app-list-toggle";
+    $(next).focus({ preventScroll: true });
+  }
 }
 
 export function initOrca() {
@@ -3332,7 +3351,7 @@ export function initOrca() {
     lspStarted: followLsp,
     failed: (e) => showFailure("orca", e),
   });
-  initSplit($("orca"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
+  initSplit($("app-body"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initSplit($("orca-session"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
   initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
   initOrcaEditor({
@@ -3453,15 +3472,11 @@ export function initOrca() {
   const toggle = listToggle("プロジェクト一覧", toggleList);
   toggle.id = "orca-list-toggle";
   drawListToggle(toggle, listOpen);
-  const listPlus = tag("button", "icon-btn");
-  listPlus.id = "orca-list-plus";
-  listPlus.type = "button";
-  listPlus.setAttribute("aria-label", "プロジェクトを開く");
-  listPlus.setAttribute("aria-haspopup", "menu");
-  listPlus.innerHTML = PLUS_SVG;
-  listPlus.onclick = () => openProjectMenu(listPlus);
   $("orca-header").prepend(toggle);
-  $("orca-header").append(listPlus);
+  const listPlus = $("orca-list-plus");
+  listPlus.onclick = () => openProjectMenu(listPlus);
+  $("app-list-toggle").onclick = toggleList;
+  syncAppListToggle();
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
     close: closeGroupTab,

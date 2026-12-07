@@ -61,9 +61,9 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     expect(new Set(shape.tops).size).toBe(1);
     const place = await browser.execute(() => {
       const r = (id: string) => document.getElementById(id)!.getBoundingClientRect();
-      const [content, screen, footer, list, session, right, ver, settings] = ["content", "orca", "orca-footer", "orca-list", "orca-session", "footer-right", "app-version", "nav-settings"].map(r);
+      const [screen, footer, list, session, right, ver, settings] = ["orca", "orca-footer", "orca-list", "orca-session", "footer-right", "app-version", "nav-settings"].map(r);
       return {
-        width: Math.round(footer.width) === Math.round(content.width),
+        width: Math.round(footer.width) === Math.round(innerWidth),
         bottom: Math.round(footer.bottom) === Math.round(innerHeight),
         underScreen: screen.bottom <= footer.top + 1,
         underList: list.bottom <= footer.top + 1,
