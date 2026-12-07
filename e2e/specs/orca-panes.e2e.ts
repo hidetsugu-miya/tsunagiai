@@ -3899,7 +3899,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await browser.execute(() => {
       document.querySelector('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["右に分割", "別ウィンドウで開く", "グループを編集", "閉じる"]);
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["別ウィンドウで開く", "グループを編集", "閉じる"]);
     await browser.keys("Escape");
     // 4. Card right-click menu offers detach and close; card × closes the session.
     await browser.execute((session) => {
@@ -4666,6 +4666,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       }
 
       // Split a feature tab (mail) to p2, drag it back to p1, and verify subsequent split still works.
+      await $("#nav-mail").click();
       await browser.execute(
         (id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-feature="mail"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })),
         onceId(),
