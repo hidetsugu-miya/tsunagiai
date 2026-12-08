@@ -652,20 +652,38 @@ const branchOf = (r: OrcaRow) => mix.worktrees.find((w) => w.path === r.path && 
 const activeTime = (a: Active, now: number) => elapsed(activeAt(a), now, activeStopped(a));
 
 const foldedBoxes = new Set<string>();
+const foldedCards = new Set<string>();
+
+function foldCardButton(t: Tab, folded: boolean) {
+  const btn = tag("button", "orca-active-fold");
+  btn.type = "button";
+  btn.dataset.key = `fold:${t.id}`;
+  btn.setAttribute("aria-expanded", String(!folded));
+  btn.setAttribute("aria-label", folded ? `${t.title} を開く` : `${t.title} を折りたたむ`);
+  btn.innerHTML = CHEVRON_SVG;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!foldedCards.delete(t.id)) foldedCards.add(t.id);
+    drawFeed();
+  };
+  return btn;
+}
 
 const isSelectedActive = ({ tab: t }: Active) => inActiveGroup(t.projectKey, t.environment) && t.id === selectedTab();
 
 // Everything that comes from outside is text.
-function activeNode(item: Active, now: number) {
+function activeNode(item: Active, now: number, foldable = false) {
   const { row: r, tab: t } = item;
   const key = t.projectKey;
-  const row = tag("button", "orca-active");
+  const folded = foldable && foldedCards.has(t.id);
+  const row = tag("button", folded ? "orca-active folded" : "orca-active");
   row.type = "button";
   row.dataset.key = `tab:${t.id}`;
   // Not `data-tab`: that names a tab of the work pane, which the pane tree looks for with `closest`.
   row.dataset.session = t.id;
   row.setAttribute("aria-pressed", String(isSelectedActive(item)));
   const head = tag("span", "orca-active-head");
+  if (foldable) head.append(foldCardButton(t, folded));
   head.append(statusIcon(t.status, t.label));
   if (editing?.id === t.id && t.titleKey !== undefined) head.append(titleInput(t.id, t.titleKey, t.environment, editing.value));
   else {
@@ -686,14 +704,16 @@ function activeNode(item: Active, now: number) {
   head.append(time);
   if (t.handle !== null) head.append(closeCardButton(t));
   row.append(head);
-  if (r?.latest) row.append(tag("span", "orca-active-latest", r.latest));
-  const foot = tag("span", "orca-active-foot");
-  foot.append(r === null ? terminalIcon() : agentIcon(r.agent), tag("span", "orca-active-project", item.project));
-  // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
-  const mark = labelNode(t.environment, key);
-  if (mark !== null) foot.append(mark);
-  foot.append(tag("span", "orca-active-branch", item.branch));
-  row.append(foot);
+  if (!folded) {
+    if (r?.latest) row.append(tag("span", "orca-active-latest", r.latest));
+    const foot = tag("span", "orca-active-foot");
+    foot.append(r === null ? terminalIcon() : agentIcon(r.agent), tag("span", "orca-active-project", item.project));
+    // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
+    const mark = labelNode(t.environment, key);
+    if (mark !== null) foot.append(mark);
+    foot.append(tag("span", "orca-active-branch", item.branch));
+    row.append(foot);
+  }
   row.onclick = () => selectSession(key, t.id);
   row.oncontextmenu = (e) => {
     e.preventDefault();
@@ -885,7 +905,7 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
     addBtn.innerHTML = PLUS_SVG;
     addBtn.onclick = () => openAddToGroupPicker(addBtn, group, tab);
     headRow.append(head, addBtn);
-    box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now))));
+    box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now, true))));
     list.append(box);
   }
   if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
@@ -995,7 +1015,7 @@ function drawFeed() {
   const sessions = activeSessions();
   if (listShown()) ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort(), [...foldedCards].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();

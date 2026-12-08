@@ -12,6 +12,7 @@ import { setScreen } from "./nav.js";
 
 const AI_USAGE_MS = 60_000;
 const HOT = 80;
+const SESSION_WINDOW_SECS = 5 * 3600;
 const NONE = "—";
 
 let all: AiUsageAll | null = null;
@@ -21,8 +22,9 @@ let openKey: string | null = null;
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
 let popupDrawnKey = "";
-// Not saved, so the app starts with every account closed.
+// Not saved, so the app starts with every account closed and the section open.
 const openAccounts = new Set<string>();
+let sectionFolded = false;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -104,6 +106,28 @@ const isLoggedIn = (s: Shown) => s.kind === "claude" && loggedInEmail() !== "" &
 
 const hot = (pct: number) => (pct >= HOT ? " hot" : "");
 
+type SessionLevel = "intact" | "cutting" | "low" | "out";
+
+// 30-minute step pace alert for the 5-hour session window:
+// red when used > max(10, floor(elapsedMin / 30) * 10); 0% is blue; <= max(10, redOver - 10) is green; otherwise orange.
+function sessionLevel(session: SessionUsage, nowMs = Date.now()): SessionLevel {
+  const pct = session.usedPercent;
+  if (session.resetsAt == null) {
+    if (pct === 0) return "intact";
+    return pct >= HOT ? "out" : "cutting";
+  }
+  const remainingSecs = Math.max(0, session.resetsAt - Math.floor(nowMs / 1000));
+  const elapsedMins = Math.max(0, Math.min(300, Math.floor((SESSION_WINDOW_SECS - remainingSecs) / 60)));
+  const slot = Math.min(9, Math.floor(elapsedMins / 30));
+  const redOver = Math.max(10, slot * 10);
+  if (pct > redOver) return "out";
+  if (pct === 0) return "intact";
+  if (pct <= Math.max(10, redOver - 10)) return "cutting";
+  return "low";
+}
+
+const sessionLevelClass = (session: SessionUsage, nowMs = Date.now()) => ` ai-level-${sessionLevel(session, nowMs)}`;
+
 export function syncOrcaDock() {
   const dock = $("orca-dock");
   dock.hidden = ![...dock.children].some((child) => !(child as HTMLElement).hidden);
@@ -154,17 +178,17 @@ function tileOf(s: Shown) {
   return tile;
 }
 
-function detailOf(s: Shown) {
+function detailOf(s: Shown, nowMs: number) {
   const detail = el("ai-detail");
   detail.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
-  if (s.session) detail.append(subOf("5hour", s.session.resetsAt != null ? formatTime(s.session.resetsAt) : "", `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
+  if (s.session) detail.append(subOf("5hour", s.session.resetsAt != null ? formatTime(s.session.resetsAt) : "", `${s.session.usedPercent}%`, sessionLevelClass(s.session, nowMs)));
   return detail;
 }
 
 const isHot = (s: Shown) => s.usedPercent >= HOT || (s.session?.usedPercent ?? 0) >= HOT;
 
 // The opening button and the row that opens the popup are two buttons side by side, never one inside the other.
-function accountOf(s: Shown) {
+function accountOf(s: Shown, nowMs: number) {
   const box = el(`ai-account${isHot(s) ? " hot" : ""}`);
   box.dataset.account = s.key;
   const head = el("ai-head");
@@ -182,13 +206,14 @@ function accountOf(s: Shown) {
   };
   head.append(toggle, tileOf(s));
   box.append(head);
-  if (open) box.append(detailOf(s));
+  if (open) box.append(detailOf(s, nowMs));
   return box;
 }
 
-function drawTiles(shown: Shown[]) {
+function drawTiles(shown: Shown[], nowMs: number) {
   const box = $("ai-usage");
   box.hidden = shown.length === 0;
+  box.classList.toggle("folded", sectionFolded);
   if (shown.length === 0) {
     box.replaceChildren();
     syncOrcaDock();
@@ -196,10 +221,22 @@ function drawTiles(shown: Shown[]) {
   }
   const active = document.activeElement;
   const focus = active instanceof HTMLElement && box.contains(active) ? active.dataset.focus : undefined;
-  const head = tag("h2", "feat-head orca-dock-head");
+  const head = tag("button", "feat-head orca-dock-head");
+  head.type = "button";
+  head.dataset.focus = "ai-usage-fold";
+  head.setAttribute("aria-expanded", String(!sectionFolded));
+  const chevron = span("ai-fold-chevron", "");
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.innerHTML = CHEVRON_SVG;
+  head.append(chevron);
   head.insertAdjacentHTML("beforeend", GAUGE_SVG);
   head.append(span("ai-head-label", "AI 使用量"));
-  box.replaceChildren(head, ...shown.map(accountOf));
+  head.onclick = () => {
+    sectionFolded = !sectionFolded;
+    if (sectionFolded && openKey !== null) openKey = null;
+    drawUsage();
+  };
+  box.replaceChildren(head, ...(sectionFolded ? [] : shown.map((s) => accountOf(s, nowMs))));
   // A redraw replaces the buttons, so the focus is put back on the one that had it.
   if (focus) [...box.querySelectorAll<HTMLElement>("[data-focus]")].find((n) => n.dataset.focus === focus)?.focus();
   syncOrcaDock();
@@ -211,7 +248,7 @@ const kv = (key: string, value: Node | string) => {
   return row;
 };
 
-function popupOf(s: Shown) {
+function popupOf(s: Shown, nowMs: number) {
   const avatar = el(`avatar ${s.kind}`);
   avatar.innerHTML = s.kind === "claude" ? CLAUDE_SVG : AGENT_SVG;
   const head: Node[] = [avatar, el("popup-email", s.kind === "claude" ? s.email : s.name)];
@@ -222,7 +259,7 @@ function popupOf(s: Shown) {
   const sessionRow = s.session
     ? (() => {
         const val = span("popup-kv-val", "");
-        val.append(tag("b", hot(s.session.usedPercent).trim(), `${s.session.usedPercent}%`));
+        val.append(tag("b", sessionLevelClass(s.session, nowMs).trim(), `${s.session.usedPercent}%`));
         if (s.session.resetsAt != null) val.append(span("popup-kv-reset", `${formatTime(s.session.resetsAt)} まで`));
         return [kv("5hour", val)];
       })()
@@ -273,8 +310,8 @@ function markOpen() {
   for (const tile of document.querySelectorAll<HTMLElement>(".ai-tile")) tile.setAttribute("aria-expanded", String(tile.dataset.key === openKey));
 }
 
-function drawPopup(shown: Shown[]) {
-  const s = openKey === null ? undefined : shown.find((x) => x.key === openKey);
+function drawPopup(shown: Shown[], nowMs: number) {
+  const s = openKey === null || sectionFolded ? undefined : shown.find((x) => x.key === openKey);
   if (!s) {
     openKey = null;
     popupDrawnKey = "";
@@ -282,22 +319,24 @@ function drawPopup(shown: Shown[]) {
   markOpen();
   $("account-popup").hidden = !s;
   if (!s) return;
-  const key = JSON.stringify([s, isLoggedIn(s)]);
+  const key = JSON.stringify([s, isLoggedIn(s), s.session ? sessionLevel(s.session, nowMs) : null]);
   if (key !== popupDrawnKey) {
     popupDrawnKey = key;
-    $("account-popup").replaceChildren(...popupOf(s));
+    $("account-popup").replaceChildren(...popupOf(s, nowMs));
   }
   placePopup();
 }
 
 export function drawUsage() {
+  const nowMs = Date.now();
   const shown = shownAll();
-  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts]]);
+  const levels = shown.map((s) => (s.session ? sessionLevel(s.session, nowMs) : null));
+  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels]);
   if (key !== drawnKey) {
     drawnKey = key;
-    drawTiles(shown);
+    drawTiles(shown, nowMs);
   }
-  drawPopup(shown);
+  drawPopup(shown, nowMs);
 }
 
 function openPopup(key: string) {

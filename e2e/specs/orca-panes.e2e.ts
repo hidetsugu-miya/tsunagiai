@@ -3947,6 +3947,30 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await count(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBe(1);
   });
 
+  it("draws bordered cards inside a group and folds an individual card without selecting it (#2385)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api")] });
+    await waitForCount("#orca-feed .orca-active", 3);
+    const FEATURE = '#orca-feed .orca-active-group[data-group="feature-dev"]';
+    const cardStyle = await browser.execute((sel) => {
+      const card = document.querySelector<HTMLElement>(`${sel} .orca-active`)!;
+      const s = getComputedStyle(card);
+      return { border: s.borderTopWidth, radius: s.borderRadius, bg: s.backgroundColor };
+    }, FEATURE);
+    expect(cardStyle).toEqual({ border: "1px", radius: "6px", bg: "rgb(255, 255, 255)" });
+
+    const secondCard = `${FEATURE} .orca-active[data-session="${claudeTab("example-api")}"]`;
+    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "true");
+    await expect($(`${secondCard} .orca-active-foot`)).toExist();
+    await $(`${secondCard} .orca-active-fold`).click();
+    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "false");
+    await expect($(secondCard)).toHaveElementClass("folded");
+    await expect($(`${secondCard} .orca-active-foot`)).not.toExist();
+    await expect($(secondCard)).toHaveAttribute("aria-pressed", "false");
+    await $(`${secondCard} .orca-active-fold`).click();
+    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "true");
+    await expect($(`${secondCard} .orca-active-foot`)).toExist();
+  });
+
   const workBoxes = () =>
     browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-actives > *")].map((n) => {

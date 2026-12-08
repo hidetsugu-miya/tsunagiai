@@ -1416,8 +1416,8 @@ describe("orca: projects", () => {
         return { group: box("#orca-feed .orca-active-group"), tab: box("#orca-feed .orca-active-tab") };
       });
       expect(look).toEqual({
-        group: { border: ["1px", "solid", "rgb(191, 219, 254)"], ground: "rgba(37, 99, 235, 0.08)", radius: "0px", head: "rgb(29, 78, 216)", fromLeft: 0, fromRight: 0, rowIndent: 1, rowRadius: "0px" },
-        tab: { border: ["1px", "solid", "rgb(209, 213, 219)"], ground: "rgba(156, 163, 175, 0.1)", radius: "0px", head: "rgb(75, 85, 99)", fromLeft: 0, fromRight: 0, rowIndent: 1, rowRadius: "0px" },
+        group: { border: ["1px", "solid", "rgb(191, 219, 254)"], ground: "rgba(37, 99, 235, 0.08)", radius: "0px", head: "rgb(29, 78, 216)", fromLeft: 0, fromRight: 0, rowIndent: 7, rowRadius: "6px" },
+        tab: { border: ["1px", "solid", "rgb(209, 213, 219)"], ground: "rgba(156, 163, 175, 0.1)", radius: "0px", head: "rgb(75, 85, 99)", fromLeft: 0, fromRight: 0, rowIndent: 7, rowRadius: "6px" },
       });
     });
 

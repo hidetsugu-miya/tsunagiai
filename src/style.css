@@ -4,8 +4,8 @@ html, body { height: 100%; }
 /* A-20: --ff-mono has a comma after it, so that each monospace stack below starts with it. --ff-base, which the places fall back to, follows the family of the place "app", the root's. */
 :root { --ff-base: var(--ff-app, -apple-system, sans-serif); --fs: var(--fs-app, 1); }
 /* A-23: --header-h is a minimum: a larger font stretches the header. */
-:root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
-/* A-23: one rule for every band, so that a band cannot keep a height of its own (.feat-head had 32px) and drift from the others. */
+:root { --header-h: 44px; --feat-head-h: 32px; --header-btn: 28px; --header-ic: 17px; }
+/* A-23: one rule for every band, so that a band cannot keep a height of its own and drift from the others. */
 #resource-pane header,
 #inbox-header,
 #slack-header, #sc-head,
@@ -21,7 +21,6 @@ html, body { height: 100%; }
 #st-head,
 #database-side-head,
 #database-header, #database-terminal-head,
-.feat-head,
 .database-edit-head { box-sizing: border-box; min-height: var(--header-h); }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; flex-direction: column; }
 #app-body { flex: 1; min-height: 0; display: flex; }
@@ -39,13 +38,13 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 2px solid var(--chip-line); }
 .feat-toggle.folded .feat-body { display: none; }
-.feat-head { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
+.feat-head { flex: none; box-sizing: border-box; min-height: var(--feat-head-h); display: flex; align-items: center; gap: 2px; padding: 0 8px 0 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
 .feat-toggle.folded > .feat-head, .feat-fixed > .feat-head { border-bottom: 0; }
 .feat-fixed > .feat-head { padding-left: 10px; }
 .feat-fixed:has(.feat-body > :not(:empty)) > .feat-head { border-bottom: 1px solid var(--chip-line); }
 .feat-head:hover { background: linear-gradient(var(--nav-hover), var(--nav-hover)) var(--tab-bg); }
 .feat-toggle:has(.nav-item[aria-current="page"]) > .feat-head { background: linear-gradient(var(--nav-active), var(--nav-active)) var(--tab-bg); }
-.feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
+.feat-head .feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
 .feat-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
 .feat-toggle.folded .feat-fold svg { transform: rotate(0deg); }
 #left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(14px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 7px; text-align: left; }
@@ -1186,9 +1185,15 @@ button.status:hover { filter: brightness(.95); }
 .orca-active-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-active-group-away { flex: none; display: inline-flex; color: var(--muted); }
 .orca-active-group-away svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.orca-active-group .orca-active, .orca-active-tab .orca-active { margin-bottom: 1px; background: transparent; }
-.orca-active-group .orca-active:hover, .orca-active-tab .orca-active:hover { background: var(--row-hover); }
-.orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active[aria-pressed="true"] { background: var(--row-active); }
+.orca-active-group .orca-active, .orca-active-tab .orca-active { width: calc(100% - 12px); margin: 4px 6px 0; padding: 6px 8px 6px 4px; border: 1px solid var(--g-line); border-radius: 6px; background: var(--surface); transition: border-color .12s, background .12s; }
+.orca-active-group .orca-active:hover, .orca-active-tab .orca-active:hover { border-color: var(--g); background: var(--surface); }
+.orca-active-group .orca-active[aria-pressed="true"], .orca-active-tab .orca-active[aria-pressed="true"] { border-color: var(--g); background: var(--g-bg); box-shadow: inset 2px 0 0 var(--g); }
+.orca-active-fold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.orca-active-fold:hover { background: var(--row-hover); color: var(--ink); }
+.orca-active-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.orca-active-fold svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); transition: transform .12s; }
+.orca-active.folded .orca-active-fold svg { transform: none; }
+.orca-active-group .orca-active .orca-active-latest, .orca-active-group .orca-active .orca-active-foot, .orca-active-tab .orca-active .orca-active-latest, .orca-active-tab .orca-active .orca-active-foot { padding-left: 22px; }
 .orca-active-group.has-selected .orca-active-group-head, .orca-active-tab.has-selected .orca-active-group-head { color: var(--ink); }
 .orca-active-solo-head { padding: 4px 10px; font-size: calc(10.5px * var(--fs)); font-weight: 700; color: var(--muted); }
 .orca-active-badge { flex: none; padding: 0 6px; border-radius: 999px; background: var(--terminal-mark-bg); color: var(--terminal-mark-fg); font-size: calc(10px * var(--fs)); font-weight: 700; line-height: 16px; }
@@ -1272,9 +1277,14 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-feed { padding: 4px 0 8px; }
 #orca-dock { flex: none; display: flex; flex-direction: column; max-height: 45%; box-sizing: border-box; padding: 0; border-top: 2px solid var(--chip-line); overflow-y: auto; }
-.orca-dock-head { gap: 7px; margin: 0; padding-left: 16px; color: var(--ink-soft); font-size: calc(14px * var(--fs)); font-weight: 600; }
-.orca-dock-head:hover { background: var(--tab-bg); }
-.orca-dock-head svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--accent); }
+.orca-dock-head { width: 100%; gap: 6px; margin: 0; padding: 0 8px 0 4px; border-top: 0; border-right: 0; border-left: 0; font: inherit; color: var(--ink-soft); font-size: calc(14px * var(--fs)); font-weight: 600; text-align: left; cursor: pointer; }
+.orca-dock-head:hover { background: linear-gradient(var(--nav-hover), var(--nav-hover)) var(--tab-bg); }
+.orca-dock-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#ai-usage.folded > .orca-dock-head { border-bottom: 0; }
+.orca-dock-head > svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--accent); }
+.ai-fold-chevron { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 24px; color: var(--muted); }
+.ai-fold-chevron svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
+#ai-usage.folded .ai-fold-chevron svg { transform: rotate(0deg); }
 #ai-usage { display: flex; flex-direction: column; min-width: 0; }
 .ai-tile { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 6px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: calc(13px * var(--fs)); text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; }
 .ai-tile:hover { background: var(--row-hover); }
