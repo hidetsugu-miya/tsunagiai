@@ -685,6 +685,33 @@ describe("orca: split panes (A-17)", () => {
     expect(await count(".orca-drop")).toBe(0);
   });
 
+  it("splits at a pointermove whose primary button is up, and a pointerup that follows asks nothing more (#2363)", async () => {
+    await openSplit();
+    await drag(bash, "p2", [0.5, 0.95], true);
+    await expect($(".orca-drop")).toBeDisplayed();
+    const release = (type: "pointermove" | "pointerup") =>
+      browser.execute(
+        (kind, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const target = document.querySelector('.orca-pane[data-pane="p2"]')!;
+          const box = target.getBoundingClientRect();
+          const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
+          document.dispatchEvent(
+            new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: box.left + box.width * 0.5, clientY: bodyTop + (box.bottom - bodyTop) * 0.95, button: 0, buttons: 0, pointerId: 3, isPrimary: true }),
+          );
+        },
+        type,
+        onceId(),
+      );
+    await release("pointermove");
+    await browser.waitUntil(async () => (await moves()).length === 1, { timeoutMsg: "no move for the pointermove with the button up" });
+    expect((await moves()).at(-1)).toMatchObject({ op: { kind: "move", tab: bash, pane: "p2", edge: "bottom" } });
+    expect(await count(".orca-drop")).toBe(0);
+    await release("pointerup");
+    await browser.pause(300);
+    expect((await moves()).length).toBe(1);
+  });
+
   it("does not select the tab that was dragged", async () => {
     await openSplit();
     const panes = await mock("orca_panes", saved());
@@ -4898,6 +4925,34 @@ describe("orca: the groups of the projects (A-58)", () => {
         expect(line.message).toContain("hint=split");
         expect(line.message).toContain("drop=-");
         expect(await count(".orca-gpane")).toBe(1);
+      });
+
+      it("splits at a pointermove whose primary button is up, writes end=move-split, and does nothing more at the pointerup that follows (#2364)", async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app", "example-lib");
+        await dragToWork("bugfix", "p1", "p1", 0.6, true);
+        await browser.execute((once) => {
+          if (!window.__e2e_once__(once)) return;
+          const work = document.querySelector('.orca-gpane[data-gpane="p1"] .orca-work')!.getBoundingClientRect();
+          document.dispatchEvent(
+            new PointerEvent("pointermove", { bubbles: true, cancelable: true, clientX: work.left + work.width * 0.6, clientY: work.top + work.height / 2, button: 0, buttons: 0, pointerId: 17, isPrimary: true }),
+          );
+        }, onceId());
+        await waitForCount(".orca-gpane", 2);
+        await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+        const line = await waitForLog("end=move-split");
+        expect(line.level).toBe("info");
+        expect(line.message).toContain("split=ok");
+        expect(line.message).toContain("drop=split");
+        expect(line.message).toContain("btn=0");
+        await browser.execute((once) => {
+          if (!window.__e2e_once__(once)) return;
+          const work = document.querySelector('.orca-gpane[data-gpane="p2"] .orca-work')!.getBoundingClientRect();
+          document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, clientX: work.left + work.width * 0.6, clientY: work.top + work.height / 2, button: 0, buttons: 0, pointerId: 17, isPrimary: true }));
+        }, onceId());
+        await settle();
+        expect(await count(".orca-gpane")).toBe(2);
+        expect(await dragLines()).toHaveLength(1);
       });
 
       it("writes no line for a plain click on a tab", async () => {

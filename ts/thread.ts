@@ -218,7 +218,7 @@ function initMailTabDrag() {
     let dragging = false;
     const end = () => {
       document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointerup", release);
       document.removeEventListener("pointercancel", cancel);
       document.removeEventListener("keydown", key);
       window.removeEventListener("blur", cancel);
@@ -229,8 +229,10 @@ function initMailTabDrag() {
       showGhost(null);
     };
     const move = (e: PointerEvent) => {
-      if (e.isTrusted && (e.buttons & 1) === 0) return end();
+      // macOS WebKit fills `buttons` from the hardware state when it converts the event, so a drag event queued before the release arrives with buttons 0 and the `pointerup` that follows finds no listener (#2366).
+      if (dragging && (e.buttons & 1) === 0) return release(e);
       if (!dragging) {
+        if (e.isTrusted && (e.buttons & 1) === 0) return end();
         if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
         dragging = true;
         document.body.classList.add("orca-dragging");
@@ -249,7 +251,7 @@ function initMailTabDrag() {
       }
       showHint(target?.rect ?? null);
     };
-    const up = (e: PointerEvent) => {
+    const release = (e: PointerEvent) => {
       end();
       if (!dragging) return;
       const swallow = (c: Event) => c.stopPropagation();
@@ -265,7 +267,7 @@ function initMailTabDrag() {
     const cancel = () => end();
     const key = (e: KeyboardEvent) => e.key === "Escape" && end();
     document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", up);
+    document.addEventListener("pointerup", release);
     document.addEventListener("pointercancel", cancel);
     document.addEventListener("keydown", key);
     window.addEventListener("blur", cancel);
