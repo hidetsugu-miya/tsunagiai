@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.19
+
+A-5: 左ペインの Slack の行の 2 行目に、送信者のユーザー ID ではなく名前を出すようにした（#2327）。
+
 ## v0.116.18
 
 A-57 / A-46: 開発画面の「プロジェクトを開く」モーダルに「別ウィンドウで開く」を足し、開くと同時にそのグループタブを別ウィンドウに出せるようにした（#2321）。
