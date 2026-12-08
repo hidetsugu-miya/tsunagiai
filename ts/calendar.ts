@@ -6,6 +6,7 @@ import type { Week } from "./bindings/Week";
 import { addAccount, renderGoogleCard } from "./accounts.js";
 import { weekDrawn } from "./calendar-notice.js";
 import { closeCreate, forgetOwnedCalendars, initCalendarCreate, openCreate, redrawDraft } from "./calendar-create.js";
+import { bindAllDayDrag, bindTimedDrag } from "./calendar-drag.js";
 import { initCalendarClaude } from "./calendar-claude.js";
 import { drawSlots } from "./calendar-slots.js";
 import { bindEvent, closeDetail, endEvents, eventNode, startEvents } from "./calendar-detail.js";
@@ -141,6 +142,7 @@ function eventBox(e: TimedItem, weekStart: string) {
   if (e.endMin - e.startMin < 45) box.classList.add("short");
   // A box narrower than this (side by side with others) has no room for the time; a long title would push it out of sight anyway.
   else if (e.width * share >= TIME_MIN_WIDTH) box.append(el("cal-time", `${hhmm(e.startMin)} - ${hhmm(e.endMin)}`));
+  bindTimedDrag(box, e, weekStart, eventColor(e), () => loadCalendar());
   return box;
 }
 
@@ -180,6 +182,7 @@ function allDayChip(e: AllDayItem, weekStart: string) {
   c.textContent = e.summary || "(件名なし)";
   c.style.setProperty("--c", eventColor(e));
   c.title = `${e.summary}\n${e.account}`;
+  bindAllDayDrag(c, e, weekStart, eventColor(e), () => loadCalendar());
   return c;
 }
 

@@ -422,6 +422,10 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .cal-chip.needs-action::before { box-sizing: border-box; border: 1.5px solid var(--c); background: var(--surface); }
 .cal-event.selected, .cal-chip.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cal-event.selected { z-index: 1; }
+.cal-event.cal-draggable, .cal-chip.cal-draggable { cursor: grab; }
+.cal-event.dragging, .cal-chip.dragging { opacity: .35; }
+.cal-resize-handle { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.cal-drag-ghost { pointer-events: none; z-index: 3; }
 .pop.cal-pop { width: 448px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .cal-pop:focus { outline: none; }
 .cal-pop-head { display: flex; align-items: flex-start; gap: 10px; }
