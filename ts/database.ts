@@ -15,6 +15,7 @@ import { periodMs } from "./e2e-timers.js";
 import { confirmDelete, confirmDiscardChanges } from "./hint.js";
 import { PLUS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { drawListToggle, listToggle } from "./list-toggle.js";
 import { initSplit } from "./split.js";
 import { logError, showFailure } from "./error-card.js";
 import { toast } from "./toast.js";
@@ -751,6 +752,25 @@ function startWatch() {
   }, periodMs("databaseProfiles", WATCH_MS));
 }
 
+// Whether the connection list is open: what the owner chose, held in memory only, so it is open again when the app starts (D-1).
+let sideOpen = true;
+
+function layoutSide() {
+  $("database-side").hidden = !sideOpen;
+  $("database-side-split").hidden = !sideOpen;
+  $("database-header-toggle").hidden = sideOpen;
+  drawListToggle($("database-side-toggle"), sideOpen);
+  drawListToggle($("database-header-toggle"), sideOpen);
+}
+
+// The pressed button is hidden by it, so the focus goes on to the button that is shown now.
+function toggleSide() {
+  const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
+  sideOpen = !sideOpen;
+  layoutSide();
+  if (focused) $(sideOpen ? "database-side-toggle" : "database-header-toggle").focus({ preventScroll: true });
+}
+
 export function showDatabase() {
   show("database");
   draw();
@@ -765,6 +785,13 @@ export function initDatabase() {
   const add = $("database-add");
   add.innerHTML = PLUS_SVG;
   add.onclick = () => openDatabaseForm(null, save, test);
+  const sideToggle = listToggle("接続一覧", toggleSide);
+  sideToggle.id = "database-side-toggle";
+  $("database-side-head").prepend(sideToggle);
+  const headerToggle = listToggle("接続一覧", toggleSide);
+  headerToggle.id = "database-header-toggle";
+  $("database-header").prepend(headerToggle);
+  layoutSide();
   initSplit($("database"), $("database-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
   initDatabaseTerminal();
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {

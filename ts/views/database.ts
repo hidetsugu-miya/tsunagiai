@@ -1,7 +1,6 @@
 export const databaseHtml = `    <section id="database" class="split-main" hidden>
       <aside id="database-side" aria-label="接続">
         <header id="database-side-head" data-tauri-drag-region="deep">
-          <h1>接続</h1>
           <button id="database-add" class="icon-btn" type="button" aria-label="接続を追加"></button>
         </header>
         <div id="database-side-feed"></div>

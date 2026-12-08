@@ -2288,13 +2288,15 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #database { position: relative; flex: 1; min-height: 0; display: flex; }
 #database-side { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #database-side-split { flex: none; }
-#database-side-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 18px; border-bottom: 1px solid var(--line); }
+#database-side-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px; border-bottom: 1px solid var(--line); }
 #database-side-head .icon-btn { flex: none; color: var(--ink-soft); }
+#database-add { margin-left: auto; }
 #database-side-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
 #database-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #database-header, #database-terminal-head { flex: none; display: flex; align-items: center; padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #database-header h1 { min-width: 0; }
 #database-header .icon-btn { flex: none; margin-left: auto; }
+#database-header .list-toggle { margin: 0 8px 0 0; }
 #database-header .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #database-header .icon-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 /* D-7: the clamp of ts/split.ts holds the same range, 25% to 50%. */
@@ -2346,6 +2348,12 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .database-dot[data-state="connected"] { background: var(--accent); }
 .database-dot[data-state="connecting"] { background: var(--agent-working); }
 .database-note { margin: 0; padding: 2px 8px 2px calc(26px + var(--depth, 0) * 16px); font-size: calc(12px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
+.pop.database-info { display: flex; flex-direction: column; gap: 10px; width: 300px; }
+.database-info-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.database-info-name { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.database-info-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; margin: 0; }
+.database-info-list dt { color: var(--muted); }
+.database-info-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .database-head { margin: 0; padding: 4px 10px 2px; font-size: calc(11px * var(--fs)); letter-spacing: .06em; color: var(--muted); }
 .database-sep { height: 1px; margin: 6px 8px; background: var(--line); }
 #database-work { padding: 16px 24px; font-size: calc(13px * var(--fs)); }

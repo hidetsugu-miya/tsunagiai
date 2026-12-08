@@ -29,9 +29,11 @@ const rightPress = (id: string, at?: { x: number; y: number }) =>
     at,
     onceId(),
   );
-const pickFromMenu = async (id: string, item: 1 | 2 | 3) => {
+const pickFromMenu = async (id: string, label: "接続情報" | "編集" | "切断" | "削除") => {
   await rightPress(id);
-  await $(`.menu button[role="menuitem"]:nth-child(${item})`).click();
+  const at = (await textsOf('.menu button[role="menuitem"]')).indexOf(label);
+  if (at < 0) throw new Error(`no ${label} in the menu`);
+  await $(`.menu button[role="menuitem"]:nth-child(${at + 1})`).click();
 };
 const field = (name: string) => $(`#database-form [name="${name}"]`);
 const typed = { id: "", name: "Example new", username: "reader", script: "", dbHost: "db.example.com", dbPort: 3306 };
@@ -61,7 +63,7 @@ describe("database", () => {
     expect(await count("#database-side-feed .database-more")).toBe(0);
     await rightPress("p1", { x: 120, y: 90 });
     await expect($('.menu[role="menu"]')).toBeDisplayed();
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["編集", "削除"]);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["接続情報", "編集", "削除"]);
     const at = await browser.execute(() => {
       const r = document.querySelector(".menu")!.getBoundingClientRect();
       return { x: Math.round(r.left), y: Math.round(r.top) };
@@ -304,10 +306,104 @@ describe("database: register", () => {
   });
 });
 
+describe("database: the fold of the list and the connection info (#2358)", () => {
+  const widthOf = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().width, selector);
+  const idsOf = (selector: string) => browser.execute((s) => [document.querySelector(s)!.firstElementChild!.id, document.querySelector(s)!.lastElementChild!.id], selector);
+  const info = (extra: Partial<Parameters<typeof databaseProfile>[2]> = {}) => databaseProfile("p3", "Example script", extra);
+
+  it("has the toggle first in the side header, which has no title, and the plus last, and the toggle of the work header hidden", async () => {
+    await openDatabase();
+    const toggle = $("#database-side-toggle");
+    await expect(toggle).toBeDisplayed();
+    await expect(toggle).toHaveAttribute("aria-label", "接続一覧");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await count("#database-side-head h1")).toBe(0);
+    expect(await idsOf("#database-side-head")).toEqual(["database-side-toggle", "database-add"]);
+    await expect($("#database-header-toggle")).not.toBeDisplayed();
+  });
+
+  it("folds the list and its divider, gives the width to the work pane, shows the toggle first in the work header, and opens the list again", async () => {
+    await openDatabase();
+    const open = await widthOf("#database-pane");
+    await $("#database-side-toggle").click();
+    await expect($("#database-side")).not.toBeDisplayed();
+    await expect($("#database-side-split")).not.toBeDisplayed();
+    await expect($("#database-header-toggle")).toBeDisplayed();
+    await expect($("#database-header-toggle")).toHaveAttribute("aria-label", "接続一覧");
+    await expect($("#database-header-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(await browser.execute(() => document.getElementById("database-header")!.firstElementChild!.id)).toBe("database-header-toggle");
+    expect(await widthOf("#database-pane")).toBeGreaterThan(open);
+    await $("#database-header-toggle").click();
+    await expect($("#database-side")).toBeDisplayed();
+    await expect($("#database-side-split")).toBeDisplayed();
+    await expect($("#database-header-toggle")).not.toBeDisplayed();
+    await expect($("#database-side-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(await widthOf("#database-pane")).toBe(open);
+    expect(await names()).toEqual(["Example direct", "Example tunnel"]);
+  });
+
+  it("opens 接続情報 first in the menu of a row, with the full name, the state, the address, the user and a saved password as a label with no value, and no body of the script", async () => {
+    await openDatabase();
+    await pickFromMenu("p2", "接続情報");
+    const pop = $('.pop[role="dialog"]');
+    await expect(pop).toBeDisplayed();
+    await expect(pop).toHaveAttribute("aria-label", "Example tunnel の接続情報");
+    expect(await textsOf(".database-info-name")).toEqual(["Example tunnel"]);
+    expect(await textsOf(".database-info-head .status")).toEqual(["未接続"]);
+    expect(await textsOf(".database-info-list dt")).toEqual(["ホスト", "ポート", "ユーザー名", "パスワード", "事前スクリプト"]);
+    expect(await textsOf(".database-info-list dd")).toEqual(["db.internal.example.com", "3306", "reader", "保存済み", "あり（1 行）"]);
+    await expect($(".database-info-list .status")).toHaveElementClass("ok");
+    expect(await textsOf(".database-info .popup-actions .text-btn")).toEqual(["コピー", "編集"]);
+    expect((await textsOf(".database-info"))[0]).not.toContain("forward-port");
+    expect(await browser.execute(() => getComputedStyle(document.querySelector(".database-info-name")!).textOverflow)).toBe("clip");
+    await browser.keys("Escape");
+    await expect($(".database-info")).not.toExist();
+  });
+
+  it("says 未保存 for a connection with no saved password, なし for no script, and counts the lines of a script", async () => {
+    await openDatabase([direct, info({ script: "echo a\necho b\n" })]);
+    await pickFromMenu("p1", "接続情報");
+    expect(await textsOf(".database-info-list dd")).toEqual(["db.example.com", "3306", "reader", "未保存", "なし"]);
+    await expect($(".database-info-list .status")).toHaveElementClass("off");
+    await browser.keys("Escape");
+    await pickFromMenu("p3", "接続情報");
+    expect((await textsOf(".database-info-list dd"))[4]).toBe("あり（2 行）");
+  });
+
+  it("shows the state of the connection in the popup: 接続しています while it opens", async () => {
+    await openDatabase();
+    const connect = await mock("database_connect", holds);
+    await $('#database-side-feed [data-key="p1"]').click();
+    await waitForCalls(connect);
+    await pickFromMenu("p1", "接続情報");
+    expect(await textsOf(".database-info-head .status")).toEqual(["接続しています"]);
+    await expect($(".database-info-head .status")).toHaveElementClass("warn");
+  });
+
+  it("copies the name, the host, the port and the user name as four lines, and says so", async () => {
+    await openDatabase();
+    await stubClipboard();
+    await pickFromMenu("p2", "接続情報");
+    await $(".database-info .popup-actions .text-btn:nth-child(1)").click();
+    await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "the clipboard was never written" });
+    expect(await copiedTexts()).toEqual(["名前: Example tunnel\nホスト: db.internal.example.com\nポート: 3306\nユーザー名: reader"]);
+    await expect($(".toast")).toHaveText(expect.stringContaining("接続情報をコピーしました"));
+  });
+
+  it("closes the popup and opens the edit modal from 編集 of the popup", async () => {
+    await openDatabase();
+    await pickFromMenu("p2", "接続情報");
+    await $(".database-info .popup-actions .text-btn:nth-child(2)").click();
+    await expect($(".database-info")).not.toExist();
+    await expect($("#database-form")).toHaveAttribute("aria-label", "接続を編集");
+    await expect(field("name")).toHaveValue("Example tunnel");
+  });
+});
+
 describe("database: edit", () => {
   it("opens the edit modal from the menu of a row with the fields filled, the host, the port and the script of a connection with a script, and a saved password shown as a status, not the password", async () => {
     await openDatabase();
-    await pickFromMenu("p2", 1);
+    await pickFromMenu("p2", "編集");
     await expect($("#database-form")).toHaveAttribute("role", "dialog");
     await expect($("#database-form")).toHaveAttribute("aria-modal", "true");
     await expect($("#database-form")).toHaveAttribute("aria-label", "接続を編集");
@@ -327,7 +423,7 @@ describe("database: edit", () => {
 
   it("shows the host and the port and an empty script for a connection with no script", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await expect(field("dbHost")).toHaveValue("db.example.com");
     await expect(field("dbPort")).toHaveValue("3306");
     await expect(field("script")).toBeDisplayed();
@@ -336,7 +432,7 @@ describe("database: edit", () => {
 
   it("shows the port 3306 and an empty host for a connection saved with a script and no host and no port", async () => {
     await openDatabase([databaseProfile("p4", "Example old", { script: "exec forward-port", dbHost: "", dbPort: 0 })]);
-    await pickFromMenu("p4", 1);
+    await pickFromMenu("p4", "編集");
     await expect(field("script")).toHaveValue("exec forward-port");
     await expect(field("dbHost")).toHaveValue("");
     await expect(field("dbPort")).toHaveValue("3306");
@@ -344,7 +440,7 @@ describe("database: edit", () => {
 
   it("shows no saved-password status for a connection with none", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await expect(field("name")).toHaveValue("Example direct");
     expect(await count("#database-form .status:not([hidden])")).toBe(0);
   });
@@ -353,7 +449,7 @@ describe("database: edit", () => {
     await openDatabase();
     const save = await mock("database_profile_save", databaseProfile("p2", "Example renamed", { passwordSaved: true }));
     await mock("database_profiles", [direct, { ...tunnel, name: "Example renamed" }]);
-    await pickFromMenu("p2", 1);
+    await pickFromMenu("p2", "編集");
     await field("name").setValue("Example renamed");
     await $("#database-form button[type=submit]").click();
     expect(await waitForCalls(save)).toEqual([
@@ -370,7 +466,7 @@ describe("database: edit", () => {
   it("sends a new password when one is typed", async () => {
     await openDatabase();
     const save = await mock("database_profile_save", databaseProfile("p1", "Example direct", { passwordSaved: true }));
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await field("password").setValue("changed");
     await $("#database-form button[type=submit]").click();
     const [call] = (await waitForCalls(save)) as { profile: { id: string }; password: string }[];
@@ -393,7 +489,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("has an icon button with no text at the right end of the header of the edit pane, and the pane at the right closed with no process", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await expect(toggle()).toHaveAttribute("aria-label", "ターミナル");
     await expect(toggle()).toHaveAttribute("aria-pressed", "false");
     expect((await toggle().getText()).trim()).toBe("");
@@ -414,7 +510,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("opens the pane at the right of the edit pane with the Claude tab first and selected, started with the built-in tools, and no Orca command or worktree choice", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await expect(toggle()).toHaveAttribute("aria-pressed", "true");
     await expect(pane()).toBeDisplayed();
@@ -438,7 +534,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
     await $("#database-terminal-toggle").click();
     await expect(tab()).toBeDisplayed();
     await waitForCalls("claude_code_start");
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await expect(toggle()).toHaveAttribute("aria-pressed", "true");
     await toggle().click();
     await expect(pane()).not.toBeDisplayed();
@@ -452,7 +548,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("closes the pane with a second press and shows it again with a third, starting the process once and ending nothing", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await waitForCalls("claude_code_start");
     const close = await mock("claude_code_close", null);
@@ -472,7 +568,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("keeps the process and the pane when the edit pane is closed, and keeps the process when the screen is left", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await waitForCalls("claude_code_start");
     const close = await mock("claude_code_close", null);
@@ -484,7 +580,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
     await $("#nav-database").click();
     await expect(pane()).toBeDisplayed();
     await expect(tab()).toHaveAttribute("aria-selected", "true");
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await expect(toggle()).toHaveAttribute("aria-pressed", "true");
     await browser.pause(300);
     expect(await callsOf(close)).toEqual([]);
@@ -493,7 +589,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("drops the Claude tab and closes the pane when the process ends, and starts it again when the pane is opened", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await waitForCalls("claude_code_start");
     await sendClaudeCode({ kind: "output", data: "old screen" });
@@ -510,7 +606,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("keeps the Claude tab, the pane and the message when the process ends with an exit code", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await waitForCalls("claude_code_start");
     await sendClaudeCode({ kind: "ended", message: "Claude Code が終わりました（終了コード 3）", clean: false });
@@ -528,7 +624,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("drops the Claude tab with its close button, ends the process, and closes the pane when no other tab is left", async () => {
     await openDatabase();
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await toggle().click();
     await waitForCalls("claude_code_start");
     const close = await mock("claude_code_close", null);
@@ -554,7 +650,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("takes what was saved elsewhere into the fields that were not changed by hand, and leaves the ones that were", async () => {
     await openDatabase([direct, tunnel], fast);
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await field("name").setValue("Typed by hand");
     await mock("database_profiles", [databaseProfile("p1", "Saved elsewhere", { username: "writer", dbHost: "db2.example.com", dbPort: 3307 }), tunnel]);
     await expect(field("username")).toHaveValue("writer");
@@ -566,14 +662,14 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("fills the script when a script was saved elsewhere, unless the script was typed by hand", async () => {
     await openDatabase([direct, tunnel], fast);
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await mock("database_profiles", [databaseProfile("p1", "Example direct", { script: 'exec forward-port "$TSUNAGIAI_PORT"' }), tunnel]);
     await expect(field("script")).toHaveValue('exec forward-port "$TSUNAGIAI_PORT"');
     await expect(field("dbHost")).toHaveValue("db.example.com");
     await expect(field("dbPort")).toHaveValue("3306");
 
     await $("#database-form").$("button=キャンセル").click();
-    await pickFromMenu("p2", 1);
+    await pickFromMenu("p2", "編集");
     await field("script").setValue("exec typed-by-hand");
     await mock("database_profiles", [direct, { ...tunnel, script: "exec other-forward" }]);
     await browser.pause(300);
@@ -582,7 +678,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
 
   it("keeps the pane as it is when the connection is gone from the list", async () => {
     await openDatabase([direct, tunnel], fast);
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await field("username").setValue("typed");
     const read = await mock("database_profiles", [tunnel]);
     await waitForCalls(read);
@@ -642,7 +738,7 @@ describe("database: the list is read while the screen is shown", () => {
 
   it("is one read at a time, with the edit pane's own read and the screen's together", async () => {
     await openDatabase([direct, tunnel], quick);
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     const read = await mock("database_profiles", holds);
     await waitForCalls(read);
     await browser.pause(360);
@@ -678,7 +774,7 @@ describe("database: delete", () => {
   it("asks first, with the name, and calls nothing on キャンセル", async () => {
     await openDatabase();
     const del = await mock("database_profile_delete", null);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "削除");
     await expect(confirm()).toBeDisplayed();
     await expect($('.pop[role="alertdialog"] p')).toHaveText("Example direct を完全に削除します。元に戻せません。");
     await $('.pop[role="alertdialog"] .text-btn:not(.danger)').click();
@@ -691,7 +787,7 @@ describe("database: delete", () => {
     await openDatabase();
     const del = await mock("database_profile_delete", null);
     await mock("database_profiles", [tunnel]);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "削除");
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     expect(await waitForCalls(del)).toEqual([{ id: "p1" }]);
     await waitForCount("#database-side-feed .database-item", 1);
@@ -701,7 +797,7 @@ describe("database: delete", () => {
   it("shows the error of a failed delete and keeps the row", async () => {
     await openDatabase();
     const del = await mock("database_profile_delete", rejects("パスワードを削除できません"));
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "削除");
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCalls(del);
     await expect($(CARD)).toHaveText("パスワードを削除できません");
@@ -714,7 +810,7 @@ describe("database: delete", () => {
     await mock("database_profiles", [tunnel]);
     await $('#database-side-feed [data-key="p1"]').click();
     await waitForCalls("database_connect");
-    await pickFromMenu("p1", 3);
+    await pickFromMenu("p1", "削除");
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCount("#database-side-feed .database-item", 1);
     await expect($('#database-side-feed [data-key="p2"]')).toHaveAttribute("aria-pressed", "false");
@@ -772,7 +868,7 @@ describe("database: test the connection", () => {
   it("tests the connection of an edit with its id and the fields as typed now, and an empty password for Rust to read the saved one", async () => {
     await openDatabase();
     const test = await mock("database_test", "5.7.44-log");
-    await pickFromMenu("p2", 1);
+    await pickFromMenu("p2", "編集");
     await field("script").setValue("exec other-forward");
     await probe().click();
     expect(await waitForCalls(test)).toEqual([
@@ -787,7 +883,7 @@ describe("database: test the connection", () => {
   it("tests a connection with no script with its host and port and an empty script", async () => {
     await openDatabase();
     const test = await mock("database_test", "8.0.36");
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await field("dbPort").setValue("3307");
     await probe().click();
     expect(await waitForCalls(test)).toEqual([
@@ -2181,7 +2277,7 @@ describe("database: tree", () => {
         await rewrite(1, 2, "Alicia");
         const save = await mock("database_profile_save", databaseProfile("p1", "Example direct"));
         await mock("database_connections", []);
-        await pickFromMenu("p1", 1);
+        await pickFromMenu("p1", "編集");
         await $("#database-form button[type=submit]").click();
         await expect(popup()).toBeDisplayed();
         await expect($('.pop[role="alertdialog"] p')).toHaveText("確定していない 1 件の変更は、データベースに送られていません。移ると、すべて消えます。");
@@ -2438,7 +2534,7 @@ describe("database: tree", () => {
       await openShop();
       await pressTable("users", users, "1–1 行目");
       await mock("database_disconnect", null);
-      await pickFromMenu("p1", 2);
+      await pickFromMenu("p1", "切断");
       await expect($(strip)).not.toBeDisplayed();
       expect(await count(`${strip} > *`)).toBe(0);
       await mock("database_connect", ["information_schema", "shop"]);
@@ -3500,7 +3596,7 @@ describe("database: tree", () => {
       it("reads the tables again after the connection was disconnected and opened again", async () => {
         const command = await openQueryWithSchema(schema);
         await waitForCalls(command);
-        await pickFromMenu("p1", 2);
+        await pickFromMenu("p1", "切断");
         await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
         await row("p1").click();
         await waitForCount('#database-side-feed [data-key^="p1/d/"]', 2);
@@ -3771,11 +3867,11 @@ describe("database: tree", () => {
       await add().click();
       expect(await stripTabs()).toEqual(["オブジェクト", "無題 @shop", "無題 @app"]);
       await mock("database_disconnect", null);
-      await pickFromMenu("p2", 2);
+      await pickFromMenu("p2", "切断");
       await waitForCount('#database-side-feed [data-key^="p2/d/"]', 0);
       expect(await stripTabs()).toEqual(["オブジェクト", "無題 @shop"]);
       expect(await selectedTabs()).toEqual(["オブジェクト"]);
-      await pickFromMenu("p1", 2);
+      await pickFromMenu("p1", "切断");
       await expect($(strip)).not.toBeDisplayed();
     });
   });
@@ -3940,10 +4036,10 @@ describe("database: tree", () => {
   it("has 切断 in the menu of an open connection only, between 編集 and 削除", async () => {
     await openTree();
     await rightPress("p1");
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["編集", "切断", "削除"]);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["接続情報", "編集", "切断", "削除"]);
     await browser.keys("Escape");
     await rightPress("p2");
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["編集", "削除"]);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["接続情報", "編集", "削除"]);
     await browser.keys("Escape");
   });
 
@@ -3952,7 +4048,7 @@ describe("database: tree", () => {
     await row("p1/d/shop").click();
     await waitForCount("#database-work tbody tr", 3);
     const closed = await mock("database_disconnect", null);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "切断");
     expect(await waitForCalls(closed)).toEqual([{ id: "p1" }]);
     expect(await keys()).toEqual(["p1", "p2"]);
     await expect(row("p1")).toHaveAttribute("aria-expanded", "false");
@@ -3973,10 +4069,10 @@ describe("database: tree", () => {
     await browser.waitUntil(async () => (await notes())[0] === "Starting session");
     await expect(dot("p1")).toHaveAttribute("data-state", "connecting");
     await rightPress("p1");
-    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["編集", "切断", "削除"]);
+    expect(await textsOf('.menu button[role="menuitem"]')).toEqual(["接続情報", "編集", "切断", "削除"]);
     await browser.keys("Escape");
     const closed = await mock("database_disconnect", null);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "切断");
     expect(await waitForCalls(closed)).toEqual([{ id: "p1" }]);
     await expect(dot("p1")).toHaveAttribute("data-state", "closed");
     await expect(row("p1")).toHaveAttribute("aria-expanded", "false");
@@ -3993,7 +4089,7 @@ describe("database: tree", () => {
     await row("p1").click();
     await waitForCalls(connect);
     const closed = await mock("database_disconnect", null);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "切断");
     await waitForCalls(closed);
     await release("database_connect", ["information_schema", "shop"]);
     await browser.pause(300);
@@ -4002,7 +4098,7 @@ describe("database: tree", () => {
     expect(await notes()).toEqual([]);
     await row("p1").click();
     await waitForCalls(connect, 2);
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "切断");
     await waitForCalls(closed, 2);
     await release("database_connect", rejects("接続を切断しました"));
     await browser.pause(300);
@@ -4018,7 +4114,7 @@ describe("database: tree", () => {
   it("closes the tree on a disconnect that fails and shows its error", async () => {
     await openTree();
     const closed = await mock("database_disconnect", rejects("接続を閉じられませんでした"));
-    await pickFromMenu("p1", 2);
+    await pickFromMenu("p1", "切断");
     await waitForCalls(closed);
     await expect($(CARD)).toHaveText("接続を閉じられませんでした");
     expect(await keys()).toEqual(["p1", "p2"]);
@@ -4029,7 +4125,7 @@ describe("database: tree", () => {
     await openTree();
     await mock("database_profile_save", databaseProfile("p1", "Example direct"));
     await mock("database_connections", []);
-    await pickFromMenu("p1", 1);
+    await pickFromMenu("p1", "編集");
     await $("#database-form button[type=submit]").click();
     await waitForCalls("database_connections");
     await waitForCount('#database-side-feed [data-key^="p1/d/"]', 0);
@@ -4040,7 +4136,7 @@ describe("database: tree", () => {
   it("closes the tree of a connection that is deleted", async () => {
     await openTree();
     await mocks({ database_profile_delete: null, database_connections: [], database_profiles: [tunnel] });
-    await pickFromMenu("p1", 3);
+    await pickFromMenu("p1", "削除");
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCount("#database-side-feed .database-item", 1);
     expect(await keys()).toEqual(["p2"]);
@@ -4054,7 +4150,7 @@ describe("database: tree", () => {
     await row("p1").click();
     await waitForCalls(connect);
     await mock("database_profiles", [tunnel]);
-    await pickFromMenu("p1", 3);
+    await pickFromMenu("p1", "削除");
     await $('.pop[role="alertdialog"] .text-btn.danger').click();
     await waitForCount("#database-side-feed .database-item", 1);
     const closed = await mock("database_disconnect", null);
