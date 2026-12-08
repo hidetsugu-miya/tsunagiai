@@ -156,11 +156,6 @@ function tileOf(s: Shown) {
 
 function detailOf(s: Shown) {
   const detail = el("ai-detail");
-  if (s.profiles.length) {
-    const chips = el("ai-profiles");
-    chips.append(...s.profiles.map((p) => span("ai-profile", p)));
-    detail.append(chips);
-  }
   detail.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
   if (s.session) detail.append(subOf("5hour", formatTime(s.session.resetsAt), `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
   return detail;

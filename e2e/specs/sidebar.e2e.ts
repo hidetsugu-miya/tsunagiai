@@ -778,7 +778,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
   const popupRows = () =>
     browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-row")].map((r) => [r.querySelector(".popup-kv-key")!.textContent, r.querySelector(".popup-kv-val")!.textContent]));
 
-  it("draws a row with the address for each Claude account, its profiles as chips and its Week under it, then one for Antigravity, inside #orca-dock and not #left-nav", async () => {
+  it("draws a row with the address for each Claude account and its Week under it (with no profile chips), then one for Antigravity, inside #orca-dock and not #left-nav", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     await expect($("#left-nav #ai-usage")).not.toExist();
@@ -809,8 +809,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         rowWhen: null,
         rowPct: null,
         stat: null,
-        chips: ["work", "side"],
-        chipRows: 1,
+        chips: [],
+        chipRows: 0,
         subs: [{ order: ordered, label: "Week", when: formatLocal(r1), pct: "42%", pctClasses: ["ai-pct"] }],
         parts: ["ai-head", "ai-detail"],
       },
@@ -822,8 +822,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         rowWhen: null,
         rowPct: null,
         stat: null,
-        chips: ["home"],
-        chipRows: 1,
+        chips: [],
+        chipRows: 0,
         subs: [{ order: ordered, label: "Week", when: formatLocal(r2), pct: "83%", pctClasses: ["ai-pct", "hot"] }],
         parts: ["ai-head", "ai-detail"],
       },
@@ -1113,7 +1113,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
   });
 
-  it("opens an account with its own button (closed at first), showing the chips, the Week and the 5hour, and keeps the address row for the popup", async () => {
+  it("opens an account with its own button (closed at first), showing the Week and the 5hour with no profile chips, and keeps the address row for the popup", async () => {
     const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
     await start({ ai_usage_all: usageAll([account({ accountUuid: "u1", email: "one@example.com", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 30, resetsAt: s1 } })], null) });
     await waitForCount(".ai-tile", 1);
@@ -1130,7 +1130,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect($(".ai-detail")).toBeDisplayed();
     const [row] = await lines();
-    expect([row.chips, row.subs.map((x) => [x.label, x.when, x.pct])]).toEqual([["work"], [["Week", formatLocal(r1), "13%"], ["5hour", formatLocalTime(s1), "30%"]]]);
+    expect([row.chips, row.subs.map((x) => [x.label, x.when, x.pct])]).toEqual([[], [["Week", formatLocal(r1), "13%"], ["5hour", formatLocalTime(s1), "30%"]]]);
     expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("toggle:claude:u1");
     await expect($("#account-popup")).not.toBeDisplayed();
     await tileOf("claude:u1").click();
