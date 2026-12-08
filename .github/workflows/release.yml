@@ -1,27 +1,17 @@
 name: Release
 
-# Two things start a release: a pushed version tag `v*`, and the merge of the Release PR (the pull request from `release/next`), which tags the merge commit itself (at the owner's instruction, 2026-11-09; #303).
+# Manual fallback release workflow (local release via scripts/release-local.sh is the default, #2389).
 # Static, unit and E2E checks run on the developer's machine before a push (AGENTS.md, CI).
 on:
-  push:
-    tags: ["v*"]
-  pull_request:
-    types: [closed]
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # Names the tag, checks it, and (for the merge of the Release PR) pushes it. It ends before the build when the tag has a run of its own.
+  # Names the tag, checks it, and pushes it when missing.
   tag:
-    # Only a pull request of this repository from release/next that the owner merged goes on; any other closed pull request, a merge by anyone else, and every fork, ends here.
-    if: >-
-      github.event_name == 'push'
-      || (github.event.pull_request.merged == true
-          && github.event.pull_request.head.ref == 'release/next'
-          && github.event.pull_request.head.repo.full_name == github.repository
-          && github.event.pull_request.merged_by.login == github.repository_owner)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # contents: write pushes the tag, actions: read lists the runs of the tag.
     permissions:
@@ -65,19 +55,13 @@ jobs:
       # The tag is pushed with GITHUB_TOKEN, which starts no workflow, so the build goes on in the next job of this run.
       # A tag that a person pushed has a push run of its own: this run then builds nothing, so that the tag is not released twice.
       # A tag that is already on this commit and has no push run is this job's own, from an earlier attempt: the build goes on.
-      - name: Tag the merge commit
+      - name: Tag the commit
         id: push
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           TAG: ${{ steps.name.outputs.tag }}
           SHA: ${{ steps.name.outputs.sha }}
         run: |
-          runs=$(gh run list --workflow release.yml --event push --commit "$SHA" --json databaseId --jq length)
-          if [ "$runs" -gt 0 ]; then
-            echo "The tag $TAG has a run of its own; this run builds nothing."
-            echo "build=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           at=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -n 1 | cut -f1)
           if [ -z "$at" ]; then
             git config user.name "github-actions[bot]"
