@@ -148,8 +148,8 @@ Before a push, `pre-git.sh` checks through `check-records.sh` that both records 
 
 ## CI
 
-The release is `.github/workflows/release.yml`, and only a pushed tag `v*` and the merge of the Release PR (a closed pull request from `release/next` into main, merged by the session that prepared it, with the repository's owner's account) start it (at the owner's instruction, 2026-11-09; #303); the merge is tagged and released in the run that it starts.
-Static, unit and E2E checks run on the developer's machine before a push, not in GitHub Actions (`.agents/rules/testing.md`), so a pull request runs no check of this repository: closing one starts `release.yml`, which does nothing unless it is the merged Release PR.
+The release is built and published locally on the development Mac with `scripts/release-local.sh` after merging the Release PR (#2389); `.github/workflows/release.yml` is kept as a manual `workflow_dispatch` fallback only.
+Static, unit and E2E checks run on the developer's machine before a push, not in GitHub Actions (`.agents/rules/testing.md`), so a pull request runs no check of this repository.
 A push to main that changes the dependencies, the Rust version or `docs/` runs two workflows, and neither checks anything: `rust-cache.yml` builds the Rust dependencies of the release to fill the cache that `release` restores (at the owner's instruction, 2026-11-08; #248), and `pages.yml` builds `docs/` with Jekyll and deploys it to GitHub Pages.
 
 | Job | Environment | What it does |
