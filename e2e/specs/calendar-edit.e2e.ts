@@ -592,9 +592,9 @@ describe("calendar: drag and drop events", () => {
       const er = ev.getBoundingClientRect();
       return { x: Math.round(er.left + er.width / 2), y1: Math.round(er.top + 16), y2: Math.round(er.top + 80) };
     });
-    await browser.action("pointer").move({ x: coords.x, y: coords.y1 }).down().move({ x: coords.x, y: coords.y2, duration: 60 }).perform();
+    await browser.action("pointer").move({ x: coords.x, y: coords.y1 }).down().move({ x: coords.x, y: coords.y2, duration: 60 }).perform(true);
     await browser.keys("Escape");
-    await browser.action("pointer").up().perform();
+    await browser.releaseActions();
     expect(await callsOf(update)).toEqual([]);
     await expect($(".cal-drag-ghost")).not.toExist();
 
@@ -603,5 +603,27 @@ describe("calendar: drag and drop events", () => {
     await waitForCard("更新に失敗しました");
     await expect($(".cal-drag-ghost")).not.toExist();
     await expect(eventButton("Team sync")).not.toHaveElementClass("dragging");
+  });
+
+  it("handles times before 10:00 when editing and dragging", async () => {
+    await openCalendar();
+    await openEdit("Team sync");
+    await $('.cal-create [aria-label="日時を変更"]').click();
+    await $('.cal-create [aria-label="開始時刻"]').click();
+    const opt = $('//div[contains(@class, "cal-create-time-menu") and not(@hidden)]//button[contains(., "08:30")]');
+    await browser.action("pointer").move({ origin: opt }).down().up().perform();
+    await expect($('.cal-create [aria-label="開始時刻"]')).toHaveValue("08:30");
+    await expect($('.cal-create [aria-label="終了時刻"]')).toHaveValue("09:30");
+    const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
+    await saveButton().click();
+    expect(await waitForCalls(update)).toEqual([
+      {
+        event: expect.objectContaining({
+          eventId: "ev1",
+          start: rfc(today, "08:30"),
+          end: rfc(today, "09:30"),
+        }),
+      },
+    ]);
   });
 });

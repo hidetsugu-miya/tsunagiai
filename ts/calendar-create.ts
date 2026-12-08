@@ -123,12 +123,16 @@ function parseTime(t: string) {
   return h < 24 && min < 60 ? h * 60 + min : Number.NaN;
 }
 
+function hhmm2(min: number) {
+  return `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`;
+}
+
 function normalizeTime(raw: string) {
   const s = raw.trim();
   const compact = /^(\d{2})(\d{2})$/.exec(s);
   const candidate = compact ? `${compact[1]}:${compact[2]}` : s;
   const min = parseTime(candidate);
-  return Number.isNaN(min) ? s : hhmm(min);
+  return Number.isNaN(min) ? s : hhmm2(min);
 }
 
 // NaN for a date that is not one.
@@ -223,14 +227,14 @@ const clock = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const moment = (date: string, time: string) => {
   const min = parseTime(time);
   if (Number.isNaN(min)) return new Date(Number.NaN);
-  return new Date(`${date}T${hhmm(min)}`);
+  return new Date(`${date}T${hhmm2(min)}`);
 };
 
 // Rust reads RFC 3339 with the offset of that moment; a missing part is empty, which Rust answers with an error.
 export function rfc3339(date: string, time: string) {
   const min = parseTime(time);
   if (Number.isNaN(min)) return "";
-  const hh = hhmm(min);
+  const hh = hhmm2(min);
   const at = new Date(`${date}T${hh}`);
   if (Number.isNaN(at.getTime())) return "";
   const offset = -at.getTimezoneOffset();
@@ -407,11 +411,11 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
     closeMenus();
     const sMin = parseTime(startTime.value);
     const sameDay = startDate.value === endDate.value && !Number.isNaN(sMin);
-    const from = isEnd && sameDay ? Math.min(sMin + TIME_STEP, 24 * 60 - TIME_STEP) : 0;
+    const from = isEnd && sameDay ? sMin + TIME_STEP : 0;
     const current = normalizeTime(input.value);
     const buttons: HTMLButtonElement[] = [];
     for (let m = from; m < 24 * 60; m += TIME_STEP) {
-      const label = hhmm(m);
+      const label = hhmm2(m);
       const opt = tag("button", `cal-create-time-opt${label === current ? " selected" : ""}`);
       opt.type = "button";
       opt.setAttribute("role", "option");
@@ -426,6 +430,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
       };
       buttons.push(opt);
     }
+    if (buttons.length === 0) return;
     menu.replaceChildren(...buttons);
     menu.hidden = false;
     const active = menu.querySelector<HTMLElement>(".selected");

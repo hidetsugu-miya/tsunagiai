@@ -5,7 +5,7 @@ import { closeCreate, rfc3339, writeRelogin } from "./calendar-create.js";
 import { closeDetail } from "./calendar-detail.js";
 import { $, el } from "./dom.js";
 import { showFailure } from "./error-card.js";
-import { addDays, hhmm, isoDate } from "./format.js";
+import { addDays, hhmm, isoDate, pad2 } from "./format.js";
 import { invoke } from "./ipc.js";
 
 const HOUR_PX = 64;
@@ -31,16 +31,20 @@ function markDragged() {
   }, 0);
 }
 
+function hhmm2(min: number) {
+  return `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`;
+}
+
 function rfcAt(date: string, minutes: number) {
   if (minutes >= 24 * 60) {
     const extraDays = Math.floor(minutes / (24 * 60));
     const rem = minutes % (24 * 60);
-    return rfc3339(isoDate(addDays(date, extraDays)), hhmm(rem));
+    return rfc3339(isoDate(addDays(date, extraDays)), hhmm2(rem));
   }
-  return rfc3339(date, hhmm(minutes));
+  return rfc3339(date, hhmm2(minutes));
 }
 
-async function saveMoved(info: Info, allDay: boolean, start: string, end: string, onChanged: () => void, restore: () => void) {
+async function saveMoved(info: Info, allDay: boolean, start: string, end: string, onChanged: () => Promise<void> | void, restore: () => void) {
   try {
     const saved = await invoke("calendar_update_event", {
       event: {
@@ -57,14 +61,14 @@ async function saveMoved(info: Info, allDay: boolean, start: string, end: string
       },
     });
     if (saved === null) {
-      restore();
       writeRelogin(info.account, `${info.account} は予定を書き換えるため再ログインが必要です`);
       return;
     }
-    onChanged();
+    await onChanged();
   } catch (err) {
-    restore();
     showFailure("calendar-edit", err);
+  } finally {
+    restore();
   }
 }
 
@@ -77,8 +81,17 @@ function hitColumn(containerId: string, clientX: number, fallback: number) {
   return fallback;
 }
 
-export function bindTimedDrag(box: HTMLElement, item: TimedItem, weekStart: string, color: string, onChanged: () => void) {
-  if (!item.editable) return;
+function isMultiDayTimed(item: TimedItem) {
+  const from = new Date(item.start);
+  const to = new Date(item.end);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return false;
+  // An event ending exactly at 00:00 of the next day is drawn as a single day (up to 24:00).
+  const adjustedEnd = new Date(to.getTime() - 1);
+  return isoDate(from) !== isoDate(adjustedEnd);
+}
+
+export function bindTimedDrag(box: HTMLElement, item: TimedItem, weekStart: string, color: string, onChanged: () => Promise<void> | void) {
+  if (!item.editable || isMultiDayTimed(item)) return;
   box.classList.add("cal-draggable");
   const handle = el("cal-resize-handle");
   box.append(handle);
@@ -176,7 +189,7 @@ export function bindTimedDrag(box: HTMLElement, item: TimedItem, weekStart: stri
   });
 }
 
-export function bindAllDayDrag(chip: HTMLElement, item: AllDayItem, _weekStart: string, color: string, onChanged: () => void) {
+export function bindAllDayDrag(chip: HTMLElement, item: AllDayItem, _weekStart: string, color: string, onChanged: () => Promise<void> | void) {
   if (!item.editable) return;
   chip.classList.add("cal-draggable");
 
