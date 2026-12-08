@@ -64,13 +64,14 @@ impl Agent {
     }
 }
 
-const ANTIGRAVITY_HERE_ONLY: &str =
-    "Antigravity のチームメイトは、この Mac のプロジェクトにだけ立ち上げられます（保存した環境では使えません）";
+const ANTIGRAVITY_FROM_ITS_PC: &str =
+    "保存した環境の Antigravity のチームメイトは、この Mac からは立ち上げられません。その PC の tsunagiai-mcp から立ち上げてください";
 
+/// Only for a request made from this Mac: it cannot talk to an Antigravity teammate of a saved environment (`Started::route` reaches the place of the call only). The PC's own push is not checked here, because the teammate is then in the place of its caller (#2352).
 pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Agent, String> {
     let agent = Agent::of_id(agent)?;
     if agent == Agent::Antigravity && environment.is_some() {
-        return Err(ANTIGRAVITY_HERE_ONLY.to_owned());
+        return Err(ANTIGRAVITY_FROM_ITS_PC.to_owned());
     }
     Ok(agent)
 }
@@ -165,6 +166,14 @@ pub fn check_extras(
     environment: Option<&str>,
 ) -> Result<(Agent, Options), String> {
     let agent = check_agent(extras.agent.as_deref(), environment)?;
+    check_options(extras, agent, environment)
+}
+
+fn check_options(
+    extras: &Extras,
+    agent: Agent,
+    environment: Option<&str>,
+) -> Result<(Agent, Options), String> {
     let branch = orca::check_ref("ブランチ名", extras.branch.as_deref())?;
     let base = orca::check_ref("作成元", extras.base.as_deref())?;
     if let Some(branch) = branch {
@@ -377,6 +386,8 @@ pub struct StartPush {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -397,7 +408,7 @@ impl StartPush {
 
     pub fn extras(&self) -> Extras {
         Extras {
-            agent: None,
+            agent: self.agent.clone(),
             branch: self.branch.clone(),
             base: self.base.clone(),
             model: self.model.clone(),
@@ -408,7 +419,8 @@ impl StartPush {
 
     /// `None` in the tool of the PC, which checks them first with that PC's own home folder.
     pub fn options(&self, environment: Option<&str>) -> Result<Options, String> {
-        check_extras(&self.extras(), environment).map(|(_, options)| options)
+        let agent = Agent::of_id(self.agent.as_deref())?;
+        check_options(&self.extras(), agent, environment).map(|(_, options)| options)
     }
 
     pub fn to_push(&self) -> PushRequest {
@@ -570,23 +582,23 @@ pub fn start_agent(
     if agent == Agent::Claude {
         return start_with(checked, environment, leader, options, None);
     }
-    check_agent(Some(agent.id()), environment)?;
     if !options.add_dirs.is_empty() {
         return Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned());
     }
     if options.effort.is_some() && options.model.is_none() {
         return Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned());
     }
-    let (path, branch) = worktree_for(checked, options, None)?;
+    let (path, branch) = worktree_for(checked, options, environment)?;
     let launched = orca::launch_agent_teammate(
         &path,
         agent.id(),
         &checked.prompt,
         options.model.as_deref(),
         options.effort.as_deref(),
+        environment,
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
-    let mut teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
+    let mut teammate = started_teammate(&STARTED, checked, agent, environment, launched, leader);
     teammate.path = Some(path);
     teammate.branch = branch;
     if teammate.terminal.is_none() {
@@ -1078,7 +1090,8 @@ pub async fn answer_push(
                 let leader = leader
                     .as_deref()
                     .map(|handle| Leader::new(handle, environment));
-                start_with(checked, environment, leader, &options, None)
+                let agent = Agent::of_id(push.agent.as_deref())?;
+                start_agent(checked, agent, environment, leader, &options)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -2697,7 +2710,7 @@ mod tests {
         );
         assert_eq!(
             check_agent(Some("antigravity"), Some("pc")),
-            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+            Err(ANTIGRAVITY_FROM_ITS_PC.to_owned())
         );
         for bad in ["", "Claude", "codex", "antigravity ", "--help"] {
             assert!(check_agent(Some(bad), None).is_err(), "{bad:?}");
@@ -2705,19 +2718,77 @@ mod tests {
     }
 
     #[test]
-    fn an_antigravity_start_in_an_environment_is_refused_before_orca_is_asked() {
-        // No Orca runs here: the refusal is the one of the check, not a failed launch.
+    fn an_antigravity_start_from_this_mac_in_an_environment_is_refused_and_one_pushed_from_its_pc_is_not(
+    ) {
+        let from_here = Extras {
+            agent: Some("antigravity".into()),
+            ..Extras::default()
+        };
         assert_eq!(
-            start_agent(
-                &checked("/srv/a"),
-                Agent::Antigravity,
-                Some("pc-a"),
-                None,
-                &Options::default()
-            )
-            .map(|_| ()),
-            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+            check_extras(&from_here, Some("pc-a")).map(|_| ()),
+            Err(ANTIGRAVITY_FROM_ITS_PC.to_owned())
         );
+        let pushed = StartPush {
+            agent: Some("antigravity".into()),
+            model: Some("gemini-3.1-pro".into()),
+            ..push("/srv/a", "p", None)
+        };
+        let reached = std::cell::RefCell::new(None);
+        let _ = answer_with(
+            "pc-a",
+            &pushed,
+            |_, environment, options| {
+                *reached.borrow_mut() = Some((environment.map(str::to_owned), options.clone()));
+                Err("stop".into())
+            },
+            |_| {},
+        );
+        let (environment, options) = reached.into_inner().unwrap();
+        assert_eq!(environment.as_deref(), Some("pc-a"));
+        assert_eq!(options.model.as_deref(), Some("gemini-3.1-pro"));
+        // The rules of Antigravity still hold for a push.
+        for bad in [
+            StartPush {
+                add_dirs: vec!["/srv/data".into()],
+                branch: Some("feat/a".into()),
+                ..pushed.clone()
+            },
+            StartPush {
+                model: None,
+                effort: Some("high".into()),
+                ..pushed.clone()
+            },
+            StartPush {
+                agent: Some("codex".into()),
+                ..pushed.clone()
+            },
+        ] {
+            assert_ne!(
+                answer_with("pc-a", &bad, |_, _, _| Err("never".into()), |_| {}),
+                Err("never".to_owned()),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_antigravity_teammate_started_in_an_environment_is_recorded_there_and_reached_only_from_it(
+    ) {
+        let book = Started::default();
+        let mate = started_teammate(
+            &book,
+            &checked("/srv/a"),
+            Agent::Antigravity,
+            Some("pc-a"),
+            launched(Some("term_ag")),
+            Some(Leader::new("term_me", Some("pc-a"))),
+        );
+        assert_eq!(mate.environment.as_deref(), Some("pc-a"));
+        assert_eq!(
+            book.route(Some("pc-a"), Some("term_ag"), "term_me"),
+            Ok("term_ag".to_owned())
+        );
+        assert!(book.route(None, Some("term_ag"), "term_me").is_err());
     }
 
     #[test]
@@ -5081,6 +5152,15 @@ mod tests {
             json!({"project": "/srv/a", "prompt": "p", "branch": "feat/a", "base": "main", "model": "claude-opus-4-6", "effort": "high", "add_dirs": ["/srv/data/", "/srv/data"]})
         );
         assert_eq!(StartPush::of_push(&with.to_push()), Some(Ok(with.clone())));
+        let agy = StartPush {
+            agent: Some("antigravity".into()),
+            ..push("/srv/a", "p", None)
+        };
+        assert_eq!(
+            agy.to_push().params,
+            json!({"project": "/srv/a", "prompt": "p", "agent": "antigravity"})
+        );
+        assert_eq!(StartPush::of_push(&agy.to_push()), Some(Ok(agy)));
         assert_eq!(
             push("/srv/a", "p", None).to_push().params,
             json!({"project": "/srv/a", "prompt": "p"})
