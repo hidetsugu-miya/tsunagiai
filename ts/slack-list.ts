@@ -127,10 +127,10 @@ function drawLeftSlackCards() {
       const open = tag("button", "left-item-open");
       open.type = "button";
       const head = tag("span", "left-item-head");
-      const title = tag("span", "left-item-title", m.channelName || m.user || undefined);
+      const title = tag("span", "left-item-title", m.channelName || m.name);
       const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
       head.append(title, date);
-      const sub = tag("span", "left-item-sub", m.user ? `${m.user}: ${m.text}` : m.text);
+      const sub = tag("span", "left-item-sub", `${m.name}: ${m.text}`);
       open.append(head, sub);
       open.onclick = () =>
         setScreen("slack", undefined, () => {

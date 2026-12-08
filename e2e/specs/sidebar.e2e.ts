@@ -272,6 +272,9 @@ describe("sidebar", () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(unreadSlack(2)), claude_status: claudeReady });
     await waitForCount("#left-mail-cards .left-item-card", 2);
     await waitForCount("#left-slack-cards .left-item-card", 2);
+    const slackSubs = await browser.execute(() => [...document.querySelectorAll("#left-slack-cards .left-item-sub")].map((e) => e.textContent ?? ""));
+    expect([...slackSubs].sort()).toEqual(["Person 0: unread 0", "Person 1: unread 1"]);
+    expect(slackSubs.some((s) => s.includes("U1"))).toBe(false);
     expect(await browser.execute(() => document.querySelectorAll("#left-nav button button").length)).toBe(0);
 
     const setRead = await mock("set_read", true);
