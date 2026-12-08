@@ -1620,7 +1620,7 @@ describe("settings: update", () => {
   });
 });
 
-describe("settings: the PCs with the server of the orchestration (the Orca tab)", () => {
+describe("settings: the PCs with the server of a saved environment (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
     await $("#nav-settings").click();
@@ -1673,7 +1673,7 @@ describe("settings: the PCs with the server of the orchestration (the Orca tab)"
   it("shows the words of a refusal on a card, and keeps the PC listed with its button on", async () => {
     await openOrcaTab({ formation_consents: [formationConsent("mac-studio")] });
     await browser.waitUntil(async () => (await names()).length === 1);
-    const reason = "環境「mac-studio」には、フォーメーション（won-1）が残っています。削除してから取り消してください";
+    const reason = "環境「mac-studio」のサーバーを止められません";
     await mock("formation_consent_revoke", rejects(reason));
     await revokeButton("mac-studio").click();
     await expect($(CARD)).toHaveText(reason);
