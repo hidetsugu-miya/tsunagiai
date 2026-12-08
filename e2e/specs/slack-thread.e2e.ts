@@ -1,5 +1,5 @@
 import type { ThreadBlock } from "../../ts/bindings/ThreadBlock";
-import { askScreen, attachment, boot, callsOf, emojiCatalog, claudeLoggedOut, claudeMissing, claudeReady, count, holds, inbox, mock, onceId, permalinkOf, pngUri, reaction, rejects, release, settle, slackFile, slackSummary, slackThread, slackLoad, slackTs, textsOf, thumbUrlOf, linkSpan, para, plain, quote, span, threadMessage, timeline, timelineMessage, todoData, waitForCalls, waitForCard, waitForCount, workspace, heightOf, TOOLS, CARDS } from "../support";
+import { askScreen, attachment, boot, callsOf, emojiCatalog, claudeReady, count, holds, inbox, mock, onceId, permalinkOf, pngUri, reaction, rejects, release, settle, slackFile, slackThread, slackLoad, slackTs, textsOf, thumbUrlOf, linkSpan, para, plain, quote, span, threadMessage, timeline, timelineMessage, waitForCalls, waitForCard, waitForCount, workspace, heightOf, TOOLS, CARDS } from "../support";
 
 const iconUrl = "https://avatars.slack-edge.com/T1-U1/a_72.png";
 const root = slackTs(60, 1);
@@ -1499,108 +1499,6 @@ describe("slack thread: reply", () => {
   });
 });
 
-describe("slack thread: Todo", () => {
-  const todo = { todoist_connected: true, todoist_load: todoData() };
-  const cardOf = () => $("#st-card .review");
-
-  it("is offered only while Claude is usable and Todoist is connected", async () => {
-    await openDetail(todo);
-    await expect($("#st-todo")).toBeDisplayed();
-    await openDetail({ ...todo, claude_status: claudeLoggedOut });
-    await waitForCalls("todoist_connected");
-    await expect($("#st-todo")).not.toBeDisplayed();
-    await openDetail({ ...todo, claude_status: claudeMissing });
-    await waitForCalls("todoist_connected");
-    await expect($("#st-todo")).not.toBeDisplayed();
-    await openDetail({ todoist_connected: false });
-    await waitForCalls("todoist_connected");
-    await expect($("#st-todo")).not.toBeDisplayed();
-  });
-
-  it("summarises the message by its permalink and shows the card above the reply field", async () => {
-    await openDetail(todo);
-    const summary = await mock("todoist_summarize_slack", slackSummary);
-    await $("#st-todo").click();
-    expect(await waitForCalls(summary)).toEqual([{ url: permalinkOf(root) }]);
-    await expect(cardOf()).toBeDisplayed();
-    await expect($("#st-card .review-name")).toHaveValue(slackSummary.content);
-    await expect($("#st-card .review-desc")).toHaveValue(`${slackSummary.description}\n\n${permalinkOf(root)}`);
-    await expect($("#st-card .review-src")).toHaveText("Example Team の Slack のメッセージ");
-    expect(await browser.execute(() => document.getElementById("st-card")!.compareDocumentPosition(document.getElementById("st-reply")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
-    expect(await count("#st-card .link-btn")).toBe(0);
-  });
-
-  it("shows the card of a summary that ends after the thread was left and opened again", async () => {
-    await openDetail(todo);
-    const summary = await mock("todoist_summarize_slack", holds);
-    await $("#st-todo").click();
-    await waitForCalls(summary);
-    await $("#st-back").click();
-    await $("#slack-feed .feed-open").click();
-    await waitForCount("#st-msgs .st-msg", 2);
-    await release(summary, slackSummary);
-    await expect(cardOf()).toBeDisplayed();
-  });
-
-  it("keeps an edited card when the same thread is opened again", async () => {
-    await openDetail(todo);
-    await mock("todoist_summarize_slack", slackSummary);
-    await $("#st-todo").click();
-    await expect(cardOf()).toBeDisplayed();
-    await $("#st-card .review-name").setValue("Edited name");
-    await $("#st-back").click();
-    await $("#slack-feed .feed-open").click();
-    await waitForCount("#st-msgs .st-msg", 2);
-    await expect($("#st-card .review-name")).toHaveValue("Edited name");
-  });
-
-  it("shows the button busy while the summary is on its way", async () => {
-    await openDetail(todo);
-    const summary = await mock("todoist_summarize_slack", holds);
-    await $("#st-todo").click();
-    await waitForCalls(summary);
-    await expect($("#st-todo")).toBeDisabled();
-    await expect($("#st-todo .spin")).toBeDisplayed();
-    await release(summary, slackSummary);
-    await expect(cardOf()).toBeDisplayed();
-    await expect($("#st-todo")).toBeEnabled();
-  });
-
-  it("adds the task with todoist_add_from_slack, closes the card and says so", async () => {
-    await openDetail(todo);
-    await mock("todoist_summarize_slack", slackSummary);
-    const add = await mock("todoist_add_from_slack", "Reply to the vendor");
-    await $("#st-todo").click();
-    await expect(cardOf()).toBeDisplayed();
-    await $("#st-card .review-add").click();
-    expect(await waitForCalls(add)).toEqual([
-      { url: permalinkOf(root), content: slackSummary.content, description: `${slackSummary.description}\n\n${permalinkOf(root)}`, due: "2026-11-06", projectId: null, today: false },
-    ]);
-    await expect($("#st-note")).toHaveText("Todo に追加しました");
-    expect(await count("#st-card .review")).toBe(0);
-  });
-
-  it("closes the card with 破棄 and creates nothing", async () => {
-    await openDetail(todo);
-    await mock("todoist_summarize_slack", slackSummary);
-    const add = await mock("todoist_add_from_slack", "x");
-    await $("#st-todo").click();
-    await expect(cardOf()).toBeDisplayed();
-    await $("#st-card .review-drop").click();
-    expect(await count("#st-card .review")).toBe(0);
-    expect(await callsOf(add)).toEqual([]);
-  });
-
-  it("shows why the summary failed on a card", async () => {
-    await openDetail(todo);
-    await mock("todoist_summarize_slack", rejects("Claude が応答しません"));
-    await $("#st-todo").click();
-    await waitForCard("要約できませんでした: Claude が応答しません");
-    await expect($("#st-note")).not.toBeDisplayed();
-    expect(await count("#st-card .review")).toBe(0);
-  });
-});
-
 describe("slack thread: Claude Code", () => {
   const term = "#reply-term";
   const thread = [
@@ -1614,26 +1512,33 @@ describe("slack thread: Claude Code", () => {
     await browser.waitUntil(async () => (await starts()).length >= n, { timeoutMsg: `claude_code_start of slack-thread was not called ${n} times` });
     return starts();
   };
-  const consult = () => $("#reply-claude-open").click();
+  const button = () => $("#st-claude");
+  const consult = () => button().click();
 
-  it("has the Claude and Orca tabs in the header and, closed, the question with 相談する under it; open, やり直す and the terminal, and none of the conversation, with no placeholder and no note", async () => {
+  it("has the Claude button in the header and no right pane before it is pressed; open, a head with やり直す and the terminal, and none of the conversation, the Todo or the Orca tab", async () => {
     await openDetail();
-    await expect($("#reply-chat")).toHaveAttribute("aria-label", "Claude");
-    expect(await browser.execute(() => [...document.querySelectorAll("#reply-chat .chat-head > *")].map((e) => e.id))).toEqual(["reply-tabs", "reply-restart"]);
-    expect(await textsOf("#reply-chat .chat-head [role=tab]")).toEqual(["Claude", "Orca"]);
-    expect(await count("#reply-chat .chat-head svg")).toBe(2);
-    await expect($("#reply-claude-ask p")).toHaveText("Claude に相談しますか？");
-    await expect($("#reply-claude-open")).toHaveText("相談する");
-    await expect($("#reply-claude-open")).toHaveElementClass("text-btn");
-    await expect($("#reply-restart")).not.toBeDisplayed();
-    await expect($(term)).not.toBeDisplayed();
+    await expect(button()).toHaveAttribute("aria-label", "Claude に相談");
+    await expect(button()).toHaveAttribute("aria-pressed", "false");
+    expect(await count("#st-head svg")).toBe(3);
+    for (const id of ["#reply-chat", "#reply-split", term]) await expect($(id)).not.toBeDisplayed();
+    expect(await count("#st-todo, #st-card, #reply-tabs, #reply-tab-claude, #reply-tab-orca, #st-orca, #reply-claude-ask, #reply-claude-open")).toBe(0);
     await consult();
-    await expect($("#reply-claude-ask")).not.toBeDisplayed();
+    await expect(button()).toHaveAttribute("aria-pressed", "true");
+    await expect($("#reply-chat")).toHaveAttribute("aria-label", "Claude");
+    await expect($("#reply-split")).toBeDisplayed();
     expect(await textsOf("#reply-chat .chat-head > #reply-restart")).toEqual(["やり直す"]);
+    expect(await count("#reply-chat .chat-head svg")).toBe(1);
     await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
     await expect($("#reply-restart")).toBeEnabled();
     expect(await count("#reply-log, #reply-input, #reply-form, #reply-send, #reply-model, #reply-clear, #reply-chat-note")).toBe(0);
     expect(await count("#st-undo-bar:not([hidden])")).toBe(0);
+  });
+
+  it("has no Todo button and no Todo card in the thread, whether or not Todoist is connected", async () => {
+    await openDetail({ todoist_connected: true });
+    expect(await count("#st-todo, #st-card")).toBe(0);
+    expect(await callsOf("todoist_connected")).toEqual([]);
+    expect(await callsOf("todoist_summarize_slack")).toEqual([]);
   });
 
   it("starts Claude Code with the tools of tsunagiai-mcp only and a first instruction that tells the work, the tools and the target, with nothing of the thread or the reply", async () => {
@@ -1652,36 +1557,37 @@ describe("slack thread: Claude Code", () => {
     for (const command of ["orca_stream_terminal", "orca_terminal_read"]) expect(await callsOf(command)).toEqual([]);
   });
 
-  it("starts nothing when a thread is opened, the tabs are switched or the window changes its visibility, and starts once when 相談する is pressed, with the focus in the terminal", async () => {
+  it("starts nothing when a thread is opened or the window changes its visibility, and starts once when the button is pressed, with the focus in the terminal", async () => {
     await openDetail();
-    await expect($("#reply-claude-ask")).toBeDisplayed();
-    const middle = await browser.execute(() => {
-      const box = document.querySelector("#reply-chat")!.getBoundingClientRect();
-      const ask = document.querySelector("#reply-claude-ask")!.getBoundingClientRect();
-      const button = document.querySelector("#reply-claude-open")!.getBoundingClientRect();
-      return { height: ask.height > 100, centered: Math.abs(button.left + button.width / 2 - (box.left + box.width / 2)) < 2 };
-    });
-    expect(middle).toEqual({ height: true, centered: true });
-    await $("#reply-tab-orca").click();
-    await expect($("#reply-claude-ask")).not.toBeDisplayed();
-    await $("#reply-tab-claude").click();
-    await expect($("#reply-claude-ask")).toBeDisplayed();
     await browser.execute(() => document.dispatchEvent(new Event("visibilitychange")));
     await browser.pause(500);
     expect(await starts()).toEqual([]);
-    await browser.action("pointer").move({ origin: $("#reply-claude-open") }).down().up().perform();
+    await browser.action("pointer").move({ origin: button() }).down().up().perform();
     await waitForStarts();
     await expect($(`${term} .xterm-helper-textarea`)).toBeFocused();
-    await expect($("#reply-claude-ask")).not.toBeDisplayed();
-    await $("#reply-tab-orca").click();
-    await expect($(term)).not.toBeDisplayed();
-    await $("#reply-tab-claude").click();
-    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
     await browser.pause(500);
     expect(await starts()).toHaveLength(1);
   });
 
-  it("starts nothing before a thread is opened, keeps the process while the thread is left and opened again, and ends it and closes the pane for another thread", async () => {
+  it("closes the pane with the second press without ending the process, and the third press brings back the same one", async () => {
+    await openDetail();
+    await consult();
+    await waitForStarts();
+    const close = await mock("claude_code_close", null);
+    await consult();
+    await expect(button()).toHaveAttribute("aria-pressed", "false");
+    for (const id of ["#reply-chat", "#reply-split", term]) await expect($(id)).not.toBeDisplayed();
+    await browser.pause(500);
+    expect(await callsOf(close)).toEqual([]);
+    await consult();
+    await expect(button()).toHaveAttribute("aria-pressed", "true");
+    await expect($(`${term}.claude-code-pane`)).toBeDisplayed();
+    await browser.pause(500);
+    expect(await starts()).toHaveLength(1);
+    expect(await callsOf(close)).toEqual([]);
+  });
+
+  it("starts nothing before a thread is opened, keeps the process and the pane while the thread is left and opened again, and ends it and closes the pane for another thread", async () => {
     const other = slackTs(20, 3);
     const messages = [listMessage(), timelineMessage(other, "Carol Example", "general", "Another thread")];
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(messages), claude_status: claudeReady });
@@ -1690,6 +1596,7 @@ describe("slack thread: Claude Code", () => {
     await waitForCount("#slack-feed .feed-row", 2);
     expect(await starts()).toEqual([]);
     await $$("#slack-feed .feed-open")[0].click();
+    await expect($("#reply-chat")).not.toBeDisplayed();
     await consult();
     await waitForStarts();
     const close = await mock("claude_code_close", null);
@@ -1704,9 +1611,8 @@ describe("slack thread: Claude Code", () => {
     await mock("slack_thread", slackThread([threadMessage(other, "Carol Example", "Another thread")]));
     await $$("#slack-feed .feed-open")[1].click();
     await waitForCalls(close);
-    await expect($("#reply-claude-ask")).toBeDisplayed();
-    await expect($(term)).not.toBeDisplayed();
-    await expect($("#reply-restart")).not.toBeDisplayed();
+    await expect(button()).toHaveAttribute("aria-pressed", "false");
+    for (const id of ["#reply-chat", "#reply-split", term]) await expect($(id)).not.toBeDisplayed();
     await browser.pause(500);
     expect(await starts()).toHaveLength(1);
     await consult();
@@ -1872,22 +1778,20 @@ describe("slack thread: the lines of the two sides", () => {
     expect(await edge(body, "bottom")).toBe(await edge("#st-reply", "bottom"));
   };
 
-  it("puts the line under the headers at the same height, and the question and then the terminal from it to the bottom", async () => {
+  it("puts the line under the headers at the same height, and the terminal from it to the bottom", async () => {
     await openDetail();
-    await aligned("#reply-claude-ask");
-    await $("#reply-claude-open").click();
+    await $("#st-claude").click();
     await expect($("#reply-term")).toBeDisplayed();
     await aligned("#reply-term");
   });
 
   it("keeps them there when the reply field grows", async () => {
     await openDetail();
+    await $("#st-claude").click();
+    await expect($("#reply-term")).toBeDisplayed();
     const before = await edge("#st-reply", "top");
     await lines(12);
     expect(await edge("#st-reply", "top")).toBeLessThan(before);
-    await aligned("#reply-claude-ask");
-    await $("#reply-claude-open").click();
-    await expect($("#reply-term")).toBeDisplayed();
     await aligned("#reply-term");
   });
 });
@@ -1907,6 +1811,10 @@ describe("slack thread: the divider", () => {
 
   it("is a vertical separator that starts at a third, and is moved by the arrow keys between a third and a half", async () => {
     await openDetail();
+    const whole = () => browser.execute(() => document.getElementById("st-detail")!.getBoundingClientRect().width === document.getElementById("slack-thread")!.getBoundingClientRect().width);
+    expect(await whole()).toBe(true);
+    await $("#st-claude").click();
+    expect(await whole()).toBe(false);
     const split = $("#reply-split");
     await expect(split).toHaveAttribute("role", "separator");
     await expect(split).toHaveAttribute("aria-orientation", "vertical");
@@ -1924,6 +1832,7 @@ describe("slack thread: the divider", () => {
 
   it("sets the Claude width by dragging", async () => {
     await openDetail();
+    await $("#st-claude").click();
     await browser.execute(() => {
       const box = document.getElementById("slack-thread")!.getBoundingClientRect();
       const at = (x: number): PointerEventInit => ({ bubbles: true, cancelable: true, pointerId: 7, button: 0, clientX: box.left + box.width * x, clientY: box.top + 80 });
@@ -1965,6 +1874,9 @@ describe("slack thread: the pane under the thread", () => {
   it("puts the pane under the thread in a narrow window: the divider lying down at a third of the height, the reply field over it, and the pane of the list gone", async () => {
     await openDetail();
     await expect($("#slack-screen")).toHaveElementClass("below");
+    const whole = await browser.execute(() => document.getElementById("st-detail")!.getBoundingClientRect().height === document.getElementById("slack-thread")!.getBoundingClientRect().height);
+    expect(whole).toBe(true);
+    await $("#st-claude").click();
     const at = await places();
     expect(at).toMatchObject({ below: true, under: true });
     expect(at.splitHeight).toBe(1);
@@ -1979,8 +1891,6 @@ describe("slack thread: the pane under the thread", () => {
     await expect(split).toHaveAttribute("aria-valuenow", "33");
     await expect($("#slack-claude")).not.toExist();
     await expect($("#reply-chat .chat-head")).toBeDisplayed();
-    await expect($("#reply-claude-ask")).toBeDisplayed();
-    await $("#reply-claude-open").click();
     await expect($("#reply-restart")).toBeDisplayed();
     await expect($(`#reply-term.claude-code-pane`)).toBeDisplayed();
     const bottom = await browser.execute(() => Math.abs(document.getElementById("reply-term")!.getBoundingClientRect().bottom - document.getElementById("reply-chat")!.getBoundingClientRect().bottom) <= 1);
@@ -1991,6 +1901,7 @@ describe("slack thread: the pane under the thread", () => {
 
   it("changes the height of the pane between a third and a half of the thread with the divider, and keeps it apart from the width on the right", async () => {
     await openDetail();
+    await $("#st-claude").click();
     await expect($("#slack-screen")).toHaveElementClass("below");
     const split = $("#reply-split");
     const share = async () => (await places()).heightShare;
@@ -2027,7 +1938,7 @@ describe("slack thread: the pane under the thread", () => {
   it("goes under the thread and back to the right with the width of the window, keeping the process of the thread", async () => {
     await openDetail();
     await expect($("#slack-screen")).toHaveElementClass("below");
-    await $("#reply-claude-open").click();
+    await $("#st-claude").click();
     await browser.waitUntil(async () => ((await callsOf("claude_code_start")) as { id: string }[]).filter((c) => c.id === "slack-thread").length === 1);
     const close = await mock("claude_code_close", null);
     await resize(WIDE);

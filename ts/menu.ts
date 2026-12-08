@@ -65,7 +65,6 @@ export interface MenuItem {
   disabled?: boolean;
   divider?: boolean;
   tag?: string;
-  tagColor?: string;
   sub?: string;
   pick: () => unknown;
 }
@@ -141,9 +140,7 @@ export function openMenu(anchor: Element, items: MenuItem[], options: MenuOption
       b.append(text);
     } else b.append(item.label);
     if (item.tag) {
-      const mark = tag("span", item.tagColor === undefined ? "tag" : "tag project-label", item.tag);
-      if (item.tagColor !== undefined) mark.dataset.color = item.tagColor;
-      b.append(mark);
+      b.append(tag("span", "tag", item.tag));
     }
     b.onclick = () => {
       closeMenu();

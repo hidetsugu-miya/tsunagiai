@@ -1,14 +1,13 @@
 // The thread is read when it is opened and after a reply, not on a timer.
 // Claude Code writes the reply field through the target "slack-thread" of ts/screen-bridge.ts (the field `thread` is only read) and never sends: only the reply button does.
-// Nothing starts while the Claude pane is closed (S-7). Once open, its process goes on while the pane is hidden (the Orca tab, another screen).
+// Nothing starts while the Claude pane is closed (S-7). Once started, its process goes on while the pane is hidden (the header button, another screen).
 import type { SlackThread } from "./bindings/SlackThread";
 import type { ThreadFile } from "./bindings/ThreadFile";
 import type { ThreadMessage } from "./bindings/ThreadMessage";
 import type { TimelineMessage } from "./bindings/TimelineMessage";
-import { getClaude } from "./claude.js";
 import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
 import { $, tag } from "./dom.js";
-import { formatDetailDate, hostOf } from "./format.js";
+import { formatDetailDate } from "./format.js";
 import { FILE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { closeMenu } from "./menu.js";
@@ -22,11 +21,6 @@ import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { toast } from "./toast.js";
 import { setNotice, showFailure } from "./error-card.js";
-import { HandoffPane } from "./orca-handoff.js";
-import { slackCard } from "./orca-handoff-cards.js";
-import { projectOf } from "./todo-data.js";
-import { reviewCard } from "./todo-add.js";
-import { ensureTodoData } from "./todo.js";
 import { show } from "./view.js";
 
 interface Open {
@@ -40,10 +34,8 @@ interface Open {
 let current: Open | null = null;
 // Reopening the same thread makes a new object with the same key.
 const isOpen = (open: Open) => current?.key === open.key;
-let assistant: "claude" | "orca" = "claude";
-// While it is closed no show, hide or visibilitychange starts Claude Code.
-let consulting = false;
-let handoff: HandoffPane;
+// While the pane is closed no show, hide or visibilitychange starts Claude Code.
+let claudeOpen = false;
 
 let thread: SlackThread | null = null;
 let readError: string | null = null;
@@ -64,8 +56,6 @@ interface Draft {
 const drafts = new Map<string, Draft>();
 
 let posting = false;
-let summarizing = false;
-let todoConnected = false;
 const thumbs = new Map<string, string>();
 // The thumbnail URLs asked for and not answered yet, so that a second read of the thread does not ask again.
 const inFlight = new Set<string>();
@@ -120,8 +110,6 @@ export function refreshSlackThread() {
   if (d?.undos.length && d.undos[d.undos.length - 1].after !== d.text) d.undos.length = 0;
   $("st-undo-bar").hidden = !d?.undos.length;
   $<HTMLButtonElement>("st-undo").disabled = posting;
-  $("st-todo").hidden = !(getClaude()?.state === "ready" && todoConnected);
-  $<HTMLButtonElement>("st-todo").disabled = summarizing;
 }
 
 function note(text: string | null) {
@@ -135,11 +123,6 @@ function drawReadNotice() {
   const on = current !== null && readError !== null && !$("slack-thread").hidden;
   // With nothing drawn yet this is still the opening of the thread.
   setNotice("slack-thread:read", on ? { text: `読み込めませんでした: ${readError}`, actions: [{ label: "再読み込み", run: () => readThread(thread ? "keep" : "end") }] } : null);
-}
-
-function closeCard() {
-  closeMenu();
-  $("st-card").replaceChildren();
 }
 
 const secure = (url: string | null) => (url?.startsWith("https://") ? url : null);
@@ -332,7 +315,6 @@ async function readThread(where: "keep" | "end") {
     readError = String(e);
   }
   drawMessages(readError === null ? where : "keep");
-  handoff.refreshCard();
 }
 
 export function openSlackThread(m: TimelineMessage) {
@@ -346,10 +328,10 @@ export function openSlackThread(m: TimelineMessage) {
     inFlight.clear();
     imagesShown.clear();
     blockImages.clear();
-    closeCard();
+    closeMenu();
     endPending = false;
     closeClaudeCode(ID, OWNER);
-    consulting = false;
+    claudeOpen = false;
     drawThreadClaude();
   }
   note(null);
@@ -363,18 +345,8 @@ export function openSlackThread(m: TimelineMessage) {
   show("slack-thread");
   syncThreadClaude();
   editor.ensure().then(refreshSlackThread, (e) => showFailure("slack-thread", `エディターを読み込めませんでした: ${e}`));
-  const open = current;
-  invoke("todoist_connected").then(
-    (connected) => {
-      if (!isOpen(open)) return;
-      todoConnected = connected;
-      refreshSlackThread();
-    },
-    () => {},
-  );
   refreshSlackThread();
   readThread(same && thread && !endPending ? "keep" : "end");
-  handoff.sync();
 }
 
 async function reply() {
@@ -406,49 +378,6 @@ async function reply() {
   refreshSlackThread();
 }
 
-async function makeTodo() {
-  const open = current;
-  if (!open || summarizing) return;
-  note(null);
-  closeCard();
-  summarizing = true;
-  const button = $<HTMLButtonElement>("st-todo");
-  const icon = button.innerHTML;
-  button.classList.add("busy");
-  button.replaceChildren(tag("span", "spin"));
-  refreshSlackThread();
-  try {
-    // The card needs the projects of Todoist, which Todo screen may not have read yet.
-    const [summary, ready] = await Promise.all([invoke("todoist_summarize_slack", { url: open.permalink }), ensureTodoData()]);
-    if (!isOpen(open)) return;
-    if (summary === null || !ready) {
-      todoConnected = false;
-      return showFailure("slack-thread", "Todoist のトークンが無いか無効です。Todo 画面でトークンを保存してください");
-    }
-    const projectId = summary.projectId !== null && projectOf(summary.projectId) ? summary.projectId : null;
-    const hooks = {
-      remove: closeCard,
-      added: (name: string | null) => {
-        closeCard();
-        if (name !== null) note("Todo に追加しました");
-        else {
-          todoConnected = false;
-          showFailure("slack-thread", "Todoist のトークンが無いか無効です。Todo 画面でトークンを保存してください");
-          refreshSlackThread();
-        }
-      },
-    };
-    $("st-card").replaceChildren(reviewCard({ url: open.permalink, host: hostOf(open.permalink), projectId, recommended: projectId, today: false }, summary, hooks));
-  } catch (e) {
-    if (isOpen(open)) showFailure("slack-thread", `要約できませんでした: ${e}`);
-  } finally {
-    summarizing = false;
-    button.classList.remove("busy");
-    button.innerHTML = icon;
-    refreshSlackThread();
-  }
-}
-
 // Rust names the process by it.
 const ID = "slack-thread";
 const OWNER = "slack-thread";
@@ -465,13 +394,14 @@ function firstPrompt() {
 }
 
 function drawThreadClaude() {
-  const claude = assistant === "claude";
-  $("reply-claude-ask").hidden = !claude || consulting;
-  for (const el of [$("reply-term"), $("reply-restart")]) el.hidden = !claude || !consulting;
+  $("reply-chat").hidden = !claudeOpen;
+  $("reply-split").hidden = !claudeOpen;
+  $("slack-thread").classList.toggle("claude-open", claudeOpen);
+  $("st-claude").setAttribute("aria-pressed", String(claudeOpen));
 }
 
 export function syncThreadClaude() {
-  if (!consulting) return;
+  if (!claudeOpen) return;
   const host = $("reply-term");
   if (document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
   if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
@@ -505,38 +435,24 @@ function writeFields(fields: Fields) {
   refreshSlackThread();
 }
 
-function selectAssistant(tab: "claude" | "orca") {
-  assistant = tab;
-  for (const [id, name] of [["reply-tab-claude", "claude"], ["reply-tab-orca", "orca"]] as const) $(id).setAttribute("aria-selected", String(name === tab));
-  drawThreadClaude();
-  $("st-orca").hidden = tab !== "orca";
-  $("slack-thread").classList.toggle("assist-orca", tab === "orca");
-  syncThreadClaude();
-  handoff.sync();
-}
-
 // The width of a divider (`.split-bar`) is left out twice: the one of the list of channels and the one of the pane.
 const BODY_MIN = 600;
 const PANE_START = 0.3;
 const DIVIDER = 1;
 
 export function initSlackThread() {
-  handoff = new HandoffPane({
-    root: $("st-orca"),
-    forced: true,
-    current: () => {
-      const open = current;
-      return $("slack-thread").hidden || assistant !== "orca" || !open ? null : { key: `slack:${open.key}`, card: () => (thread ? slackCard(open.channelName, thread.messages) : null) };
-    },
-    onOpen: () => {},
-  });
-  for (const [id, tab] of [["reply-tab-claude", "claude"], ["reply-tab-orca", "orca"]] as const) $(id).onclick = () => selectAssistant(tab);
+  // Pressed again, the pane only closes: the process goes on hidden, and the button brings back the same talk.
+  $("st-claude").onclick = () => {
+    claudeOpen = !claudeOpen;
+    drawThreadClaude();
+    if (claudeOpen) syncThreadClaude();
+    else hideThreadClaude();
+  };
   $("st-back").onclick = () => {
     closeMenu();
     hideThreadClaude();
     revealSlackList();
   };
-  $("st-todo").onclick = makeTodo;
   new MutationObserver(drawReadNotice).observe($("slack-thread"), { attributes: true, attributeFilter: ["hidden"] });
   $("st-reply").append(editor.el);
   // A reaction changed on a copy of the message that a read has replaced meanwhile, or in the history: the thread held now takes it too (S-25).
@@ -550,11 +466,6 @@ export function initSlackThread() {
     closeClaudeCode(ID, OWNER);
     syncThreadClaude();
     void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
-  $("reply-claude-open").onclick = () => {
-    consulting = true;
-    drawThreadClaude();
-    syncThreadClaude();
   };
   document.addEventListener("visibilitychange", syncThreadClaude);
   $("st-undo").onclick = () => {

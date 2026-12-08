@@ -1,6 +1,6 @@
 
 import type { OrcaStarted } from "../../ts/bindings/OrcaStarted";
-import { boot, callsOf, claudeReady, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, setClock, settle, slackLoad, slackThread, slackTs, setDark, stubClipboard, terminalThemes, textsOf, threadMessage, timeline, timelineMessage, timers, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
+import { boot, callsOf, chooseAppearance, chooseOption, chooseTheme, copiedTexts, count, fire, fontSettings, holds, huge, image, inbox, isoDate, logged, mock, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, rejects, release, sendStream, sendTerm, setClock, settle, setDark, stubClipboard, terminalThemes, textsOf, timers, waitForCalls, waitForCard, waitForCount, WARN_CARDS, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, CLAUDE, claudeAgent, claudeTab, created, dragDivider, expectCount, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, PANE, pickItem, pickProject, plus, plusIn, pressed, pressPlus, projectTab, reply, reread, sample, SCRATCHPAD, screenText, select, selectedTab, selectProject, showAgain, stopped, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, working, worktrees } from "../orca-support";
 
 const startedRow = () => orcaRow("example-api", "main", "Write the docs", { paneKey: "tab_new:leaf_1", handle: "term_new" });
@@ -298,26 +298,6 @@ describe("orca", () => {
     await expectCount(0);
     await reread([finished("lab-app"), finished("lab-lib")], { target: "Lab", environments });
     await expectCount(1);
-  });
-
-  it("keeps the notice of a session that finished while another screen is shown, until the Orca screen shows it", async () => {
-    const rootTs = slackTs(60, 1);
-    const messages = [timelineMessage(rootTs, "Alice Example", "dev-billing", "Please review the deploy notes.", { replyCount: 0 })];
-    await openOrca(orcaOverview([working("example-app"), working("example-api")], worktrees()), { slack_load: slackLoad, slack_timeline: timeline(messages), claude_status: claudeReady });
-    await mock("slack_thread", slackThread([threadMessage(rootTs, "Alice Example", "Please review the deploy notes.")]));
-    await select("example-app");
-    await $("#nav-slack").click();
-    await expect($("#orca-work")).not.toBeDisplayed();
-    await waitForCount("#slack-feed .feed-row", 1);
-    await $("#slack-feed .feed-open").click();
-    await waitForCount("#st-msgs .st-msg", 1);
-    const overview = await mock("orca_overview", orcaOverview([finished("example-app"), working("example-api")], worktrees()));
-    await $("#reply-tab-orca").click();
-    await waitForCalls(overview);
-    await expectCount(1);
-    await $("#nav-orca").click();
-    await expect($("#orca")).toBeDisplayed();
-    await expectCount(0);
   });
 
   it("has the list on the left with a header of 32px level with the row of project tabs, the divider, and an empty work pane at the start", async () => {

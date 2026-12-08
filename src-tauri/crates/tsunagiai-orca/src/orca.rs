@@ -19,7 +19,6 @@ use ts_rs::TS;
 
 use crate::{
     auth::config_dir,
-    orca_handoff::{compose, handoff_instruction, HandoffContext},
     orca_stream::{clamp_viewport, OrcaViewport},
 };
 
@@ -32,7 +31,7 @@ const WORKTREE_LIMIT: &str = "200";
 const HOST_TTL: Duration = Duration::from_secs(60);
 /// How long a git worktree that Orca's list lacks (A-25) stays accepted after the last call that used it: each use renews it, so the file pane keeps reading it while it is shown.
 const GIT_TTL: Duration = Duration::from_secs(30 * 60);
-/// How long the launch that follows `create_worktree` may rely on its checks (A-9).
+/// How long the launch that follows `create_worktree_here` may rely on its checks.
 const MADE_TTL: Duration = Duration::from_secs(60);
 /// Characters of a post (a send or the first prompt of a launch).
 pub use crate::orca_handoff::TEXT_LIMIT;
@@ -131,7 +130,7 @@ pub struct OrcaRow {
     pub environment: Option<String>,
 }
 
-/// The session a launch or a handoff reached (A-9), as far as Orca's reply says: a field the reply lacks (or holds in a shape that is not one) is `None`.
+/// The session a launch reached, as far as Orca's reply says: a field the reply lacks (or holds in a shape that is not one) is `None`.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -149,12 +148,6 @@ pub struct OrcaAgent {
     pub id: String,
     pub name: String,
     pub default: bool,
-}
-
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum OrcaDestination {
-    New { path: String },
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -1226,7 +1219,7 @@ pub fn check_worktree_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
-/// The rules are `git check-ref-format`'s: no space, control character or `~ ^ : ? * [ \\`, no zero-width, bidirectional or tag character (the ones `orca_handoff` takes out of a card), no `..` or `@{`, not `@` alone, no `//`, no component starting with `.` or ending with `.lock`, and no `/` or `.` at the end, and a value starting with `-` is refused as an option.
+/// The rules are `git check-ref-format`'s: no space, control character or `~ ^ : ? * [ \\`, no zero-width, bidirectional or tag character (the ones `orca_handoff::without_hidden` takes out), no `..` or `@{`, not `@` alone, no `//`, no component starting with `.` or ending with `.lock`, and no `/` or `.` at the end, and a value starting with `-` is refused as an option.
 pub fn check_ref<'a>(label: &str, value: Option<&'a str>) -> Result<Option<&'a str>, String> {
     let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
@@ -1386,7 +1379,7 @@ pub fn screen_args(handle: &str, environment: Option<&str>) -> Vec<String> {
 }
 
 /// No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
-/// `orca agent launch` is not used: it passes nothing to `claude`, so the first prompt (A-9), the session name (`-n`, A-59) and the plugin of the language servers (`--plugin-dir`, #1242) could not be given.
+/// `orca agent launch` is not used: it passes nothing to `claude`, so the first prompt, the session name (`-n`, A-59) and the plugin of the language servers (`--plugin-dir`, #1242) could not be given.
 fn launch_args(path: &str, command: &str, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["terminal", "create", "--worktree"]);
     args.extend([
@@ -1504,7 +1497,7 @@ fn command_word(text: &str) -> Result<String, String> {
     Ok(crate::claude_code::sh_quote(text))
 }
 
-/// The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a hand-over may be 100,000 characters).
+/// The command line holds fixed words and paths only; the first instruction is in the file `prompt_file` of the PC that `claude` runs on, which the command reads and deletes (`PROMPT_WORDS`), so no shell reads it, whatever the login shell is (fish reads a backslash inside single quotes as an escape), and no limit of the length of a line holds it (a first prompt may be 100,000 characters).
 fn claude_command(
     plugin: Option<PluginAt<'_>>,
     prompt_file: Option<&str>,
@@ -1657,17 +1650,7 @@ fn is_not_git(out: &str) -> bool {
     })
 }
 
-/// Independent of any worktree (`--no-parent`), because the CLI would otherwise record the caller's context as its parent. `--repo=id:` takes the repository id the list holds; `--project` takes a project id or a display name, which the list does not hold.
-pub fn create_worktree_args(
-    project: &str,
-    name: &str,
-    branch: Option<&str>,
-    base: Option<&str>,
-    environment: Option<&str>,
-) -> Vec<String> {
-    worktree_create_args(format!("id:{project}"), name, branch, base, environment)
-}
-
+/// Independent of any worktree (`--no-parent`), because the CLI would otherwise record the caller's context as its parent.
 fn worktree_create_args(
     repo: String,
     name: &str,
@@ -1926,7 +1909,7 @@ fn destination_check(
     }
 }
 
-/// A-9: the destination (`None` outer: none yet; `None` inner: this machine) whose name `destination_overview` last checked against the saved environments, in memory only.
+/// The destination (`None` outer: none yet; `None` inner: this machine) whose name `destination_overview` last checked against the saved environments, in memory only.
 static CHECKED_DESTINATION: Mutex<Option<Option<String>>> = Mutex::new(None);
 
 /// True when the saved environments need not be asked for again: the poll of a shown session (`force` false) of the destination checked just before. The first read of a destination and a read after a choice or a send (`force`) always check.
@@ -1966,7 +1949,7 @@ fn destination_environments(
     result
 }
 
-/// A-9: the worktree `create_worktree` made last, with the target it was made in. The launch that follows it takes the record once instead of asking for the saved environments and the list again: the environment was checked and the path was named by Orca just before, and both must be the same. A record is believed for `MADE_TTL` only, is used up by the launch that takes it, and a launch that does not match it checks as any other.
+/// The worktree `create_worktree_here` made last, with the target it was made in. The launch that follows it takes the record once instead of asking for the saved environments and the list again: the environment was checked and the path was named by Orca just before, and both must be the same. A record is believed for `MADE_TTL` only, is used up by the launch that takes it, and a launch that does not match it checks as any other.
 #[derive(Default)]
 struct MadeWorktree(Option<(Option<String>, String, Instant)>);
 
@@ -2083,7 +2066,7 @@ fn launch(
     if let Some(text) = prompt {
         check_text(text)?;
     }
-    // A-9: the worktree `create_worktree` just made was checked by it, so its launch asks for neither the saved environments nor the list.
+    // The worktree `create_worktree_here` just made was checked by it, so its launch asks for neither the saved environments nor the list.
     let made = made_worktree().take(environment, path, Instant::now());
     if made {
         check_path(path)?;
@@ -2509,32 +2492,6 @@ fn launch_agent(path: &str, agent: &str, environment: Option<&str>) -> Result<Or
     write(&agent_launch_args(path, agent, environment)).map(|result| agent_started_of(&result))
 }
 
-/// Run once. Nothing is made unless the project is in the list read just before.
-fn create_worktree(
-    project: &str,
-    name: &str,
-    branch: Option<&str>,
-    base: Option<&str>,
-    environment: Option<&str>,
-) -> Result<String, String> {
-    let name = check_worktree_name(name)?;
-    let branch = check_ref("ブランチ名", branch)?;
-    let base = check_ref("作成元", base)?;
-    check_listed(environment)?;
-    let (ps, _) = read_lists(environment, false);
-    check_project(&ps.map_err(message_of)?, project)?;
-    let result = write(&create_worktree_args(
-        project,
-        name,
-        branch,
-        base,
-        environment,
-    ))?;
-    let path = created_worktree_path_of(&result)?;
-    made_worktree().put(environment, &path, Instant::now());
-    Ok(path)
-}
-
 fn check_start(path: &str, environment: Option<&str>) -> Result<(), String> {
     check_path(path)?;
     check_listed(environment)?;
@@ -2802,29 +2759,6 @@ pub fn worktree_host_cached(
 
 pub fn forget_worktree_host(path: &str, environment: Option<&str>) {
     worktree_hosts().forget(environment, path);
-}
-
-fn handoff(
-    destination: &OrcaDestination,
-    instruction: &str,
-    files: &[String],
-    summary: &[String],
-    context: Option<&HandoffContext>,
-    environment: Option<&str>,
-) -> Result<OrcaStarted, String> {
-    let text = compose(&handoff_instruction(instruction, files)?, summary, context)?;
-    let OrcaDestination::New { path } = destination;
-    launch(
-        path,
-        Some(&text),
-        environment,
-        None,
-        None,
-        None,
-        None,
-        AddDirs::NONE,
-        None,
-    )
 }
 
 /// Closes the tab of an Orca terminal; `ptyKilled` is not looked at. When the close of the tab answers `terminal_handle_stale` (which Orca also answers for a terminal that runs) or `tab_not_found` (which it answers for a terminal that ended), the terminal is closed again with no `--tab`, once; any failure of that, `terminal_handle_stale` too, is an error, and the tab stays, except `tab_not_found`: the tab is gone.
@@ -3374,48 +3308,6 @@ pub async fn orca_agent_launch(
 }
 
 /// Never run twice.
-#[tauri::command]
-pub async fn orca_worktree_create(
-    project: String,
-    name: String,
-    branch: Option<String>,
-    base: Option<String>,
-    environment: Option<String>,
-) -> Result<String, String> {
-    blocking(move || {
-        create_worktree(
-            &project,
-            &name,
-            branch.as_deref(),
-            base.as_deref(),
-            environment.as_deref(),
-        )
-    })
-    .await?
-}
-
-#[tauri::command]
-pub async fn orca_handoff(
-    destination: OrcaDestination,
-    instruction: String,
-    files: Vec<String>,
-    summary: Vec<String>,
-    context: Option<HandoffContext>,
-    environment: Option<String>,
-) -> Result<OrcaStarted, String> {
-    blocking(move || {
-        handoff(
-            &destination,
-            &instruction,
-            &files,
-            &summary,
-            context.as_ref(),
-            environment.as_deref(),
-        )
-    })
-    .await?
-}
-
 /// This machine's folders are added only by `orca_project_add_here`, where the owner picks the folder in a dialog that Rust opens.
 #[tauri::command]
 pub async fn orca_project_add(path: String, environment: String) -> Result<(), String> {
@@ -6322,7 +6214,7 @@ mod tests {
     #[test]
     fn a_new_worktree_is_made_in_the_repository_with_no_parent_and_no_shell() {
         assert_eq!(
-            create_worktree_args("repo1", "fix-login", None, None, None),
+            worktree_create_args("id:repo1".into(), "fix-login", None, None, None),
             [
                 "worktree",
                 "create",
@@ -6333,7 +6225,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            create_worktree_args("repo1", "fix-login", None, None, Some("Studio")),
+            worktree_create_args("id:repo1".into(), "fix-login", None, None, Some("Studio")),
             [
                 "worktree",
                 "create",
@@ -6345,7 +6237,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            create_worktree_args("repo1", "fix the \"login\"", None, None, None)[3],
+            worktree_create_args("id:repo1".into(), "fix the \"login\"", None, None, None)[3],
             "--name=fix the \"login\""
         );
     }
@@ -6353,8 +6245,8 @@ mod tests {
     #[test]
     fn the_branch_and_the_base_of_a_new_worktree_are_passed_only_when_given() {
         assert_eq!(
-            create_worktree_args(
-                "repo1",
+            worktree_create_args(
+                "id:repo1".into(),
                 "fix-login",
                 Some("feat/login"),
                 Some("origin/main"),
@@ -6372,8 +6264,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            create_worktree_args(
-                "repo1",
+            worktree_create_args(
+                "id:repo1".into(),
                 "fix-login",
                 Some("feat/login"),
                 None,
@@ -6391,7 +6283,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            create_worktree_args("repo1", "fix-login", None, Some("main"), None),
+            worktree_create_args("id:repo1".into(), "fix-login", None, Some("main"), None),
             [
                 "worktree",
                 "create",
@@ -7223,43 +7115,6 @@ mod tests {
             );
             std::fs::remove_dir_all(&serves.root).unwrap();
         }
-    }
-
-    #[test]
-    fn a_handoff_destination_is_a_new_session() {
-        let new: OrcaDestination =
-            serde_json::from_value(json!({"kind": "new", "path": "/w"})).unwrap();
-        assert_eq!(new, OrcaDestination::New { path: "/w".into() });
-        assert!(serde_json::from_value::<OrcaDestination>(
-            json!({"kind": "existing", "handle": "term_1"})
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn a_handoff_refuses_a_blank_instruction_before_it_runs_anything() {
-        let destination = OrcaDestination::New { path: "/w".into() };
-        assert_eq!(
-            handoff(&destination, " \n", &[], &["a".into()], None, None).unwrap_err(),
-            "指示を書いてください"
-        );
-    }
-
-    #[test]
-    fn a_handoff_checks_its_destination_like_a_launch() {
-        let context = HandoffContext {
-            kind: crate::orca_handoff::HandoffKind::Slack,
-            title: "t".into(),
-            body: "b".into(),
-        };
-        let bad_path = OrcaDestination::New {
-            path: "relative".into(),
-        };
-        assert!(
-            handoff(&bad_path, "i", &[], &["s".into()], Some(&context), None)
-                .unwrap_err()
-                .contains("worktree")
-        );
     }
 
     #[test]
@@ -8706,10 +8561,6 @@ mod tests {
                 "--json",
                 "--environment=pc",
             ]
-        );
-        assert_eq!(
-            create_worktree_args("r1", "n", Some("b"), None, None)[2],
-            "--repo=id:r1"
         );
     }
 

@@ -65,7 +65,6 @@ export const PIN_SVG = icon("pin", '<path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 
 export const LINES_SVG = icon("lines", '<path d="M4 6h16M4 12h16M4 18h10"/>');
 export const CLOCK_SVG = icon("clock", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>');
 export const PEOPLE_SVG = icon("people", '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.6-3.6 3-5.5 6-5.5s5.4 1.9 6 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18 14.8c1.7.8 2.7 2.5 3 5.2"/>');
-export const ORCA_SVG = icon("orca", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>');
 export const DATABASE_SVG = icon("database", '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>');
 export const CLOSE_SVG = icon("close", '<path d="M6 6l12 12M18 6L6 18"/>');
 export const ARROW_UP_SVG = icon("arrow-up", '<path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>');

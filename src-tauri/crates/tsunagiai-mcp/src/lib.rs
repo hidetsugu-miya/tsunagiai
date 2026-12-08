@@ -794,7 +794,7 @@ fn calendar_arg(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == "--calendar")
 }
 
-/// That Claude Code can start from the text of a mail, a message or a Todo as well (A-9), and what a server runs is a command of a shell, so any other tool would be one that an injected instruction could use.
+/// That Claude Code can start from the text of a mail, a message or a Todo as well, and what a server runs is a command of a shell, so any other tool would be one that an injected instruction could use.
 const LSP_TOOLS: [&str; 3] = ["lsp_settings", "lsp_server_save", "lsp_server_delete"];
 
 /// Only a Claude Code on the app's PC is given it (`--lsp-local`): a Host is one of `~/.ssh/config` of the app's PC, and the push to the app carries no such request (#1242).

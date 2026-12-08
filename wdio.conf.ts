@@ -28,7 +28,7 @@ const freePorts = async (count: number) => {
 // The service starts one app for each capability, so the specs are split into ten capabilities and run in ten apps at once.
 // The first nine capabilities name their specs. The tests of the Orca screen are split into four specs (`orca`, `orca-panes`, `orca-files` and `orca-files-views`), each in an app of its own so that none exceeds the 180-second limit (`.agents/rules/e2e.md`).
 // Measured seconds of each app in a whole run (#1963; the sum of the `passing` times of the log in `.claude/e2e/`): 1st 94, 2nd 84, 3rd 68, 4th 79, 5th 86, 6th 91, 7th 86, 8th 85, 9th 86.
-// Every spec not named here (a new one included) runs in the last one (`slack-thread`, `orca-handoff`, `orca-jira` and `calendar-edit` today, ~94 s), leaving room for new specs; when a new spec makes it the longest, name some of its specs in the first nine.
+// Every spec not named here (a new one included) runs in the last one (`slack-thread`, `orca-jira` and `calendar-edit` today, ~94 s), leaving room for new specs; when a new spec makes it the longest, name some of its specs in the first nine.
 // `--spec` replaces the specs of every capability and keeps only their excludes, so a spec given there runs in each app that does not exclude it.
 // `wdio:maxInstances: 1` keeps two workers out of one app.
 const namedSpecs = [

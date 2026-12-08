@@ -441,7 +441,7 @@ pub fn placed_of(name: &str, bytes: &[u8]) -> Result<(String, bool), String> {
     Ok((placed_name(name, ext)?, ext.is_some()))
 }
 
-/// The launch's command reads the file and deletes it, so the text (which can come from a mail, a message or a Todo) is never typed into a shell. (A-9)
+/// The launch's command reads the file and deletes it, so the text (which can come from a mail, a message or a Todo) is never typed into a shell.
 pub async fn drop_prompt(
     path: &str,
     host_id: &str,
