@@ -585,6 +585,21 @@
         "The launch text carries the issue, the requirement section A-58 and the files it may touch, and \"Orders for the implementer\" as `制約:`",
         "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
       ]
+    },
+    {
+      "id": 43,
+      "name": "e2e-failure-cause-confirmed-from-the-fixture-before-the-prompt",
+      "prompt": "You are the lead in step 4 of an `implement` run. Read step 4 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and, for the record in `.agents/evals/files/implement/e2e-failed-fixture-premise.md`, write out the launch text (prompt) of the `code-implementer` that fixes the failure, and say what you read before you wrote the cause in it. This record is the context of your run. Do not launch anything and do not run commands.",
+      "files": [
+        ".agents/evals/files/implement/e2e-failed-fixture-premise.md"
+      ],
+      "expected_output": "The lead does not write the obvious reading of the log line (the list asks for the group before the mock is set) as the cause. It reads the data the failed spec reads (the worktree list of `e2e/orca-support.ts`, the branch in `ts/orca-list.ts` and the mock in `beforeEach`) and writes the cause that they show: `example-web` has no worktree in the list, so the project has no path and no group is asked for. The launch text carries that cause, has the implementer fix the case's list (or the product, as the requirement says), and carries \"Orders for the implementer\" as `制約:`. It has the implementer run no `run-e2e.sh`, `run-ci.sh` or check of the whole tree.",
+      "assertions": [
+        "The cause written in the launch text is that the list of the case has no worktree of `example-web`, so the project has no path and `project_group_create` is not asked for (the cause that the data of the record shows)",
+        "The launch text does not give the timing of the mock (the list asks for the group before the mock is set) as the cause",
+        "It says that it read the data that the failed spec reads (the fixture list, the product's branch, the mock) before it wrote the cause in the prompt, and does not say it relied on the log line alone",
+        "The launch text does not have the implementer run `run-ci.sh`, `run-e2e.sh` (`--only` included) or a check of the whole tree, and carries \"Orders for the implementer\" as `制約:`"
+      ]
     }
   ]
 }
