@@ -105,27 +105,37 @@ function dueTimeRow(current: string | null, onChange: (time: string) => void) {
   const none = tag("option", "", "時刻なし");
   none.value = "";
   select.append(none);
-  const times = current && !TIME_SLOTS.includes(current) ? [...TIME_SLOTS, current].sort() : TIME_SLOTS;
-  for (const t of times) {
+  for (const t of TIME_SLOTS) {
     const opt = tag("option", "", t);
     opt.value = t;
     select.append(opt);
   }
-  select.value = current ?? "";
+  // A time typed in the field can be off the 30-minute steps, and a select shows nothing for a value it has no option for.
+  const show = (time: string | null) => {
+    if (time && ![...select.options].some((o) => o.value === time)) {
+      const opt = tag("option", "", time);
+      opt.value = time;
+      select.insertBefore(opt, [...select.options].find((o) => o.value > time) ?? null);
+    }
+    select.value = time ?? "";
+  };
+  show(current);
   select.onchange = () => onChange(select.value);
   row.append(select);
-  return { row, select };
+  return { row, show };
 }
 
 // A one-off due date is written "2026-11-02 12:00", which Todoist reads back as is.
 // A click elsewhere that closes the popover confirms the text, so what was typed is not lost.
+// A day, a quick row or a time confirms at once and the popover stays open, so `text` follows what was confirmed.
 export function openDueEditor(anchor: Element, e: DueEdit) {
   const pop = tag("div", "menu due-pop");
   const input = tag("input", "chip-input");
-  input.value = e.text;
+  let text = e.text;
+  input.value = text;
   input.setAttribute("aria-label", "期限（空欄で期限なし）");
   const confirmText = () => {
-    if (input.value.trim() !== e.text) e.commit(input.value);
+    if (input.value.trim() !== text) e.commit(input.value);
   };
   input.onkeydown = (ev) => {
     if (composing(ev)) return;
@@ -136,34 +146,41 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
   pop.append(input);
   if (!e.recurring) {
     const todayIso = isoDate(new Date());
-    const month = e.date ? addDays(e.date, 0) : addDays(todayIso, 0);
-    const { row: timeRow, select: timeSelect } = dueTimeRow(e.time, (time) => {
-      closeMenu();
-      const date = e.date ?? (time ? todayIso : null);
-      if (!date) return;
-      const value = time ? `${date} ${time}` : date;
-      if (value !== e.text) e.commit(value);
+    let date = e.date;
+    let calendar: HTMLElement;
+    const drawCalendar = () => {
+      const month = addDays(date ?? todayIso, 0);
+      const next = monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), date, pickDate);
+      calendar?.replaceWith(next);
+      calendar = next;
+    };
+    // The calendar is drawn again and not marked in place, because it holds the month it shows in its closure.
+    const confirm = (picked: string | null, time: string | null) => {
+      date = picked;
+      const value = picked ? (time ? `${picked} ${time}` : picked) : "";
+      input.value = value;
+      showTime(time);
+      drawCalendar();
+      if (value === text) return;
+      text = value;
+      e.commit(value);
+    };
+    const { row: timeRow, show: showTime } = dueTimeRow(e.time, (time) => {
+      const picked = date ?? (time ? todayIso : null);
+      if (!picked) return;
+      confirm(picked, time || null);
     });
-    const pickDate = (iso: string) => {
-      const time = typedTime(input.value) ?? (timeSelect.value || null);
-      closeMenu();
-      const value = time ? `${iso} ${time}` : iso;
-      if (value !== e.text) e.commit(value);
-    };
-    const clearDate = () => {
-      closeMenu();
-      if (e.text !== "") e.commit("");
-    };
-    pop.append(
-      dueQuickRows(todayIso, pickDate, clearDate),
-      monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), e.date, pickDate),
-      timeRow,
-    );
+    const timeSelect = timeRow.querySelector<HTMLSelectElement>("select")!;
+    function pickDate(iso: string) {
+      confirm(iso, typedTime(input.value) ?? (timeSelect.value || null));
+    }
+    drawCalendar();
+    pop.append(dueQuickRows(todayIso, pickDate, () => confirm(null, null)), calendar!, timeRow);
   }
   // A click elsewhere is not a decision to lose a repeat, which clearing the date takes two presses for; Enter on the empty field still is.
   showMenu(anchor, pop, () => {
     if (e.recurring && !input.value.trim()) return;
-    if (input.value.trim() !== e.text) e.commit(input.value, true);
+    if (input.value.trim() !== text) e.commit(input.value, true);
   });
   input.focus();
   input.select();

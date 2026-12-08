@@ -359,11 +359,20 @@ describe("todo", () => {
     await expect($(".due-pop")).toHaveText(expect.stringContaining("2026年11月"));
     await expect($(".due-pop .dp-day.current")).toHaveText("6");
     await dayButton(20).click();
-    await expect($(".due-pop")).not.toExist();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-20 15:00");
+    await expect($(".due-pop")).toExist();
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-11-20 15:00");
+    await expect($(".due-pop .dp-day.current")).toHaveText("20");
+    await expect($(".due-pop .due-time-select")).toHaveValue("15:00");
     expect(await callsOf(addFromSlack)).toEqual([]);
+    await dayButton(21).click();
+    await expect($("#todo-draft .draft-due")).toHaveText("2026-11-21 15:00");
+    await expect($(".due-pop .dp-day.current")).toHaveText("21");
+    await press($("#todo-draft .draft-name"));
+    await expect($(".due-pop")).not.toExist();
+    await expect($("#todo-draft .draft-due")).toHaveText("2026-11-21 15:00");
     await $("#todo-draft .draft-add").click();
-    expect((await waitForCalls(addFromSlack))[0]).toMatchObject({ due: "2026-11-20 15:00" });
+    expect((await waitForCalls(addFromSlack))[0]).toMatchObject({ due: "2026-11-21 15:00" });
   });
 
   it("keeps no time when the day is picked for a date without one", async () => {
@@ -371,6 +380,8 @@ describe("todo", () => {
     await $("#todo-draft .draft-due").click();
     await dayButton(12).click();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-12");
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-11-12");
+    await expect($(".due-pop .dp-day.current")).toHaveText("12");
   });
 
   it("takes other text in the due popover with Enter, and an empty one means no due date (today in 今日)", async () => {
@@ -420,20 +431,19 @@ describe("todo", () => {
     await $(".due-pop .chip-input").setValue("2026-11-06 15:00");
     await dayButton(20).click();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-20 15:00");
-    await $("#todo-draft .draft-due").click();
     await $(".due-pop .chip-input").setValue("9:30");
     await dayButton(12).click();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-12 09:30");
-    await $("#todo-draft .draft-due").click();
     await $(".due-pop .chip-input").setValue("2026-11-12 18:45");
     await dayButton(12).click();
     await expect($("#todo-draft .draft-due")).toHaveText("2026-11-12 18:45");
+    await expect($(".due-pop .due-time-select")).toHaveValue("18:45");
   });
 
   it("keeps the time typed in Japanese forms in the due popover when a day is picked", async () => {
     await openSummaryCard();
+    await $("#todo-draft .draft-due").click();
     const pickWith = async (text: string, day: number) => {
-      await $("#todo-draft .draft-due").click();
       await $(".due-pop .chip-input").setValue(text);
       await dayButton(day).click();
     };
@@ -451,8 +461,8 @@ describe("todo", () => {
 
   it("does not read a time from other forms typed in the due popover", async () => {
     await openSummaryCard();
+    await $("#todo-draft .draft-due").click();
     const pickWith = async (text: string, day: number) => {
-      await $("#todo-draft .draft-due").click();
       await $(".due-pop .chip-input").setValue(text);
       await dayButton(day).click();
     };
@@ -1601,11 +1611,15 @@ describe("todo detail", () => {
     const update = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="tomorrow"]').click();
-    await expect($(".due-pop")).not.toExist();
     expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-04 15:00" }]);
-    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await expect($(".due-pop")).toExist();
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-12-04 15:00");
+    await expect($(".due-pop .dp-day.current")).toHaveText("4");
+    await expect($(".due-pop .due-time-select")).toHaveValue("15:00");
     await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
     expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-05 15:00" });
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-12-05 15:00");
+    await expect($(".due-pop .dp-day.current")).toHaveText("5");
     await setClock("2026-12-05T10:00:00");
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="weekend"]').click();
@@ -1613,6 +1627,12 @@ describe("todo detail", () => {
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await $('.due-pop .due-quick-btn[data-quick="none"]').click();
     expect((await waitForCalls(update, 4))[3]).toEqual({ id: "k1", dueString: "" });
+    await expect($(".due-pop .chip-input")).toHaveValue("");
+    await expect($(".due-pop .due-time-select")).toHaveValue("");
+    expect(await count(".due-pop .dp-day.current")).toBe(0);
+    await press($("#todo-title"));
+    await expect($(".due-pop")).not.toExist();
+    expect(await callsOf(update)).toHaveLength(4);
     const noDue = todoData();
     noDue.tasks[0].due = null;
     noDue.tasks[0].bucket = "none";
@@ -1639,8 +1659,14 @@ describe("todo detail", () => {
     const update = await mock("todoist_update", true);
     await $("#todo-detail .field:nth-child(2) .field-value").click();
     await chooseDueTime("14:30");
-    await expect($(".due-pop")).not.toExist();
     expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2026-12-07 14:30" }]);
+    await expect($(".due-pop")).toExist();
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-12-07 14:30");
+    await expect($(".due-pop .due-time-select")).toHaveValue("14:30");
+    await expect($(".due-pop .dp-day.current")).toHaveText("7");
+    await chooseDueTime("");
+    expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-07" });
+    await expect($(".due-pop .chip-input")).toHaveValue("2026-12-07");
     const offStep = todoData();
     offStep.tasks[0].due = { date: "2026-12-07", time: "15:15", string: "2026-12-07 15:15", recurring: false };
     await boot({ inbox: inbox(), todoist_load: offStep, slack_load: slackLoad, claude_status: claudeReady });
