@@ -3569,6 +3569,79 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(calls.map((c) => c.name)).toEqual(["example-web 2"]);
   });
 
+  describe("「別ウィンドウで開く」 of the picker (A-46, A-57, #2321)", () => {
+    const pickWeb = async (...repos: string[]) => {
+      await $("#orca-ptabbar .orca-pplus").click();
+      await expect($(".project-picker")).toBeDisplayed();
+      await expect($(".project-picker .picker-popout")).toBeDisabled();
+      await $(".project-picker input").setValue("example");
+      for (const repo of repos) await $(`.project-picker .orca-project[data-key="proj_${repo}"]`).click();
+      await expect($(".project-picker .picker-popout")).toBeEnabled();
+    };
+    const groupOf = (tab: PopoutTab) => {
+      if (tab.content.kind !== "group") throw new Error(`not a group tab: ${tab.content.kind}`);
+      return tab.content;
+    };
+
+    it("opens one project picked and then pops its group tab out, leaving the upper row without it", async () => {
+      await openOrca(all(), { project_groups: [] });
+      await waitForCount("#orca-feed .orca-active", 3);
+      await mock("project_group_create", [group("example-web", "blue", "example-web")]);
+      await mock("orca_selection_set");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await pickWeb("example-web");
+      await expect($(".project-picker .picker-popout")).toHaveText("別ウィンドウで開く");
+      await $(".project-picker .picker-popout").click();
+      await expect($(".project-picker")).not.toExist();
+      const calls = (await waitForCalls(opened)) as { tab: PopoutTab }[];
+      expect(calls).toHaveLength(1);
+      expect(groupOf(calls[0].tab).projects).toEqual([{ environment: null, projectKey: "proj_example-web" }]);
+      await browser.waitUntil(async () => (await strip()).length === 0, { timeoutMsg: "the group tab never left the strip" });
+    });
+
+    it("makes the group of two projects picked and pops that group tab out", async () => {
+      await openOrca(all(), { project_groups: [] });
+      await waitForCount("#orca-feed .orca-active", 3);
+      const created = await mock("project_group_create", [group("example-web", "blue", "example-web", "example-lib")]);
+      await mock("orca_selection_set");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await pickWeb("example-web", "example-lib");
+      await $(".project-picker .picker-popout").click();
+      await expect($(".project-picker")).not.toExist();
+      expect(await waitForCalls(created)).toHaveLength(1);
+      const [sent] = (await waitForCalls(opened)) as { tab: PopoutTab }[];
+      const content = groupOf(sent.tab);
+      expect(content.groupName).toBe("example-web");
+      expect(content.projects.map((p) => p.projectKey).sort()).toEqual(["proj_example-lib", "proj_example-web"]);
+      await browser.waitUntil(async () => (await strip()).length === 0, { timeoutMsg: "the group tab never left the strip" });
+    });
+
+    it("opens no window when the group of the projects picked cannot be made", async () => {
+      await openOrca(all(), { project_groups: [] });
+      await waitForCount("#orca-feed .orca-active", 3);
+      await mock("project_group_create", rejects("グループを作れません: test"));
+      const opened = await mock("orca_popout_open", "tab-1");
+      await pickWeb("example-web", "example-lib");
+      await $(".project-picker .picker-popout").click();
+      await expect($(".project-picker")).not.toExist();
+      await waitForCard("グループを作れません: test");
+      expect(await callsOf(opened)).toEqual([]);
+    });
+
+    it("opens no window with 「開く」", async () => {
+      await openOrca(all(), { project_groups: [] });
+      await waitForCount("#orca-feed .orca-active", 3);
+      await mock("project_group_create", [group("example-web", "blue", "example-web")]);
+      await mock("orca_selection_set");
+      const opened = await mock("orca_popout_open", "tab-1");
+      await pickWeb("example-web");
+      await $(".project-picker .picker-open").click();
+      await expect($(".project-picker")).not.toExist();
+      await browser.waitUntil(async () => (await strip()).length === 1);
+      expect(await callsOf(opened)).toEqual([]);
+    });
+  });
+
   const MODAL = ".project-picker";
   const withTwo = () => orcaOverview(sample(), [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" }), ...["example-api", "example-web", "example-lib"].map((repo) => orcaWorktree(repo, "main"))]);
   const INSTALLED = { project_groups: [], orca_agents_installed: [claudeAgent, antigravity] };
