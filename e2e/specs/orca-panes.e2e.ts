@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { askScreen, callsOf, count, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -4819,6 +4819,58 @@ describe("orca: the groups of the projects (A-58)", () => {
       await dragTabToBody('.orca-ptab[data-group="bugfix"]', "p1", "p1", 0.8);
       await waitForCount(".orca-gpane", 2);
       await expect($('.orca-gpane[data-gpane="p2"] .orca-ptab[data-group="bugfix"]')).toExist();
+    });
+
+    describe("the line of the drag in the app's log (A-57, A-28, #2362)", () => {
+      const dragLines = async () => (await logged()).filter((l) => l.source === "orca-tab-drag");
+
+      it("writes an info line with end=up-split and split=ok when a drop splits", async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app", "example-lib");
+        await dragToWork("bugfix", "p1", "p1", 0.6);
+        await waitForCount(".orca-gpane", 2);
+        const line = await waitForLog("end=up-split");
+        expect(line.source).toBe("orca-tab-drag");
+        expect(line.level).toBe("info");
+        expect(line.message).toContain("split=ok");
+        expect(line.message).toContain("drop=split");
+        expect(line.message.length).toBeLessThanOrEqual(500);
+      });
+
+      it("writes an info line with end=up-none and why=outside-zone for a release on the left half of the work area", async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app", "example-lib");
+        await dragToWork("bugfix", "p1", "p1", 0.3);
+        const line = await waitForLog("end=up-none");
+        expect(line.level).toBe("info");
+        expect(line.message).toContain("why=outside-zone");
+        expect(line.message).toContain("hint=none");
+        expect(await count(".orca-gpane")).toBe(1);
+      });
+
+      it("writes a warn line with end=pointercancel when a drag past the threshold is cancelled", async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app", "example-lib");
+        await dragToWork("bugfix", "p1", "p1", 0.6, true);
+        await browser.execute(() => document.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 17 })));
+        const line = await waitForLog("end=pointercancel");
+        expect(line.source).toBe("orca-tab-drag");
+        expect(line.level).toBe("warn");
+        expect(line.message).toContain("hint=split");
+        expect(line.message).toContain("drop=-");
+        expect(await count(".orca-gpane")).toBe(1);
+      });
+
+      it("writes no line for a plain click on a tab", async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app", "example-lib");
+        await $('.orca-gpane[data-gpane="p1"] .orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
+        expect(await dragLines()).toEqual([]);
+        // A drag after it writes its own line, so the empty list above is not a log that was never written.
+        await dragToWork("bugfix", "p1", "p1", 0.3);
+        await waitForLog("end=up-none");
+        expect(await dragLines()).toHaveLength(1);
+      });
     });
   });
 
