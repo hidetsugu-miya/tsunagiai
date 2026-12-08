@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.24
+
+A-59: 保存した環境の PC の Claude Code から、`teammate_start` の `agent` に `antigravity` を渡して、その PC のプロジェクトに Antigravity を立ち上げられるようにした。`agent` に `codex` も渡せるようにした（Orca で Codex を使えるようにした PC だけ）。この Mac から `environment` と一緒に Claude 以外を頼むと、これまでどおり断る（#2353, #2354）。
+
 ## v0.116.23
 
 A-18: 開発画面のファイル欄にファイル・ディレクトリの検索機能を追加した。見出し右端の虫眼鏡ボタンで検索欄を開閉でき、worktree 内のファイルとディレクトリ（`.gitignore` 対象・空ディレクトリ・SSH ホストを除く、上限 20,000 件）をパス全体の大文字小文字を区別しない部分一致で絞り込み、一致項目と親フォルダを残した展開ツリーで表示する（一致箇所をハイライト表示し、新規作成・移動・名前変更やダブルクリックでのファイル起動もそのまま使える）（#2347, #2348）。
