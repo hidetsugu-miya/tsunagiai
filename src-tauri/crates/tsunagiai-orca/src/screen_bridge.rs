@@ -1921,6 +1921,7 @@ mod tests {
             path: "/w/x".into(),
             branch: Some("b".into()),
             created: true,
+            close_warning: None,
         };
         let fields = folder_answer(Ok(made.clone())).into_result().unwrap();
         assert_eq!(crate::teammate::folder_of_fields(&fields), Ok(made));
