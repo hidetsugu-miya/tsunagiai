@@ -685,6 +685,33 @@ describe("orca: split panes (A-17)", () => {
     expect(await count(".orca-drop")).toBe(0);
   });
 
+  it("splits at a pointermove whose primary button is up, and a pointerup that follows asks nothing more (#2363)", async () => {
+    await openSplit();
+    await drag(bash, "p2", [0.5, 0.95], true);
+    await expect($(".orca-drop")).toBeDisplayed();
+    const release = (type: "pointermove" | "pointerup") =>
+      browser.execute(
+        (kind, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const target = document.querySelector('.orca-pane[data-pane="p2"]')!;
+          const box = target.getBoundingClientRect();
+          const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
+          document.dispatchEvent(
+            new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: box.left + box.width * 0.5, clientY: bodyTop + (box.bottom - bodyTop) * 0.95, button: 0, buttons: 0, pointerId: 3, isPrimary: true }),
+          );
+        },
+        type,
+        onceId(),
+      );
+    await release("pointermove");
+    await browser.waitUntil(async () => (await moves()).length === 1, { timeoutMsg: "no move for the pointermove with the button up" });
+    expect((await moves()).at(-1)).toMatchObject({ op: { kind: "move", tab: bash, pane: "p2", edge: "bottom" } });
+    expect(await count(".orca-drop")).toBe(0);
+    await release("pointerup");
+    await browser.pause(300);
+    expect((await moves()).length).toBe(1);
+  });
+
   it("does not select the tab that was dragged", async () => {
     await openSplit();
     const panes = await mock("orca_panes", saved());

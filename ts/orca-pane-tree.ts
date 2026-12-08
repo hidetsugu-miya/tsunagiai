@@ -278,7 +278,11 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       showGhost(null);
     };
     const move = (e: PointerEvent) => {
-      if (e.isTrusted && (e.buttons & 1) === 0) return end();
+      // Not `end()` alone once dragging: macOS WebKit fills `buttons` from the hardware state when it converts the event, so a drag event queued before the release arrives with `buttons=0` just before the `pointerup`, and the drop would be lost (#2363). Not `isTrusted` here, so that E2E can drive it.
+      if ((e.buttons & 1) === 0) {
+        if (dragging) return release(e);
+        if (e.isTrusted) return end();
+      }
       if (!dragging) {
         if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
         dragging = true;
@@ -300,7 +304,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       }
       showHint(target?.rect ?? null, target?.kind === "reorder" || (target?.kind === "group" && target.line));
     };
-    const up = (e: PointerEvent) => {
+    const release = (e: PointerEvent) => {
       end();
       if (!dragging) return;
       // The click that follows the release would select the tab.
@@ -319,6 +323,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       else if (target.kind === "reorder") handlers.reorder(tab, target.pane, target.before);
       else target.run();
     };
+    const up = release;
     const cancel = () => end();
     const key = (e: KeyboardEvent) => e.key === "Escape" && end();
     document.addEventListener("pointermove", move);
