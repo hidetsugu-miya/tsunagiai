@@ -115,6 +115,7 @@ let searchQuery = "";
 let allFilesCache: OrcaFilesAll | null = null;
 let allFilesBusy = false;
 let allFilesQueued = false;
+let allFilesToken = 0;
 
 export type FilesMode = "files" | "history" | "server" | "jira";
 
@@ -210,7 +211,13 @@ function syncModes() {
   drawDrop();
   drawTitle();
   syncSearchControls();
-  if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
+  if (isModeOpen("files") && context !== null) {
+    if (!listings.has("")) void readDir("");
+    if (searchOpen && (allFilesCache === null || allFilesQueued) && !allFilesBusy) {
+      allFilesQueued = false;
+      void fetchAllFiles(false);
+    }
+  }
 }
 
 function syncSearchControls() {
@@ -229,16 +236,17 @@ async function fetchAllFiles(quiet: boolean) {
   const here = context;
   if (here === null || allFilesBusy) return;
   const mine = generation;
+  const token = allFilesToken;
   allFilesBusy = true;
   allFilesQueued = false;
   version++;
   drawSoon();
   try {
     const result = await invoke("orca_files_all", { path: here.path, environment: here.target });
-    if (mine !== generation) return;
+    if (mine !== generation || token !== allFilesToken) return;
     allFilesCache = result;
   } catch (e) {
-    if (mine !== generation) return;
+    if (mine !== generation || token !== allFilesToken) return;
     if (!quiet) showFailure("orca-files", e);
   } finally {
     if (mine === generation) {
@@ -254,9 +262,14 @@ async function fetchAllFiles(quiet: boolean) {
 }
 
 function invalidateAllFiles(quiet = true) {
+  allFilesToken++;
   if (allFilesBusy) {
-    if (searchOpen) allFilesQueued = true;
-    else allFilesCache = null;
+    if (searchOpen && isModeOpen("files")) {
+      allFilesQueued = true;
+    } else {
+      allFilesCache = null;
+      allFilesQueued = false;
+    }
     return;
   }
   if (searchOpen && isModeOpen("files") && context !== null) {
@@ -264,6 +277,11 @@ function invalidateAllFiles(quiet = true) {
   } else {
     allFilesCache = null;
   }
+}
+
+function discardEditing() {
+  if (creating !== null && !creating.busy) creating = null;
+  if (renaming !== null && !renaming.busy) renaming = null;
 }
 
 function openSearch() {
@@ -278,8 +296,13 @@ function openSearch() {
 
 function closeSearch() {
   if (!searchOpen && searchQuery === "") return;
+  discardEditing();
   searchOpen = false;
   searchQuery = "";
+  if (allFilesQueued) {
+    allFilesCache = null;
+    allFilesQueued = false;
+  }
   $<HTMLInputElement>("orca-files-search").value = "";
   syncSearchControls();
   version++;
@@ -324,6 +347,7 @@ function applyFileContext(next: FilesContext | null) {
     allFilesCache = null;
     allFilesBusy = false;
     allFilesQueued = false;
+    allFilesToken++;
     version++;
     closeBranchDialog();
   }
@@ -1350,7 +1374,13 @@ function filteredRows(lq: string): HTMLElement[] {
       kept.add(p);
     }
   }
-  if (kept.size === 0) return [note("一致する項目がありません", 0)];
+  if (kept.size === 0) {
+    const nodes: HTMLElement[] = [];
+    if (creating?.dir === "") nodes.push(createRow(0, creating));
+    nodes.push(note("一致する項目がありません", 0));
+    if (allFilesCache.truncated) nodes.push(note("件数が上限に達したため一部のみ表示しています", 0));
+    return nodes;
+  }
   const dirsByParent = new Map<string, OrcaFileEntry[]>();
   const filesByParent = new Map<string, OrcaFileEntry[]>();
   const add = (entry: OrcaFileEntry) => {
@@ -1370,15 +1400,17 @@ function filteredRows(lq: string): HTMLElement[] {
   }
   const nodes: HTMLElement[] = [];
   const walk = (dir: string, depth: number) => {
+    if (creating?.dir === dir) nodes.push(createRow(depth, creating));
     for (const entry of dirsByParent.get(dir) ?? []) {
-      nodes.push(row(entry, depth, lq));
+      nodes.push(renaming?.from === entry.path ? renameRow(depth, renaming) : row(entry, depth, lq));
       walk(entry.path, depth + 1);
     }
     for (const entry of filesByParent.get(dir) ?? []) {
-      nodes.push(row(entry, depth, lq));
+      nodes.push(renaming?.from === entry.path ? renameRow(depth, renaming) : row(entry, depth, lq));
     }
   };
   walk("", 0);
+  if (allFilesCache.truncated) nodes.push(note("件数が上限に達したため一部のみ表示しています", 0));
   return nodes;
 }
 
@@ -1545,6 +1577,7 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
   $("orca-files-bottom-search-btn").onclick = toggleSearch;
   const searchInput = $<HTMLInputElement>("orca-files-search");
   searchInput.oninput = () => {
+    discardEditing();
     searchQuery = searchInput.value;
     syncSearchControls();
     version++;
@@ -1559,6 +1592,7 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
     }
   };
   $("orca-files-search-clear").onclick = () => {
+    discardEditing();
     searchQuery = "";
     searchInput.value = "";
     syncSearchControls();

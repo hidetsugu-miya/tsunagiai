@@ -3024,7 +3024,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(await tabTitles()).toEqual(["Write the docs", "main.rs"]);
   });
 
-  const allFiles = (items: [string, boolean][]): OrcaFilesAll => ({
+  const allFiles = (items: [string, boolean][], truncated = false): OrcaFilesAll => ({
     entries: items.map(([path, isDirectory]) => ({
       name: path.slice(path.lastIndexOf("/") + 1),
       path,
@@ -3032,7 +3032,7 @@ describe("orca: files and editor (A-18)", () => {
       ignored: false,
       icon: isDirectory ? null : path.endsWith(".rs") ? "rust" : null,
     })),
-    truncated: false,
+    truncated,
   });
 
   const sampleAll = (): OrcaFilesAll =>
@@ -3148,6 +3148,64 @@ describe("orca: files and editor (A-18)", () => {
     await $("#orca-files-search-btn").click();
     const calls = await waitForCalls(all, 2);
     expect(calls[1]).toEqual({ path: "/work/example-api", environment: null });
+  });
+
+  it("renders inline rename and create fields while search is active and discards them when search changes or closes", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await mocks({
+      orca_files_all: sampleAll(),
+      orca_files_list: dirOf("src", [["lib", true], ["main.rs", false]]),
+    });
+    await $("#orca-files-search-btn").click();
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    await askMove("src/lib/util.rs");
+    expect(await treeOrder()).toEqual(["src", "src/lib", "[field]"]);
+    await setSearch("main");
+    await waitForCount(".orca-file-new", 0);
+    expect(await treeOrder()).toEqual(["src", "src/main.rs"]);
+    expect(await rightClickRow("src")).toBe(true);
+    await pickItem("新規ファイル");
+    await waitForCount(".orca-file-new", 1);
+    expect(await treeOrder()).toEqual(["src", "[field]", "src/main.rs"]);
+    await $("#orca-files-search-clear").click();
+    await waitForCount(".orca-file-new", 0);
+    await setSearch("main");
+    await waitForCount("#orca-files-tree .orca-file", 2);
+    await rightClickEmpty();
+    await pickItem("新規ファイル");
+    await waitForCount(".orca-file-new", 1);
+    expect(await treeOrder()).toEqual(["[field]", "src", "src/main.rs"]);
+    await $("#orca-files-search-btn").click();
+    await waitForCount(".orca-file-new", 0);
+  });
+
+  it("shows a truncation note at the end of filtered results when orca_files_all is truncated", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await mock("orca_files_all", allFiles([["src", true], ["src/lib", true], ["src/lib/util.rs", false]], true));
+    await $("#orca-files-search-btn").click();
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    expect(await textsOf("#orca-files-tree .orca-file-note")).toEqual(["件数が上限に達したため一部のみ表示しています"]);
+    await setSearch("does-not-exist");
+    expect(await textsOf("#orca-files-tree .orca-file-note")).toEqual(["一致する項目がありません", "件数が上限に達したため一部のみ表示しています"]);
+  });
+
+  it("refetches orca_files_all when returning to files mode after a failed fetch while search is open", async () => {
+    await openFiles(historyFixtures());
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    const failed = await mock("orca_files_all", rejects("Orca に接続できません"));
+    await $("#orca-files-search-btn").click();
+    await waitForCalls(failed);
+    await paneMode("履歴").click();
+    const ok = await mock("orca_files_all", sampleAll());
+    await paneMode("ファイル").click();
+    await waitForCalls(ok);
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    expect(await names()).toEqual(["src", "lib", "util.rs"]);
   });
 
 });
