@@ -5,6 +5,7 @@ import { CHECK_SVG, CLOSE_SVG, COPY_SVG, EDIT_SVG, LINES_SVG, MEET_SVG, PEOPLE_S
 import { invoke } from "./ipc.js";
 import { htmlText, linkify } from "./mail-text.js";
 import { closeCreate, eventChanged, openEdit, writeRelogin } from "./calendar-create.js";
+import { consumeDragged } from "./calendar-drag.js";
 import { showFailure } from "./error-card.js";
 
 const GAP = 8;
@@ -38,7 +39,10 @@ export function startEvents() {
 export function bindEvent(node: HTMLElement, info: Info, color: string, day: number) {
   const target = { info, color, node, day };
   targets.push(target);
-  node.onclick = () => (open?.target.node === node ? closeDetail(true) : show(target));
+  node.onclick = () => {
+    if (consumeDragged()) return;
+    open?.target.node === node ? closeDetail(true) : show(target);
+  };
 }
 
 export function eventTarget(account: string, calendarId: string, eventId: string) {

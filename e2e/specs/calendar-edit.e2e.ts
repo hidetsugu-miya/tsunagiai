@@ -84,6 +84,8 @@ describe("calendar: edit an event", () => {
   it("starts an all-day event with its dates and no times", async () => {
     await openCalendar();
     await openEdit("Holiday");
+    await expect($(".cal-create-when-summary")).toHaveText(expect.stringContaining("終日"));
+    await $('.cal-create [aria-label="日時を変更"]').click();
     expect(await browser.execute(() => (document.querySelector(".cal-create-allday input") as HTMLInputElement).checked)).toBe(true);
     await expect($('.cal-create [aria-label="開始日"]')).toHaveValue(today);
     await expect($('.cal-create [aria-label="終了日"]')).toHaveValue(today);
@@ -134,6 +136,7 @@ describe("calendar: edit an event", () => {
     await openCalendar();
     await openEdit("Team sync");
     await $('.cal-create [aria-label="Meet を外す"]').click();
+    await $('.cal-create [aria-label="日時を変更"]').click();
     await $(".cal-create-allday input").click();
     const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
     await saveButton().click();
@@ -478,5 +481,149 @@ describe("calendar: the form that Claude Code fills in", () => {
     await $("#nav-calendar").click();
     await expect($(".cal-create")).not.toExist();
     expect(await callsOf("calendar_create_event")).toEqual([]);
+  });
+});
+
+describe("calendar: drag and drop events", () => {
+  const todayDow = new Date().getDay();
+  const targetDow = todayDow === 6 ? 5 : todayDow + 1;
+  const targetDate = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + (targetDow - todayDow));
+    return isoDate(d);
+  };
+
+  it("moves an editable timed event across days and times in 15-minute steps, and calls calendar_update_event", async () => {
+    await openCalendar();
+    const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
+    const week = await mock("calendar_week", editableWeek());
+    const coords = await browser.execute((tDay) => {
+      document.getElementById("cal-scroll")!.scrollTop = 8 * 64;
+      const ev = [...document.querySelectorAll<HTMLElement>(".cal-event")].find((n) => n.textContent?.includes("Team sync"))!;
+      const er = ev.getBoundingClientRect();
+      const targetCol = document.getElementById("cal-body")!.children[tDay + 1].getBoundingClientRect();
+      return {
+        x1: Math.round(er.left + er.width / 2),
+        y1: Math.round(er.top + 16),
+        x2: Math.round(targetCol.left + targetCol.width / 2),
+        y2: Math.round(targetCol.top + 11.25 * 64 + 16),
+      };
+    }, targetDow);
+    await browser.action("pointer").move({ x: coords.x1, y: coords.y1 }).down().move({ x: coords.x2, y: coords.y2, duration: 80 }).up().perform();
+    expect(await waitForCalls(update)).toEqual([
+      {
+        event: {
+          eventId: "ev1",
+          account,
+          calendarId: "work",
+          title: "Team sync",
+          allDay: false,
+          start: rfc(targetDate(), "11:15"),
+          end: rfc(targetDate(), "12:15"),
+          guests: ["ann@example.com", "bob@example.com"],
+          meet: true,
+          description: "Review the plan.\nDocs: https://example.com/plan",
+        },
+      },
+    ]);
+    await expect($(".cal-pop")).not.toExist();
+    expect(await waitForCalls(week)).toContainEqual({ date: expect.any(String), firstDay: 0, refresh: false });
+  });
+
+  it("resizes an editable timed event by dragging its bottom handle", async () => {
+    await openCalendar();
+    const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
+    const coords = await browser.execute(() => {
+      document.getElementById("cal-scroll")!.scrollTop = 8 * 64;
+      const ev = [...document.querySelectorAll<HTMLElement>(".cal-event")].find((n) => n.textContent?.includes("Team sync"))!;
+      const handle = ev.querySelector(".cal-resize-handle")!.getBoundingClientRect();
+      return {
+        x: Math.round(handle.left + handle.width / 2),
+        y1: Math.round(handle.top + handle.height / 2),
+        y2: Math.round(handle.top + handle.height / 2 + 48),
+      };
+    });
+    await browser.action("pointer").move({ x: coords.x, y: coords.y1 }).down().move({ x: coords.x, y: coords.y2, duration: 80 }).up().perform();
+    expect(await waitForCalls(update)).toEqual([
+      {
+        event: expect.objectContaining({
+          eventId: "ev1",
+          start: rfc(today, "10:00"),
+          end: rfc(today, "11:45"),
+        }),
+      },
+    ]);
+  });
+
+  it("moves an editable all-day chip to another day", async () => {
+    await openCalendar();
+    const update = await mock("calendar_update_event", { id: "ev2", meetUrl: null });
+    const coords = await browser.execute((tDay) => {
+      const chip = [...document.querySelectorAll<HTMLElement>(".cal-chip")].find((n) => n.textContent?.includes("Holiday"))!;
+      const cr = chip.getBoundingClientRect();
+      const targetCell = document.getElementById("cal-allday")!.children[tDay + 1].getBoundingClientRect();
+      return {
+        x1: Math.round(cr.left + cr.width / 2),
+        y1: Math.round(cr.top + cr.height / 2),
+        x2: Math.round(targetCell.left + targetCell.width / 2),
+        y2: Math.round(targetCell.top + targetCell.height / 2),
+      };
+    }, targetDow);
+    await browser.action("pointer").move({ x: coords.x1, y: coords.y1 }).down().move({ x: coords.x2, y: coords.y2, duration: 80 }).up().perform();
+    expect(await waitForCalls(update)).toEqual([
+      {
+        event: expect.objectContaining({
+          eventId: "ev2",
+          allDay: true,
+          start: targetDate(),
+          end: targetDate(),
+        }),
+      },
+    ]);
+  });
+
+  it("cancels a drag on Escape, shows an error card on save failure, and does not drag non-editable events", async () => {
+    await openCalendar();
+    const update = await mock("calendar_update_event", rejects("更新に失敗しました"));
+    await expect(eventButton("Maybe lunch").$(".cal-resize-handle")).not.toExist();
+    const coords = await browser.execute(() => {
+      document.getElementById("cal-scroll")!.scrollTop = 8 * 64;
+      const ev = [...document.querySelectorAll<HTMLElement>(".cal-event")].find((n) => n.textContent?.includes("Team sync"))!;
+      const er = ev.getBoundingClientRect();
+      return { x: Math.round(er.left + er.width / 2), y1: Math.round(er.top + 16), y2: Math.round(er.top + 80) };
+    });
+    await browser.action("pointer").move({ x: coords.x, y: coords.y1 }).down().move({ x: coords.x, y: coords.y2, duration: 60 }).perform(true);
+    await browser.keys("Escape");
+    await browser.releaseActions();
+    expect(await callsOf(update)).toEqual([]);
+    await expect($(".cal-drag-ghost")).not.toExist();
+
+    await browser.action("pointer").move({ x: coords.x, y: coords.y1 }).down().move({ x: coords.x, y: coords.y2, duration: 60 }).up().perform();
+    await waitForCalls(update);
+    await waitForCard("更新に失敗しました");
+    await expect($(".cal-drag-ghost")).not.toExist();
+    await expect(eventButton("Team sync")).not.toHaveElementClass("dragging");
+  });
+
+  it("handles times before 10:00 when editing and dragging", async () => {
+    await openCalendar();
+    await openEdit("Team sync");
+    await $('.cal-create [aria-label="日時を変更"]').click();
+    await $('.cal-create [aria-label="開始時刻"]').click();
+    const opt = $('//div[contains(@class, "cal-create-time-menu") and not(@hidden)]//button[contains(., "08:30")]');
+    await browser.action("pointer").move({ origin: opt }).down().up().perform();
+    await expect($('.cal-create [aria-label="開始時刻"]')).toHaveValue("08:30");
+    await expect($('.cal-create [aria-label="終了時刻"]')).toHaveValue("09:30");
+    const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
+    await saveButton().click();
+    expect(await waitForCalls(update)).toEqual([
+      {
+        event: expect.objectContaining({
+          eventId: "ev1",
+          start: rfc(today, "08:30"),
+          end: rfc(today, "09:30"),
+        }),
+      },
+    ]);
   });
 });
