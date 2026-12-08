@@ -64,8 +64,9 @@ pub struct AiUsageEntry {
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsage {
     pub used_percent: u32,
-    #[cfg_attr(test, ts(type = "number"))]
-    pub resets_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable, type = "number | null"))]
+    pub resets_at: Option<i64>,
 }
 
 /// `plan` is `planDisplayName`, or `Team` for an `organizationType` of `claude_team` without one.
@@ -274,10 +275,16 @@ fn parse_session_usage(value: &Value, now_secs: i64) -> Option<SessionUsage> {
         .get("usedPercent")?
         .as_u64()
         .and_then(|v| u32::try_from(v).ok())?;
-    let resets_at = obj.get("resetsAt")?.as_i64()?;
-    if resets_at <= now_secs {
-        return None;
-    }
+    let resets_at = match obj.get("resetsAt") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let ts = v.as_i64()?;
+            if ts <= now_secs {
+                return None;
+            }
+            Some(ts)
+        }
+    };
     Some(SessionUsage {
         used_percent,
         resets_at,
@@ -332,7 +339,8 @@ fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
         let mut entry = parse_usage_entry(v, now_secs)?;
         entry.session = v
             .get("session")
-            .and_then(|s| parse_session_usage(s, now_secs));
+            .and_then(|s| parse_session_usage(s, now_secs))
+            .filter(|s| s.resets_at.is_some());
         Some(entry)
     });
     AiUsage {
@@ -913,6 +921,92 @@ fn extract_usage_section(
     Some((used_percent, resets_at))
 }
 
+fn extract_percent_only(text: &str, single_line: bool) -> Option<u32> {
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let lower_bytes = lower.as_bytes();
+
+    let mut search_from = 0usize;
+    while let Some(rel_pct) = lower[search_from..].find('%') {
+        let pct_idx = search_from + rel_pct;
+        search_from = pct_idx + 1;
+
+        let mut num_start = pct_idx;
+        let mut saw_dot = false;
+        let mut saw_digit = false;
+        while num_start > 0 {
+            let b = bytes[num_start - 1];
+            if b.is_ascii_digit() {
+                saw_digit = true;
+                num_start -= 1;
+            } else if b == b'.' && !saw_dot && saw_digit {
+                saw_dot = true;
+                num_start -= 1;
+            } else {
+                break;
+            }
+        }
+        if !saw_digit || bytes[num_start] == b'.' {
+            continue;
+        }
+        let Ok(pct_val) = text[num_start..pct_idx].parse::<f64>() else {
+            continue;
+        };
+        if !pct_val.is_finite() || pct_val < 0.0 {
+            continue;
+        }
+
+        let mut after_pct = pct_idx + 1;
+        while after_pct < lower_bytes.len() {
+            let b = lower_bytes[after_pct];
+            if b == b' ' || b == b'\t' || (!single_line && matches!(b, b'\r' | b'\n')) {
+                after_pct += 1;
+            } else {
+                break;
+            }
+        }
+        if lower[after_pct..].starts_with("used") {
+            return Some(pct_val.round() as u32);
+        }
+    }
+    None
+}
+
+fn extract_session_section(
+    clean: &str,
+    lower: &str,
+    now_utc: DateTime<Utc>,
+) -> Option<SessionUsage> {
+    let needle = "current session";
+    let idx = lower.find(needle)?;
+    let end_limit = lower[idx + needle.len()..]
+        .find("current week")
+        .map(|rel| idx + needle.len() + rel)
+        .unwrap_or(clean.len());
+    let region = &clean[idx..end_limit];
+    let region_lower = &lower[idx..end_limit];
+
+    if region_lower.contains("resets") {
+        let (used_percent, resets_at) =
+            extract_usage_section(clean, lower, needle, Some("current week"), now_utc)?;
+        return Some(SessionUsage {
+            used_percent,
+            resets_at: Some(resets_at),
+        });
+    }
+
+    // Claude CLI omits `· resets ...` when the 5-hour session is unused (`0% used`, #2371).
+    let line_end = region.find('\n').unwrap_or(region.len());
+    let used_percent = extract_percent_only(&region[..line_end], true).or_else(|| {
+        let snippet: String = region.chars().take(300).collect();
+        extract_percent_only(&snippet, false)
+    })?;
+    Some(SessionUsage {
+        used_percent,
+        resets_at: None,
+    })
+}
+
 fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<ClaudeParsedUsage> {
     let payload: Value = serde_json::from_str(raw_json).ok()?;
     let text = payload.as_object()?.get("result")?.as_str()?;
@@ -926,17 +1020,7 @@ fn parse_claude_usage(raw_json: &str, now_utc: DateTime<Utc>) -> Option<ClaudePa
         Some("current session"),
         now_utc,
     )?;
-    let session = extract_usage_section(
-        &clean,
-        &lower,
-        "current session",
-        Some("current week"),
-        now_utc,
-    )
-    .map(|(used_percent, resets_at)| SessionUsage {
-        used_percent,
-        resets_at,
-    });
+    let session = extract_session_section(&clean, &lower, now_utc);
 
     Some(ClaudeParsedUsage {
         weekly: AiUsageEntry {
@@ -1013,7 +1097,7 @@ fn parse_antigravity_usage(raw_json: &str, now_secs: i64) -> Option<AiUsageEntry
         .and_then(antigravity_bucket)
         .map(|(used_percent, resets_at)| SessionUsage {
             used_percent,
-            resets_at,
+            resets_at: Some(resets_at),
         });
     Some(AiUsageEntry {
         used_percent,
@@ -1047,7 +1131,7 @@ struct ClaudeAccount {
 struct AccountQuery {
     account: ClaudeAccount,
     profiles: Vec<String>,
-    config_dir: Option<PathBuf>,
+    config_dirs: Vec<Option<PathBuf>>,
 }
 
 pub fn claude_profiles_dir(home: &Path) -> PathBuf {
@@ -1123,7 +1207,7 @@ fn parse_claude_account_state(text: &str) -> Option<ClaudeAccount> {
     })
 }
 
-/// The config folder of an account's first appearance is the one queried, so `~/.claude` wins when it holds it.
+/// Config folders of an account are tried in discovery order (`~/.claude` first) until one returns usage (#2371).
 fn group_by_account(found: Vec<(ClaudeConfig, ClaudeAccount)>) -> Vec<AccountQuery> {
     let mut queries: Vec<AccountQuery> = Vec::new();
     for (config, account) in found {
@@ -1133,11 +1217,14 @@ fn group_by_account(found: Vec<(ClaudeConfig, ClaudeAccount)>) -> Vec<AccountQue
                 queries.push(AccountQuery {
                     account,
                     profiles: Vec::new(),
-                    config_dir: config.config_dir.clone(),
+                    config_dirs: Vec::new(),
                 });
                 queries.last_mut().expect("just pushed")
             }
         };
+        if !query.config_dirs.contains(&config.config_dir) {
+            query.config_dirs.push(config.config_dir);
+        }
         if let Some(profile) = config.profile {
             query.profiles.push(profile);
         }
@@ -1324,20 +1411,22 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
             .iter()
             .map(|query| {
                 s.spawn(move || {
-                    let config_dir = query.config_dir.as_deref().map(Path::as_os_str);
-                    run_cli_stdout(
-                        "claude",
-                        &[
-                            "-p",
-                            "/usage",
-                            "--output-format",
-                            "json",
-                            "--no-session-persistence",
-                        ],
-                        path_env,
-                        &[("CLAUDE_CONFIG_DIR", config_dir)],
-                    )
-                    .and_then(|out| parse_claude_usage(&out, now_utc))
+                    query.config_dirs.iter().find_map(|dir| {
+                        let config_dir = dir.as_deref().map(Path::as_os_str);
+                        run_cli_stdout(
+                            "claude",
+                            &[
+                                "-p",
+                                "/usage",
+                                "--output-format",
+                                "json",
+                                "--no-session-persistence",
+                            ],
+                            path_env,
+                            &[("CLAUDE_CONFIG_DIR", config_dir)],
+                        )
+                        .and_then(|out| parse_claude_usage(&out, now_utc))
+                    })
                 })
             })
             .collect();
@@ -2285,7 +2374,7 @@ mod tests {
             parsed.session,
             Some(SessionUsage {
                 used_percent: 5,
-                resets_at: expected_session_ts,
+                resets_at: Some(expected_session_ts),
             })
         );
 
@@ -2323,14 +2412,25 @@ mod tests {
             parsed4.session,
             Some(SessionUsage {
                 used_percent: 85,
-                resets_at: expected_session_date_ts,
+                resets_at: Some(expected_session_date_ts),
             })
         );
 
-        let raw_bad_session = r#"{"result":"Current session: 5% used\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
-        let parsed5 = parse_claude_usage(raw_bad_session, now).unwrap();
+        let raw_session_without_reset = r#"{"result":"Current session: 0% used\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
+        let parsed5 = parse_claude_usage(raw_session_without_reset, now).unwrap();
         assert_eq!(parsed5.weekly.used_percent, 20);
-        assert_eq!(parsed5.session, None);
+        assert_eq!(
+            parsed5.session,
+            Some(SessionUsage {
+                used_percent: 0,
+                resets_at: None,
+            })
+        );
+
+        let raw_bad_session = r#"{"result":"Current session: 5% used · resets not-a-date\nCurrent week (all models): 20% used · resets Dec 4, 2026, 11am (Asia/Tokyo)"}"#;
+        let parsed6 = parse_claude_usage(raw_bad_session, now).unwrap();
+        assert_eq!(parsed6.weekly.used_percent, 20);
+        assert_eq!(parsed6.session, None);
 
         assert!(parse_claude_usage(r#"{"result":"Current session: 5% used"}"#, now).is_none());
         assert!(parse_claude_usage("{bad", now).is_none());
@@ -2468,12 +2568,16 @@ mod tests {
                 AccountQuery {
                     account: acct("a1"),
                     profiles: vec!["private".to_owned(), "studio".to_owned()],
-                    config_dir: None,
+                    config_dirs: vec![
+                        None,
+                        Some(PathBuf::from("/p/private")),
+                        Some(PathBuf::from("/p/studio")),
+                    ],
                 },
                 AccountQuery {
                     account: acct("b2"),
                     profiles: vec!["acme".to_owned()],
-                    config_dir: Some(PathBuf::from("/p/acme")),
+                    config_dirs: vec![Some(PathBuf::from("/p/acme"))],
                 },
             ]
         );
@@ -2483,7 +2587,13 @@ mod tests {
             (config(Some("studio")), acct("a1")),
         ]);
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].config_dir, Some(PathBuf::from("/p/private")));
+        assert_eq!(
+            got[0].config_dirs,
+            vec![
+                Some(PathBuf::from("/p/private")),
+                Some(PathBuf::from("/p/studio")),
+            ]
+        );
         assert!(group_by_account(Vec::new()).is_empty());
     }
 
@@ -2519,11 +2629,14 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].account.uuid, "a1");
         assert_eq!(got[0].profiles, vec!["private".to_owned()]);
-        assert_eq!(got[0].config_dir, None);
+        assert_eq!(
+            got[0].config_dirs,
+            vec![None, Some(profiles.join("private"))]
+        );
         assert_eq!(got[1].account.uuid, "b2");
         assert_eq!(got[1].account.plan.as_deref(), Some("Team"));
         assert_eq!(got[1].profiles, vec!["work".to_owned()]);
-        assert_eq!(got[1].config_dir, Some(profiles.join("work")));
+        assert_eq!(got[1].config_dirs, vec![Some(profiles.join("work"))]);
 
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -2537,7 +2650,7 @@ mod tests {
                 plan: Some("Max".to_owned()),
             },
             profiles: profiles.iter().map(|p| (*p).to_owned()).collect(),
-            config_dir: None,
+            config_dirs: vec![None],
         };
         let queries = vec![
             query("a1", &["private"]),
@@ -3069,7 +3182,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                 plan: None,
             },
             profiles: Vec::new(),
-            config_dir: None,
+            config_dirs: vec![None],
         };
         let entry = |percent: u32, t: i64| ClaudeParsedUsage {
             weekly: AiUsageEntry {
@@ -3230,7 +3343,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             got.claude_accounts[0].session,
             Some(SessionUsage {
                 used_percent: 85,
-                resets_at: 1_795_940_000,
+                resets_at: Some(1_795_940_000),
             })
         );
         assert_eq!(got.claude_accounts[1].used_percent, 30);
@@ -3247,14 +3360,14 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         older.updated_at = 100;
         older.session = Some(SessionUsage {
             used_percent: 30,
-            resets_at: 1_796_000_000,
+            resets_at: Some(1_796_000_000),
         });
 
         let mut newer = account("a1", "me@example.com", Some("Max"), &["work"], 25);
         newer.updated_at = 200;
         newer.session = Some(SessionUsage {
             used_percent: 85,
-            resets_at: 1_796_010_000,
+            resets_at: Some(1_796_010_000),
         });
 
         let merged = merge_ai_usage(vec![
@@ -3265,7 +3378,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             merged.claude_accounts[0].session,
             Some(SessionUsage {
                 used_percent: 85,
-                resets_at: 1_796_010_000,
+                resets_at: Some(1_796_010_000),
             })
         );
 
@@ -3517,7 +3630,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             entry.session,
             Some(SessionUsage {
                 used_percent: 0,
-                resets_at: 1_796_524_790,
+                resets_at: Some(1_796_524_790),
             })
         );
     }
@@ -3600,7 +3713,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         let session = |used_percent, resets_at| {
             Some(SessionUsage {
                 used_percent,
-                resets_at,
+                resets_at: Some(resets_at),
             })
         };
         let mut old = machine("my-mac", 300, vec![], Some(20));
@@ -3632,7 +3745,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         m.usage.antigravity.as_mut().unwrap().resets_at = local_ts(2026, 12, 9, 16, 59, 0, JST);
         m.usage.antigravity.as_mut().unwrap().session = Some(SessionUsage {
             used_percent: 3,
-            resets_at: now + 3600,
+            resets_at: Some(now + 3600),
         });
         let mut merged = merge_ai_usage(vec![m]);
         let before = serde_json::to_value(merged.antigravity.as_ref().unwrap()).unwrap();
@@ -3650,5 +3763,117 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             merged.antigravity.unwrap().day_budget,
             merged.claude_accounts[0].day_budget
         );
+    }
+
+    #[test]
+    fn claude_session_without_resets_at_is_preserved_across_write_and_read() {
+        let json = r#"{
+            "updatedAt": 1795933000,
+            "claudeAccounts": [
+                {
+                    "accountUuid": "a1", "email": "zero@example.com", "profiles": [],
+                    "usedPercent": 20, "resetsAt": 1796349600,
+                    "session": {"usedPercent": 0}
+                },
+                {
+                    "accountUuid": "a2", "email": "null-reset@example.com", "profiles": [],
+                    "usedPercent": 25, "resetsAt": 1796349600,
+                    "session": {"usedPercent": 0, "resetsAt": null}
+                },
+                {
+                    "accountUuid": "a3", "email": "bad-reset@example.com", "profiles": [],
+                    "usedPercent": 30, "resetsAt": 1796349600,
+                    "session": {"usedPercent": 0, "resetsAt": "soon"}
+                }
+            ]
+        }"#;
+        let got = parse_ai_usage(json, 1_795_933_100);
+        assert_eq!(
+            got.claude_accounts[0].session,
+            Some(SessionUsage {
+                used_percent: 0,
+                resets_at: None,
+            })
+        );
+        assert_eq!(
+            got.claude_accounts[1].session,
+            Some(SessionUsage {
+                used_percent: 0,
+                resets_at: None,
+            })
+        );
+        assert_eq!(got.claude_accounts[2].session, None);
+
+        let serialized = serde_json::to_value(&got.claude_accounts[0]).unwrap();
+        assert_eq!(serialized["session"]["usedPercent"], 0);
+        assert!(serialized["session"].get("resetsAt").is_none());
+    }
+
+    #[test]
+    fn run_fetch_in_falls_back_to_next_config_dir_when_first_returns_no_usage() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = temp_home("run-fetch-fallback");
+        let bin_dir = home.join(".local/bin");
+        let profiles = home.join(".config/claude/profiles");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(profiles.join("team")).unwrap();
+
+        let acct_json = state(
+            "a1",
+            "team@example.com",
+            r#", "organizationType": "claude_team""#,
+        );
+        std::fs::write(home.join(".claude.json"), &acct_json).unwrap();
+        std::fs::write(profiles.join("team/.claude.json"), &acct_json).unwrap();
+
+        let write_exe = |name: &str, body: &str| {
+            let p = bin_dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        let calls = home.join("claude-calls.log");
+        write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
+        write_exe(
+            "claude",
+            &format!(
+                "#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR-unset}}\" >> '{}'\ncase \"${{CLAUDE_CONFIG_DIR-unset}}\" in\n  unset) printf '%s' '{{\"result\":\"Estimated cost: $0.0000\"}}' ;;\n  */team) printf '%s' '{{\"result\":\"Current session: 26% used · resets 3:20am (UTC)\\nCurrent week (all models): 17% used · resets Dec 4, 2026, 11am (Asia/Tokyo)\"}}' ;;\n  *) exit 1 ;;\nesac\n",
+                calls.display()
+            ),
+        );
+
+        let now = DateTime::parse_from_rfc3339("2026-11-30T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let path_env = extended_path(&home, Some(OsStr::new("/usr/bin:/bin")));
+        run_fetch_in(&home, &path_env, now).unwrap();
+
+        let logged: Vec<String> = std::fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            logged,
+            vec![
+                "unset".to_owned(),
+                profiles.join("team").display().to_string(),
+            ]
+        );
+        let read = read_ai_usage_in(&home, now.timestamp());
+        assert_eq!(read.claude_accounts.len(), 1);
+        assert_eq!(read.claude_accounts[0].used_percent, 17);
+        assert_eq!(
+            read.claude_accounts[0].session,
+            Some(SessionUsage {
+                used_percent: 26,
+                resets_at: Some(
+                    DateTime::parse_from_rfc3339("2026-11-30T03:20:00Z")
+                        .unwrap()
+                        .timestamp()
+                ),
+            })
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

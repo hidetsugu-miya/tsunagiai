@@ -157,7 +157,7 @@ function tileOf(s: Shown) {
 function detailOf(s: Shown) {
   const detail = el("ai-detail");
   detail.append(subOf("Week", formatReset(s.resetsAt), `${s.usedPercent}%`, hot(s.usedPercent)));
-  if (s.session) detail.append(subOf("5hour", formatTime(s.session.resetsAt), `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
+  if (s.session) detail.append(subOf("5hour", s.session.resetsAt != null ? formatTime(s.session.resetsAt) : "", `${s.session.usedPercent}%`, hot(s.session.usedPercent)));
   return detail;
 }
 
@@ -222,7 +222,8 @@ function popupOf(s: Shown) {
   const sessionRow = s.session
     ? (() => {
         const val = span("popup-kv-val", "");
-        val.append(tag("b", hot(s.session.usedPercent).trim(), `${s.session.usedPercent}%`), span("popup-kv-reset", `${formatTime(s.session.resetsAt)} まで`));
+        val.append(tag("b", hot(s.session.usedPercent).trim(), `${s.session.usedPercent}%`));
+        if (s.session.resetsAt != null) val.append(span("popup-kv-reset", `${formatTime(s.session.resetsAt)} まで`));
         return [kv("5hour", val)];
       })()
     : [];

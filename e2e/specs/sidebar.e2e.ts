@@ -1174,17 +1174,19 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
           account({ accountUuid: "u1", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 85, resetsAt: s1 } }),
           account({ accountUuid: "u2", profiles: ["side"], usedPercent: 24, resetsAt: r2, session: { usedPercent: 32, resetsAt: s2 } }),
           account({ accountUuid: "u3", profiles: ["none"], usedPercent: 10, resetsAt: r3, session: null }),
+          account({ accountUuid: "u4", profiles: ["zero"], usedPercent: 40, resetsAt: r3, session: { usedPercent: 0, resetsAt: null } }),
         ],
         { usedPercent: 46, resetsAt: r4, machines: ["Studio"] },
       ),
     });
-    await waitForCount(".ai-tile", 4);
-    await openAccounts("claude:u1", "claude:u2", "claude:u3");
+    await waitForCount(".ai-tile", 5);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4");
     const subsOf = async () => (await lines()).map((t) => [t.key, t.subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])]);
     expect(await subsOf()).toEqual([
       ["claude:u1", [["Week", formatLocal(r1), "13%", false], ["5hour", formatLocalTime(s1), "85%", true]]],
       ["claude:u2", [["Week", formatLocal(r2), "24%", false], ["5hour", formatLocalTime(s2), "32%", false]]],
       ["claude:u3", [["Week", formatLocal(r3), "10%", false]]],
+      ["claude:u4", [["Week", formatLocal(r3), "40%", false], ["5hour", "", "0%", false]]],
       ["antigravity", []],
     ]);
 
@@ -1213,6 +1215,15 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "10%"],
       ["Limit", formatLocal(r3)],
       ["プロファイル", "none"],
+      ["PC", "my-mac"],
+    ]);
+
+    await tileOf("claude:u4").click();
+    expect(await popupRows()).toEqual([
+      ["5hour", "0%"],
+      ["Week", "40%"],
+      ["Limit", formatLocal(r3)],
+      ["プロファイル", "zero"],
       ["PC", "my-mac"],
     ]);
   });
