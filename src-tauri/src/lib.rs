@@ -534,6 +534,7 @@ pub fn run() {
             orca_popout::orca_popout_lsp_started,
             orca_popout::orca_popout_close,
             orca_files::orca_files_list,
+            orca_files::orca_files_all,
             orca_files::orca_files_ignored,
             orca_files::orca_files_changes,
             orca_files::orca_file_read,

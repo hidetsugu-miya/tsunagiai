@@ -132,6 +132,7 @@ const answers = {
   mail_attach_check: null,
   mail_attach_pick: [],
   orca_attach_file: { text: "/work/example/.orca/drops/image.png ", bracketed: true },
+  orca_files_all: { entries: [], truncated: false },
   orca_files_ignored: [],
   orca_files_changes: [],
   orca_branch_used: null,
