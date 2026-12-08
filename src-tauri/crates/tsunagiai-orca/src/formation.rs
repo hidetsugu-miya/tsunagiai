@@ -1,4 +1,4 @@
-//! Every command of Orca is run with an argument list, never through a shell, and what it prints is data (A-6, A-9, A-33).
+//! Every command of Orca is run with an argument list, never through a shell, and what it prints is data (A-6, A-33).
 
 use serde_json::Value;
 

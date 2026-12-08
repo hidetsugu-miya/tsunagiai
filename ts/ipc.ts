@@ -64,8 +64,6 @@ import type { Model } from "./bindings/Model";
 import type { ClaudeSettings } from "./bindings/ClaudeSettings";
 import type { Comment } from "./bindings/Comment";
 import type { MonthGrid } from "./bindings/MonthGrid";
-import type { HandoffKind } from "./bindings/HandoffKind";
-import type { HandoffSummary } from "./bindings/HandoffSummary";
 import type { ScreenAnswer } from "./bindings/ScreenAnswer";
 import type { ClaudeCodePermissionMode } from "./bindings/ClaudeCodePermissionMode";
 import type { NewEvent } from "./bindings/NewEvent";
@@ -139,14 +137,6 @@ import type { UpdateInfo } from "./bindings/UpdateInfo";
 import type { UpdateMode } from "./bindings/UpdateMode";
 import type { Week } from "./bindings/Week";
 import type { Workspace } from "./bindings/Workspace";
-
-// Where a handoff to Orca goes (A-9): a new session in a worktree. Rust checks it against Orca's list.
-export type HandoffDestination = { kind: "new"; path: string };
-export interface HandoffContext {
-  kind: HandoffKind;
-  title: string;
-  body: string;
-}
 
 type Account = { account: string };
 // What Todoist says about an uploaded file (`file_name`, `file_url`, `file_type`, ...): it is handed back as the attachment of a comment, as it is.
@@ -413,8 +403,6 @@ export interface Commands {
   claude_todo_prompt: { args: undefined; result: TodoPrompt };
   claude_todo_prompt_save: { args: { body: string }; result: TodoPrompt };
   claude_todo_prompt_reset: { args: undefined; result: TodoPrompt };
-  // A-9: Claude's summary of the content to hand over (the Slack thread of the card), as points. `context` is quoted to Claude as data, never followed; the instruction the user wrote is not sent to Claude: Rust only checks it with the content against the limit of the prompt, before the call. The model and effort are those of `orcaHandoff`. Nothing is saved.
-  claude_summarize_handoff: { args: { context: HandoffContext; instruction: string }; result: HandoffSummary };
   // S-7: the open Slack thread as Claude Code reads it (the field `thread` of the target "slack-thread"): its messages as the screen shows them (`text` of `ThreadMessage`), with `truncated` (the read stopped before the end of the thread), enclosed as data between boundary lines. Nothing is sent or saved.
   claude_thread_data: { args: { thread: { name: string; ts: string; text: string }[]; truncated: boolean }; result: string };
   // The agents that run in the Orca in use and its worktrees. Never rejects for a read that failed: `state` says "missing" (no orca command) or "failed" (with `message`).
@@ -435,9 +423,7 @@ export interface Commands {
   // A-16: starts the AI CLI `agent` (an `OrcaAgent.id`; never `claude`, which `orca_start` starts) in a terminal of the worktree at `path`. The answer names its `handle` and `paneKey` (null when the reply lacks them). Never run twice.
   orca_agent_launch: { args: { path: string; agent: string; environment: string | null }; result: OrcaStarted };
   // A-9: makes a new worktree named `name` in the project `project` (an `OrcaProject.key` of the destination's list, checked against it; the name is one plain line, trimmed) of the destination (null: this machine, else a saved environment's name). The answer is the new worktree's absolute path. Never run twice.
-  orca_worktree_create: { args: { project: string; name: string; branch: string | null; base: string | null; environment: string | null }; result: string };
   // A-9: starts a session in a worktree with the instruction the owner wrote (`instruction`), the text of each file attached to it (`files`, A-10), the summary of the content (`summary`, empty without the content) and, when `context` is not null, the content quoted as data after them. Never run twice.
-  orca_handoff: { args: { destination: HandoffDestination; instruction: string; files: string[]; summary: string[]; context: HandoffContext | null; environment: string | null }; result: OrcaStarted };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

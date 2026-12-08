@@ -2151,7 +2151,7 @@ async function load(scope: Scope, force = false) {
   draw();
 }
 
-// The stream gives the target's list, so `orca_overview` is not read by the clock then. It is the read of the pane of A-9 for this machine (`orca_destination`), which changes nothing else of the screen.
+// The stream gives the target's list, so `orca_overview` is not read by the clock then. It is the read of `orca_destination` for this machine, which changes nothing else of the screen.
 async function loadHere(force = false) {
   const target = view?.target ?? null;
   if ((hereLoading && !force) || target === null || !streaming() || localStreaming()) return;

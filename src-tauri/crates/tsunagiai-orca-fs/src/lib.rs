@@ -35,7 +35,7 @@ pub fn text_of<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 
 const PROMPT_LIMIT: usize = 20_000;
 
-/// The first instruction as it is sent: 1 to 20,000 characters, not only blanks, and with no NUL (an argument cannot hold one). The characters that are hidden or act as controls in a terminal are taken out first, as A-9 does for a card (`orca_handoff::without_hidden`: C0 controls other than the line break and the tab, DEL, zero-width, bidi and tag characters) and the C1 controls (U+0080 to U+009F) too, so the text typed into a terminal holds no escape or hidden text.
+/// The first instruction as it is sent: 1 to 20,000 characters, not only blanks, and with no NUL (an argument cannot hold one). The characters that are hidden or act as controls in a terminal are taken out first, as `orca_handoff::without_hidden` does ( C0 controls other than the line break and the tab, DEL, zero-width, bidi and tag characters) and the C1 controls (U+0080 to U+009F) too, so the text typed into a terminal holds no escape or hidden text.
 pub fn check_prompt(prompt: &str) -> Result<String, String> {
     if prompt.contains('\0') {
         return Err("最初の指示に NUL は使えません".into());

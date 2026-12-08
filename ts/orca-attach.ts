@@ -1,7 +1,5 @@
 // The window's own file drop is off (`dragDropEnabled` false), so a drop gives File objects to the page; a file dropped anywhere else must not make the webview navigate to it.
 import type { AttachedFile } from "./bindings/AttachedFile";
-import { tag } from "./dom.js";
-import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
 export interface Attachment {
@@ -57,32 +55,6 @@ export async function uploadAttachments(attachments: Attachment[], path: string,
     files.push(file);
   }
   return files;
-}
-
-export function drawStrip(strip: HTMLElement, attachments: Attachment[], remove: (a: Attachment) => void) {
-  strip.hidden = attachments.length === 0;
-  strip.replaceChildren(
-    ...attachments.map((a) => {
-      const item = tag("div", "attachment");
-      let shown: HTMLElement;
-      if (a.image) {
-        const image = tag("img");
-        image.src = a.url;
-        image.alt = a.name;
-        shown = image;
-      } else {
-        shown = tag("span", "attachment-name");
-        shown.textContent = a.name;
-      }
-      const button = tag("button", "icon-btn");
-      button.type = "button";
-      button.setAttribute("aria-label", `${a.name} を外す`);
-      button.innerHTML = CLOSE_SVG;
-      button.onclick = () => remove(a);
-      item.append(shown, button);
-      return item;
-    }),
-  );
 }
 
 // A paste with no file is left alone; a file copied in Finder is one.

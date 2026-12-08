@@ -22,7 +22,6 @@ import type { DatabaseTable } from "../ts/bindings/DatabaseTable";
 import type { EmojiCatalog } from "../ts/bindings/EmojiCatalog";
 import type { FontSettings } from "../ts/bindings/FontSettings";
 import type { FormationConsent } from "../ts/bindings/FormationConsent";
-import type { HandoffSummary } from "../ts/bindings/HandoffSummary";
 import type { Inbox } from "../ts/bindings/Inbox";
 import type { Info } from "../ts/bindings/Info";
 import type { JiraBoard } from "../ts/bindings/JiraBoard";
@@ -95,9 +94,9 @@ declare global {
 let onceCount = 0;
 export const onceId = () => `once-${++onceCount}`;
 
-// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long), `toast` the 4 seconds that a toast stays (ts/toast.ts), `orcaWatch` the shortest time between two reads of the changes of a watched worktree (1 s, ts/orca-watch.ts), `orcaHandoff` the clock of the hand-over panes (1 s, ts/orca-handoff.ts).
+// The fixture that shortens the timers a spec waits for (ts/e2e-timers.ts, e2e/fixtures.js), in milliseconds: `orcaClock` is the Orca list's read while the screen is shown (10 s in the app), `orcaMirror` the read of a terminal's screen (1 s) `databaseProfiles` the read of the connections that the database screen does while it is shown, and its edit pane (2 s) `lspSettings` the read of the language servers' settings while the language server part of the file pane is shown (2 s), `machineResources` the read of the load of the machines for the footer (5 s), `aiUsage` the read of the AI weekly usage for the tiles of the sidebar (60 s), `calendarNotice` the clock of the notice of an event (C-8, 60 s, and its read of the week is 5 times as long), `toast` the 4 seconds that a toast stays (ts/toast.ts), `orcaWatch` the shortest time between two reads of the changes of a watched worktree (1 s, ts/orca-watch.ts).
 // A wait for a period to pass is that period times 1.2. Put it in the fixtures of `boot`: `boot({ ...timers({ orcaMirror: 250 }) })`.
-export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number; toast?: number; orcaWatch?: number; orcaHandoff?: number }) => ({ e2e_timers: periods });
+export const timers = (periods: { orcaClock?: number; orcaMirror?: number; databaseProfiles?: number; lspSettings?: number; machineResources?: number; aiUsage?: number; calendarNotice?: number; toast?: number; orcaWatch?: number }) => ({ e2e_timers: periods });
 
 // Waits two animation frames and a macrotask turn so pending mock invokes, microtasks, and layout observers settle without a fixed 200-300 ms sleep (#1985).
 export async function settle() {
@@ -196,22 +195,6 @@ export async function waitForCalls(command: string, times = 1) {
 
 // `$$(selector).length` is typed as a promise; counting in the page is plain.
 export const count = (selector: string) => browser.execute((s) => document.querySelectorAll(s).length, selector);
-
-export const composerLayout = (prefix: string) =>
-  browser.execute((p) => {
-    const part = (name: string) => document.getElementById(`${p}-${name}`)!;
-    const frame = document.querySelector(`#${p}-form > .composer`)!;
-    const [input, model, send] = [part("input"), part("model"), part("send")];
-    const box = (e: Element) => e.getBoundingClientRect();
-    return {
-      framed: [input, model, send].map((e) => e.closest(".composer") === frame),
-      modelBelowInput: box(model).top >= box(input).bottom,
-      sendRightOfModel: box(send).left >= box(model).right,
-      sendInsideFrame: box(send).right <= box(frame).right && box(send).bottom <= box(frame).bottom,
-      sendRadius: getComputedStyle(send).borderRadius,
-      placeholder: input.getAttribute("placeholder"),
-    };
-  }, prefix);
 
 // Hidden ones included: `getText` is empty for an element that is not displayed.
 export const textsOf = (selector: string) =>
@@ -584,7 +567,6 @@ export const slackSummary: Summary = { content: "Reply to the vendor", descripti
 export const claudeSettings: ClaudeSettings = {
   slackSummary: { model: "sonnet", effort: "medium" },
   mailSummary: { model: "sonnet", effort: "medium" },
-  orcaHandoff: { model: "sonnet", effort: "medium" },
 };
 
 export const logLine = (time: string, level: LogEntry["level"], source: string, message: string): LogEntry => ({ time, level, source, message });
@@ -962,4 +944,3 @@ export const fire = (kind: "paste" | "dragover" | "drop", selector: string, file
     files,
   );
 
-export const handoffSummary = (points: string[]): HandoffSummary => ({ points });

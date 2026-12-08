@@ -1,6 +1,6 @@
 pub(crate) use tsunagiai_core::{accounts, auth, keychain};
 pub(crate) use tsunagiai_mail::gmail;
-pub(crate) use tsunagiai_orca_fs::{orca_handoff, ssh, OrcaViewport};
+pub(crate) use tsunagiai_orca_fs::{ssh, OrcaViewport};
 pub(crate) use tsunagiai_slack::slack;
 
 pub mod claude;

@@ -1283,7 +1283,6 @@ describe("settings: Claude model and effort", () => {
   const PURPOSES: [Purpose, string, string][] = [
     ["slackSummary", "Slack の要約", "Slack のメッセージから Todo を作るとき"],
     ["mailSummary", "メールの要約", "メール詳細の AI 要約"],
-    ["orcaHandoff", "Orca に渡す要約", "Orca に渡すペインで、渡す内容を要約するとき"],
   ];
   const selectOf = (purpose: Purpose, kind: "model" | "effort") => $(`#claude-models select[data-purpose="${purpose}"][data-kind="${kind}"]`);
   // Value, then `change`: the real WebView's select popup is not driven.
@@ -1304,11 +1303,11 @@ describe("settings: Claude model and effort", () => {
   const drawnSelects = () => browser.execute(() => document.querySelectorAll("#claude-models select").length);
 
   for (const [state, status] of [["ready", claudeReady], ["loggedOut", claudeLoggedOut], ["missing", claudeMissing]] as const) {
-    it(`has its own card with the defaults selected for the three purposes, while Claude is ${state}`, async () => {
+    it(`has its own card with the defaults selected for the two purposes, while Claude is ${state}`, async () => {
       await openSettings([], status, "claude");
       await expect($("#claude-models")).toBeDisplayed();
       await expect($("#claude-prompt .item-name")).toHaveText("Todo の要約プロンプト");
-      expect(await drawnSelects()).toBe(6);
+      expect(await drawnSelects()).toBe(4);
       for (const [purpose] of PURPOSES) {
         await expect(selectOf(purpose, "model")).toHaveValue("sonnet");
         await expect(selectOf(purpose, "effort")).toHaveValue("medium");
@@ -1316,7 +1315,7 @@ describe("settings: Claude model and effort", () => {
     });
   }
 
-  it("names the three purposes in order, each with where it is used, and labels its selects", async () => {
+  it("names the two purposes in order, each with where it is used, and labels its selects", async () => {
     await openSettings([], claudeReady, "claude");
     const whos = await textsOf("#claude-models .model-grid .who");
     expect(whos).toEqual(PURPOSES.map(([, name, meta]) => `${name}${meta}`));
@@ -1356,7 +1355,6 @@ describe("settings: Claude model and effort", () => {
       claude_model_settings: {
         slackSummary: { model: "opus", effort: "xhigh" },
         mailSummary: { model: "haiku", effort: "low" },
-        orcaHandoff: { model: "opus", effort: "low" },
       },
     });
     await $("#nav-settings").click();
@@ -1365,8 +1363,6 @@ describe("settings: Claude model and effort", () => {
     await expect(selectOf("slackSummary", "effort")).toHaveValue("xhigh");
     await expect(selectOf("mailSummary", "model")).toHaveValue("haiku");
     await expect(selectOf("mailSummary", "effort")).toHaveValue("low");
-    await expect(selectOf("orcaHandoff", "model")).toHaveValue("opus");
-    await expect(selectOf("orcaHandoff", "effort")).toHaveValue("low");
   });
 
   for (const [purpose, name] of PURPOSES) {
@@ -1397,7 +1393,6 @@ describe("settings: Claude model and effort", () => {
       await expect(selectOf("mailSummary", "effort")).toHaveValue(effort);
       await expect(selectOf("mailSummary", "effort")).toHaveAttribute("data-effort", effort);
     }
-    await expect(selectOf("orcaHandoff", "effort")).toHaveValue("medium");
   });
 
   it("puts the selection back and shows the error when it cannot be saved", async () => {
@@ -1430,7 +1425,6 @@ describe("settings: Claude model and effort", () => {
     await release(save, { ...claudeSettings, slackSummary: { model: "opus", effort: "medium" } });
     await expect(selectOf("slackSummary", "model")).toBeEnabled();
     await expect(selectOf("slackSummary", "model")).toHaveValue("opus");
-    await expect(selectOf("orcaHandoff", "effort")).toBeEnabled();
   });
 
   describe("effort colors", () => {
@@ -1445,14 +1439,12 @@ describe("settings: Claude model and effort", () => {
         claude_model_settings: {
           slackSummary: { model: "sonnet", effort: "low" },
           mailSummary: { model: "sonnet", effort: "medium" },
-          orcaHandoff: { model: "sonnet", effort: "xhigh" },
         },
       });
       await $("#nav-settings").click();
       await openTab("claude");
       await expect(selectOf("slackSummary", "effort")).toHaveAttribute("data-effort", "low");
       await expect(selectOf("mailSummary", "effort")).toHaveAttribute("data-effort", "medium");
-      await expect(selectOf("orcaHandoff", "effort")).toHaveAttribute("data-effort", "xhigh");
       await expect(selectOf("slackSummary", "model")).not.toHaveAttribute("data-effort");
       const save = await mock("claude_model_settings_save", holds);
       await choose("slackSummary", "effort", "max");
@@ -1475,7 +1467,6 @@ describe("settings: Claude model and effort", () => {
         claude_model_settings: {
           slackSummary: { model: "sonnet", effort: "low" },
           mailSummary: { model: "sonnet", effort: "medium" },
-          orcaHandoff: { model: "sonnet", effort: "high" },
         },
       });
       await $("#nav-settings").click();
@@ -1487,20 +1478,20 @@ describe("settings: Claude model and effort", () => {
         expect(bg).not.toBe(fg);
         seen.add(`${bg}/${fg}`);
       }
-      expect(seen.size).toBe(3);
-      const save = await mock("claude_model_settings_save", { ...claudeSettings, orcaHandoff: { model: "sonnet", effort: "xhigh" } });
-      await choose("orcaHandoff", "effort", "xhigh");
+      expect(seen.size).toBe(2);
+      const save = await mock("claude_model_settings_save", { ...claudeSettings, mailSummary: { model: "sonnet", effort: "xhigh" } });
+      await choose("mailSummary", "effort", "xhigh");
       await waitForCalls(save);
-      seen.add(`${(await background("orcaHandoff")).value}/${(await colorOf("orcaHandoff")).value}`);
-      expect(seen.size).toBe(4);
+      seen.add(`${(await background("mailSummary")).value}/${(await colorOf("mailSummary")).value}`);
+      expect(seen.size).toBe(3);
     });
   });
 
-  it("says in the ? hint that each of the three Claude calls has its own setting", async () => {
+  it("says in the ? hint that each of the two Claude calls has its own setting", async () => {
     await openSettings([], claudeReady, "claude");
     await $("#claude-help").click();
     await expect($('[role="dialog"][aria-label="Claude の使い方"] .foot')).toHaveText(
-      expect.stringContaining("Slack の要約、メールの要約、Orca に渡す要約のそれぞれに選べます"),
+      expect.stringContaining("Slack の要約、メールの要約のそれぞれに選べます"),
     );
   });
 });

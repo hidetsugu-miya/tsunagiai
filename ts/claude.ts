@@ -168,18 +168,17 @@ type Purpose = keyof ClaudeSettings;
 const PURPOSES: { key: Purpose; name: string; meta: string }[] = [
   { key: "slackSummary", name: "Slack の要約", meta: "Slack のメッセージから Todo を作るとき" },
   { key: "mailSummary", name: "メールの要約", meta: "メール詳細の AI 要約" },
-  { key: "orcaHandoff", name: "Orca に渡す要約", meta: "Orca に渡すペインで、渡す内容を要約するとき" },
 ];
 
 const MODELS: [Model, string][] = [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"]];
 const EFFORTS: [Effort, string][] = [["low", "low"], ["medium", "medium"], ["high", "high"], ["xhigh", "xhigh"], ["max", "max"]];
 
-// The model and effort selects of one purpose. `name` is the purpose's name for the labels (none: the labels are just "モデル" and "effort").
+// The model and effort selects of one purpose. `name` is the purpose's name for the labels.
 function purposeSelects(purpose: Purpose, name: string) {
   const now = modelSettings![purpose];
   const select = <T extends string>(kind: "model" | "effort", options: [T, string][], value: T) => {
     const el = tag("select");
-    el.setAttribute("aria-label", name ? `${name}の${kind === "model" ? "モデル" : " effort"}` : kind === "model" ? "モデル" : "effort");
+    el.setAttribute("aria-label", `${name}の${kind === "model" ? "モデル" : " effort"}`);
     el.dataset.purpose = purpose;
     el.dataset.kind = kind;
     for (const [v, text] of options) el.append(new Option(text, v, false, v === value));
@@ -205,16 +204,6 @@ function modelBlock() {
     grid.append(who, ...purposeSelects(p.key, p.name));
   }
   return [note, grid];
-}
-
-const MODEL_SLOTS: [string, Purpose][] = [["handoff-model", "orcaHandoff"]];
-
-// The pane of A-9 is drawn in the mail, the Todo and the Slack thread at once, each with a slot of the same id, so every element of the id is drawn, not the first one `$` finds.
-function redrawModelSlot(id: string, onlyEmpty = false) {
-  const purpose = MODEL_SLOTS.find(([slot]) => slot === id)![1];
-  for (const slot of document.querySelectorAll<HTMLElement>(`[id="${id}"]`)) {
-    if (!onlyEmpty || slot.childElementCount === 0) slot.replaceChildren(...(modelSettings === null ? [] : purposeSelects(purpose, "")));
-  }
 }
 
 const modelSelects = () => [...document.querySelectorAll<HTMLSelectElement>("select[data-purpose]")];
@@ -248,11 +237,6 @@ async function saveModel(purpose: Purpose, change: { model: Model } | { effort: 
   }
 }
 
-export function showModelSlot(id: string) {
-  if (modelSettings === null) loadModelSettings();
-  else redrawModelSlot(id, true);
-}
-
 // A read that a save overtook is dropped: the save's answer is newer.
 export async function loadModelSettings() {
   const started = saves;
@@ -265,7 +249,6 @@ export async function loadModelSettings() {
   if (savingModel || saves !== started) return;
   modelSettings = read;
   redrawModels();
-  for (const [id] of MODEL_SLOTS) redrawModelSlot(id);
 }
 
 function redrawConnection() {
@@ -354,7 +337,7 @@ export function initClaude() {
           ["キーを貼って「確認して保存」を押す。キーは OS の資格情報の保管場所に入れ、画面には出さない。キーに切り替えると、この端末の Claude Code はログアウトされる（戻すときは ", code("claude auth login"), "）"],
           ["↻ で状態を確かめ直す"],
         ],
-        "Slack のメッセージとそのスレッドの、送信者の ID と本文のテキスト（Todoist のプロジェクトの ID と名前を添えて）と、「AI 要約」を押したメールの件名、差出人、日時、本文を、要約のため Anthropic に送ります。Orca に渡すペインで渡す内容を要約するときは、カードに出ている内容（Slack のスレッド）を、「Orca に渡す」を押したときだけ送ります。書いた指示は送りません。モデルと effort は、Slack の要約、メールの要約、Orca に渡す要約のそれぞれに選べます",
+        "Slack のメッセージとそのスレッドの、送信者の ID と本文のテキスト（Todoist のプロジェクトの ID と名前を添えて）と、「AI 要約」を押したメールの件名、差出人、日時、本文を、要約のため Anthropic に送ります。モデルと effort は、Slack の要約、メールの要約のそれぞれに選べます",
       ),
     );
 }

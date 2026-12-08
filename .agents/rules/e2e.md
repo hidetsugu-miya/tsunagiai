@@ -38,7 +38,7 @@ const trash = await mock("trash", true);
 
 ### Shorten a timer the spec waits for with `timers()`, and wait its period times 1.2
 
-A spec that must wait out an app timer (the Orca list's clock, the terminal mirror, the read of the connections of the database screen, the read of the language servers' settings, a toast, the watch of an Orca worktree's changes, the clock of the hand-over panes) puts `timers({ orcaClock, orcaMirror, databaseProfiles, lspSettings, toast, orcaWatch, orcaHandoff })` in the fixtures of `boot`, in milliseconds, and waits the shortened period times 1.2.
+A spec that must wait out an app timer (the Orca list's clock, the terminal mirror, the read of the connections of the database screen, the read of the language servers' settings, a toast, the watch of an Orca worktree's changes) puts `timers({ orcaClock, orcaMirror, databaseProfiles, lspSettings, toast, orcaWatch })` in the fixtures of `boot`, in milliseconds, and waits the shortened period times 1.2.
 `fixtures.js` sets `window.__e2e_timers__` from it, which only the E2E build has, and `periodMs` (`ts/e2e-timers.ts`) reads it, so the periods of the app never change.
 
 ```ts
