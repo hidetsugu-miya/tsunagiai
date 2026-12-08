@@ -1620,7 +1620,7 @@ describe("settings: update", () => {
   });
 });
 
-describe("settings: the PCs with the server of the orchestration (the Orca tab)", () => {
+describe("settings: the PCs with the server of a saved environment (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
     await $("#nav-settings").click();
