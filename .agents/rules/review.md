@@ -126,7 +126,7 @@ Bad:  the same finding -> High, because any spec gap is High
 The blocking ones are security Critical and High, and code review High.
 When the first round fails, fix the blocking findings and, in the same fix, the non-blocking findings (Medium and Low) that serve the goal of the change, and send the fix to the next round (at the owner's instruction, 2026-11-12; #485. It replaces the instruction of 2026-10-29, "do not fix non-blocking findings during the review", which cost a second pass of the same files after the pass).
 The second-round reviewers get the whole diff of that fix, the non-blocking fixes included.
-When a round passes, fix nothing more: push with the non-blocking findings (Medium and Low) that are left (at the owner's instruction, 2026-11-19; #1012. It replaces the part of the instructions of 2026-10-29 and of 2026-11-12, #485, that had them fixed after the pass and sent through `range-check.sh`: in the night runs of 2026-11-13 to 2026-11-19, 3 of 5 ran CI and E2E once more for a Low fix after the pass, which added 5.0 to 11.2 minutes, and the run that left its Low alone added none).
+When a round passes, fix only the non-blocking findings (Medium and Low) that are about documentation or comments (`requirements/`, `AGENTS.md`, `src-tauri/AGENTS.md`, `README.md`, `docs/`, or comments in source files; at the owner's instruction, 2026-12-08): when the fix holds only those non-blocking findings, do not re-run the reviewers — write the fixed findings to `tmp/review-lows.txt`, run `run-e2e.sh` only unless `check-records.sh` passes from the passed commit, and run `range-check.sh {passed HEAD} tmp/review-lows.txt` ("Fix only non-blocking findings with the range check" below). Leave every other non-blocking finding (code, logic, tests) alone and push with it (at the owner's instruction, 2026-11-19; #1012. It replaces the part of the instructions of 2026-10-29 and of 2026-11-12, #485, that had all Lows fixed after the pass and sent through `range-check.sh`: in the night runs of 2026-11-13 to 2026-11-19, 3 of 5 ran CI and E2E once more for a Low fix after the pass, which added 5.0 to 11.2 minutes, and the run that left its Low alone added none).
 From the second round on, the reviewers look for no non-blocking finding: they report only the new blocking findings that the fixing diff created (`.agents/agents/`; at the owner's instruction, 2026-11-21; #1211. It replaces "a non-blocking finding that first appears in the second round or later is left the same way", under which such findings were reported and never used).
 When a round passes with non-blocking findings, the reviewer has sorted each of them in its reply as `issue` (it disagrees with a requirement or with the owner's instruction, or it can become a bug) or `drop` (otherwise, such as taste, an optimization with no effect, or the form of a generated file), with a one-line reason (at the owner's instruction, 2026-11-21; #1211). A non-blocking finding of security-reviewer is never sorted `issue`: it is `local` (decided by the agent, 2026-11-21, at the owner's leave; #1211). `review-pass.py` stops on a non-blocking finding with no sorting.
 List each finding that was not fixed (its ID, `path:line`, a one-line gist and its sorting) in the completion report. Review findings go to no public place before the merge (`issues.md`, "Reach main only through a pull request with `Closes #n`"); after it, the ones sorted `issue` go into issues of their own ("Turn each Low of a merged pull request into an issue…" below). Do not ask the owner.
@@ -135,11 +135,13 @@ When a finding has several ways to fix it, choose the recommended one and state 
 
 ```text
 Good: High and Low found in round 1 -> fix both in one commit -> round 2 reads the whole fix -> pass -> push
-Good: round 1 passes with a Low -> the reviewer sorted it -> push, and list the Low with its sorting in the completion report
+Good: round 1 passes with a code Low -> the reviewer sorted it -> push, and list the Low with its sorting in the completion report
+Good: round 1 passes with a doc or comment Low -> fix it on the branch -> run-e2e.sh only if check-records.sh does not pass -> range-check.sh {passed HEAD} tmp/review-lows.txt -> push without re-reviewing
 Bad:  round 1 fails with a High and a Low, and the Low is left unfixed
 Bad:  round 2 reports a new Low (from round 2 on, only the new blocking findings of the fixing diff are reported)
-Bad:  pass -> fix the Low -> run-e2e.sh again -> push
-Bad:  pass -> push with the Low left, and ask the owner whether to fix it
+Bad:  pass -> fix a code Low -> run-e2e.sh again -> push
+Bad:  pass -> fix a doc or comment Low -> launch code-reviewer again
+Bad:  pass -> push with a code Low left, and ask the owner whether to fix it
 ```
 
 ### Turn each Low of a merged pull request into an issue, and fix it once three reviews have pointed it out
@@ -166,14 +168,16 @@ Bad:  a security Medium goes into a Low issue (it is `local`: the completion rep
 Bad:  implement takes three Lows while a flaky issue and a retrospective issue with a count of 3 are open (with all three kinds open, it takes one of each)
 ```
 
-### Fix only the non-blocking findings of a merged version with the range check
+### Fix only non-blocking findings with the range check
 
-A pull request that holds only fixes of non-blocking findings of an already merged version is not sent through the reviewers, and `review-pass.py` is not run.
-Its normal route is step 6 of `implement`, which takes the findings from the issues of the section above. A branch of that step that also holds a flaky fix, a retrospective fix or any path outside the list goes through the first round instead, because such a fix may change the product or the harness (decided by the agent, 2026-11-21, at the owner's leave; #1212). A finding of the branch under review is not fixed this way ("Fix blocking findings inside the review…" above).
+A commit that holds only fixes of non-blocking findings is not sent through the reviewers, and `review-pass.py` is not run.
+It has two routes:
+- Non-blocking findings of an already merged version (step 6 of `implement`): `range-check.sh origin/main tmp/review-lows.txt`. A branch of that step that also holds a flaky fix, a retrospective fix or any path outside the list goes through the first round instead, because such a fix may change the product or the harness (decided by the agent, 2026-11-21, at the owner's leave; #1212).
+- Non-blocking findings about documentation or comments fixed right after a branch's pass (at the owner's instruction, 2026-12-08): `range-check.sh {passed HEAD} tmp/review-lows.txt`. Non-blocking code/logic findings of the branch under review are not fixed this way ("Fix blocking findings inside the review…" above).
 Write the fixed findings in a file outside the tracked tree, one to a line (`tmp/` of the worktree, which is gitignored, because `range-check.sh` needs a clean tree), each line holding the `path` or `path:line` of the finding (for example `[L-1] ts/slack.ts:120 no empty reply`).
 A file that goes with the fix of a finding (a test, a spec, a requirement or a rule that describes the behavior) may be written as a line with the ID of the original finding (for example `[L-1] e2e/specs/inbox.e2e.ts test that goes with the fix of L-1`). A change that has nothing to do with a finding must not be written in the list.
 Commit the fix, run `run-e2e.sh` unless `check-records.sh` passes (the CI and E2E records of the new HEAD, or a diff of files that no check reads only, are needed), and run `range-check.sh origin/main {list file}` by the main checkout's path, from the worktree (`worktree.md`).
-The passed commit is `origin/main`, which needs no pass record because a commit of main passed this gate when it entered main.
+The passed commit is `origin/main` (for a merged version's findings, which needs no pass record because a commit of main passed this gate when it entered main) or `{passed HEAD}` (for doc/comment findings fixed right after a branch's pass).
 `range-check.sh` stops, with the reason on stderr and exit 1, unless all of these hold: the working tree is clean, the passed commit has a pass record or is `origin/main` or its ancestor, it is an ancestor of HEAD and not HEAD, `check-records.sh` passes on HEAD from the passed commit (HEAD's CI and E2E records, or a diff of files that no check reads only), and every path of `git diff --name-only --no-renames {passed HEAD} HEAD` appears in the list. It prints each path outside the list, and that diff goes through the first-round flow. It does not review the content of the findings.
 When all hold, it writes the pass record for the new HEAD with `.agents/hooks/record-review.sh`.
 A fix made inside a failed round is not this: it is part of the blocking fix, and the second round reads it.
@@ -182,9 +186,10 @@ The check of the pass record (`pre-git.sh`) stays. The writers are `review-pass.
 
 ```text
 Good: the Low issue #1305 「Low: ts/slack.ts 空の返信を送る前に確かめていない」 has a count of 3 -> step 6 of implement fixes it on the new branch `fix/pre-release-20261125-1030`, and commits -> run-e2e.sh -> `range-check.sh origin/main tmp/review-lows.txt` -> pass record -> push
+Good: round 1 passes with a doc/comment Low -> fix it and commit -> run-e2e.sh only if check-records.sh does not pass -> `range-check.sh {passed HEAD} tmp/review-lows.txt` -> pass record -> push without re-reviewing
 Bad:  fix the Low of a merged version and run the code review again
 Bad:  fix the Low of a merged version and run review-pass.py to check the range
-Bad:  fix a Low of the branch that just passed, and run `range-check.sh {passed HEAD} {list file}` (leave it, and list it in the completion report)
+Bad:  fix a code Low of the branch that just passed, and run `range-check.sh {passed HEAD} {list file}` (leave it, and list it in the completion report)
 Bad:  add a new feature to a fix of a merged version's Lows and push with only the range check (a path outside the list stops it)
 ```
 
