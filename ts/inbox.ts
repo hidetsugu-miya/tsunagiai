@@ -3,7 +3,7 @@ import type { Sync } from "./bindings/Sync";
 import type { ThreadItem } from "./bindings/ThreadItem";
 import { renderAccounts } from "./accounts.js";
 import { $, composing, isMac, tag } from "./dom.js";
-import { markAllRead, place, pending, row, rowKey, rows, settleInitialMailFold, updateBadge } from "./inbox-rows.js";
+import { markAllRead, place, pending, row, rowKey, rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { currentScreen } from "./nav.js";
 import { endMailPopout } from "./orca-popout.js";
@@ -160,7 +160,6 @@ function drawThreads(inbox: Inbox) {
   $("unread-threads").replaceChildren(...all.filter((r) => r.t.unread).map((r) => r.li));
   $("read-threads").replaceChildren(...all.filter((r) => !r.t.unread).map((r) => r.li));
   updateBadge();
-  settleInitialMailFold();
   if (focus) rows.get(focus.key)?.li.querySelector<HTMLElement>(focus.selector)?.focus();
 }
 

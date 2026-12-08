@@ -1,6 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
-import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#footer-right > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
@@ -334,46 +334,57 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
-  it("draws a 2px line under each feature and a 1px line under the head of an open one, and none under the head of a folded one (A-5, #2276)", async () => {
+  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and heads 32px high (A-5)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
-    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
+    await waitForCount("#left-mail-cards .left-item-card", 2);
     const line = await browser.execute(() => {
       const border = (selector: string) => {
         const style = getComputedStyle(document.querySelector(selector)!);
         return [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor];
       };
+      const height = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().height;
       return {
-        open: border('.feat-toggle[data-screen="mail"]'),
-        openHead: border('.feat-toggle[data-screen="mail"] > .feat-head'),
-        folded: border('.feat-toggle.folded[data-screen="calendar"]'),
-        foldedHead: border('.feat-toggle.folded[data-screen="calendar"] > .feat-head'),
+        withRows: border('.feat-toggle[data-screen="mail"]'),
+        withRowsHead: border('.feat-toggle[data-screen="mail"] > .feat-head'),
+        none: border('.feat-toggle[data-screen="calendar"]'),
+        noneHead: border('.feat-toggle[data-screen="calendar"] > .feat-head'),
+        calendarHead: height('.feat-toggle[data-screen="calendar"] > .feat-head'),
+        databaseHead: height('.feat-toggle[data-screen="database"] > .feat-head'),
       };
     });
-    expect(line.open).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.openHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.folded).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.foldedHead[0]).toBe("0px");
+    expect(line.withRows).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.withRowsHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.none).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.noneHead[0]).toBe("0px");
+    expect(line.calendarHead).toBe(32);
+    expect(line.databaseHead).toBe(32);
   });
 
-  it("starts on development with no mail tab, keeps Todo folded, and unfolds mail only when unread exists (#2296)", async () => {
+  it("starts on development with no mail tab, folds only development, and shows the rows of the other five only when they have some (A-5)", async () => {
     const readOnly = inbox().threads.filter((t) => !t.unread);
     await boot({ inbox: inbox(readOnly), todoist_load: todoData(), claude_status: claudeReady });
     await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
-    await expect($('.feat-toggle[data-screen="mail"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
-    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    expect(await count("#left-nav .feat-fold")).toBe(1);
+    await expect($('.feat-toggle[data-screen="orca"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
+    for (const screen of ["mail", "calendar", "todo", "slack", "database"]) {
+      await expect($(`.feat-toggle[data-screen="${screen}"]`)).not.toHaveElementClass("folded");
+      await expect($(`.feat-toggle[data-screen="${screen}"] .feat-fold`)).not.toExist();
+    }
+    for (const screen of ["mail", "calendar", "database"]) await expect($(`.feat-toggle[data-screen="${screen}"] .feat-body`)).toHaveText("");
+    expect(await count("#left-mail-cards .left-item-card")).toBe(0);
 
     await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady });
     await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
-    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
     await waitForCount("#left-mail-cards .left-item-card", 2);
-    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
-    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($("#left-mail-cards")).toBeDisplayed();
+    expect(await count("#left-nav .feat-fold")).toBe(1);
+
+    await $('.feat-toggle[data-screen="orca"] .feat-fold').click();
+    await expect($('.feat-toggle[data-screen="orca"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="orca"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($("#left-mail-cards")).toBeDisplayed();
 
     await $("#nav-mail").click();
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).toExist();
@@ -737,12 +748,11 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
-    await expect($("#ai-usage .ai-head-toggle > svg")).toExist();
+    await expect($("#ai-usage > .orca-dock-head > svg")).toExist();
     expect(
-      await browser.execute(() => document.querySelector("#ai-usage .ai-head-toggle > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
+      await browser.execute(() => document.querySelector("#ai-usage > .orca-dock-head > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
     ).toBe(true);
-    // The heading and each account open with a chevron that CSS turns, not with a character.
-    await expect($("#ai-usage .ai-head-toggle > .ai-fold svg")).toExist();
+    // Each account opens with a chevron that CSS turns, not with a character.
     expect(await browser.execute(() => document.querySelectorAll("#ai-usage .ai-toggle > svg").length)).toBe(4);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
@@ -1025,30 +1035,47 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls(machines);
   });
 
-  it("opens and closes the heading of the list (open at first), keeping what each account had and closing the popup", async () => {
+  it("draws the heading in the form of the feature headings (their height) with no fold, and the rows always, set apart by 1px lines with no corner radius", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
-    const head = $("#ai-usage .ai-head-toggle");
-    await expect(head).toHaveAttribute("aria-expanded", "true");
-    await expect($("#ai-usage .ai-head-toggle .ai-fold svg")).toExist();
+    const shape = await browser.execute(() => {
+      const head = document.querySelector<HTMLElement>("#ai-usage > .orca-dock-head")!;
+      const feat = document.querySelector<HTMLElement>("#left-nav .feat-head")!;
+      const dock = getComputedStyle(document.getElementById("orca-dock")!);
+      const rows = [...document.querySelectorAll<HTMLElement>(".ai-account")].map((r) => getComputedStyle(r));
+      const tile = getComputedStyle(document.querySelector<HTMLElement>(".ai-tile")!);
+      return {
+        tag: head.tagName,
+        feat: head.classList.contains("feat-head"),
+        buttons: head.querySelectorAll("button").length,
+        folds: document.querySelectorAll("#ai-usage .ai-head-toggle, #ai-usage .ai-fold").length,
+        sameHeight: head.getBoundingClientRect().height === feat.getBoundingClientRect().height,
+        ground: getComputedStyle(head).backgroundColor === getComputedStyle(feat).backgroundColor,
+        headLine: [getComputedStyle(head).borderBottomWidth, getComputedStyle(head).borderBottomColor === getComputedStyle(feat).borderBottomColor],
+        dockLine: [dock.borderTopWidth, dock.borderTopColor === getComputedStyle(feat.parentElement!).borderBottomColor],
+        rowLines: rows.map((r) => r.borderBottomWidth),
+        radii: [...rows.map((r) => r.borderRadius), tile.borderRadius],
+      };
+    });
+    expect(shape).toEqual({
+      tag: "H2",
+      feat: true,
+      buttons: 0,
+      folds: 0,
+      sameHeight: true,
+      ground: true,
+      headLine: ["1px", true],
+      dockLine: ["2px", true],
+      rowLines: ["1px", "1px", "1px", "0px"],
+      radii: ["0px", "0px", "0px", "0px", "0px"],
+    });
     await openAccounts("claude:u1");
     await tileOf("claude:u2").click();
     await expect($("#account-popup")).toBeDisplayed();
-    // The press of a button gives it no focus in WKWebView, so the focus is put there as a keyboard does.
-    await browser.execute(() => {
-      const button = document.querySelector<HTMLElement>("#ai-usage .ai-head-toggle")!;
-      button.focus();
-      button.click();
-    });
-    await expect(head).toHaveAttribute("aria-expanded", "false");
-    expect(await drawn()).toEqual(["AI 使用量"]);
-    await expect($("#ai-usage")).toBeDisplayed();
-    await expect($("#account-popup")).not.toBeDisplayed();
-    await head.click();
-    await expect(head).toHaveAttribute("aria-expanded", "true");
+    // Pressing the heading folds nothing and leaves the popup.
+    await $("#ai-usage > .orca-dock-head").click();
     expect(await drawn()).toHaveLength(5);
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
-    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("head");
   });
 
   it("opens an account with its own button (closed at first), showing the chips, the Week and the 5hour, and keeps the address row for the popup", async () => {
