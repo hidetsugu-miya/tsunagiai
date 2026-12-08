@@ -1,6 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
-import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#footer-right > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
@@ -334,46 +334,57 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
-  it("draws a 2px line under each feature and a 1px line under the head of an open one, and none under the head of a folded one (A-5, #2276)", async () => {
+  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and heads 32px high (A-5)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
-    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
+    await waitForCount("#left-mail-cards .left-item-card", 2);
     const line = await browser.execute(() => {
       const border = (selector: string) => {
         const style = getComputedStyle(document.querySelector(selector)!);
         return [style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor];
       };
+      const height = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().height;
       return {
-        open: border('.feat-toggle[data-screen="mail"]'),
-        openHead: border('.feat-toggle[data-screen="mail"] > .feat-head'),
-        folded: border('.feat-toggle.folded[data-screen="calendar"]'),
-        foldedHead: border('.feat-toggle.folded[data-screen="calendar"] > .feat-head'),
+        withRows: border('.feat-toggle[data-screen="mail"]'),
+        withRowsHead: border('.feat-toggle[data-screen="mail"] > .feat-head'),
+        none: border('.feat-toggle[data-screen="calendar"]'),
+        noneHead: border('.feat-toggle[data-screen="calendar"] > .feat-head'),
+        calendarHead: height('.feat-toggle[data-screen="calendar"] > .feat-head'),
+        databaseHead: height('.feat-toggle[data-screen="database"] > .feat-head'),
       };
     });
-    expect(line.open).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.openHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.folded).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
-    expect(line.foldedHead[0]).toBe("0px");
+    expect(line.withRows).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.withRowsHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.none).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
+    expect(line.noneHead[0]).toBe("0px");
+    expect(line.calendarHead).toBe(32);
+    expect(line.databaseHead).toBe(32);
   });
 
-  it("starts on development with no mail tab, keeps Todo folded, and unfolds mail only when unread exists (#2296)", async () => {
+  it("starts on development with no mail tab, folds only development, and shows the rows of the other five only when they have some (A-5)", async () => {
     const readOnly = inbox().threads.filter((t) => !t.unread);
     await boot({ inbox: inbox(readOnly), todoist_load: todoData(), claude_status: claudeReady });
     await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
-    await expect($('.feat-toggle[data-screen="mail"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
-    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    expect(await count("#left-nav .feat-fold")).toBe(1);
+    await expect($('.feat-toggle[data-screen="orca"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
+    for (const screen of ["mail", "calendar", "todo", "slack", "database"]) {
+      await expect($(`.feat-toggle[data-screen="${screen}"]`)).not.toHaveElementClass("folded");
+      await expect($(`.feat-toggle[data-screen="${screen}"] .feat-fold`)).not.toExist();
+    }
+    for (const screen of ["mail", "calendar", "database"]) await expect($(`.feat-toggle[data-screen="${screen}"] .feat-body`)).toHaveText("");
+    expect(await count("#left-mail-cards .left-item-card")).toBe(0);
 
     await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady });
     await expect($("#nav-orca")).toHaveAttribute("aria-current", "page");
-    await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
     await waitForCount("#left-mail-cards .left-item-card", 2);
-    await expect($('.feat-toggle[data-screen="mail"]')).not.toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="mail"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
-    await expect($('.feat-toggle[data-screen="todo"]')).toHaveElementClass("folded");
-    await expect($('.feat-toggle[data-screen="todo"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($("#left-mail-cards")).toBeDisplayed();
+    expect(await count("#left-nav .feat-fold")).toBe(1);
+
+    await $('.feat-toggle[data-screen="orca"] .feat-fold').click();
+    await expect($('.feat-toggle[data-screen="orca"]')).toHaveElementClass("folded");
+    await expect($('.feat-toggle[data-screen="orca"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
+    await expect($("#left-mail-cards")).toBeDisplayed();
 
     await $("#nav-mail").click();
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).toExist();

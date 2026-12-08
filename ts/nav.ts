@@ -174,30 +174,11 @@ const MENU_BUTTONS: Record<MenuScreen, string> = {
 
 let shown: MenuScreen[] = ["orca", "mail", "calendar", "todo", "slack", "database"];
 
-const FOLD_NAMES: Record<MenuScreen, string> = {
-  mail: "メール",
-  calendar: "カレンダー",
-  todo: "Todo",
-  slack: "Slack",
-  orca: "開発",
-  database: "データベース",
-};
-
-const userToggledFeat = new Set<MenuScreen>();
-
+// Only the development section folds; the other five show their rows under the heading only when they have some (A-5).
 function setFeatFolded(sec: HTMLElement, btn: HTMLButtonElement, folded: boolean) {
   sec.classList.toggle("folded", folded);
   btn.setAttribute("aria-expanded", String(!folded));
-  const label = FOLD_NAMES[sec.dataset.screen as MenuScreen];
-  if (label) btn.setAttribute("aria-label", folded ? `${label}を開く` : `${label}を折りたたむ`);
-}
-
-export function expandFeatIfUntouched(target: MenuScreen) {
-  if (userToggledFeat.has(target)) return;
-  const sec = $("left-nav").querySelector<HTMLElement>(`.feat-toggle[data-screen="${target}"]`);
-  const btn = sec?.querySelector<HTMLButtonElement>(".feat-fold");
-  if (!sec || !btn || !sec.classList.contains("folded")) return;
-  setFeatFolded(sec, btn, false);
+  btn.setAttribute("aria-label", folded ? "開発を開く" : "開発を折りたたむ");
 }
 
 export function drawMenu(items: MenuEntry[]) {
@@ -244,8 +225,6 @@ export function initNav() {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");
       if (!sec) return;
-      const target = sec.dataset.screen as MenuScreen | undefined;
-      if (target) userToggledFeat.add(target);
       setFeatFolded(sec, btn, !sec.classList.contains("folded"));
     };
   }

@@ -121,8 +121,6 @@ function makeLeftCard(key: string, n: EventNotice): Shown {
   const actions = tag("div", "left-item-actions");
   actions.append(close);
   root.append(actions);
-  const section = $("left-calendar-cards").closest<HTMLElement>(".feat-toggle");
-  if (section?.classList.contains("folded")) section.querySelector<HTMLButtonElement>(".feat-fold")?.click();
   $("left-calendar-cards").prepend(root);
   return shown;
 }

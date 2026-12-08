@@ -312,10 +312,9 @@ describe("calendar: notice of an event before it starts, with the left pane clos
 });
 
 describe("calendar: notice of an event in the left pane (C-8)", () => {
-  it("draws the card under the calendar button, opens the section, and draws nothing at the bottom right", async () => {
+  it("draws the card under the calendar button, and draws nothing at the bottom right", async () => {
     await start([notice("Team sync")]);
     await expect($(LEFT)).toBeDisplayed();
-    await expect($('[data-screen="calendar"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
     await expect($(COUNT)).toHaveText("1");
     expect(await count(NOTICE)).toBe(0);
     await expect($(`${LEFT} .left-item-title`)).toHaveText("Team sync");
@@ -418,16 +417,5 @@ describe("calendar: notice of an event in the left pane (C-8)", () => {
     await expect($(LEFT)).toBeDisplayed();
     expect(await count(NOTICE)).toBe(0);
     await expect($(COUNT)).toHaveText("1");
-  });
-
-  it("opens the section again for a card that comes to the pane while it is folded", async () => {
-    await start([notice("Team sync")]);
-    await expect($(LEFT)).toBeDisplayed();
-    await pressList("orca-list-toggle");
-    await browser.execute(() => document.querySelector<HTMLElement>('[data-screen="calendar"] .feat-fold')!.click());
-    await expect($('[data-screen="calendar"] .feat-fold')).toHaveAttribute("aria-expanded", "false");
-    await openList();
-    await expect($(LEFT)).toBeDisplayed();
-    await expect($('[data-screen="calendar"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
   });
 });

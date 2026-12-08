@@ -22,13 +22,15 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 2px solid var(--chip-line); }
 .feat-toggle.folded .feat-body { display: none; }
 .feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px 3px 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
-.feat-toggle.folded > .feat-head { border-bottom: 0; }
+.feat-toggle.folded > .feat-head, .feat-fixed > .feat-head { border-bottom: 0; }
+.feat-fixed > .feat-head { padding-left: 10px; }
+.feat-fixed:has(.feat-body > :not(:empty)) > .feat-head { border-bottom: 1px solid var(--chip-line); }
 .feat-head:hover { background: linear-gradient(var(--nav-hover), var(--nav-hover)) var(--tab-bg); }
 .feat-toggle:has(.nav-item[aria-current="page"]) > .feat-head { background: linear-gradient(var(--nav-active), var(--nav-active)) var(--tab-bg); }
 .feat-fold { flex: none; width: 22px; height: 24px; color: var(--muted); }
 .feat-fold svg { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .12s; }
 .feat-toggle.folded .feat-fold svg { transform: rotate(0deg); }
-#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(14px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 7px; text-align: left; }
+#left-nav .nav-item { position: relative; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); font: inherit; font-size: calc(14px * var(--fs)); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 7px; text-align: left; }
 #left-nav .nav-item:hover:not(:disabled) { color: var(--ink); }
 #left-nav .nav-item svg { flex: none; width: 16px; height: 16px; }
 #nav-orca svg { color: var(--accent); }

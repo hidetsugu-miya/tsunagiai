@@ -7,37 +7,32 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   </div>
   <div class="feat-body"><div id="orca-feed"></div></div>
 </section>
-<section class="feat-toggle folded" data-screen="mail">
+<section class="feat-toggle feat-fixed" data-screen="mail">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="メールを開く" aria-expanded="false">${CHEVRON_SVG}</button>
     <button id="nav-mail" class="nav-item" type="button" aria-label="受信トレイ">${INBOX_SVG}<span class="nav-label">メール</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-mail-cards"></div></div>
 </section>
-<section class="feat-toggle folded" data-screen="calendar">
+<section class="feat-toggle feat-fixed" data-screen="calendar">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="カレンダーを開く" aria-expanded="false">${CHEVRON_SVG}</button>
     <button id="nav-calendar" class="nav-item" type="button" aria-label="カレンダー" disabled>${CALENDAR_SVG}<span class="nav-label">カレンダー</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-calendar-cards"></div></div>
 </section>
-<section class="feat-toggle folded" data-screen="todo">
+<section class="feat-toggle feat-fixed" data-screen="todo">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="Todo を開く" aria-expanded="false">${CHEVRON_SVG}</button>
     <button id="nav-todo" class="nav-item" type="button" aria-label="Todo">${TASK_SVG}<span class="nav-label">Todo</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-todo-cards"></div></div>
 </section>
-<section class="feat-toggle" data-screen="slack">
+<section class="feat-toggle feat-fixed" data-screen="slack">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="Slack を折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
     <button id="nav-slack" class="nav-item" type="button" aria-label="Slack">${SLACK_SVG}<span class="nav-label">Slack</span><span class="nav-count" aria-hidden="true" hidden></span></button>
   </div>
   <div class="feat-body"><div id="left-slack-cards"></div></div>
 </section>
-<section class="feat-toggle folded" data-screen="database">
+<section class="feat-toggle feat-fixed" data-screen="database">
   <div class="feat-head">
-    <button class="icon-btn feat-fold" type="button" aria-label="データベースを開く" aria-expanded="false">${CHEVRON_SVG}</button>
     <button id="nav-database" class="nav-item" type="button" aria-label="データベース">${DATABASE_SVG}<span class="nav-label">データベース</span></button>
   </div>
   <div class="feat-body"><div id="left-database-cards"></div></div>
