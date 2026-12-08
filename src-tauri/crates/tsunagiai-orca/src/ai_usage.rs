@@ -1,7 +1,6 @@
 //! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON file and manages the user's LaunchAgent plist.
 //! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries a CLI only while its process (`claude`, `agy`) is running.
-//! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` share one
-//! `claude -p /usage` run (`CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`).
+//! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` are tried in discovery order (`~/.claude` first, then profiles; `CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`) until one `claude -p /usage` run returns usage (#2371).
 
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
