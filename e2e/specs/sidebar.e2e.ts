@@ -337,7 +337,7 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
-  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and heads as high as a band (A-5, A-23)", async () => {
+  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and compact 32px feature heads (A-5, A-23)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
     await waitForCount("#left-mail-cards .left-item-card", 2);
@@ -354,16 +354,16 @@ describe("sidebar", () => {
         noneHead: border('.feat-toggle[data-screen="calendar"] > .feat-head'),
         calendarHead: height('.feat-toggle[data-screen="calendar"] > .feat-head'),
         databaseHead: height('.feat-toggle[data-screen="database"] > .feat-head'),
-        band: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-h")),
+        featHeadH: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--feat-head-h")),
       };
     });
     expect(line.withRows).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
     expect(line.withRowsHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
     expect(line.none).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
     expect(line.noneHead[0]).toBe("0px");
-    expect(line.band).toBe(44);
-    expect(line.calendarHead).toBe(line.band);
-    expect(line.databaseHead).toBe(line.band);
+    expect(line.featHeadH).toBe(32);
+    expect(line.calendarHead).toBe(line.featHeadH);
+    expect(line.databaseHead).toBe(line.featHeadH);
   });
 
   it("starts on development with no mail tab, folds only development, and shows the rows of the other five only when they have some (A-5)", async () => {
@@ -664,7 +664,8 @@ describe("sidebar: the lines of the headers of the left pane meet those of each 
         [...seconds],
       );
       expect(bottoms.tabs).toBe(bottoms.header);
-      expect(bottoms.seconds).toEqual(seconds.map(() => bottoms.head));
+      expect(bottoms.head - bottoms.header).toBe(32);
+      expect(bottoms.seconds).toEqual(seconds.map(() => bottoms.header + 44));
     });
   }
 });
@@ -1070,7 +1071,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls(machines);
   });
 
-  it("draws the heading in the form of the feature headings (their height) with no fold, and the rows always, set apart by 1px lines with no corner radius", async () => {
+  it("draws the heading as a collapsible button in the form of the feature headings (32px), and folds the accounts and closes the popup when pressed", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     const shape = await browser.execute(() => {
@@ -1082,8 +1083,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       return {
         tag: head.tagName,
         feat: head.classList.contains("feat-head"),
-        buttons: head.querySelectorAll("button").length,
-        folds: document.querySelectorAll("#ai-usage .ai-head-toggle, #ai-usage .ai-fold").length,
+        expanded: head.getAttribute("aria-expanded"),
+        chevron: head.querySelectorAll(".ai-fold-chevron > svg").length,
         sameHeight: head.getBoundingClientRect().height === feat.getBoundingClientRect().height,
         ground: getComputedStyle(head).backgroundColor === getComputedStyle(feat).backgroundColor,
         headLine: [getComputedStyle(head).borderBottomWidth, getComputedStyle(head).borderBottomColor === getComputedStyle(feat).borderBottomColor],
@@ -1093,10 +1094,10 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       };
     });
     expect(shape).toEqual({
-      tag: "H2",
+      tag: "BUTTON",
       feat: true,
-      buttons: 0,
-      folds: 0,
+      expanded: "true",
+      chevron: 1,
       sameHeight: true,
       ground: true,
       headLine: ["1px", true],
@@ -1107,8 +1108,15 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await openAccounts("claude:u1");
     await tileOf("claude:u2").click();
     await expect($("#account-popup")).toBeDisplayed();
-    // Pressing the heading folds nothing and leaves the popup.
+    // Pressing the heading folds the section and closes the popup.
     await $("#ai-usage > .orca-dock-head").click();
+    await expect($("#ai-usage > .orca-dock-head")).toHaveAttribute("aria-expanded", "false");
+    await expect($("#ai-usage")).toHaveElementClass("folded");
+    expect(await drawn()).toEqual(["AI 使用量"]);
+    await expect($("#account-popup")).not.toBeDisplayed();
+    // Pressing again reopens it, preserving which accounts were open.
+    await $("#ai-usage > .orca-dock-head").click();
+    await expect($("#ai-usage > .orca-dock-head")).toHaveAttribute("aria-expanded", "true");
     expect(await drawn()).toHaveLength(5);
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
   });
@@ -1165,58 +1173,59 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($('.ai-account[data-account="claude:u3"]')).not.toHaveElementClass("hot");
   });
 
-  it("draws the 5-hour session row in the tile and popup only for accounts with session, highlighting 80% and over", async () => {
-    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
-    const s2 = Math.floor(Date.now() / 1000) + 4 * 3600;
+  it("draws the 5-hour session row in the tile and popup only for accounts with session, coloured by 30-minute pace thresholds (#2385)", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Elapsed ~1h15m (remaining 3h45m) -> slot 2 (redOver 20%, green <= 10%, orange 11..20%, red 21%+)
+    const s1h15 = nowSec + 3 * 3600 + 45 * 60;
+    // Elapsed ~15m (remaining 4h45m) -> slot 0 (redOver 10%, green 1..10%, red 11%+)
+    const s15m = nowSec + 4 * 3600 + 45 * 60;
     await start({
       ai_usage_all: usageAll(
         [
-          account({ accountUuid: "u1", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 85, resetsAt: s1 } }),
-          account({ accountUuid: "u2", profiles: ["side"], usedPercent: 24, resetsAt: r2, session: { usedPercent: 32, resetsAt: s2 } }),
-          account({ accountUuid: "u3", profiles: ["none"], usedPercent: 10, resetsAt: r3, session: null }),
+          account({ accountUuid: "u1", profiles: ["work"], usedPercent: 13, resetsAt: r1, session: { usedPercent: 21, resetsAt: s1h15 } }),
+          account({ accountUuid: "u2", profiles: ["side"], usedPercent: 24, resetsAt: r2, session: { usedPercent: 15, resetsAt: s1h15 } }),
+          account({ accountUuid: "u3", profiles: ["ok"], usedPercent: 10, resetsAt: r3, session: { usedPercent: 10, resetsAt: s15m } }),
           account({ accountUuid: "u4", profiles: ["zero"], usedPercent: 40, resetsAt: r3, session: { usedPercent: 0, resetsAt: null } }),
+          account({ accountUuid: "u5", profiles: ["none"], usedPercent: 10, resetsAt: r3, session: null }),
         ],
         { usedPercent: 46, resetsAt: r4, machines: ["Studio"] },
       ),
     });
-    await waitForCount(".ai-tile", 5);
-    await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4");
-    const subsOf = async () => (await lines()).map((t) => [t.key, t.subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])]);
+    await waitForCount(".ai-tile", 6);
+    await openAccounts("claude:u1", "claude:u2", "claude:u3", "claude:u4", "claude:u5");
+    const levelClass = (classes: string[]) => classes.find((c) => c.startsWith("ai-level-")) ?? null;
+    const subsOf = async () => (await lines()).map((t) => [t.key, t.subs.map((x) => [x.label, x.when, x.pct, levelClass(x.pctClasses)])]);
     expect(await subsOf()).toEqual([
-      ["claude:u1", [["Week", formatLocal(r1), "13%", false], ["5hour", formatLocalTime(s1), "85%", true]]],
-      ["claude:u2", [["Week", formatLocal(r2), "24%", false], ["5hour", formatLocalTime(s2), "32%", false]]],
-      ["claude:u3", [["Week", formatLocal(r3), "10%", false]]],
-      ["claude:u4", [["Week", formatLocal(r3), "40%", false], ["5hour", "", "0%", false]]],
+      ["claude:u1", [["Week", formatLocal(r1), "13%", null], ["5hour", formatLocalTime(s1h15), "21%", "ai-level-out"]]],
+      ["claude:u2", [["Week", formatLocal(r2), "24%", null], ["5hour", formatLocalTime(s1h15), "15%", "ai-level-low"]]],
+      ["claude:u3", [["Week", formatLocal(r3), "10%", null], ["5hour", formatLocalTime(s15m), "10%", "ai-level-cutting"]]],
+      ["claude:u4", [["Week", formatLocal(r3), "40%", null], ["5hour", "", "0%", "ai-level-intact"]]],
+      ["claude:u5", [["Week", formatLocal(r3), "10%", null]]],
       ["antigravity", []],
     ]);
 
     await tileOf("claude:u1").click();
     expect(await popupRows()).toEqual([
-      ["5hour", `85%${formatLocalTime(s1)} まで`],
+      ["5hour", `21%${formatLocalTime(s1h15)} まで`],
       ["Week", "13%"],
       ["Limit", formatLocal(r1)],
       ["プロファイル", "work"],
       ["PC", "my-mac"],
     ]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual(["85%"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.ai-level-out")].map((n) => n.textContent))).toEqual(["21%"]);
 
     await tileOf("claude:u2").click();
     expect(await popupRows()).toEqual([
-      ["5hour", `32%${formatLocalTime(s2)} まで`],
+      ["5hour", `15%${formatLocalTime(s1h15)} まで`],
       ["Week", "24%"],
       ["Limit", formatLocal(r2)],
       ["プロファイル", "side"],
       ["PC", "my-mac"],
     ]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.hot")].map((n) => n.textContent))).toEqual([]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.ai-level-low")].map((n) => n.textContent))).toEqual(["15%"]);
 
     await tileOf("claude:u3").click();
-    expect(await popupRows()).toEqual([
-      ["Week", "10%"],
-      ["Limit", formatLocal(r3)],
-      ["プロファイル", "none"],
-      ["PC", "my-mac"],
-    ]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.ai-level-cutting")].map((n) => n.textContent))).toEqual(["10%"]);
 
     await tileOf("claude:u4").click();
     expect(await popupRows()).toEqual([
@@ -1224,6 +1233,15 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["Week", "40%"],
       ["Limit", formatLocal(r3)],
       ["プロファイル", "zero"],
+      ["PC", "my-mac"],
+    ]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#account-popup .popup-kv-val b.ai-level-intact")].map((n) => n.textContent))).toEqual(["0%"]);
+
+    await tileOf("claude:u5").click();
+    expect(await popupRows()).toEqual([
+      ["Week", "10%"],
+      ["Limit", formatLocal(r3)],
+      ["プロファイル", "none"],
       ["PC", "my-mac"],
     ]);
   });
@@ -1302,7 +1320,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         "claude:u1",
         [
           { label: "Week", when: formatLocal(r1), pct: "12%", pctClasses: ["ai-pct"] },
-          { label: "5hour", when: formatLocalTime(s1), pct: "30%", pctClasses: ["ai-pct"] },
+          { label: "5hour", when: formatLocalTime(s1), pct: "30%", pctClasses: ["ai-pct", "ai-level-cutting"] },
         ],
       ],
       [
@@ -1340,7 +1358,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ["PC", "my-mac"],
     ]);
     expect(await popupLevelVals()).toEqual([
-      ["5hour", "30%", []],
+      ["5hour", "30%", ["ai-level-cutting"]],
       ["Today", "12%", ["ai-level-intact"]],
       ["Week", "12%", []],
     ]);
@@ -1445,6 +1463,6 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 1);
     expect((await lines()).map((t) => [t.key, t.hot])).toEqual([["antigravity", true]]);
     await openAccounts("antigravity");
-    expect((await lines())[0].subs.map((x) => [x.label, x.pctClasses.includes("hot")])).toEqual([["Week", false], ["5hour", true]]);
+    expect((await lines())[0].subs.map((x) => [x.label, x.pctClasses.includes("ai-level-out")])).toEqual([["Week", false], ["5hour", true]]);
   });
 });
