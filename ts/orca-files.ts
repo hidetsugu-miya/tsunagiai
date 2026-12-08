@@ -3,12 +3,13 @@ import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaDeleted } from "./bindings/OrcaDeleted";
 import type { OrcaDir } from "./bindings/OrcaDir";
 import type { OrcaFileEntry } from "./bindings/OrcaFileEntry";
+import type { OrcaFilesAll } from "./bindings/OrcaFilesAll";
 import type { OrcaGitChange } from "./bindings/OrcaGitChange";
 import type { OrcaGitMark } from "./bindings/OrcaGitMark";
 import type { OrcaGitWorktree } from "./bindings/OrcaGitWorktree";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete, confirmDeleteMany, confirmRevert } from "./hint.js";
-import { CHEVRON_SVG, COPY_PATH_SVG, DELETE_SVG, DIFF_SVG, DOWNLOAD_SVG, FILE_SVG, FOLDER_SVG, MINUS_CIRCLE_SVG, MOVE_SVG, OPEN_SVG, PLUS_SVG, RETURN_SVG } from "./icons.js";
+import { CHEVRON_SVG, CLOSE_SVG, COPY_PATH_SVG, DELETE_SVG, DIFF_SVG, DOWNLOAD_SVG, FILE_SVG, FOLDER_SVG, MINUS_CIRCLE_SVG, MOVE_SVG, OPEN_SVG, PLUS_SVG, RETURN_SVG, SEARCH_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
 import { closeBranchDialog, openBranchDialog } from "./orca-branch.js";
@@ -109,6 +110,11 @@ let onModesChange: (modes: Set<FilesMode>) => void = () => {};
 // The heading as it is drawn (the label and the branch), so that the branch button stays while the list under it is open.
 let drawnTitle = "";
 let opened = new Set<string>();
+let searchOpen = false;
+let searchQuery = "";
+let allFilesCache: OrcaFilesAll | null = null;
+let allFilesBusy = false;
+let allFilesQueued = false;
 
 export type FilesMode = "files" | "history" | "server" | "jira";
 
@@ -203,7 +209,86 @@ function syncModes() {
   syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
   drawDrop();
   drawTitle();
+  syncSearchControls();
   if (isModeOpen("files") && context !== null && !listings.has("")) void readDir("");
+}
+
+function syncSearchControls() {
+  const hasCtx = context !== null;
+  const topBtn = $("orca-files-search-btn");
+  const bottomBtn = $("orca-files-bottom-search-btn");
+  topBtn.hidden = !(topMode === "files" && hasCtx);
+  bottomBtn.hidden = !(bottomMode === "files" && hasCtx);
+  topBtn.setAttribute("aria-pressed", String(searchOpen));
+  bottomBtn.setAttribute("aria-pressed", String(searchOpen));
+  $("orca-files-search-wrap").hidden = !(searchOpen && hasCtx);
+  $("orca-files-search-clear").hidden = searchQuery.length === 0;
+}
+
+async function fetchAllFiles(quiet: boolean) {
+  const here = context;
+  if (here === null || allFilesBusy) return;
+  const mine = generation;
+  allFilesBusy = true;
+  allFilesQueued = false;
+  version++;
+  drawSoon();
+  try {
+    const result = await invoke("orca_files_all", { path: here.path, environment: here.target });
+    if (mine !== generation) return;
+    allFilesCache = result;
+  } catch (e) {
+    if (mine !== generation) return;
+    if (!quiet) showFailure("orca-files", e);
+  } finally {
+    if (mine === generation) {
+      allFilesBusy = false;
+      version++;
+      drawSoon();
+      if (allFilesQueued && searchOpen && isModeOpen("files")) {
+        allFilesQueued = false;
+        void fetchAllFiles(true);
+      }
+    }
+  }
+}
+
+function invalidateAllFiles(quiet = true) {
+  if (allFilesBusy) {
+    if (searchOpen) allFilesQueued = true;
+    else allFilesCache = null;
+    return;
+  }
+  if (searchOpen && isModeOpen("files") && context !== null) {
+    void fetchAllFiles(quiet);
+  } else {
+    allFilesCache = null;
+  }
+}
+
+function openSearch() {
+  if (context === null) return;
+  searchOpen = true;
+  syncSearchControls();
+  if (allFilesCache === null && !allFilesBusy) void fetchAllFiles(false);
+  version++;
+  draw();
+  $<HTMLInputElement>("orca-files-search").focus();
+}
+
+function closeSearch() {
+  if (!searchOpen && searchQuery === "") return;
+  searchOpen = false;
+  searchQuery = "";
+  $<HTMLInputElement>("orca-files-search").value = "";
+  syncSearchControls();
+  version++;
+  draw();
+}
+
+function toggleSearch() {
+  if (searchOpen) closeSearch();
+  else openSearch();
 }
 
 function contextOfMode(m: ProjectMode): FilesContext | null {
@@ -232,6 +317,13 @@ function applyFileContext(next: FilesContext | null) {
     renaming = null;
     selected.clear();
     anchor = null;
+    searchOpen = false;
+    searchQuery = "";
+    const searchInput = document.getElementById("orca-files-search") as HTMLInputElement | null;
+    if (searchInput !== null) searchInput.value = "";
+    allFilesCache = null;
+    allFilesBusy = false;
+    allFilesQueued = false;
     version++;
     closeBranchDialog();
   }
@@ -446,6 +538,7 @@ export function refreshFiles(clock = false) {
     else refreshHistory();
   }
   if (isModeOpen("files") && ![...listings.values()].some((l) => l.busy)) void reload(clock, clock);
+  if (isModeOpen("files") && !clock) invalidateAllFiles(true);
 }
 
 export const treeWatch = () => (isModeOpen("files") && context !== null ? { target: context.target, path: context.path } : null);
@@ -472,6 +565,7 @@ function readAbove(relative: string) {
 // Only the folders that hold a changed path or lie above it are read, so that the mark of a folder row (A-39) follows a file deep in it.
 export function rereadTree(relatives: string[] | null) {
   if (treeWatch() === null) return;
+  invalidateAllFiles(true);
   const dirs = relatives === null ? null : [...new Set(relatives.flatMap(readAbove))];
   const read = dirs === null ? [...listings.keys()] : dirs;
   if (read.some((dir) => listings.get(dir)?.busy)) treeAgain = true;
@@ -545,6 +639,7 @@ async function submitCreate() {
       version++;
     }
     await readDir(field.dir);
+    invalidateAllFiles(true);
     draw();
     if (!field.folder && mine === generation) openFile(relative, context ?? undefined);
   } catch (e) {
@@ -643,7 +738,10 @@ async function move(here: FilesContext, from: string, to: string, folder: boolea
     }
   };
   await Promise.all(Array.from({ length: Math.min(queue.length, reads(here)) }, worker));
-  if (mine === generation && pending.length > 0) void markChanges(here, mine, pending);
+  if (mine === generation) {
+    invalidateAllFiles(true);
+    if (pending.length > 0) void markChanges(here, mine, pending);
+  }
 }
 
 function startRename(relative: string, folder: boolean) {
@@ -963,6 +1061,7 @@ async function putDropped(dir: string, read: Promise<Dropped>) {
     dropBusy = false;
     if (mine === generation) {
       dropping = null;
+      invalidateAllFiles(true);
       version++;
       draw();
       drawDrop();
@@ -1011,7 +1110,10 @@ async function remove(here: FilesContext, entries: OrcaDeleteEntry[]) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(queue.length, reads(here)) }, worker));
-  if (mine === generation && pending.length > 0) void markChanges(here, mine, pending);
+  if (mine === generation) {
+    if (answer.deleted.length > 0) invalidateAllFiles(true);
+    if (pending.length > 0) void markChanges(here, mine, pending);
+  }
 }
 
 // The files are read again whatever the answer was: a call that failed after another went through leaves what the first did, and the marks and the entries of the tree change with the write (a new file that is put back is gone).
@@ -1022,7 +1124,10 @@ async function gitWrite(write: () => Promise<null>) {
   } catch (e) {
     if (mine === generation) showFailure("orca-files", e);
   }
-  if (mine === generation) void reload();
+  if (mine === generation) {
+    void reload();
+    invalidateAllFiles(true);
+  }
 }
 
 const drawnRows = () => [...$("orca-files-tree").querySelectorAll<HTMLElement>(".orca-file")].map((e) => ({ path: e.dataset.path ?? "", folder: e.dataset.kind === "dir" }));
@@ -1114,7 +1219,24 @@ function openRootMenu(e: MouseEvent) {
   openMenu($("orca-files-tree"), createItems(""), { at: { x: e.clientX, y: e.clientY } });
 }
 
-function row(entry: OrcaFileEntry, depth: number) {
+function highlightedName(text: string, lq: string): HTMLElement {
+  const span = tag("span", "orca-file-name");
+  const lower = text.toLowerCase();
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = lower.indexOf(lq, pos);
+    if (idx === -1) {
+      span.append(document.createTextNode(text.slice(pos)));
+      break;
+    }
+    if (idx > pos) span.append(document.createTextNode(text.slice(pos, idx)));
+    span.append(tag("mark", "", text.slice(idx, idx + lq.length)));
+    pos = idx + lq.length;
+  }
+  return span;
+}
+
+function row(entry: OrcaFileEntry, depth: number, highlight?: string) {
   const button = tag("button", "orca-file");
   button.type = "button";
   button.dataset.path = entry.path;
@@ -1123,7 +1245,7 @@ function row(entry: OrcaFileEntry, depth: number) {
   button.style.setProperty("--depth", String(depth));
   if (entry.isDirectory && dropDir === entry.path) button.dataset.drop = "true";
   button.onpointerdown = (e) => startDrag(e, entry);
-  const name = tag("span", "orca-file-name", entry.name);
+  const name = highlight === undefined ? tag("span", "orca-file-name", entry.name) : highlightedName(entry.name, highlight);
   button.dataset.selected = String(selected.has(entry.path));
   button.oncontextmenu = (e) => {
     e.preventDefault();
@@ -1139,11 +1261,11 @@ function row(entry: OrcaFileEntry, depth: number) {
   button.onclick = (e) => {
     button.focus({ preventScroll: true });
     select(entry, e);
-    if (entry.isDirectory && !e.metaKey && !e.ctrlKey && !e.shiftKey) toggleDir(entry.path);
+    if (entry.isDirectory && highlight === undefined && !e.metaKey && !e.ctrlKey && !e.shiftKey) toggleDir(entry.path);
   };
   const mark = tag("span", "orca-file-mark");
   if (entry.isDirectory) {
-    const open = expanded.has(entry.path);
+    const open = highlight !== undefined || expanded.has(entry.path);
     button.setAttribute("aria-expanded", String(open));
     mark.innerHTML = CHEVRON_SVG;
     button.append(mark, icon(FOLDER_SVG));
@@ -1210,6 +1332,56 @@ function rows(dir: string, depth: number): HTMLElement[] {
   return nodes;
 }
 
+function filteredRows(lq: string): HTMLElement[] {
+  if (allFilesCache === null) {
+    if (!allFilesBusy) return [];
+    const loading = tag("div", "pending");
+    loading.append(tag("span", "spin"), tag("span", "sp", "読み込んでいます…"));
+    return [loading];
+  }
+  const byPath = new Map<string, OrcaFileEntry>();
+  for (const entry of allFilesCache.entries) byPath.set(entry.path, entry);
+  const kept = new Set<string>();
+  for (const entry of allFilesCache.entries) {
+    if (!entry.path.toLowerCase().includes(lq)) continue;
+    kept.add(entry.path);
+    for (let p = parentOf(entry.path); p !== ""; p = parentOf(p)) {
+      if (kept.has(p)) break;
+      kept.add(p);
+    }
+  }
+  if (kept.size === 0) return [note("一致する項目がありません", 0)];
+  const dirsByParent = new Map<string, OrcaFileEntry[]>();
+  const filesByParent = new Map<string, OrcaFileEntry[]>();
+  const add = (entry: OrcaFileEntry) => {
+    const bucket = entry.isDirectory ? dirsByParent : filesByParent;
+    const parent = parentOf(entry.path);
+    const list = bucket.get(parent);
+    if (list) list.push(entry);
+    else bucket.set(parent, [entry]);
+  };
+  for (const entry of allFilesCache.entries) {
+    if (kept.has(entry.path)) add(entry);
+  }
+  for (const path of kept) {
+    if (!byPath.has(path)) {
+      add({ name: path.slice(path.lastIndexOf("/") + 1), path, isDirectory: true, ignored: false, icon: null });
+    }
+  }
+  const nodes: HTMLElement[] = [];
+  const walk = (dir: string, depth: number) => {
+    for (const entry of dirsByParent.get(dir) ?? []) {
+      nodes.push(row(entry, depth, lq));
+      walk(entry.path, depth + 1);
+    }
+    for (const entry of filesByParent.get(dir) ?? []) {
+      nodes.push(row(entry, depth, lq));
+    }
+  };
+  walk("", 0);
+  return nodes;
+}
+
 function openBranches(anchor: Element, slotMode: ProjectMode = "files") {
   const here = contextOfMode(slotMode);
   if (here === null || here.branch === null) return;
@@ -1218,7 +1390,10 @@ function openBranches(anchor: Element, slotMode: ProjectMode = "files") {
     { target: here.target, path: here.path, repo: here.project, branch: here.branch },
     (branch) => {
       switchedTo = branch;
-      if (context !== null && context.target === here.target && context.path === here.path) void reload();
+      if (context !== null && context.target === here.target && context.path === here.path) {
+        void reload();
+        invalidateAllFiles(true);
+      }
       const hist = contextOfMode("history");
       if (hist !== null && hist.target === here.target && hist.path === here.path) reloadHistory();
       branchSwitched(here, branch);
@@ -1291,17 +1466,20 @@ function drawTitle() {
 }
 
 function draw() {
-  const key = JSON.stringify([shown, context, version, [...opened]]);
+  const key = JSON.stringify([shown, context, version, [...opened], searchOpen, searchQuery]);
   if (key === drawn) return;
   drawn = key;
   drawTitle();
+  syncSearchControls();
   const tree = $("orca-files-tree");
   const top = tree.scrollTop;
   const focused = (document.activeElement as HTMLElement | null)?.dataset?.path;
   const field = document.activeElement;
   const typing: [number, number] | null = field instanceof HTMLInputElement && field.classList.contains("orca-file-input") ? [field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length] : null;
+  const trimmed = searchQuery.trim();
+  const nextRows = context === null ? [] : searchOpen && trimmed.length > 0 ? filteredRows(trimmed.toLowerCase()) : rows("", 0);
   redrawing = true;
-  tree.replaceChildren(...(context === null ? [] : rows("", 0)));
+  tree.replaceChildren(...nextRows);
   redrawing = false;
   tree.scrollTop = top;
   const present = new Set(drawnRows().map((r) => r.path));
@@ -1339,6 +1517,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>, options:
   switchedTo = null;
   if (own || !shown) return;
   if (![...listings.values()].some((l) => l.busy)) void reload(true);
+  invalidateAllFiles(true);
   refreshHistory();
   branchMoved();
 }
@@ -1358,6 +1537,35 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
   refreshJira = on.refreshJira ?? (() => {});
   onModesChange = on.onModesChange ?? (() => {});
   initHistory({ open: (relative, commit) => openCommitDiff(relative, commit, contextOfMode("history") ?? undefined) });
+  $("orca-files-search-btn").innerHTML = SEARCH_SVG;
+  $("orca-files-bottom-search-btn").innerHTML = SEARCH_SVG;
+  $("orca-files-search-icon").innerHTML = SEARCH_SVG;
+  $("orca-files-search-clear").innerHTML = CLOSE_SVG;
+  $("orca-files-search-btn").onclick = toggleSearch;
+  $("orca-files-bottom-search-btn").onclick = toggleSearch;
+  const searchInput = $<HTMLInputElement>("orca-files-search");
+  searchInput.oninput = () => {
+    searchQuery = searchInput.value;
+    syncSearchControls();
+    version++;
+    draw();
+  };
+  searchInput.onkeydown = (e) => {
+    if (composing(e)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearch();
+    }
+  };
+  $("orca-files-search-clear").onclick = () => {
+    searchQuery = "";
+    searchInput.value = "";
+    syncSearchControls();
+    version++;
+    draw();
+    searchInput.focus();
+  };
   $("orca-files-tree").oncontextmenu = openRootMenu;
   $("orca-files-tree").onkeydown = deleteKey;
   listenForDrops($("orca-files-tree"), DROP_FILES, {

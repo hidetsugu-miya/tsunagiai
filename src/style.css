@@ -1459,6 +1459,16 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 #orca-files-title, .orca-files-title { flex: 1; min-width: 0; display: flex; align-items: center; margin: 0; overflow: hidden; white-space: nowrap; font-size: calc(12px * var(--fs)); font-weight: 600; }
 /* The name before the branch shrinks first, so that the branch button keeps a part of its text to press when the pane is narrow. */
 #orca-files-title > span, .orca-files-title > span { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.orca-files-search-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+.orca-files-search-btn svg { width: 14px; height: 14px; }
+.orca-files-search-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
+#orca-files-search-wrap { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; box-sizing: border-box; margin: 6px 6px 2px; padding: 0 4px 0 8px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); color: var(--muted); }
+#orca-files-search-wrap:focus-within { border-color: var(--accent); }
+#orca-files-search-icon { flex: none; display: inline-flex; align-items: center; }
+#orca-files-search-icon svg { width: 13px; height: 13px; }
+#orca-files-search { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: calc(12.5px * var(--fs)); color: var(--ink); }
+#orca-files-search-clear { flex: none; width: 20px; height: 20px; color: var(--ink-soft); }
+#orca-files-search-clear svg { width: 12px; height: 12px; }
 .orca-files-proj { flex: 0 2 auto; min-width: 0; max-width: 65%; height: calc(22px * var(--fs)); box-sizing: border-box; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: inherit; font: inherit; font-weight: inherit; cursor: pointer; }
 .orca-files-proj:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 .orca-files-sep { flex: none; }
@@ -1502,6 +1512,8 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-file-ic svg { width: 14px; height: 14px; stroke-width: 1.8; }
 .orca-file-ic img { width: 14px; height: 14px; pointer-events: none; }
 .orca-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.orca-file-name mark { background: var(--soft); color: var(--accent-text); font-weight: 600; border-radius: 2px; padding: 0 1px; }
+.orca-file[data-selected="true"] .orca-file-name mark { background: var(--scrim-white); color: var(--accent-text); }
 .orca-file[data-ignored="true"] { opacity: .55; }
 .orca-file[data-ignored="true"] .orca-file-name { font-style: italic; }
 .orca-file[data-open="true"] { background: var(--soft); color: var(--accent); }

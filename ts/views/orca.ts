@@ -3,16 +3,23 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
         <div id="orca-files-top" class="orca-files-slot" hidden>
           <header id="orca-files-head" class="orca-files-head">
             <h2 id="orca-files-title" class="orca-files-title"></h2>
+            <button id="orca-files-search-btn" class="icon-btn orca-files-search-btn" type="button" aria-label="ファイルを検索" aria-pressed="false" hidden></button>
           </header>
         </div>
         <div id="orca-files-vsplit" class="split-bar" role="separator" aria-orientation="horizontal" aria-label="ツール欄の上下の割合" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" hidden><span></span></div>
         <div id="orca-files-bottom" class="orca-files-slot" hidden>
           <header id="orca-files-bottom-head" class="orca-files-head">
             <h2 id="orca-files-bottom-title" class="orca-files-title"></h2>
+            <button id="orca-files-bottom-search-btn" class="icon-btn orca-files-search-btn" type="button" aria-label="ファイルを検索" aria-pressed="false" hidden></button>
           </header>
         </div>
         <div id="orca-files-pool" hidden>
         <div id="orca-files-panel" class="orca-files-panel">
+        <div id="orca-files-search-wrap" hidden>
+          <span id="orca-files-search-icon" aria-hidden="true"></span>
+          <input id="orca-files-search" type="text" aria-label="ファイル・フォルダを検索" autocomplete="off" spellcheck="false">
+          <button id="orca-files-search-clear" class="icon-btn" type="button" aria-label="検索をクリア" hidden></button>
+        </div>
         <div id="orca-drop" role="status" hidden>
           <div class="orca-drop-text"><span id="orca-drop-label"></span><span id="orca-drop-count"></span></div>
           <div class="orca-drop-bar"><i id="orca-drop-fill"></i></div>

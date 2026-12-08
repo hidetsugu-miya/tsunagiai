@@ -1,6 +1,7 @@
 
 import type { MarkdownPatchResult } from "../../ts/bindings/MarkdownPatchResult";
 import type { OrcaDeleted } from "../../ts/bindings/OrcaDeleted";
+import type { OrcaFilesAll } from "../../ts/bindings/OrcaFilesAll";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import { callsOf, copiedTexts, count, fontSettings, holds, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, rejects, release, settle, stubClipboard, textsOf, timers, waitForCalls, waitForCard, waitForCount, CARDS, CARD } from "../support";
 import { blurEditor, charBoxes, claudeTab, CONTENT, editorText, filesToggle, openOrca, orcaOverview, pickItem, pressEnter, pressFold, pressTab, pressUnfold, sample, selectedTab, selectProject, setCaret, setText, studio, tabOf, tabTitles, typeIn, waitForText, worktrees, dirOf, doublePress, fileChange as change, fileDirtyMarks as dirtyMarks, fileNames as names, filePaneLayout as layout, filePaneNode as pane, fileRoot as root, fileRootIgnored as rootIgnored, fileRow as row, fileSaved as saved, fileStateText as stateText, fileText as text, focusBack, HERE, openOrcaA as openA, openOrcaFiles as openFiles, openOrcaFileWith as openFileWith, historyFixtures, modeButton, openMarkdown, paneMode, parts, patched, rich, rightClickRow, rightClickTab, startMarkdown } from "../orca-support";
@@ -1289,9 +1290,10 @@ describe("orca: files and editor (A-18)", () => {
     await openFiles(historyFixtures());
     await waitForCount("#orca-files-tree .orca-file", 4);
     await expect($("#orca-files-title")).toBeDisplayed();
-    expect(await count("#orca-files-head button:not(.orca-branch-btn)")).toBe(0);
+    expect(await count("#orca-files-head button:not(.orca-branch-btn):not(.orca-files-search-btn)")).toBe(0);
     expect(await count("#orca-files-reload")).toBe(0);
     await paneMode("履歴").click();
+    await expect($("#orca-files-search-btn")).not.toBeDisplayed();
     expect(await count("#orca-files-reload")).toBe(0);
   });
 
@@ -3020,6 +3022,132 @@ describe("orca: files and editor (A-18)", () => {
     expect(await waitForCalls(move)).toEqual([{ path: HERE, from: "src", to: "target/src", environment: null }]);
     await expect($(".orca-edit-path")).toHaveText("target/src/main.rs");
     expect(await tabTitles()).toEqual(["Write the docs", "main.rs"]);
+  });
+
+  const allFiles = (items: [string, boolean][]): OrcaFilesAll => ({
+    entries: items.map(([path, isDirectory]) => ({
+      name: path.slice(path.lastIndexOf("/") + 1),
+      path,
+      isDirectory,
+      ignored: false,
+      icon: isDirectory ? null : path.endsWith(".rs") ? "rust" : null,
+    })),
+    truncated: false,
+  });
+
+  const sampleAll = (): OrcaFilesAll =>
+    allFiles([
+      ["src", true],
+      ["src/lib", true],
+      ["a.rs", false],
+      ["src/lib/util.rs", false],
+      ["src/main.rs", false],
+    ]);
+
+  const setSearch = (value: string) =>
+    browser.execute((text) => {
+      const input = document.getElementById("orca-files-search") as HTMLInputElement;
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, value);
+
+  it("shows the search toggle button only in files mode and toggles the search bar", async () => {
+    await openFiles(historyFixtures());
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await expect($("#orca-files-search-btn")).toBeDisplayed();
+    await expect($("#orca-files-search-btn")).toHaveAttribute("aria-pressed", "false");
+    await expect($("#orca-files-search-wrap")).not.toBeDisplayed();
+    await $("#orca-files-search-btn").click();
+    await expect($("#orca-files-search-btn")).toHaveAttribute("aria-pressed", "true");
+    await expect($("#orca-files-search-wrap")).toBeDisplayed();
+    await expect($("#orca-files-search")).not.toHaveAttribute("placeholder");
+    await $("#orca-files-search-btn").click();
+    await expect($("#orca-files-search-btn")).toHaveAttribute("aria-pressed", "false");
+    await expect($("#orca-files-search-wrap")).not.toBeDisplayed();
+    await paneMode("履歴").click();
+    await expect($("#orca-files-search-btn")).not.toBeDisplayed();
+  });
+
+  it("fetches and caches orca_files_all, filters into an expanded tree with highlights, and shows an empty note", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    const all = await mock("orca_files_all", sampleAll());
+    await $("#orca-files-search-btn").click();
+    expect(await waitForCalls(all)).toEqual([{ path: HERE, environment: null }]);
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    expect(await names()).toEqual(["src", "lib", "util.rs"]);
+    await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+    await expect(row("src/lib")).toHaveAttribute("aria-expanded", "true");
+    const marks = await textsOf('#orca-files-tree .orca-file[data-path="src/lib/util.rs"] .orca-file-name mark');
+    expect(marks).toEqual(["util"]);
+    await setSearch("does-not-exist");
+    await expect($("#orca-files-tree .orca-file-note")).toHaveText("一致する項目がありません");
+    await $("#orca-files-search-btn").click();
+    await $("#orca-files-search-btn").click();
+    await settle();
+    expect(await callsOf(all)).toHaveLength(1);
+  });
+
+  it("opens a matched file in the editor on double-click", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await mocks({
+      orca_files_all: sampleAll(),
+      orca_file_read: text("pub fn util() {}\n", "sig-u"),
+    });
+    await $("#orca-files-search-btn").click();
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    await doublePress("src/lib/util.rs");
+    await waitForText("pub fn util() {}\n");
+    await expect($(".orca-edit-path")).toHaveText("src/lib/util.rs");
+  });
+
+  it("restores the normal tree and preserves expanded folders on clear button and Escape", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await mocks({
+      orca_files_list: dirOf("src", [["lib", true], ["main.rs", false]]),
+      orca_files_all: sampleAll(),
+    });
+    await row("src").click();
+    await waitForCount("#orca-files-tree .orca-file", 6);
+    await $("#orca-files-search-btn").click();
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    await expect($("#orca-files-search-clear")).toBeDisplayed();
+    await $("#orca-files-search-clear").click();
+    await expect($("#orca-files-search-clear")).not.toBeDisplayed();
+    await expect($("#orca-files-search-wrap")).toBeDisplayed();
+    await waitForCount("#orca-files-tree .orca-file", 6);
+    await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    await browser.execute(() => {
+      document.getElementById("orca-files-search")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await expect($("#orca-files-search-wrap")).not.toBeDisplayed();
+    await expect($("#orca-files-search-btn")).toHaveAttribute("aria-pressed", "false");
+    await waitForCount("#orca-files-tree .orca-file", 6);
+    await expect(row("src")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("resets search state and cache when switching projects", async () => {
+    await openFiles();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    const all = await mock("orca_files_all", sampleAll());
+    await $("#orca-files-search-btn").click();
+    expect(await waitForCalls(all)).toEqual([{ path: HERE, environment: null }]);
+    await setSearch("util");
+    await waitForCount("#orca-files-tree .orca-file", 3);
+    await selectProject("example-api");
+    await expect($("#orca-files-search-wrap")).not.toBeDisplayed();
+    await expect($("#orca-files-search-btn")).toHaveAttribute("aria-pressed", "false");
+    expect(await browser.execute(() => (document.getElementById("orca-files-search") as HTMLInputElement).value)).toBe("");
+    await $("#orca-files-search-btn").click();
+    const calls = await waitForCalls(all, 2);
+    expect(calls[1]).toEqual({ path: "/work/example-api", environment: null });
   });
 
 });
