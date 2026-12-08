@@ -50,6 +50,8 @@ const AUTOSAVE_STEP: u32 = 100;
 const AUTOSAVE_DEFAULT: u32 = 1000;
 /// Orca's page limit of `files.readDir`.
 pub const LIST_LIMIT: usize = 5000;
+/// Maximum number of files asked from `files.listAll` for file search.
+pub const ALL_FILES_LIMIT: usize = 20_000;
 /// The most paths one `git.checkIgnored` takes.
 const IGNORE_CHUNK: usize = 2000;
 /// The most bytes of a file the editor opens or saves. Orca reads 512 KiB at most, and a larger frame closes the WebSocket of a paired server (it takes 1 MiB), so a text is kept well under both.
@@ -135,6 +137,16 @@ pub struct OrcaGitChange {
 pub struct OrcaDir {
     pub entries: Vec<OrcaFileEntry>,
     pub total: u32,
+}
+
+/// All non-ignored files and their ancestor directories of a worktree, for file search (A-18).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaFilesAll {
+    pub entries: Vec<OrcaFileEntry>,
+    pub truncated: bool,
 }
 
 /// It comes from the page, so what is deleted is what `delete_plan` makes of the list.
@@ -626,6 +638,77 @@ fn reason(error: CallError) -> String {
     } else {
         error.shown
     }
+}
+
+/// Parses `files.listAll` (an array of relative file paths), deriving ancestor directories in Rust.
+pub fn parse_all_files(value: &Value, limit: usize) -> Result<OrcaFilesAll, String> {
+    let list = value.as_array().ok_or(NOT_LISTED)?;
+    let truncated = limit > 0 && list.len() >= limit;
+    let mut files: HashSet<&str> = HashSet::new();
+    let mut dirs: HashSet<&str> = HashSet::new();
+    for item in list.iter().take(limit) {
+        let Some(path) = item.as_str() else {
+            continue;
+        };
+        if check_written(path, false).is_err() {
+            continue;
+        }
+        if files.insert(path) {
+            let mut at = path;
+            while let Some(i) = at.rfind('/') {
+                at = &at[..i];
+                if !dirs.insert(at) {
+                    break;
+                }
+            }
+        }
+    }
+    let mut entries = Vec::with_capacity(files.len() + dirs.len());
+    for path in dirs {
+        if files.contains(path) {
+            continue;
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        entries.push(OrcaFileEntry {
+            name: name.to_owned(),
+            path: path.to_owned(),
+            is_directory: true,
+            ignored: false,
+            icon: None,
+        });
+    }
+    for path in files {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        entries.push(OrcaFileEntry {
+            name: name.to_owned(),
+            path: path.to_owned(),
+            is_directory: false,
+            ignored: false,
+            icon: file_icon(name),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_directory
+            .cmp(&a.is_directory)
+            .then_with(|| natural_cmp(&a.path, &b.path))
+    });
+    Ok(OrcaFilesAll { entries, truncated })
+}
+
+/// Lists all non-ignored files and their parent folders of a worktree via `files.listAll`.
+pub async fn list_all(rpc: &mut impl Rpc, path: &str) -> Result<OrcaFilesAll, String> {
+    let answer = rpc
+        .call(
+            "files.listAll",
+            worktree_params(
+                path,
+                None,
+                json!({"includeIgnored": false, "maxResults": ALL_FILES_LIMIT}),
+            ),
+        )
+        .await
+        .map_err(reason)?;
+    parse_all_files(&answer, ALL_FILES_LIMIT)
 }
 
 /// `ignored` is whether git ignores the folder `dir` itself: what it holds is then ignored too, and every entry is marked so.
@@ -2187,6 +2270,19 @@ fn forgetting<T>(
         forget_worktree_host(path, environment);
     }
     result
+}
+
+#[tauri::command]
+pub async fn orca_files_all(
+    path: String,
+    environment: Option<String>,
+) -> Result<OrcaFilesAll, String> {
+    cached_host_of(&path, environment.as_deref()).await?;
+    let read = async {
+        let mut connection = Connection::open(environment.clone()).await?;
+        list_all(&mut connection, &path).await
+    };
+    forgetting(read.await, &path, environment.as_deref())
 }
 
 /// No entry is marked unless `ignored` says the folder `dir` is: `orca_files_ignored` answers that.
@@ -6416,5 +6512,188 @@ mod tests {
             assert!(check_environment(Some(bad)).is_err(), "{bad:?}");
         }
         assert!(check_environment(Some(&"a".repeat(MAX_REPO + 1))).is_err());
+    }
+
+    #[test]
+    fn parse_all_files_derives_parent_dirs_deduplicates_assigns_icons_and_sorts() {
+        let raw = json!([
+            "src/b/file10.ts",
+            "src/b/file2.ts",
+            "src/a/index.ts",
+            "src/a/index.ts",
+            "README.md"
+        ]);
+        let all = parse_all_files(&raw, 100).unwrap();
+        assert!(!all.truncated);
+        assert_eq!(
+            all.entries,
+            vec![
+                OrcaFileEntry {
+                    name: "src".into(),
+                    path: "src".into(),
+                    is_directory: true,
+                    ignored: false,
+                    icon: None,
+                },
+                OrcaFileEntry {
+                    name: "a".into(),
+                    path: "src/a".into(),
+                    is_directory: true,
+                    ignored: false,
+                    icon: None,
+                },
+                OrcaFileEntry {
+                    name: "b".into(),
+                    path: "src/b".into(),
+                    is_directory: true,
+                    ignored: false,
+                    icon: None,
+                },
+                OrcaFileEntry {
+                    name: "README.md".into(),
+                    path: "README.md".into(),
+                    is_directory: false,
+                    ignored: false,
+                    icon: file_icon("README.md"),
+                },
+                OrcaFileEntry {
+                    name: "index.ts".into(),
+                    path: "src/a/index.ts".into(),
+                    is_directory: false,
+                    ignored: false,
+                    icon: file_icon("index.ts"),
+                },
+                OrcaFileEntry {
+                    name: "file2.ts".into(),
+                    path: "src/b/file2.ts".into(),
+                    is_directory: false,
+                    ignored: false,
+                    icon: file_icon("file2.ts"),
+                },
+                OrcaFileEntry {
+                    name: "file10.ts".into(),
+                    path: "src/b/file10.ts".into(),
+                    is_directory: false,
+                    ignored: false,
+                    icon: file_icon("file10.ts"),
+                },
+            ]
+        );
+        assert!(all.entries[0..3].iter().all(|e| e.icon.is_none()));
+        assert!(all.entries[4].icon.is_some());
+    }
+
+    #[test]
+    fn parse_all_files_skips_invalid_paths_and_non_strings() {
+        let long = "a".repeat(MAX_PATH + 1);
+        let raw = json!([
+            123,
+            null,
+            {},
+            "",
+            ".",
+            "..",
+            "/etc/passwd",
+            "a/../b.ts",
+            "a/./b.ts",
+            "a//b.ts",
+            "a/b/",
+            "a\\b.ts",
+            "a\nb.ts",
+            "a\u{0}b.ts",
+            long,
+            "ok/file.rs"
+        ]);
+        let all = parse_all_files(&raw, 100).unwrap();
+        assert!(!all.truncated);
+        let paths: Vec<(&str, bool)> = all
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.is_directory))
+            .collect();
+        assert_eq!(paths, vec![("ok", true), ("ok/file.rs", false)]);
+    }
+
+    #[test]
+    fn parse_all_files_skips_dir_that_duplicates_file_path() {
+        let raw = json!(["a/b", "a/b/c.ts"]);
+        let all = parse_all_files(&raw, 100).unwrap();
+        let paths: Vec<(&str, bool)> = all
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.is_directory))
+            .collect();
+        assert_eq!(
+            paths,
+            vec![("a", true), ("a/b", false), ("a/b/c.ts", false)]
+        );
+    }
+
+    #[test]
+    fn parse_all_files_rejects_non_array() {
+        for bad in [json!({}), json!("a.ts"), json!(null), json!(42)] {
+            assert_eq!(parse_all_files(&bad, 100).unwrap_err(), NOT_LISTED);
+        }
+    }
+
+    #[test]
+    fn parse_all_files_marks_truncated_at_limit_and_caps_entries() {
+        let under = parse_all_files(&json!(["a.ts", "b.ts"]), 3).unwrap();
+        assert!(!under.truncated);
+        assert_eq!(under.entries.len(), 2);
+
+        let exact = parse_all_files(&json!(["a.ts", "b.ts", "c.ts"]), 3).unwrap();
+        assert!(exact.truncated);
+        assert_eq!(exact.entries.len(), 3);
+
+        let over = parse_all_files(&json!(["a.ts", "b.ts", "c.ts", "d.ts"]), 3).unwrap();
+        assert!(over.truncated);
+        let paths: Vec<&str> = over.entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, vec!["a.ts", "b.ts", "c.ts"]);
+
+        let zero = parse_all_files(&json!(["a.ts"]), 0).unwrap();
+        assert!(!zero.truncated);
+        assert!(zero.entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_all_calls_files_list_all_with_expected_params() {
+        let mut rpc = fake(vec![("files.listAll", Ok(json!(["src/main.rs"])))]);
+        let result = list_all(&mut rpc, "/work/repo").await.unwrap();
+        assert_eq!(rpc.calls.len(), 1);
+        assert_eq!(rpc.calls[0].0, "files.listAll");
+        assert_eq!(
+            rpc.calls[0].1,
+            json!({
+                "worktree": "path:/work/repo",
+                "includeIgnored": false,
+                "maxResults": ALL_FILES_LIMIT
+            })
+        );
+        assert!(!result.truncated);
+        let paths: Vec<(&str, bool)> = result
+            .entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.is_directory))
+            .collect();
+        assert_eq!(paths, vec![("src", true), ("src/main.rs", false)]);
+    }
+
+    #[tokio::test]
+    async fn list_all_maps_rpc_errors() {
+        let mut missing = fake(vec![(
+            "files.listAll",
+            Err(("raw error", "ENOENT: no such file")),
+        )]);
+        assert_eq!(
+            list_all(&mut missing, "/work/repo").await.unwrap_err(),
+            NOT_FOUND
+        );
+
+        let mut other = fake(vec![("files.listAll", Err(("接続できません", "timeout")))]);
+        assert_eq!(
+            list_all(&mut other, "/work/repo").await.unwrap_err(),
+            "接続できません"
+        );
     }
 }

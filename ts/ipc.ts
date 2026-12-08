@@ -91,6 +91,7 @@ import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaDeleted } from "./bindings/OrcaDeleted";
 import type { OrcaDir } from "./bindings/OrcaDir";
 import type { OrcaFileDiff } from "./bindings/OrcaFileDiff";
+import type { OrcaFilesAll } from "./bindings/OrcaFilesAll";
 import type { OrcaGitChange } from "./bindings/OrcaGitChange";
 import type { OrcaFileText } from "./bindings/OrcaFileText";
 import type { OrcaGitWorktree } from "./bindings/OrcaGitWorktree";
@@ -527,6 +528,8 @@ export interface Commands {
   orca_popout_lsp_started: { args: { paneKey: string | null; handle: string | null; target: string | null }; result: null };
   // A-18: the entries of the folder `dir` (relative to the worktree; "" is its own folder) of the worktree at `path` of the target `environment`: the folders first, each with whether git ignores it. Not tried again: a failure carries its message.
   orca_files_list: { args: { path: string; dir: string; ignored: boolean; environment: string | null }; result: OrcaDir };
+  // A-18: all non-ignored files and their parent folders of the worktree at `path` of the target `environment`, for file search.
+  orca_files_all: { args: { path: string; environment: string | null }; result: OrcaFilesAll };
   orca_files_ignored: { args: { path: string; paths: string[]; environment: string | null }; result: string[] };
   // A-18: which of `paths` (entries of one list, relative to the worktree at `path`) differ from HEAD: `changed` (a file that is modified, deleted, renamed or copied) or `new` (untracked or added). A folder is what its files are, `changed` when both. The entries that do not differ are left out. A failed check answers none.
   orca_files_changes: { args: { path: string; paths: string[]; environment: string | null }; result: OrcaGitChange[] };
