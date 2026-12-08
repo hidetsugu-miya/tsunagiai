@@ -91,6 +91,7 @@ export const TICKET_SVG = icon("ticket", '<path d="M3 9V6a1 1 0 0 1 1-1h16a1 1 0
 export const SERVER_SVG = icon("server", '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/>');
 export const DEFINITION_SVG = icon("definition", '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>');
 export const MORE_SVG = icon("more", '<path d="M5 12h.01M12 12h.01M19 12h.01"/>');
+export const INFO_SVG = icon("info", '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>');
 export const CLOUD_SVG = icon("cloud", '<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9z"/>');
 
 export const CALENDAR_SVG = icon("calendar", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>');
