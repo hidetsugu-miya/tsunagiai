@@ -524,9 +524,9 @@ function dropTargetAt(x: number, y: number, fromId: string, fromPane: GroupPaneI
   return none("other-pane-miss");
 }
 
-type DragEnd = "up-split" | "up-reorder" | "up-none" | "up-outside" | "move-buttons0" | "pointercancel" | "blur" | "escape";
+type DragEnd = "up-split" | "up-reorder" | "up-none" | "up-outside" | "move-split" | "move-reorder" | "move-none" | "move-outside" | "pointercancel" | "blur" | "escape";
 
-const WARN_ENDS: DragEnd[] = ["move-buttons0", "pointercancel", "blur"];
+const WARN_ENDS: DragEnd[] = ["pointercancel", "blur"];
 
 const hasSecondary = () => secondary !== null;
 
@@ -626,7 +626,11 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
     if (dragging) emit(endKind, snapshot(e), "-", null, null);
   };
   const move = (e: PointerEvent) => {
-    if (e.isTrusted && (e.buttons & 1) === 0) return stop("move-buttons0", e);
+    // Not `end()` alone once dragging: macOS WebKit fills `buttons` from the hardware state when it converts the event, so a drag event queued before the release arrives with `buttons=0` just before the `pointerup`, and the drop would be lost (#2363). Not `isTrusted` here, so that E2E can drive it.
+    if ((e.buttons & 1) === 0) {
+      if (dragging) return release(e, "move");
+      if (e.isTrusted) return end();
+    }
     if (!dragging) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
       dragging = true;
@@ -660,7 +664,7 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
       showDropHint(target.rect, target.hint);
     }
   };
-  const up = (e: PointerEvent) => {
+  const release = (e: PointerEvent, by: "up" | "move") => {
     end();
     if (!dragging) return;
     const swallow = (c: Event) => c.stopPropagation();
@@ -669,24 +673,25 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
     const snap = snapshot(e);
     if (outsideWindow(e)) {
       if (allowPopout) handlers.popoutAt(fromId, { x: e.screenX, y: e.screenY });
-      emit("up-outside", snap, "-", null, null);
+      emit(`${by}-outside`, snap, "-", null, null);
       return;
     }
     const target = dropTargetAt(e.clientX, e.clientY, fromId, fromPane);
     if (target.kind === "none") {
-      emit("up-none", snap, "none", target.why, null);
+      emit(`${by}-none`, snap, "none", target.why, null);
       return;
     }
     lastPoppedId = fromId;
     if (target.kind === "split") {
       const hadSecond = hasSecondary();
       handlers.splitRight(fromId);
-      emit("up-split", snap, "split", null, !hadSecond && hasSecondary() ? "ok" : "unchanged");
+      emit(`${by}-split`, snap, "split", null, !hadSecond && hasSecondary() ? "ok" : "unchanged");
     } else {
       handlers.reorder(fromId, target.paneId, target.before);
-      emit("up-reorder", snap, "reorder", null, null);
+      emit(`${by}-reorder`, snap, "reorder", null, null);
     }
   };
+  const up = (e: PointerEvent) => release(e, "up");
   const cancel = (e: PointerEvent) => stop("pointercancel", e);
   const blur = (e: Event) => stop("blur", e);
   const onClick = () => {
