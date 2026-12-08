@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.20
+
+T-1 / S-2: Todo の期限のポップオーバーで、日付（カレンダーの日、今日・明日・今週末・日付なし）や時刻を選んでも閉じず、その場で期限を変えて、入力欄・カレンダー・時刻の表示を更新するようにした（#2330）。
+
 ## v0.116.19
 
 A-5: 左ペインの Slack の行の 2 行目に、送信者のユーザー ID ではなく名前を出すようにした（#2327）。
