@@ -677,8 +677,10 @@ describe("calendar: create an event", () => {
       return { top: box.top - col.getBoundingClientRect().top, height: box.height, column: [...document.getElementById("cal-body")!.children].indexOf(col), beside: frame.left >= box.right || frame.right <= box.left, inside: frame.right <= innerWidth && frame.bottom <= innerHeight };
     });
     expect(look).toEqual({ top: 640, height: 63, column: slotDay + 1, beside: true, inside: true });
-    await expect($('.cal-create [aria-label="タイトル"]')).toHaveAttribute("placeholder", "タイトルを追加");
+    await expect(pop.$('[aria-label="タイトル"]')).toHaveAttribute("placeholder", "タイトルを追加");
     expect(await browser.execute(() => document.activeElement?.getAttribute("aria-label"))).toBe("タイトル");
+    await expect(pop.$(".cal-create-when-summary")).toBeDisplayed();
+    await expect(pop.$(".cal-create-when-summary")).toHaveText(expect.stringContaining("10:00 – 11:00"));
     await expect(pop.$('[aria-label="開始日"]')).toHaveValue(slotDate());
     await expect(pop.$('[aria-label="開始時刻"]')).toHaveValue("10:00");
     await expect(pop.$('[aria-label="終了日"]')).toHaveValue(slotDate());
@@ -707,6 +709,8 @@ describe("calendar: create an event", () => {
     await openCreateCalendar();
     await pressBand(slotDay);
     await expect($(".cal-create")).toBeDisplayed();
+    await expect($(".cal-create-when-summary")).toHaveText(expect.stringContaining("終日"));
+    await $('.cal-create [aria-label="日時を変更"]').click();
     const box = $(".cal-create-allday input");
     await expect(box).toBeSelected();
     await expect($('.cal-create [aria-label="開始時刻"]')).not.toBeDisplayed();
@@ -719,6 +723,27 @@ describe("calendar: create an event", () => {
     await expect($('.cal-create [aria-label="開始時刻"]')).toBeDisplayed();
     await waitForCount("#cal-allday .cal-draft", 0);
     await expect($("#cal-body .cal-draft")).toBeDisplayed();
+  });
+
+  it("drags across an empty slot to create a 15-minute snapped draft and picks a time from the 15-minute menu", async () => {
+    await openCreateCalendar();
+    const span = await browser.execute((d) => {
+      document.getElementById("cal-scroll")!.scrollTop = Math.max(0, 10 * 64 - 200);
+      const r = document.getElementById("cal-body")!.children[d + 1].getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y1: Math.round(r.top + 10.25 * 64 + 2), y2: Math.round(r.top + 11.75 * 64) };
+    }, slotDay);
+    await browser.action("pointer").move({ x: span.x, y: span.y1 }).down().move({ x: span.x, y: span.y2, duration: 60 }).up().perform();
+    await expect($(".cal-create")).toBeDisplayed();
+    await expect($(".cal-create-when-summary")).toHaveText(expect.stringContaining("10:15 – 11:45"));
+    await expect($(".cal-draft")).toHaveText(expect.stringContaining("10:15 - 11:45"));
+    await $('.cal-create [aria-label="日時を変更"]').click();
+    await $('.cal-create [aria-label="終了時刻"]').click();
+    const opt = $('//div[contains(@class, "cal-create-time-menu") and not(@hidden)]//button[contains(., "11:15")]');
+    await expect(opt).toBeDisplayed();
+    await expect(opt).toHaveText(expect.stringContaining("(1時間)"));
+    await browser.action("pointer").move({ origin: opt }).down().up().perform();
+    await expect($('.cal-create [aria-label="終了時刻"]')).toHaveValue("11:15");
+    await expect($(".cal-draft")).toHaveText(expect.stringContaining("10:15 - 11:15"));
   });
 
   it("opens the detail of an event, and no form, when an event is pressed", async () => {

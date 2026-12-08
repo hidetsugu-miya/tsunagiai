@@ -26,6 +26,8 @@ const HOUR_PX = 64;
 const MIN_EVENT_MIN = 20;
 const TIME_MIN_WIDTH = 600;
 const CAL_REFRESH_MS = 5 * 60 * 1000;
+const DRAG_THRESHOLD_PX = 4;
+const SLOT_STEP_MIN = 15;
 
 // No week is fetched before it is known.
 let firstDayRead: Promise<number> | null = null;
@@ -220,6 +222,70 @@ function drawWeekNotices() {
   weekNotices = new Set(texts.keys());
 }
 
+function bindSlotDrag(col: HTMLElement, weekStart: string, day: number) {
+  col.onpointerdown = (e) => {
+    if (e.button !== 0 || e.target !== col) return;
+    const rect = col.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const snapFloor = (y: number) => Math.max(0, Math.min(24 * 60 - SLOT_STEP_MIN, Math.floor(((y - rect.top) / HOUR_PX) * 60 / SLOT_STEP_MIN) * SLOT_STEP_MIN));
+    const snapRound = (y: number) => Math.max(0, Math.min(24 * 60, Math.round(((y - rect.top) / HOUR_PX) * 60 / SLOT_STEP_MIN) * SLOT_STEP_MIN));
+    const anchorMin = snapFloor(startY);
+    let dragging = false;
+    let fromMin = anchorMin;
+    let toMin = Math.min(24 * 60, anchorMin + 60);
+    let preview: HTMLElement | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("keydown", onKey);
+      preview?.remove();
+      preview = null;
+    };
+    const drawPreview = () => {
+      if (!preview) {
+        preview = el("cal-draft cal-drag-preview");
+        preview.style.setProperty("--c", "var(--accent)");
+        col.append(preview);
+      }
+      const len = Math.max(toMin - fromMin, MIN_EVENT_MIN);
+      preview.style.setProperty("--s", String(fromMin));
+      preview.style.setProperty("--d", String(len));
+      preview.replaceChildren(el("", "(件名なし)"), el("cal-draft-time", `${hhmm(fromMin)} - ${hhmm(toMin)}`));
+    };
+    const onMove = (me: PointerEvent) => {
+      if (!dragging && Math.hypot(me.clientX - startX, me.clientY - startY) < DRAG_THRESHOLD_PX) return;
+      dragging = true;
+      me.preventDefault();
+      const cur = snapRound(me.clientY);
+      fromMin = Math.min(anchorMin, cur);
+      toMin = Math.max(fromMin + SLOT_STEP_MIN, Math.max(anchorMin, cur));
+      drawPreview();
+    };
+    const onKey = (ke: KeyboardEvent) => {
+      if (ke.key === "Escape" && dragging) {
+        ke.preventDefault();
+        cleanup();
+      }
+    };
+    const onUp = () => {
+      const wasDragging = dragging;
+      const s = fromMin;
+      const end = toMin;
+      cleanup();
+      if (wasDragging) {
+        openCreate(weekStart, day, false, s, end);
+      } else {
+        openCreate(weekStart, day, false, Math.floor((startY - rect.top) / HOUR_PX) * 60);
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("keydown", onKey);
+  };
+}
+
 function renderWeek(w: Week) {
   calShown = w;
   startEvents();
@@ -263,7 +329,7 @@ function renderWeek(w: Week) {
     gutter,
     ...days.map((_, i) => {
       const col = el("cal-col");
-      col.onclick = (e) => e.target === col && openCreate(w.weekStart, i, false, Math.floor((e.clientY - col.getBoundingClientRect().top) / HOUR_PX) * 60);
+      bindSlotDrag(col, w.weekStart, i);
       // Drawn from the lowest layer, so a box that starts later is above the ones it overlaps (and the selected box, which has its own z-index, stays above all).
       col.append(...w.timed.filter((e) => e.day === i).sort((a, b) => a.layer - b.layer).map((e) => eventBox(e, w.weekStart)));
       for (const { g, k, week } of guests) col.append(...week.timed.filter((e) => e.day === i).sort((a, b) => a.layer - b.layer).map((e) => guestBox(g, k, shownGuests().length, e, w.weekStart)));

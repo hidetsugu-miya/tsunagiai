@@ -5,13 +5,15 @@ import { addAccount } from "./accounts.js";
 import { closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
 import { $, composing, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
-import { addDays, avatarColor, hhmm, isoDate, pad2 } from "./format.js";
-import { CLOCK_SVG, CLOSE_SVG, DATE_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG } from "./icons.js";
+import { addDays, avatarColor, hhmm, isoDate, pad2, WEEKDAYS } from "./format.js";
+import { CLOCK_SVG, CLOSE_SVG, DATE_SVG, GRIP_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import type { Fields as BridgeFields } from "./screen-bridge.js";
 
 // Keep in step with MIN_EVENT_MIN in calendar.ts.
 const MIN_DRAFT_MIN = 20;
+const TIME_STEP = 15;
+const POP_GAP = 8;
 
 interface Choice {
   account: string;
@@ -93,7 +95,7 @@ interface Editing {
   node: HTMLElement;
   color: string;
 }
-let open: { pop: HTMLElement; fields: () => Fields; edit: Editing | null } | null = null;
+let open: { pop: HTMLElement; fields: () => Fields; edit: Editing | null; moved: boolean } | null = null;
 let shownWeek = "";
 let onChanged: () => void = () => {};
 
@@ -113,12 +115,38 @@ export function eventChanged() {
   onChanged();
 }
 
-const parseTime = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  return h * 60 + m;
-};
+function parseTime(t: string) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+  if (!m) return Number.NaN;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h < 24 && min < 60 ? h * 60 + min : Number.NaN;
+}
+
+function normalizeTime(raw: string) {
+  const s = raw.trim();
+  const compact = /^(\d{2})(\d{2})$/.exec(s);
+  const candidate = compact ? `${compact[1]}:${compact[2]}` : s;
+  const min = parseTime(candidate);
+  return Number.isNaN(min) ? s : hhmm(min);
+}
+
 // NaN for a date that is not one.
 const dayOf = (date: string) => Math.round((addDays(date, 0).getTime() - addDays(shownWeek, 0).getTime()) / 86400000);
+
+function formatSummaryDate(iso: string) {
+  const d = addDays(iso, 0);
+  if (Number.isNaN(d.getTime())) return iso;
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `${d.getFullYear()}年`;
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日 (${WEEKDAYS[d.getDay()]})`;
+}
+
+function formatDuration(minutes: number) {
+  if (minutes < 60) return `${minutes}分`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}時間` : `${h}時間${m}分`;
+}
 
 // The week's draw drops it, so it is drawn again with the week.
 function drawDraft() {
@@ -139,17 +167,19 @@ function drawDraft() {
   } else if (first >= 0 && first <= 6) {
     const start = parseTime(f.startTime);
     const end = f.endDate === f.startDate ? parseTime(f.endTime) : 1440;
-    const length = Math.max(end - start, MIN_DRAFT_MIN);
-    const box = tag("div", "cal-draft");
-    box.style.setProperty("--c", f.color);
-    box.style.setProperty("--s", String(start));
-    box.style.setProperty("--d", String(length));
-    box.append(tag("div", "", name));
-    if (length >= 45) box.append(tag("div", "cal-draft-time", `${hhmm(start)} - ${hhmm(start + length)}`));
-    $("cal-body").children[first + 1].append(box);
-    anchor = box;
+    if (!Number.isNaN(start) && !Number.isNaN(end)) {
+      const length = Math.max(end - start, MIN_DRAFT_MIN);
+      const box = tag("div", "cal-draft");
+      box.style.setProperty("--c", f.color);
+      box.style.setProperty("--s", String(start));
+      box.style.setProperty("--d", String(length));
+      box.append(tag("div", "", name));
+      if (length >= 45) box.append(tag("div", "cal-draft-time", `${hhmm(start)} - ${hhmm(start + length)}`));
+      $("cal-body").children[first + 1].append(box);
+      anchor = box;
+    }
   }
-  if (anchor) place(open.pop, anchor);
+  if (anchor && !open.moved) place(open.pop, anchor);
 }
 
 export function redrawDraft(weekStart: string) {
@@ -163,7 +193,7 @@ function followEdit(edit: Editing) {
   if (!node) return closeCreate();
   edit.node = node;
   node.classList.add("selected");
-  if (open) place(open.pop, node);
+  if (open && !open.moved) place(open.pop, node);
 }
 
 export function closeCreate() {
@@ -183,28 +213,37 @@ const dateField = (label: string, value: string) => {
 };
 const timeField = (label: string, value: string) => {
   const input = tag("input", "cal-create-time");
-  input.type = "time";
+  input.type = "text";
   input.value = value;
+  input.autocomplete = "off";
   input.setAttribute("aria-label", label);
   return input;
 };
 const clock = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-const moment = (date: string, time: string) => new Date(`${date}T${time}`);
+const moment = (date: string, time: string) => {
+  const min = parseTime(time);
+  if (Number.isNaN(min)) return new Date(Number.NaN);
+  return new Date(`${date}T${hhmm(min)}`);
+};
 
 // Rust reads RFC 3339 with the offset of that moment; a missing part is empty, which Rust answers with an error.
-function rfc3339(date: string, time: string) {
-  const at = moment(date, time);
+export function rfc3339(date: string, time: string) {
+  const min = parseTime(time);
+  if (Number.isNaN(min)) return "";
+  const hh = hhmm(min);
+  const at = new Date(`${date}T${hh}`);
   if (Number.isNaN(at.getTime())) return "";
   const offset = -at.getTimezoneOffset();
   const sign = offset < 0 ? "-" : "+";
-  return `${date}T${time}:00${sign}${pad2(Math.floor(Math.abs(offset) / 60))}:${pad2(Math.abs(offset) % 60)}`;
+  return `${date}T${hh}:00${sign}${pad2(Math.floor(Math.abs(offset) / 60))}:${pad2(Math.abs(offset) % 60)}`;
 }
 
-export function openCreate(weekStart: string, day: number, allDay: boolean, startMin: number) {
+export function openCreate(weekStart: string, day: number, allDay: boolean, startMin: number, endMin?: number) {
   const date = isoDate(addDays(weekStart, day));
   const start = new Date(addDays(date, 0).getTime());
   start.setMinutes(startMin);
-  const end = new Date(start.getTime() + 3600000);
+  const end = new Date(addDays(date, 0).getTime());
+  end.setMinutes(endMin ?? startMin + 60);
   shownWeek = weekStart;
   openForm(
     {
@@ -267,6 +306,32 @@ export function writeForm(fields: BridgeFields) {
   openEdit(target.info, target.color, target.node, { ...wanted, guests: wanted.guests.map(String) }, description);
 }
 
+function bindPopDrag(bar: HTMLElement, pop: HTMLElement, onMoved: () => void) {
+  bar.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const rect = pop.getBoundingClientRect();
+    const onMove = (me: PointerEvent) => {
+      const dx = me.clientX - startX;
+      const dy = me.clientY - startY;
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      onMoved();
+      const left = Math.max(POP_GAP, Math.min(rect.left + dx, innerWidth - pop.offsetWidth - POP_GAP));
+      const top = Math.max(POP_GAP, Math.min(rect.top + dy, innerHeight - pop.offsetHeight - POP_GAP));
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+
 function openForm(init: Initial, edit: Editing | null, calendar: { account: string; id: string } | null = null) {
   closeDetail();
   closeCreate();
@@ -276,38 +341,124 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   pop.setAttribute("aria-label", edit ? "予定を編集" : "新しい予定");
   pop.tabIndex = -1;
 
+  const grip = tag("span", "cal-create-grip");
+  grip.innerHTML = GRIP_SVG;
+  grip.setAttribute("aria-hidden", "true");
+  const close = tag("button", "icon-btn");
+  close.type = "button";
+  close.innerHTML = CLOSE_SVG;
+  close.setAttribute("aria-label", "閉じる");
+  close.onclick = () => closeCreate();
+  const bar = tag("div", "cal-create-bar");
+  bar.append(grip, close);
+
   const title = tag("input", "cal-create-title");
   title.type = "text";
   title.value = init.title;
   title.placeholder = "タイトルを追加";
   title.setAttribute("aria-label", "タイトル");
   title.autocomplete = "off";
-  const close = tag("button", "icon-btn");
-  close.type = "button";
-  close.innerHTML = CLOSE_SVG;
-  close.setAttribute("aria-label", "閉じる");
-  close.onclick = () => closeCreate();
   const dot = tag("span", "cal-pop-dot");
   const titleBox = tag("div", "cal-pop-title");
   titleBox.append(title);
   const head = tag("div", "cal-pop-head");
-  head.append(dot, titleBox, close);
+  head.append(dot, titleBox);
 
   const startDate = dateField("開始日", init.startDate);
   const startTime = timeField("開始時刻", init.startTime);
   const endDate = dateField("終了日", init.endDate);
   const endTime = timeField("終了時刻", init.endTime);
+  const startMenu = tag("div", "cal-create-time-menu");
+  startMenu.setAttribute("role", "listbox");
+  startMenu.hidden = true;
+  const endMenu = tag("div", "cal-create-time-menu");
+  endMenu.setAttribute("role", "listbox");
+  endMenu.hidden = true;
+  const startTimeWrap = tag("div", "cal-create-time-wrap");
+  startTimeWrap.append(startTime, startMenu);
+  const endTimeWrap = tag("div", "cal-create-time-wrap");
+  endTimeWrap.append(endTime, endMenu);
+  const dash = tag("span", "cal-create-dash", "–");
+
   const allDayBox = document.createElement("input");
   allDayBox.type = "checkbox";
   allDayBox.checked = init.allDay;
   const allDayLabel = tag("label", "cal-create-allday");
   allDayLabel.append(allDayBox, "終日");
+
+  const whenSummary = tag("button", "cal-create-when-summary");
+  whenSummary.type = "button";
+  whenSummary.setAttribute("aria-label", "日時を変更");
+
   const startLine = tag("div", "cal-create-when");
-  startLine.append(startDate, startTime);
-  const endLine = tag("div", "cal-create-when");
-  endLine.append(endDate, endTime);
+  startLine.append(startDate, startTimeWrap, dash, endTimeWrap, endDate);
+  const whenEdit = tag("div", "cal-create-when-edit");
+  whenEdit.hidden = true;
+  whenEdit.append(startLine, allDayLabel);
+
   const when = tag("div", "cal-create-col");
-  when.append(startLine, endLine, allDayLabel);
+  when.append(whenSummary, whenEdit);
+
+  const closeMenus = () => {
+    startMenu.hidden = true;
+    endMenu.hidden = true;
+  };
+  const openTimeMenu = (menu: HTMLElement, input: HTMLInputElement, isEnd: boolean) => {
+    closeMenus();
+    const sMin = parseTime(startTime.value);
+    const sameDay = startDate.value === endDate.value && !Number.isNaN(sMin);
+    const from = isEnd && sameDay ? Math.min(sMin + TIME_STEP, 24 * 60 - TIME_STEP) : 0;
+    const current = normalizeTime(input.value);
+    const buttons: HTMLButtonElement[] = [];
+    for (let m = from; m < 24 * 60; m += TIME_STEP) {
+      const label = hhmm(m);
+      const opt = tag("button", `cal-create-time-opt${label === current ? " selected" : ""}`);
+      opt.type = "button";
+      opt.setAttribute("role", "option");
+      opt.append(tag("span", "", label));
+      if (isEnd && sameDay) opt.append(tag("span", "cal-create-time-dur", `(${formatDuration(m - sMin)})`));
+      opt.onpointerdown = (e) => {
+        e.preventDefault();
+        input.value = label;
+        if (isEnd) endChanged();
+        else startChanged();
+        closeMenus();
+      };
+      buttons.push(opt);
+    }
+    menu.replaceChildren(...buttons);
+    menu.hidden = false;
+    const active = menu.querySelector<HTMLElement>(".selected");
+    if (active) active.scrollIntoView({ block: "nearest" });
+  };
+  startTime.onfocus = () => openTimeMenu(startMenu, startTime, false);
+  startTime.onclick = () => openTimeMenu(startMenu, startTime, false);
+  endTime.onfocus = () => openTimeMenu(endMenu, endTime, true);
+  endTime.onclick = () => openTimeMenu(endMenu, endTime, true);
+  startTime.onblur = () => {
+    startTime.value = normalizeTime(startTime.value);
+    startChanged();
+    startMenu.hidden = true;
+  };
+  endTime.onblur = () => {
+    endTime.value = normalizeTime(endTime.value);
+    endChanged();
+    endMenu.hidden = true;
+  };
+  const handleTimeKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && (!startMenu.hidden || !endMenu.hidden)) {
+      e.stopPropagation();
+      closeMenus();
+    }
+  };
+  startTime.onkeydown = handleTimeKey;
+  endTime.onkeydown = handleTimeKey;
+
+  whenSummary.onclick = () => {
+    whenSummary.hidden = true;
+    whenEdit.hidden = false;
+    (allDayBox.checked ? startDate : startTime).focus({ preventScroll: true });
+  };
 
   // Rust checks the addresses when the event is saved.
   const guests = [...init.guests];
@@ -393,6 +544,9 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const select = tag("select", "cal-create-calendar");
   select.setAttribute("aria-label", "カレンダー");
   select.disabled = true;
+  const calDot = tag("span", "cal-create-cal-dot");
+  const calWrap = tag("div", "cal-create-cal-wrap");
+  calWrap.append(calDot, select);
   const chosen = () => choices[select.selectedIndex] as Choice | undefined;
   const color = () => {
     if (edit) return edit.color;
@@ -410,15 +564,16 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const foot = tag("div", "cal-pop-foot");
   foot.append(save);
 
-  pop.append(
+  const body = tag("div", "cal-create-body");
+  body.append(
     head,
     row(CLOCK_SVG, when),
     row(PEOPLE_SVG, guestField),
     row(MEET_SVG, meetBox),
     row(LINES_SVG, description),
-    row(DATE_SVG, select),
-    foot,
+    row(DATE_SVG, calWrap),
   );
+  pop.append(bar, body, foot);
 
   const fields = (): Fields => ({
     title: title.value,
@@ -429,37 +584,69 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
     endTime: endTime.value,
     color: color(),
   });
-  const here = { pop, fields, edit };
+  const here = { pop, fields, edit, moved: false };
   open = here;
+  bindPopDrag(bar, pop, () => {
+    here.moved = true;
+  });
+
+  const syncSummary = () => {
+    const sd = formatSummaryDate(startDate.value);
+    const ed = formatSummaryDate(endDate.value);
+    if (allDayBox.checked) {
+      whenSummary.textContent = startDate.value === endDate.value ? `${sd}  終日` : `${sd} – ${ed}  終日`;
+    } else if (startDate.value === endDate.value) {
+      whenSummary.textContent = `${sd}  ${startTime.value} – ${endTime.value}`;
+    } else {
+      whenSummary.textContent = `${sd} ${startTime.value} – ${ed} ${endTime.value}`;
+    }
+  };
 
   const startAt = () => moment(startDate.value, allDayBox.checked ? "00:00" : startTime.value);
   const endAt = () => moment(endDate.value, allDayBox.checked ? "00:00" : endTime.value);
   let span = 0;
   const syncAllDay = () => {
-    startTime.hidden = endTime.hidden = allDayBox.checked;
+    startTimeWrap.hidden = endTimeWrap.hidden = allDayBox.checked;
+    dash.hidden = false;
     span = Math.max(endAt().getTime() - startAt().getTime(), 0);
+    syncSummary();
   };
-  const startChanged = () => {
+  function startChanged() {
     const at = startAt();
     if (!Number.isNaN(at.getTime())) {
       const next = new Date(at.getTime() + span);
       endDate.value = isoDate(next);
       endTime.value = clock(next);
     }
+    syncSummary();
     drawDraft();
-  };
-  const endChanged = () => {
+  }
+  function endChanged() {
     const length = endAt().getTime() - startAt().getTime();
     if (!Number.isNaN(length)) span = Math.max(length, 0);
+    syncSummary();
     drawDraft();
-  };
+  }
   startDate.oninput = startTime.oninput = startChanged;
   endDate.oninput = endTime.oninput = endChanged;
   allDayBox.onchange = () => {
+    closeMenus();
     syncAllDay();
     drawDraft();
   };
   title.oninput = drawDraft;
+  title.onkeydown = (e) => {
+    if (e.key === "Enter" && !composing(e) && !save.disabled) {
+      e.preventDefault();
+      save.click();
+    }
+  };
+  pop.onkeydown = (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !composing(e) && !save.disabled) {
+      e.preventDefault();
+      save.click();
+    }
+  };
   select.onchange = paint;
   syncAllDay();
 
@@ -555,8 +742,9 @@ export function initCalendarCreate(changed: () => void) {
   });
   // The draft (or the event, for an edit) is already in the week, so the popover is only put beside it again; the draft is drawn again by a change of the form and by the week's draw.
   const follow = () => {
-    const anchor = open?.edit ? open.edit.node : document.querySelector<HTMLElement>(".cal-draft");
-    if (open && anchor) place(open.pop, anchor);
+    if (!open || open.moved) return;
+    const anchor = open.edit ? open.edit.node : document.querySelector<HTMLElement>(".cal-draft");
+    if (anchor) place(open.pop, anchor);
   };
   $("cal-scroll").addEventListener("scroll", follow);
   window.addEventListener("resize", follow);

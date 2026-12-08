@@ -84,6 +84,8 @@ describe("calendar: edit an event", () => {
   it("starts an all-day event with its dates and no times", async () => {
     await openCalendar();
     await openEdit("Holiday");
+    await expect($(".cal-create-when-summary")).toHaveText(expect.stringContaining("終日"));
+    await $('.cal-create [aria-label="日時を変更"]').click();
     expect(await browser.execute(() => (document.querySelector(".cal-create-allday input") as HTMLInputElement).checked)).toBe(true);
     await expect($('.cal-create [aria-label="開始日"]')).toHaveValue(today);
     await expect($('.cal-create [aria-label="終了日"]')).toHaveValue(today);
@@ -134,6 +136,7 @@ describe("calendar: edit an event", () => {
     await openCalendar();
     await openEdit("Team sync");
     await $('.cal-create [aria-label="Meet を外す"]').click();
+    await $('.cal-create [aria-label="日時を変更"]').click();
     await $(".cal-create-allday input").click();
     const update = await mock("calendar_update_event", { id: "ev1", meetUrl: null });
     await saveButton().click();
