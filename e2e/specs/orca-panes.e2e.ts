@@ -3049,7 +3049,7 @@ describe("orca: project tabs (A-57)", () => {
       const field = document.querySelector<HTMLElement>(`${picker} .picker-search`)!;
       return {
         rowClass: row.className,
-        children: [...row.children].map((c) => c.className),
+        children: [...row.querySelector(".orca-project-main")!.children].map((c) => c.className),
         rowHeight: row.getBoundingClientRect().height,
         field: [field.getBoundingClientRect().height, style(field).borderRadius],
       };
@@ -3244,7 +3244,12 @@ describe("orca: project tabs (A-57)", () => {
       orcaWorktree("dup-app", "main", { path: workPath, projectKey: "proj_dup_work", isMain: true }),
       orcaWorktree("dup-app", "main", { path: privatePath, projectKey: "proj_dup_private", isMain: true }),
     ];
-    await openOrca(orcaOverview(rows, trees));
+    const projects = [
+      { key: "proj_example-app", name: "example-app", status: "done" as const, sessions: 1, atMs: 0 },
+      { key: "proj_dup_work", name: "dup-app", status: "done" as const, sessions: 1, atMs: 0 },
+      { key: "proj_dup_private", name: "dup-app", status: "done" as const, sessions: 1, atMs: 0 },
+    ];
+    await openOrca(orcaOverview(rows, trees, { projects }));
     await pickProject("example-app");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
