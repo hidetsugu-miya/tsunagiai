@@ -832,7 +832,9 @@ const watchDrops = () =>
 const dropsSeen = () => browser.execute(() => (window as unknown as { __drops__: string[] }).__drops__);
 
 // Records where the line of a drop (T-2) is each time it moves, from now on: the line is gone when the drag ends.
-type Line = { left: number; top: number };
+// It records the subtasks' boxes of the detail in the same frame, because the line is drawn from their live boxes: a box read before the drag can differ from them by a fraction of a pixel (the drag ends the animations, and the driver may scroll the detail), and the check would fail on that.
+type Box = { left: number; top: number; bottom: number };
+type Line = { left: number; top: number; subs: (Box & { text: string })[] };
 const watchLines = () =>
   browser.execute((id) => {
     if (!window.__e2e_once__(id)) return;
@@ -845,10 +847,16 @@ const watchLines = () =>
       if (!line) return;
       const { left, top } = line.getBoundingClientRect();
       const last = w.__lines__.at(-1);
-      if (!last || last.left !== left || last.top !== top) w.__lines__.push({ left, top });
+      if (last && last.left === left && last.top === top) return;
+      const subs = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].map((li) => {
+        const r = li.getBoundingClientRect();
+        return { text: li.textContent!, left: r.left, top: r.top, bottom: r.bottom };
+      });
+      w.__lines__.push({ left, top, subs });
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
   }, onceId());
 const linesSeen = () => browser.execute(() => (window as unknown as { __lines__: Line[] }).__lines__);
+const subAt = (line: Line, name: string) => line.subs.find((s) => s.text.includes(name))!;
 const boxOf = (name: string) =>
   browser.execute((n) => {
     const li = [...document.querySelectorAll<HTMLElement>("#todo-list li.task")].find((l) => l.textContent!.includes(n))!;
@@ -2460,13 +2468,6 @@ describe("todo detail: moving a subtask", () => {
     await waitForCount(SUBS, 1);
   });
 
-  const subBoxOf = (name: string) =>
-    browser.execute((n) => {
-      const li = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].find((l) => l.textContent!.includes(n))!;
-      const { left, top, bottom } = li.getBoundingClientRect();
-      return { left, top, bottom };
-    }, name);
-
   it("draws a line under a subtask at the depth of its subtasks, and puts the subtask there as its last, though the detail shows none of them", async () => {
     await openTrip();
     const place = await mock("todoist_place", true);
@@ -2480,10 +2481,9 @@ describe("todo detail: moving a subtask", () => {
     await mock("todoist_load", after);
     await watchLines();
     await watchDrops();
-    // Measured before the drop, which redraws the detail.
-    const box = await subBoxOf("Book flights");
     await dragSub("Pack bag", await spot(subRowOf("Book flights"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
+    const box = subAt(line, "Book flights");
     expect(line.left).toBeCloseTo(box.left + INDENT, 0);
     expect(line.top + 1).toBeCloseTo(box.bottom, 0);
     expect(await waitForCalls(place)).toEqual([{ id: "k5", parentId: "k3", projectId: null, beforeId: null }]);
@@ -2504,9 +2504,9 @@ describe("todo detail: moving a subtask", () => {
       const li = [...document.querySelectorAll<HTMLElement>("#todo-detail .subs li.task")].find((l) => l.textContent!.includes(n))!;
       li.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
     }, "Pack bag");
-    const box = await subBoxOf("Pack bag");
     await dragSub("Book flights", await spot(subRowOf("Pack bag"), 4, "lower"));
     const line = (await linesSeen()).at(-1)!;
+    const box = subAt(line, "Pack bag");
     expect(line.left).toBeCloseTo(box.left, 0);
     expect(line.top + 1).toBeCloseTo(box.bottom, 0);
     expect(await waitForCalls(place)).toEqual([{ id: "k3", parentId: "k2", projectId: null, beforeId: null }]);
@@ -2518,9 +2518,9 @@ describe("todo detail: moving a subtask", () => {
     await openTrip();
     const place = await mock("todoist_place", true);
     await watchLines();
-    const box = await subBoxOf("Book flights");
     await dragSub("Pack bag", await spot(subRowOf("Book flights"), 4, "upper"));
     const line = (await linesSeen()).at(-1)!;
+    const box = subAt(line, "Book flights");
     expect(line.left).toBeCloseTo(box.left, 0);
     expect(line.top + 1).toBeCloseTo(box.top, 0);
     expect(await waitForCalls(place)).toEqual([{ id: "k5", parentId: "k2", projectId: null, beforeId: "k3" }]);
