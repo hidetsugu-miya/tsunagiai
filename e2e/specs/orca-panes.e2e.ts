@@ -2032,7 +2032,7 @@ describe("orca: the label of a project (A-56)", () => {
         row.querySelector(".orca-project-name")!.textContent,
         row.querySelector<HTMLElement>(".project-label")?.textContent ?? null,
         row.querySelector<HTMLElement>(".project-label")?.dataset.color ?? null,
-        [...row.children].map((c) => c.className.split(" ")[0]),
+        [...row.querySelector(".orca-project-main")!.children].map((c) => c.className.split(" ")[0]),
       ]),
     );
   // Opens the popup of a project. The E2E app has no pointer, so the button that the pointer shows is pressed in the page.
@@ -3227,8 +3227,42 @@ describe("orca: project tabs (A-57)", () => {
     await expect($(PICKER)).toBeDisplayed();
     await $(`${PICKER} input`).setValue("studio");
     expect(await pickerNames()).toEqual(["studio-2"]);
-    const [row] = await browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].map((r) => [[...r.children].map((c) => c.className.split(" ")[0]), r.querySelector<HTMLElement>(".project-label")?.dataset.color, r.querySelector(".orca-env")?.textContent]), PICKER);
+    const [row] = await browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].map((r) => [[...r.querySelector(".orca-project-main")!.children].map((c) => c.className.split(" ")[0]), r.querySelector<HTMLElement>(".project-label")?.dataset.color, r.querySelector(".orca-env")?.textContent]), PICKER);
     expect(row).toEqual([["picker-check", "orca-project-name", "project-label", "orca-env"], "orange", "Studio"]);
+  });
+
+  it("shows the shortened path on the second line and in the chosen list, and narrows by path (#2378)", async () => {
+    const workPath = "/Users/alice/workspace/work/dup-app";
+    const privatePath = "/Users/alice/workspace/private/dup-app";
+    const rows = [
+      orcaRow("example-app", "main", "Done", { group: "done" }),
+      orcaRow("dup-app", "main", "Done", { group: "done", path: workPath, projectKey: "proj_dup_work" }),
+      orcaRow("dup-app", "main", "Done", { group: "done", path: privatePath, projectKey: "proj_dup_private" }),
+    ];
+    const trees = [
+      orcaWorktree("example-app", "main"),
+      orcaWorktree("dup-app", "main", { path: workPath, projectKey: "proj_dup_work", isMain: true }),
+      orcaWorktree("dup-app", "main", { path: privatePath, projectKey: "proj_dup_private", isMain: true }),
+    ];
+    await openOrca(orcaOverview(rows, trees));
+    await pickProject("example-app");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} input`).setValue("dup");
+    const paths = await browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project-path`)].map((el) => [el.textContent, el.title]), PICKER);
+    expect(paths).toEqual([
+      ["~/workspace/work/dup-app", workPath],
+      ["~/workspace/private/dup-app", privatePath],
+    ]);
+    await $(`${PICKER} input`).setValue("private");
+    expect(await pickerNames()).toEqual(["dup-app"]);
+    expect(await textsOf(`${PICKER} .orca-project-path b`)).toEqual(["private"]);
+    await $(`${PICKER} .orca-project[data-key="proj_dup_private"]`).click();
+    const chosenPath = await browser.execute((picker) => {
+      const el = document.querySelector<HTMLElement>(`${picker} .picker-chosen-row .picker-chosen-path`);
+      return el ? [el.textContent, el.title] : null;
+    }, PICKER);
+    expect(chosenPath).toEqual(["~/workspace/private/dup-app", privatePath]);
   });
 
   it("restores the tabs that were open and the one that was selected, and reads a file of an older version as one tab", async () => {
@@ -3519,7 +3553,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($(".project-picker")).toBeDisplayed();
     await $(".project-picker input").setValue("example");
     const rows = await browser.execute(() =>
-      [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].map((row) => [row.querySelector(".orca-project-name")!.textContent, [...row.children].map((c) => c.className.split(" ")[0]), row.querySelector<HTMLElement>(".orca-group-chip")?.textContent ?? null, row.querySelector<HTMLElement>(".orca-group-dot")?.dataset.groupColor ?? null]),
+      [...document.querySelectorAll<HTMLElement>(".project-picker .orca-project")].map((row) => [row.querySelector(".orca-project-name")!.textContent, [...row.querySelector(".orca-project-main")!.children].map((c) => c.className.split(" ")[0]), row.querySelector<HTMLElement>(".orca-group-chip")?.textContent ?? null, row.querySelector<HTMLElement>(".orca-group-dot")?.dataset.groupColor ?? null]),
     );
     expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", ["picker-check", "orca-group-dot", "orca-project-name", "orca-group-chip"], "feature-dev", "blue"]);
     expect(rows.find((r) => r[0] === "example-lib")).toEqual(["example-lib", ["picker-check", "orca-group-dot", "orca-project-name", "orca-group-chip"], "bugfix", "purple"]);

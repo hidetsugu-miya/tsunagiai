@@ -1227,7 +1227,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-search .icon-btn { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
 .picker-search .icon-btn svg { width: 13px; height: 13px; }
 .orca-project[data-cursor="true"] { background: var(--hover); }
-.orca-project-name b { font-weight: 800; }
+.orca-project-name b, .orca-project-path b { font-weight: 800; }
 .menu-scrim { position: fixed; inset: 0; z-index: 10; display: flex; align-items: flex-start; justify-content: center; box-sizing: border-box; padding: 8vh 16px 16px; background: var(--scrim); }
 .project-picker { position: relative; box-sizing: border-box; display: flex; flex-direction: column; width: min(880px, 100%); height: min(540px, 76vh); max-height: 100%; padding: 10px; overflow: hidden; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px var(--shadow-pop); }
 .project-picker[data-multiple="false"] { width: min(420px, 100%); }
@@ -1252,6 +1252,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-all { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--bar); }
 .picker-all-label { font-size: calc(12px * var(--fs)); color: var(--muted); }
 .picker-kinds { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.picker-chosen-row .picker-chosen-path { flex: 1 0 100%; min-width: 0; margin-top: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ff-mono, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: var(--muted); }
 .picker-chosen-row .picker-kinds, .picker-chosen-row .picker-worktree { flex: 1 0 100%; }
 .picker-kind { display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 26px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 13px; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--ink); cursor: pointer; }
 .picker-kind[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent-text); }
@@ -1339,7 +1340,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-mark.interrupted { background: var(--agent-muted); }
 @media (prefers-reduced-motion: reduce) { .orca-mark.working { animation: none; } }
 .orca-project { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; box-sizing: border-box; margin-bottom: 1px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.project-picker .orca-project { gap: 6px; }
+.project-picker .orca-project { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 6px 10px; }
+.orca-project-main { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.orca-project-path { width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ff-mono, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: var(--muted); }
+.project-picker[data-multiple="true"] .orca-project-path { padding-left: 22px; }
 .orca-project:hover { background: var(--hover); }
 .orca-project[aria-pressed="true"] { background: var(--soft); font-weight: 600; }
 .orca-project:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -36,9 +36,14 @@ function nameNodes(name: string, re: RegExp | null): (string | HTMLElement)[] {
 export interface ProjectRow {
   key: string;
   name: string;
+  path?: string | null;
   environment: string | null;
   group: GroupOf | null;
   label: HTMLElement | null;
+}
+
+export function shortProjectPath(path: string): string {
+  return path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=$|[/\\])/, "~");
 }
 
 // The label is a sibling of the name, so that the name's own text stays the name.
@@ -46,15 +51,23 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   const row = tag("button", "orca-project");
   row.type = "button";
   row.dataset.key = project.key;
+  const main = tag("div", "orca-project-main");
   const name = tag("span", "orca-project-name");
   name.append(...nameNodes(project.name, re));
-  row.append(name);
-  if (project.label !== null) row.append(project.label);
+  main.append(name);
+  if (project.label !== null) main.append(project.label);
   if (project.group !== null) {
-    row.prepend(groupDot(project.group));
-    row.append(groupChip(project.group));
+    main.prepend(groupDot(project.group));
+    main.append(groupChip(project.group));
   }
-  if (project.environment !== null) row.append(environmentChip(project.environment));
+  if (project.environment !== null) main.append(environmentChip(project.environment));
+  row.append(main);
+  if (project.path != null && project.path !== "") {
+    const pathEl = tag("div", "orca-project-path");
+    pathEl.title = project.path;
+    pathEl.append(...nameNodes(shortProjectPath(project.path), re));
+    row.append(pathEl);
+  }
   return row;
 }
 
@@ -254,6 +267,11 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     off.innerHTML = CLOSE_SVG;
     off.onclick = () => toggle(project);
     item.append(off);
+    if (project.path != null && project.path !== "") {
+      const pathEl = tag("div", "picker-chosen-path", shortProjectPath(project.path));
+      pathEl.title = project.path;
+      item.append(pathEl);
+    }
     const list = worktreesOf(project);
     const kinds = tag("div", "picker-kinds");
     for (const kind of kindsOf(project)) {
@@ -331,10 +349,11 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]), inWindow);
   };
   const recent = (options.recent ?? []).slice(0, 5);
+  const matches = (p: ProjectRow, re: RegExp) => re.test(p.name) || (p.path != null && p.path !== "" && (re.test(shortProjectPath(p.path)) || re.test(p.path)));
   const draw = () => {
     const re = partMatcher(input.value);
     const showingRecent = re === null && recent.length > 0;
-    shown = re === null ? recent : projects.filter((p) => re.test(p.name));
+    shown = re === null ? recent : projects.filter((p) => matches(p, re));
     clear.hidden = input.value === "";
     const top = list.scrollTop;
     const restoreLabelEdit = editableLabels ? keepLabelEditFocus() : () => {};
@@ -350,7 +369,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
         const row = projectButton(item, re);
         if (multiple) {
           row.setAttribute("role", "menuitemcheckbox");
-          row.prepend(tag("span", "picker-check"));
+          row.querySelector(".orca-project-main")!.prepend(tag("span", "picker-check"));
           setChecked(row, isChosen(project));
           row.onclick = () => toggle(project);
         } else {
