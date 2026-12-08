@@ -6,7 +6,7 @@ import { initMailClaude, setMailKey } from "./mail-claude.js";
 import { addDraftSide, clearUndo, type DraftSide, refreshUndo } from "./mail-draft.js";
 import { mailAttachments } from "./mail-attach.js";
 import { recipientRows } from "./mail-recipients.js";
-import { setScreen, showNewMailScreen } from "./nav.js";
+import { currentScreen, setScreen, showNewMailScreen } from "./nav.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 
@@ -88,7 +88,7 @@ async function send() {
     // The text stays when the account must log in again.
     if (done === null) return applySync(sender, { kind: "needsLogin" });
     toast("送信しました");
-    if (seq === openCount && !$("mail-screen").hidden && !$("new-mail").hidden) leave();
+    if (seq === openCount && currentScreen() === "new-mail" && !$("mail-screen").hidden && !$("new-mail").hidden) leave();
   } catch (e) {
     showFailure("mail-compose", e);
   } finally {
