@@ -475,7 +475,7 @@ const startMenuHost: StartMenuHost = {
     return ref === null ? null : { key: ref.projectKey, environment: ref.environment };
   },
   projectName: (key, environment) => projectNameOf({ projectKey: key, environment }),
-  projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: null, label: null })),
+  projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, path: mainWorktreeOf({ projectKey: p.key, environment: placeOf(p) })?.path ?? null, environment: placeOf(p), group: null, label: null })),
   worktrees: (key, environment) => (loaded ? worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment) : null),
   start: (kind, worktree, agent) => void start(kind, worktree, agent),
   scratchpad: (anchor, worktree, targetKey) => askScratchpad(anchor, worktree, targetKey),

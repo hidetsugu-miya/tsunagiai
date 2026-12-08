@@ -35,7 +35,7 @@ import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, resto
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
-import { AGENT_KIND, groupDot, type PickedProject, openProjectPicker } from "./orca-project-picker.js";
+import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
@@ -767,7 +767,7 @@ function openAddToGroupPicker(anchor: HTMLElement, group: GroupOf | null, tab: G
   const rows = projectRows();
   const candidates = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)]
     .filter((p) => !already.has(groupKey(placeOf(p), p.key)))
-    .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
+    .map((p) => ({ key: p.key, name: p.name, path: projectPathOf(placeOf(p), p.key), environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
   openProjectPicker(
     anchor,
     candidates,
@@ -2362,7 +2362,7 @@ function recordRecentProject(environment: string | null, projectKey: string) {
     .catch((e) => logError("orca", e));
 }
 
-function recentPickerRows(candidates: { key: string; name: string; environment: string | null; group: GroupOf | null; label: HTMLElement | null }[]) {
+function recentPickerRows(candidates: ProjectRow[]) {
   const byId = new Map(candidates.map((p) => [groupKey(p.environment, p.key), p]));
   const picked: typeof candidates = [];
   for (const ref of recentProjects) {
@@ -2959,7 +2959,7 @@ function openProjectMenu(anchor: Element) {
   const rows = projectRows();
   const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)]
     .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
-    .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
+    .map((p) => ({ key: p.key, name: p.name, path: projectPathOf(placeOf(p), p.key), environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
   openProjectPicker(anchor, projects, (picked, groupName, popout) => void openPickedProjects(picked, groupName, anchor, popout), {
     multiple: true,
@@ -3790,6 +3790,7 @@ export function initOrca() {
       [...projectRows().filter((p) => !isNotRunning(p)), ...projectRows().filter(isNotRunning)].map((p) => ({
         key: p.key,
         name: p.name,
+        path: projectPathOf(placeOf(p), p.key),
         environment: placeOf(p),
         group: groupOfProject(placeOf(p), p.key),
         label: labelNode(placeOf(p), p.key),
