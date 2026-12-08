@@ -21,7 +21,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 2px solid var(--chip-line); }
 .feat-toggle.folded .feat-body { display: none; }
-.feat-head { flex: none; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 3px 8px 3px 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
+.feat-head { flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 32px; padding: 0 8px 0 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
 .feat-toggle.folded > .feat-head, .feat-fixed > .feat-head { border-bottom: 0; }
 .feat-fixed > .feat-head { padding-left: 10px; }
 .feat-fixed:has(.feat-body > :not(:empty)) > .feat-head { border-bottom: 1px solid var(--chip-line); }
