@@ -748,12 +748,11 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
-    await expect($("#ai-usage .ai-head-toggle > svg")).toExist();
+    await expect($("#ai-usage > .orca-dock-head > svg")).toExist();
     expect(
-      await browser.execute(() => document.querySelector("#ai-usage .ai-head-toggle > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
+      await browser.execute(() => document.querySelector("#ai-usage > .orca-dock-head > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
     ).toBe(true);
-    // The heading and each account open with a chevron that CSS turns, not with a character.
-    await expect($("#ai-usage .ai-head-toggle > .ai-fold svg")).toExist();
+    // Each account opens with a chevron that CSS turns, not with a character.
     expect(await browser.execute(() => document.querySelectorAll("#ai-usage .ai-toggle > svg").length)).toBe(4);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="claude"] .ai-icon svg').length)).toBe(3);
     expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="antigravity"] .ai-icon svg').length)).toBe(1);
@@ -1036,30 +1035,47 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls(machines);
   });
 
-  it("opens and closes the heading of the list (open at first), keeping what each account had and closing the popup", async () => {
+  it("draws the heading in the form of the feature headings (their height) with no fold, and the rows always, set apart by 1px lines with no corner radius", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
-    const head = $("#ai-usage .ai-head-toggle");
-    await expect(head).toHaveAttribute("aria-expanded", "true");
-    await expect($("#ai-usage .ai-head-toggle .ai-fold svg")).toExist();
+    const shape = await browser.execute(() => {
+      const head = document.querySelector<HTMLElement>("#ai-usage > .orca-dock-head")!;
+      const feat = document.querySelector<HTMLElement>("#left-nav .feat-head")!;
+      const dock = getComputedStyle(document.getElementById("orca-dock")!);
+      const rows = [...document.querySelectorAll<HTMLElement>(".ai-account")].map((r) => getComputedStyle(r));
+      const tile = getComputedStyle(document.querySelector<HTMLElement>(".ai-tile")!);
+      return {
+        tag: head.tagName,
+        feat: head.classList.contains("feat-head"),
+        buttons: head.querySelectorAll("button").length,
+        folds: document.querySelectorAll("#ai-usage .ai-head-toggle, #ai-usage .ai-fold").length,
+        sameHeight: head.getBoundingClientRect().height === feat.getBoundingClientRect().height,
+        ground: getComputedStyle(head).backgroundColor === getComputedStyle(feat).backgroundColor,
+        headLine: [getComputedStyle(head).borderBottomWidth, getComputedStyle(head).borderBottomColor === getComputedStyle(feat).borderBottomColor],
+        dockLine: [dock.borderTopWidth, dock.borderTopColor === getComputedStyle(feat.parentElement!).borderBottomColor],
+        rowLines: rows.map((r) => r.borderBottomWidth),
+        radii: [...rows.map((r) => r.borderRadius), tile.borderRadius],
+      };
+    });
+    expect(shape).toEqual({
+      tag: "H2",
+      feat: true,
+      buttons: 0,
+      folds: 0,
+      sameHeight: true,
+      ground: true,
+      headLine: ["1px", true],
+      dockLine: ["2px", true],
+      rowLines: ["1px", "1px", "1px", "0px"],
+      radii: ["0px", "0px", "0px", "0px", "0px"],
+    });
     await openAccounts("claude:u1");
     await tileOf("claude:u2").click();
     await expect($("#account-popup")).toBeDisplayed();
-    // The press of a button gives it no focus in WKWebView, so the focus is put there as a keyboard does.
-    await browser.execute(() => {
-      const button = document.querySelector<HTMLElement>("#ai-usage .ai-head-toggle")!;
-      button.focus();
-      button.click();
-    });
-    await expect(head).toHaveAttribute("aria-expanded", "false");
-    expect(await drawn()).toEqual(["AI 使用量"]);
-    await expect($("#ai-usage")).toBeDisplayed();
-    await expect($("#account-popup")).not.toBeDisplayed();
-    await head.click();
-    await expect(head).toHaveAttribute("aria-expanded", "true");
+    // Pressing the heading folds nothing and leaves the popup.
+    await $("#ai-usage > .orca-dock-head").click();
     expect(await drawn()).toHaveLength(5);
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
-    expect(await browser.execute(() => (document.activeElement as HTMLElement | null)?.dataset.focus ?? null)).toBe("head");
   });
 
   it("opens an account with its own button (closed at first), showing the chips, the Week and the 5hour, and keeps the address row for the popup", async () => {

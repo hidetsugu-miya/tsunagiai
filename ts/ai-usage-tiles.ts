@@ -21,8 +21,7 @@ let openKey: string | null = null;
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
 let popupDrawnKey = "";
-// Not saved, so the app starts with the list open and every account closed.
-let usageOpen = true;
+// Not saved, so the app starts with every account closed.
 const openAccounts = new Set<string>();
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -202,23 +201,10 @@ function drawTiles(shown: Shown[]) {
   }
   const active = document.activeElement;
   const focus = active instanceof HTMLElement && box.contains(active) ? active.dataset.focus : undefined;
-  const head = tag("h2", "orca-dock-head");
-  const toggle = tag("button", "ai-head-toggle");
-  toggle.type = "button";
-  toggle.dataset.focus = "head";
-  toggle.setAttribute("aria-expanded", String(usageOpen));
-  const fold = span("ai-fold", "");
-  fold.innerHTML = CHEVRON_SVG;
-  toggle.append(fold);
-  toggle.insertAdjacentHTML("beforeend", GAUGE_SVG);
-  toggle.append(span("ai-head-label", "AI 使用量"));
-  toggle.onclick = () => {
-    usageOpen = !usageOpen;
-    if (!usageOpen) openKey = null;
-    drawUsage();
-  };
-  head.append(toggle);
-  box.replaceChildren(head, ...(usageOpen ? shown.map(accountOf) : []));
+  const head = tag("h2", "feat-head orca-dock-head");
+  head.insertAdjacentHTML("beforeend", GAUGE_SVG);
+  head.append(span("ai-head-label", "AI 使用量"));
+  box.replaceChildren(head, ...shown.map(accountOf));
   // A redraw replaces the buttons, so the focus is put back on the one that had it.
   if (focus) [...box.querySelectorAll<HTMLElement>("[data-focus]")].find((n) => n.dataset.focus === focus)?.focus();
   syncOrcaDock();
@@ -310,7 +296,7 @@ function drawPopup(shown: Shown[]) {
 
 export function drawUsage() {
   const shown = shownAll();
-  const key = JSON.stringify([shown, loggedInEmail(), usageOpen, [...openAccounts]]);
+  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts]]);
   if (key !== drawnKey) {
     drawnKey = key;
     drawTiles(shown);
