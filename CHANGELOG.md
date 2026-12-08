@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.116.25
+
+D-1: データベースの画面の左の接続の一覧を、見出しの左端のボタンで畳めるようにした（畳んだあとは作業ペインの見出しの左端のボタンで開く）。見出しの「接続」の文字は外した。接続の行の右クリックのメニューの先頭に「接続情報」を足し、名前の全文、状態、ホスト、ポート、ユーザー名、パスワードが保存済みか、事前スクリプトの有無と行数を出し、コピーと編集ができるようにした（#2358）。
+
 ## v0.116.24
 
 A-59: 保存した環境の PC の Claude Code から、`teammate_start` の `agent` に `antigravity` を渡して、その PC のプロジェクトに Antigravity を立ち上げられるようにした。`agent` に `codex` も渡せるようにした（Orca で Codex を使えるようにした PC だけ）。この Mac から `environment` と一緒に Claude 以外を頼むと、これまでどおり断る（#2353, #2354）。
