@@ -7501,6 +7501,7 @@ mod tests {
         }
         assert!(check_agent_id(&"a".repeat(64)).is_ok());
         assert!(check_launch_agent("antigravity").is_ok());
+        assert!(check_launch_agent("codex").is_ok());
         assert!(check_launch_agent("claude").is_err());
         assert!(check_launch_agent("").is_err());
     }
