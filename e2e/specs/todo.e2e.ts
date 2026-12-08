@@ -1648,6 +1648,29 @@ describe("todo detail", () => {
     expect(await waitForCalls(update2, 1)).toEqual([{ id: "k1", dueString: "2026-12-03" }]);
   });
 
+  it("keeps drawing the calendar of the due popover after the arrows moved it to another month", async () => {
+    const data = todoData();
+    data.tasks[0].due = { date: "2026-12-07", time: "15:00", string: "2026-12-07 15:00", recurring: false };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await setClock("2026-12-03T10:00:00");
+    await $("#nav-todo").click();
+    await $(ROWS).click();
+    const update = await mock("todoist_update", true);
+    await $("#todo-detail .field:nth-child(2) .field-value").click();
+    await $('.due-pop .dp-nav[aria-label="次の月"]').click();
+    await expect($(".due-pop .dp")).toHaveText(expect.stringContaining("2027年1月"));
+    await $('//div[contains(@class,"due-pop")]//button[contains(@class,"dp-day") and not(contains(@class,"other")) and text()="15"]').click();
+    expect(await waitForCalls(update, 1)).toEqual([{ id: "k1", dueString: "2027-01-15 15:00" }]);
+    await expect($(".due-pop .dp-day.current")).toHaveText("15");
+    await expect($(".due-pop .dp")).toHaveText(expect.stringContaining("2027年1月"));
+    await $('.due-pop .dp-nav[aria-label="次の月"]').click();
+    await $('.due-pop .due-quick-btn[data-quick="tomorrow"]').click();
+    expect((await waitForCalls(update, 2))[1]).toEqual({ id: "k1", dueString: "2026-12-04 15:00" });
+    await expect($(".due-pop .dp")).toHaveText(expect.stringContaining("2026年12月"));
+    await expect($(".due-pop .dp-day.current")).toHaveText("4");
+    expect(await count(".due-pop .dp")).toBe(1);
+  });
+
   it("sets and clears the time with the time select, uses today when no date is set, and keeps an off-step time", async () => {
     const data = todoData();
     data.tasks[0].due = { date: "2026-12-07", time: null, string: "2026-12-07", recurring: false };

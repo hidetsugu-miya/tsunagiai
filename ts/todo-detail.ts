@@ -147,14 +147,19 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
   if (!e.recurring) {
     const todayIso = isoDate(new Date());
     let date = e.date;
-    let calendar: HTMLElement;
-    const drawCalendar = () => {
+    const newCalendar = () => {
       const month = addDays(date ?? todayIso, 0);
-      const next = monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), date, pickDate);
-      calendar?.replaceWith(next);
-      calendar = next;
+      return monthPicker(new Date(month.getFullYear(), month.getMonth(), 1), date, pickDate);
     };
     // The calendar is drawn again and not marked in place, because it holds the month it shows in its closure.
+    // The one in the popover is looked up each time: the arrows of the calendar replace it with another month's.
+    const drawCalendar = () => {
+      const old = pop.querySelector(".dp")!;
+      const held = old.contains(document.activeElement);
+      const next = newCalendar();
+      old.replaceWith(next);
+      if (held) (next.querySelector<HTMLElement>(".dp-day.current") ?? input).focus();
+    };
     const confirm = (picked: string | null, time: string | null) => {
       date = picked;
       const value = picked ? (time ? `${picked} ${time}` : picked) : "";
@@ -174,8 +179,7 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
     function pickDate(iso: string) {
       confirm(iso, typedTime(input.value) ?? (timeSelect.value || null));
     }
-    drawCalendar();
-    pop.append(dueQuickRows(todayIso, pickDate, () => confirm(null, null)), calendar!, timeRow);
+    pop.append(dueQuickRows(todayIso, pickDate, () => confirm(null, null)), newCalendar(), timeRow);
   }
   // A click elsewhere is not a decision to lose a repeat, which clearing the date takes two presses for; Enter on the empty field still is.
   showMenu(anchor, pop, () => {
@@ -186,6 +190,9 @@ export function openDueEditor(anchor: Element, e: DueEdit) {
   input.select();
 }
 
+// The popover stays open while days and times are picked, so the saves of one task go one after another: two in flight could land in the other order.
+const dueSaves = new Map<string, Promise<unknown>>();
+
 export function openDuePop(anchor: Element, t: TaskItem) {
   const due = t.due;
   openDueEditor(anchor, {
@@ -194,7 +201,12 @@ export function openDuePop(anchor: Element, t: TaskItem) {
     time: due?.time ?? null,
     recurring: !!due?.recurring,
     // A click elsewhere is still on its way: a redraw now would drop it, so the reload draws the new date.
-    commit: (dueString, outside) => saveTask(t.id, { dueString }, !outside),
+    commit: (dueString, outside) => {
+      const save = (dueSaves.get(t.id) ?? Promise.resolve()).then(() => saveTask(t.id, { dueString }, !outside));
+      dueSaves.set(t.id, save);
+      void save.finally(() => dueSaves.get(t.id) === save && dueSaves.delete(t.id));
+      return save;
+    },
   });
 }
 
