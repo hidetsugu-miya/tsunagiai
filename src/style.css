@@ -5,6 +5,24 @@ html, body { height: 100%; }
 :root { --ff-base: var(--ff-app, -apple-system, sans-serif); --fs: var(--fs-app, 1); }
 /* A-23: --header-h is a minimum: a larger font stretches the header. */
 :root { --header-h: 44px; --header-btn: 28px; --header-ic: 17px; }
+/* A-23: one rule for every band, so that a band cannot keep a height of its own (.feat-head had 32px) and drift from the others. */
+#resource-pane header,
+#inbox-header,
+#slack-header, #sc-head,
+#new-mail-header,
+#cal-bar,
+#todo-nav-head,
+#todo-body > header, #todo-tools,
+#prompt header,
+#orca-header,
+#mail-tabbar,
+#mail-tools,
+#reply-chat .chat-head,
+#st-head,
+#database-side-head,
+#database-header, #database-terminal-head,
+.feat-head,
+.database-edit-head { box-sizing: border-box; min-height: var(--header-h); }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; flex-direction: column; }
 #app-body { flex: 1; min-height: 0; display: flex; }
 #inbox-header, #new-mail-header, #mail-area, #mail-side, #popout-mail { --fs: var(--fs-mail, 1); font-family: var(--ff-mail, var(--ff-base)); font-size: calc(14px * var(--fs)); }
@@ -21,7 +39,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #left-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .feat-toggle { flex: none; display: flex; flex-direction: column; border-bottom: 2px solid var(--chip-line); }
 .feat-toggle.folded .feat-body { display: none; }
-.feat-head { flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: 32px; padding: 0 8px 0 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
+.feat-head { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 4px; background: var(--tab-bg); border-bottom: 1px solid var(--chip-line); transition: background .12s; }
 .feat-toggle.folded > .feat-head, .feat-fixed > .feat-head { border-bottom: 0; }
 .feat-fixed > .feat-head { padding-left: 10px; }
 .feat-fixed:has(.feat-body > :not(:empty)) > .feat-head { border-bottom: 1px solid var(--chip-line); }
@@ -100,7 +118,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .stat-num { font-weight: bold; }
 .stat-num.hot { color: var(--warn); }
 #resource-pane { position: fixed; z-index: 11; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); box-shadow: -8px 0 24px var(--shadow-light); }
-#resource-pane header { box-sizing: border-box; min-height: var(--header-h); padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#resource-pane header { padding: 0 12px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #resource-pane-list { flex: 1; min-height: 0; overflow-y: auto; }
 .res-machine { display: flex; flex-direction: column; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .res-machine h3 { margin: 0; font-size: calc(14px * var(--fs)); }
@@ -197,8 +215,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .date { text-align: right; white-space: nowrap; padding-right: 8px; color: var(--ink-subtle); font-size: calc(12px * var(--fs)); }
 
 /* Only #main and #slack-feed scroll, so the headers stay above the list. */
-#inbox-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
-#slack-header, #sc-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#inbox-header { padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#slack-header, #sc-head { padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #slack-header .icon-btn { color: var(--ink-icon); border-radius: 8px; }
 #unread-heading .text-btn:disabled { opacity: .4; cursor: default; }
 #unread-heading .text-btn:disabled:hover { background: var(--surface); }
@@ -244,7 +262,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .mail-reply-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 8px; }
 .mail-reply-foot #mail-reply-discard { margin-left: auto; }
 .mail-reply-foot .text-btn:disabled { opacity: .4; cursor: default; }
-#new-mail-header { box-sizing: border-box; min-height: var(--header-h); padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#new-mail-header { padding: 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #new-mail-header .icon-btn { color: var(--ink-icon); border-radius: 8px; }
 #new-mail-header #new-mail-discard { flex: none; height: var(--header-btn); padding: 0 12px; }
 #main:has(> #new-mail:not([hidden])) { display: flex; flex-direction: column; padding-top: 0; padding-bottom: 0; }
@@ -309,7 +327,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #cal-frame { flex: 1; min-height: 0; display: flex; }
 #cal-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #cal-side { flex: none; width: 248px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bar); border-right: 1px solid var(--line); }
-#cal-bar { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 4px; padding: 0 16px; background: var(--soft); border-bottom: 2px solid var(--accent); }
+#cal-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px; background: var(--soft); border-bottom: 2px solid var(--accent); }
 #cal-bar .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #cal-bar .list-toggle { margin-right: 8px; }
 /* C-6: the divider of ts/split.ts holds the same range, 30% to 45% of the frame. */
@@ -468,7 +486,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo { flex: 1; min-height: 0; display: flex; }
 #todo-nav { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #todo-nav-split { flex: none; }
-#todo-nav-head { flex: none; box-sizing: border-box; min-height: var(--header-h); padding: 0 10px; display: flex; align-items: center; background: var(--soft); border-bottom: 2px solid var(--accent); }
+#todo-nav-head { flex: none; padding: 0 10px; display: flex; align-items: center; background: var(--soft); border-bottom: 2px solid var(--accent); }
 #todo-projects { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 0 12px; display: flex; flex-direction: column; }
 #todo-projects h3 { margin: 10px 0 3px; padding: 0 10px; font-size: calc(11.5px * var(--fs)); font-weight: 700; color: var(--muted); }
 .left-todo-card { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--surface); cursor: pointer; }
@@ -520,7 +538,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .pdot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 #todo-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* T-10, A-9: the height of every header (--header-h, a minimum), so that the two lines meet. */
-#todo-body > header, #todo-tools { box-sizing: border-box; min-height: var(--header-h); background: var(--soft); border-bottom: 2px solid var(--accent); }
+#todo-body > header, #todo-tools { background: var(--soft); border-bottom: 2px solid var(--accent); }
 #todo-body > header { padding-top: 0; padding-bottom: 0; }
 #todo-body > header .icon-btn:hover:not(:disabled) { background: var(--hover); }
 /* T-1: the three dots are drawn thick enough to show. */
@@ -1026,7 +1044,7 @@ button.status:hover { filter: brightness(.95); }
 
 
 #prompt { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#prompt header { box-sizing: border-box; min-height: var(--header-h); gap: 8px; padding: 0 24px 0 16px; border-bottom: 1px solid var(--line); }
+#prompt header { gap: 8px; padding: 0 24px 0 16px; border-bottom: 1px solid var(--line); }
 #prompt h1 { flex: none; }
 #prompt .grow { flex: 1; }
 #prompt-main { flex: 1; min-height: 0; display: flex; }
@@ -1171,7 +1189,7 @@ button.status:hover { filter: brightness(.95); }
 #nav-settings:hover .nav-dot, #nav-settings[aria-current="page"] .nav-dot { box-shadow: 0 0 0 2px var(--soft); }
 #orca-list { flex: none; width: clamp(15%, var(--list-w, 19%), 50%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #orca-split { flex: none; }
-#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px 0 78px; border-bottom: 1px solid var(--line); }
+#orca-header { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding: 0 6px 0 78px; border-bottom: 1px solid var(--line); }
 #orca-header .icon-btn { flex: none; width: auto; min-width: var(--header-btn); gap: 3px; padding: 0 4px; color: var(--ink-soft); }
 #orca-header .icon-btn[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .list-toggle { flex: none; width: var(--header-btn); height: var(--header-btn); color: var(--ink-soft); }
@@ -1919,13 +1937,13 @@ body.orca-dragging iframe, .orca-panes[data-resizing] .orca-edit-preview iframe 
 #mail-screen.below #mail-split { width: auto; height: 1px; cursor: row-resize; }
 #mail-screen.below #mail-split::before { inset: -3px 0; }
 #mail-screen.below.dragging { cursor: row-resize; }
-#mail-tabbar { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; background: var(--soft); border-bottom: 2px solid var(--accent); }
+#mail-tabbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 16px 0 8px; background: var(--soft); border-bottom: 2px solid var(--accent); }
 #mail-tabs { flex: 0 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
 #mail-tabs::-webkit-scrollbar { display: none; }
 #mail-tabbar .orca-tab { height: calc(var(--header-h) - 4px); }
 #mail-tabbar .orca-tab-close { width: 22px; height: 22px; }
 #mail-tabbar .orca-tab-close svg { width: 14px; height: 14px; }
-#mail-tools { flex: none; box-sizing: border-box; min-height: var(--header-h); display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#mail-tools { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #mail-tools .icon-btn { color: var(--ink-icon); border-radius: 8px; }
 #mail-tools .icon-btn:hover:not(:disabled) { background: var(--hover); }
 #mail-tool-claude { color: var(--claude); }
@@ -2000,7 +2018,7 @@ body.orca-dragging iframe, .orca-panes[data-resizing] .orca-edit-preview iframe 
 .ho-session-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ho-session-state { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: calc(12px * var(--fs)); font-weight: normal; color: var(--accent); }
 .ho-session-state::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-#reply-chat .chat-head { box-sizing: border-box; min-height: var(--header-h); padding: 0 16px; border-bottom-color: var(--chip-line); }
+#reply-chat .chat-head { padding: 0 16px; border-bottom-color: var(--chip-line); }
 #reply-tabs { display: flex; gap: 2px; align-self: stretch; }
 .chat-tab { display: inline-flex; align-items: center; gap: 6px; height: 38px; margin-bottom: -1px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: calc(13px * var(--fs)); font-weight: normal; color: var(--muted); cursor: pointer; }
 .chat-tab svg { width: 16px; height: 16px; }
@@ -2143,7 +2161,7 @@ body.orca-dragging iframe, .orca-panes[data-resizing] .orca-edit-preview iframe 
 .feed-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 0; color: var(--ink-faint); }
 
 #st-detail { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-#st-head { box-sizing: border-box; min-height: var(--header-h); gap: 4px; padding: 0 16px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#st-head { gap: 4px; padding: 0 16px 0 20px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #st-head h1 { margin-left: 4px; }
 /* The thread and the Claude pane share the rows of one grid (subgrid), so the line under the headers and the line over the reply field and the request field are at the same height,
    whichever of the two fields grows. The Claude pane's width is the third column: a third to a half of the screen, as `.split-chat` says elsewhere. */
@@ -2298,11 +2316,11 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #database { position: relative; flex: 1; min-height: 0; display: flex; }
 #database-side { flex: none; width: clamp(15%, var(--side-w, 20%), 40%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
 #database-side-split { flex: none; }
-#database-side-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: var(--header-h); box-sizing: border-box; padding: 0 6px 0 18px; border-bottom: 1px solid var(--line); }
+#database-side-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 18px; border-bottom: 1px solid var(--line); }
 #database-side-head .icon-btn { flex: none; color: var(--ink-soft); }
 #database-side-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
 #database-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-#database-header, #database-terminal-head { flex: none; display: flex; align-items: center; box-sizing: border-box; min-height: var(--header-h); padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#database-header, #database-terminal-head { flex: none; display: flex; align-items: center; padding: 0 24px 0 32px; background: var(--bar); border-bottom: 1px solid var(--line); }
 #database-header h1 { min-width: 0; }
 #database-header .icon-btn { flex: none; margin-left: auto; }
 #database-header .icon-btn:hover:not(:disabled) { background: var(--hover); }
@@ -2462,7 +2480,7 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 #database-edit.database-edit-scrim { position: absolute; inset: 0; z-index: 9; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
 #database:has(> #database-terminal:not([hidden])) #database-edit.database-edit-scrim { right: calc(clamp(25%, var(--terminal-w, 35%), 50%) + 1px); }
 #database-form { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); box-shadow: 0 16px 40px var(--shadow-strong); }
-.database-edit-head { flex: none; display: flex; align-items: center; gap: 6px; box-sizing: border-box; min-height: 44px; padding: 0 12px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
+.database-edit-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px 0 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
 .database-edit-head h1 { margin: 0; min-width: 0; font-size: calc(14px * var(--fs)); font-weight: 600; }
 #database-edit-terminal { flex: none; margin-left: auto; width: var(--header-btn); height: var(--header-btn); }
 .database-edit-close { flex: none; width: var(--header-btn); height: var(--header-btn); }

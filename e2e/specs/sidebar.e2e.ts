@@ -1,6 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
-import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, databaseProfile, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#footer-right > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
@@ -334,7 +334,7 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
-  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and heads 32px high (A-5)", async () => {
+  it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and heads as high as a band (A-5, A-23)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
     await waitForCount("#left-mail-cards .left-item-card", 2);
@@ -351,14 +351,16 @@ describe("sidebar", () => {
         noneHead: border('.feat-toggle[data-screen="calendar"] > .feat-head'),
         calendarHead: height('.feat-toggle[data-screen="calendar"] > .feat-head'),
         databaseHead: height('.feat-toggle[data-screen="database"] > .feat-head'),
+        band: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header-h")),
       };
     });
     expect(line.withRows).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
     expect(line.withRowsHead).toEqual(["1px", "solid", "rgb(207, 220, 213)"]);
     expect(line.none).toEqual(["2px", "solid", "rgb(207, 220, 213)"]);
     expect(line.noneHead[0]).toBe("0px");
-    expect(line.calendarHead).toBe(32);
-    expect(line.databaseHead).toBe(32);
+    expect(line.band).toBe(44);
+    expect(line.calendarHead).toBe(line.band);
+    expect(line.databaseHead).toBe(line.band);
   });
 
   it("starts on development with no mail tab, folds only development, and shows the rows of the other five only when they have some (A-5)", async () => {
@@ -632,6 +634,36 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
     await waitForCalls(overview);
     await waitForCalls(open);
   });
+});
+
+describe("sidebar: the lines of the headers of the left pane meet those of each screen (A-5, A-23)", () => {
+  // The first row is #orca-header on the left and #orca-ptabbar on the right; the second is the first .feat-head on the left and the screen's own headers on the right.
+  const screens = [
+    ["development", "#nav-orca", [".orca-tabbar"]],
+    ["mail", "#nav-mail", ["#inbox-header"]],
+    ["calendar", "#nav-calendar", ["#cal-bar"]],
+    ["Todo", "#nav-todo", ["#todo-nav-head", "#todo-body > header"]],
+    ["Slack", "#nav-slack", ["#slack-header"]],
+    ["database", "#nav-database", ["#database-side-head", "#database-header"]],
+  ] as const;
+
+  for (const [name, nav, seconds] of screens) {
+    it(`puts the bottom line of both rows of headers level with the ${name} screen's`, async () => {
+      await boot({ inbox: inbox(), calendar_week: weekOfToday(), todoist_load: todoData(), slack_load: slackLoad, database_profiles: [databaseProfile("p1", "Example direct")], orca_overview: orcaOverview([]), claude_status: claudeReady });
+      await $(nav).click();
+      await expect($(nav)).toHaveAttribute("aria-current", "page");
+      for (const selector of seconds) await expect($(selector)).toBeDisplayed();
+      const bottoms = await browser.execute(
+        (list) => {
+          const bottom = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().bottom;
+          return { header: bottom("#orca-header"), tabs: bottom("#orca-ptabbar"), head: bottom("#left-nav .feat-head"), seconds: list.map(bottom) };
+        },
+        [...seconds],
+      );
+      expect(bottoms.tabs).toBe(bottoms.header);
+      expect(bottoms.seconds).toEqual(seconds.map(() => bottoms.head));
+    });
+  }
 });
 
 describe("sidebar: the button that closes a list (A-23)", () => {
