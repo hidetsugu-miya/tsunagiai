@@ -93,7 +93,7 @@ pub enum Request {
         environment: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caller_terminal: Option<String>,
-        /// `antigravity` is for a project of this Mac only.
+        /// `antigravity` and `codex` are for a project of this Mac only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1477,7 +1477,8 @@ mod tests {
     }
 
     #[test]
-    fn a_teammate_start_carries_the_agent_and_refuses_antigravity_in_an_environment() {
+    fn a_teammate_start_carries_the_agent_and_refuses_an_agent_other_than_claude_in_an_environment()
+    {
         let with_agent = |environment: Option<&str>, agent: &str| Request::TeammateStart {
             project: "/w/a".into(),
             prompt: "p".into(),
@@ -1504,7 +1505,9 @@ mod tests {
         assert!(check(&with_agent(None, "claude"), &LISTED).is_ok());
         assert!(check(&with_agent(Some("pc"), "claude"), &LISTED).is_ok());
         assert!(check(&with_agent(Some("pc"), "antigravity"), &LISTED).is_err());
-        assert!(check(&with_agent(None, "codex"), &LISTED).is_err());
+        assert!(check(&with_agent(None, "codex"), &LISTED).is_ok());
+        assert!(check(&with_agent(Some("pc"), "codex"), &LISTED).is_err());
+        assert!(check(&with_agent(None, "gemini"), &LISTED).is_err());
     }
 
     #[test]
@@ -2273,26 +2276,28 @@ mod tests {
         assert_eq!(check(&with(Some("pc"), None), &RULES), Ok(()));
         assert!(check(&with(None, Some("antigravity")), &RULES).is_err());
         assert!(check(&with(Some("pc"), Some("antigravity")), &RULES).is_err());
-        // Antigravity accepts model alone and model + effort, and refuses effort without model.
-        let agy_model_effort = Request::TeammateStart {
-            project: "/w/a".into(),
-            prompt: "p".into(),
-            name: None,
-            environment: None,
-            caller_terminal: None,
-            agent: Some("antigravity".into()),
-            branch: None,
-            base: None,
-            model: Some("gemini-3.1-pro".into()),
-            effort: Some("high".into()),
-            add_dirs: None,
-        };
-        assert_eq!(check(&agy_model_effort, &RULES), Ok(()));
-        let mut agy_effort_only = agy_model_effort;
-        if let Request::TeammateStart { model, .. } = &mut agy_effort_only {
-            *model = None;
+        // Antigravity and Codex accept model alone and model + effort, and refuse effort without model.
+        for agent in ["antigravity", "codex"] {
+            let other_model_effort = Request::TeammateStart {
+                project: "/w/a".into(),
+                prompt: "p".into(),
+                name: None,
+                environment: None,
+                caller_terminal: None,
+                agent: Some(agent.into()),
+                branch: None,
+                base: None,
+                model: Some("gemini-3.1-pro".into()),
+                effort: Some("high".into()),
+                add_dirs: None,
+            };
+            assert_eq!(check(&other_model_effort, &RULES), Ok(()), "{agent}");
+            let mut other_effort_only = other_model_effort;
+            if let Request::TeammateStart { model, .. } = &mut other_effort_only {
+                *model = None;
+            }
+            assert!(check(&other_effort_only, &RULES).is_err(), "{agent}");
         }
-        assert!(check(&agy_effort_only, &RULES).is_err());
         let refused = |change: fn(&mut Request)| {
             let mut request = with(None, None);
             change(&mut request);

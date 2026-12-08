@@ -1,4 +1,4 @@
-//! `ListAgents` does not list an Antigravity teammate (#2002), so the app records its terminal (`Started`) for the talk that reaches it through that terminal (`teammate_send`, which reaches a Claude teammate and the leader of a teammate too, #2029).
+//! `ListAgents` does not list a teammate of another AI than Claude (Antigravity #2002, Codex #2354), so the app records its terminal (`Started`) for the talk that reaches it through that terminal (`teammate_send`, which reaches a Claude teammate and the leader of a teammate too, #2029).
 //! The session is started with `claude -n`, so that it shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
 //! The app starts the session in the environment of the connection the push came through, never in one the request names (#1940).
 //! `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
@@ -41,6 +41,7 @@ pub enum Agent {
     #[default]
     Claude,
     Antigravity,
+    Codex,
 }
 
 impl Agent {
@@ -48,10 +49,19 @@ impl Agent {
         match self {
             Self::Claude => "claude",
             Self::Antigravity => "antigravity",
+            Self::Codex => "codex",
         }
     }
 
-    fn is_claude(&self) -> bool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Antigravity => "Antigravity",
+            Self::Codex => "Codex",
+        }
+    }
+
+    pub fn is_claude(&self) -> bool {
         *self == Self::Claude
     }
 
@@ -59,18 +69,24 @@ impl Agent {
         match id {
             None | Some("claude") => Ok(Self::Claude),
             Some("antigravity") => Ok(Self::Antigravity),
-            Some(_) => Err("agent は claude か antigravity にしてください".to_owned()),
+            Some("codex") => Ok(Self::Codex),
+            Some(_) => Err("agent は claude か antigravity か codex にしてください".to_owned()),
         }
     }
 }
 
-const ANTIGRAVITY_HERE_ONLY: &str =
-    "Antigravity のチームメイトは、この Mac のプロジェクトにだけ立ち上げられます（保存した環境では使えません）";
+fn from_its_pc(agent: Agent) -> String {
+    format!(
+        "保存した環境の {} のチームメイトは、この Mac からは立ち上げられません。その PC の tsunagiai-mcp から立ち上げてください",
+        agent.label()
+    )
+}
 
+/// Only for a request made from this Mac: it cannot talk to a teammate of another AI than Claude in a saved environment (`Started::route` reaches the place of the call only). The PC's own push is not checked here, because the teammate is then in the place of its caller (#2352).
 pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Agent, String> {
     let agent = Agent::of_id(agent)?;
-    if agent == Agent::Antigravity && environment.is_some() {
-        return Err(ANTIGRAVITY_HERE_ONLY.to_owned());
+    if !agent.is_claude() && environment.is_some() {
+        return Err(from_its_pc(agent));
     }
     Ok(agent)
 }
@@ -98,10 +114,18 @@ pub struct Extras {
 
 pub const ADD_DIRS_LIMIT: usize = 32;
 const ADD_DIR_LIMIT: usize = 4096;
-const ANTIGRAVITY_NO_ADD_DIRS: &str =
-    "Antigravity のチームメイトには add_dirs を使えません（Claude のチームメイトにだけ使えます）";
-const ANTIGRAVITY_EFFORT_NEEDS_MODEL: &str =
-    "Antigravity のチームメイトで effort を指定するときは model も指定してください";
+fn no_add_dirs(agent: Agent) -> String {
+    format!(
+        "{} のチームメイトには add_dirs を使えません（Claude のチームメイトにだけ使えます）",
+        agent.label()
+    )
+}
+fn effort_needs_model(agent: Agent) -> String {
+    format!(
+        "{} のチームメイトで effort を指定するときは model も指定してください",
+        agent.label()
+    )
+}
 const BASE_NEEDS_BRANCH: &str = "base は branch と一緒に渡してください";
 /// The folders are written only into the worktree that the start itself makes, or into the folder that `teammate_folder` made, never into the project's own `.claude/settings.local.json` (#2031, #2072).
 pub const ADD_DIRS_NO_OWN_FOLDER: &str =
@@ -165,6 +189,14 @@ pub fn check_extras(
     environment: Option<&str>,
 ) -> Result<(Agent, Options), String> {
     let agent = check_agent(extras.agent.as_deref(), environment)?;
+    check_options(extras, agent, environment)
+}
+
+fn check_options(
+    extras: &Extras,
+    agent: Agent,
+    environment: Option<&str>,
+) -> Result<(Agent, Options), String> {
     let branch = orca::check_ref("ブランチ名", extras.branch.as_deref())?;
     let base = orca::check_ref("作成元", extras.base.as_deref())?;
     if let Some(branch) = branch {
@@ -190,12 +222,12 @@ pub fn check_extras(
             add_dirs.push(dir);
         }
     }
-    if agent == Agent::Antigravity {
+    if !agent.is_claude() {
         if !add_dirs.is_empty() {
-            return Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned());
+            return Err(no_add_dirs(agent));
         }
         if effort.is_some() && model.is_none() {
-            return Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned());
+            return Err(effort_needs_model(agent));
         }
     }
     Ok((
@@ -377,6 +409,8 @@ pub struct StartPush {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_terminal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -397,7 +431,7 @@ impl StartPush {
 
     pub fn extras(&self) -> Extras {
         Extras {
-            agent: None,
+            agent: self.agent.clone(),
             branch: self.branch.clone(),
             base: self.base.clone(),
             model: self.model.clone(),
@@ -408,7 +442,8 @@ impl StartPush {
 
     /// `None` in the tool of the PC, which checks them first with that PC's own home folder.
     pub fn options(&self, environment: Option<&str>) -> Result<Options, String> {
-        check_extras(&self.extras(), environment).map(|(_, options)| options)
+        let agent = Agent::of_id(self.agent.as_deref())?;
+        check_options(&self.extras(), agent, environment).map(|(_, options)| options)
     }
 
     pub fn to_push(&self) -> PushRequest {
@@ -570,23 +605,23 @@ pub fn start_agent(
     if agent == Agent::Claude {
         return start_with(checked, environment, leader, options, None);
     }
-    check_agent(Some(agent.id()), environment)?;
     if !options.add_dirs.is_empty() {
-        return Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned());
+        return Err(no_add_dirs(agent));
     }
     if options.effort.is_some() && options.model.is_none() {
-        return Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned());
+        return Err(effort_needs_model(agent));
     }
-    let (path, branch) = worktree_for(checked, options, None)?;
+    let (path, branch) = worktree_for(checked, options, environment)?;
     let launched = orca::launch_agent_teammate(
         &path,
         agent.id(),
         &checked.prompt,
         options.model.as_deref(),
         options.effort.as_deref(),
+        environment,
     )
     .map_err(|reason| made_but_failed(branch.as_deref(), &path, reason))?;
-    let mut teammate = started_teammate(&STARTED, checked, agent, None, launched, leader);
+    let mut teammate = started_teammate(&STARTED, checked, agent, environment, launched, leader);
     teammate.path = Some(path);
     teammate.branch = branch;
     if teammate.terminal.is_none() {
@@ -1078,7 +1113,8 @@ pub async fn answer_push(
                 let leader = leader
                     .as_deref()
                     .map(|handle| Leader::new(handle, environment));
-                start_with(checked, environment, leader, &options, None)
+                let agent = Agent::of_id(push.agent.as_deref())?;
+                start_agent(checked, agent, environment, leader, &options)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -2687,7 +2723,7 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_of_a_request_is_claude_or_antigravity_and_antigravity_never_has_an_environment() {
+    fn the_agent_of_a_request_is_claude_antigravity_or_codex_and_only_claude_has_an_environment() {
         assert_eq!(check_agent(None, None), Ok(Agent::Claude));
         assert_eq!(check_agent(Some("claude"), None), Ok(Agent::Claude));
         assert_eq!(check_agent(Some("claude"), Some("pc")), Ok(Agent::Claude));
@@ -2697,27 +2733,103 @@ mod tests {
         );
         assert_eq!(
             check_agent(Some("antigravity"), Some("pc")),
-            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+            Err(from_its_pc(Agent::Antigravity))
         );
-        for bad in ["", "Claude", "codex", "antigravity ", "--help"] {
+        assert_eq!(check_agent(Some("codex"), None), Ok(Agent::Codex));
+        assert_eq!(
+            check_agent(Some("codex"), Some("pc")),
+            Err(from_its_pc(Agent::Codex))
+        );
+        assert!(from_its_pc(Agent::Codex).contains("Codex"));
+        for bad in [
+            "",
+            "Claude",
+            "Codex",
+            "gemini",
+            "codex ",
+            "antigravity ",
+            "--help",
+        ] {
             assert!(check_agent(Some(bad), None).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            check_agent(Some("gemini"), None),
+            Err("agent は claude か antigravity か codex にしてください".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_antigravity_start_from_this_mac_in_an_environment_is_refused_and_one_pushed_from_its_pc_is_not(
+    ) {
+        let from_here = Extras {
+            agent: Some("antigravity".into()),
+            ..Extras::default()
+        };
+        assert_eq!(
+            check_extras(&from_here, Some("pc-a")).map(|_| ()),
+            Err(from_its_pc(Agent::Antigravity))
+        );
+        let pushed = StartPush {
+            agent: Some("antigravity".into()),
+            model: Some("gemini-3.1-pro".into()),
+            ..push("/srv/a", "p", None)
+        };
+        let reached = std::cell::RefCell::new(None);
+        let _ = answer_with(
+            "pc-a",
+            &pushed,
+            |_, environment, options| {
+                *reached.borrow_mut() = Some((environment.map(str::to_owned), options.clone()));
+                Err("stop".into())
+            },
+            |_| {},
+        );
+        let (environment, options) = reached.into_inner().unwrap();
+        assert_eq!(environment.as_deref(), Some("pc-a"));
+        assert_eq!(options.model.as_deref(), Some("gemini-3.1-pro"));
+        // The rules of Antigravity still hold for a push.
+        for bad in [
+            StartPush {
+                add_dirs: vec!["/srv/data".into()],
+                branch: Some("feat/a".into()),
+                ..pushed.clone()
+            },
+            StartPush {
+                model: None,
+                effort: Some("high".into()),
+                ..pushed.clone()
+            },
+            StartPush {
+                agent: Some("gemini".into()),
+                ..pushed.clone()
+            },
+        ] {
+            assert_ne!(
+                answer_with("pc-a", &bad, |_, _, _| Err("never".into()), |_| {}),
+                Err("never".to_owned()),
+                "{bad:?}"
+            );
         }
     }
 
     #[test]
-    fn an_antigravity_start_in_an_environment_is_refused_before_orca_is_asked() {
-        // No Orca runs here: the refusal is the one of the check, not a failed launch.
-        assert_eq!(
-            start_agent(
-                &checked("/srv/a"),
-                Agent::Antigravity,
-                Some("pc-a"),
-                None,
-                &Options::default()
-            )
-            .map(|_| ()),
-            Err(ANTIGRAVITY_HERE_ONLY.to_owned())
+    fn an_antigravity_teammate_started_in_an_environment_is_recorded_there_and_reached_only_from_it(
+    ) {
+        let book = Started::default();
+        let mate = started_teammate(
+            &book,
+            &checked("/srv/a"),
+            Agent::Antigravity,
+            Some("pc-a"),
+            launched(Some("term_ag")),
+            Some(Leader::new("term_me", Some("pc-a"))),
         );
+        assert_eq!(mate.environment.as_deref(), Some("pc-a"));
+        assert_eq!(
+            book.route(Some("pc-a"), Some("term_ag"), "term_me"),
+            Ok("term_ag".to_owned())
+        );
+        assert!(book.route(None, Some("term_ag"), "term_me").is_err());
     }
 
     #[test]
@@ -2769,8 +2881,10 @@ mod tests {
         fields.insert(PROJECT_FIELD.into(), "/w/a".into());
         // An answer of an older app has no agent: it is Claude.
         assert_eq!(Teammate::of_fields(&fields).unwrap().agent, Agent::Claude);
-        fields.insert(AGENT_FIELD.into(), "codex".into());
+        fields.insert(AGENT_FIELD.into(), "gemini".into());
         assert!(Teammate::of_fields(&fields).is_err());
+        fields.insert(AGENT_FIELD.into(), "codex".into());
+        assert_eq!(Teammate::of_fields(&fields).unwrap().agent, Agent::Codex);
     }
 
     fn at(environment: Option<&str>, path: &str) -> GroupProject {
@@ -4113,7 +4227,7 @@ mod tests {
                 },
                 None
             ),
-            Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned())
+            Err(effort_needs_model(Agent::Antigravity))
         );
         assert_eq!(
             check_extras(
@@ -4124,7 +4238,7 @@ mod tests {
                 },
                 None
             ),
-            Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned())
+            Err(no_add_dirs(Agent::Antigravity))
         );
         let with_effort_only = Options {
             effort: Some("low".into()),
@@ -4139,7 +4253,7 @@ mod tests {
                 &with_effort_only
             )
             .map(|_| ()),
-            Err(ANTIGRAVITY_EFFORT_NEEDS_MODEL.to_owned())
+            Err(effort_needs_model(Agent::Antigravity))
         );
         let with_add_dirs = Options {
             add_dirs: vec!["/d".into()],
@@ -4154,8 +4268,91 @@ mod tests {
                 &with_add_dirs
             )
             .map(|_| ()),
-            Err(ANTIGRAVITY_NO_ADD_DIRS.to_owned())
+            Err(no_add_dirs(Agent::Antigravity))
         );
+    }
+
+    #[test]
+    fn codex_is_checked_like_antigravity_and_the_refusals_name_it() {
+        let (agent, options) = check_extras(
+            &Extras {
+                agent: Some("codex".into()),
+                model: Some("gpt-5".into()),
+                effort: Some("high".into()),
+                branch: Some("feat/a".into()),
+                ..Extras::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(agent, Agent::Codex);
+        assert_eq!(options.model.as_deref(), Some("gpt-5"));
+        assert_eq!(options.effort.as_deref(), Some("high"));
+        assert_eq!(options.branch.as_deref(), Some("feat/a"));
+        let codex = |effort: Option<&str>, add_dirs: Vec<String>, environment: Option<&str>| {
+            check_extras(
+                &Extras {
+                    agent: Some("codex".into()),
+                    effort: effort.map(str::to_owned),
+                    add_dirs,
+                    ..Extras::default()
+                },
+                environment,
+            )
+            .map(|_| ())
+        };
+        assert_eq!(
+            codex(Some("low"), vec![], None),
+            Err(effort_needs_model(Agent::Codex))
+        );
+        assert_eq!(
+            codex(None, vec!["/d".into()], None),
+            Err(no_add_dirs(Agent::Codex))
+        );
+        assert_eq!(
+            codex(None, vec![], Some("pc-a")),
+            Err(from_its_pc(Agent::Codex))
+        );
+        assert!(effort_needs_model(Agent::Codex).contains("Codex"));
+        assert!(no_add_dirs(Agent::Codex).contains("Codex"));
+        for (options, expected) in [
+            (
+                Options {
+                    effort: Some("low".into()),
+                    ..Options::default()
+                },
+                effort_needs_model(Agent::Codex),
+            ),
+            (
+                Options {
+                    add_dirs: vec!["/d".into()],
+                    ..Options::default()
+                },
+                no_add_dirs(Agent::Codex),
+            ),
+        ] {
+            assert_eq!(
+                start_agent(&checked("/w/a"), Agent::Codex, None, None, &options).map(|_| ()),
+                Err(expected)
+            );
+        }
+        // A push of a saved environment's PC may carry codex, and its rules hold there too.
+        let pushed = StartPush {
+            agent: Some("codex".into()),
+            ..push("/srv/a", "p", None)
+        };
+        let reached = std::cell::RefCell::new(None);
+        let _ = answer_with(
+            "pc-a",
+            &pushed,
+            |_, environment, options| {
+                *reached.borrow_mut() = Some((environment.map(str::to_owned), options.clone()));
+                Err("stop".into())
+            },
+            |_| {},
+        );
+        assert_eq!(reached.into_inner().unwrap().0.as_deref(), Some("pc-a"));
+        assert_eq!(json!(pushed.clone())["agent"], "codex");
     }
 
     #[test]
@@ -5081,6 +5278,15 @@ mod tests {
             json!({"project": "/srv/a", "prompt": "p", "branch": "feat/a", "base": "main", "model": "claude-opus-4-6", "effort": "high", "add_dirs": ["/srv/data/", "/srv/data"]})
         );
         assert_eq!(StartPush::of_push(&with.to_push()), Some(Ok(with.clone())));
+        let agy = StartPush {
+            agent: Some("antigravity".into()),
+            ..push("/srv/a", "p", None)
+        };
+        assert_eq!(
+            agy.to_push().params,
+            json!({"project": "/srv/a", "prompt": "p", "agent": "antigravity"})
+        );
+        assert_eq!(StartPush::of_push(&agy.to_push()), Some(Ok(agy)));
         assert_eq!(
             push("/srv/a", "p", None).to_push().params,
             json!({"project": "/srv/a", "prompt": "p"})

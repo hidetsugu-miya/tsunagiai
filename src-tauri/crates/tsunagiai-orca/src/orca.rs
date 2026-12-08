@@ -2300,19 +2300,20 @@ pub fn launch_agent_teammate(
     prompt: &str,
     model: Option<&str>,
     effort: Option<&str>,
+    environment: Option<&str>,
 ) -> Result<OrcaStarted, String> {
     check_launch_agent(agent)?;
     check_text(prompt)?;
     let model = model.map(check_model).transpose()?;
     let effort = effort.map(check_effort).transpose()?;
-    check_start(path, None)?;
+    check_start(path, environment)?;
     let started = write(&agent_launch_args_with(
         path,
         agent,
         Some(prompt),
         model,
         effort,
-        None,
+        environment,
     ))
     .map(|result| agent_started_of(&result))?;
     if started.handle.is_none() {
@@ -7280,6 +7281,23 @@ mod tests {
         );
         assert_eq!(args[7], "--prompt=--help; $(x) 'y'");
         assert_eq!(args.len(), 9);
+        let in_environment = agent_launch_args_with(
+            "/work/a",
+            "antigravity",
+            Some("do it"),
+            Some("gemini-3.1-pro"),
+            None,
+            Some("Studio"),
+        );
+        assert_eq!(
+            in_environment[7..],
+            [
+                "--prompt=do it",
+                "--model=gemini-3.1-pro",
+                "--json",
+                "--environment=Studio"
+            ]
+        );
         assert_eq!(
             agent_launch_args_with("/work/a", "codex", None, None, None, Some("Studio")),
             agent_launch_args("/work/a", "codex", Some("Studio"))
@@ -7417,7 +7435,7 @@ mod tests {
             ("antigravity", "p", Some("gemini-3.1-pro"), Some("high; id")),
         ] {
             assert!(
-                launch_agent_teammate("/work/a", agent, prompt, model, effort).is_err(),
+                launch_agent_teammate("/work/a", agent, prompt, model, effort, None).is_err(),
                 "{agent:?} {prompt:?} {model:?} {effort:?}"
             );
         }
@@ -7483,6 +7501,7 @@ mod tests {
         }
         assert!(check_agent_id(&"a".repeat(64)).is_ok());
         assert!(check_launch_agent("antigravity").is_ok());
+        assert!(check_launch_agent("codex").is_ok());
         assert!(check_launch_agent("claude").is_err());
         assert!(check_launch_agent("").is_err());
     }
