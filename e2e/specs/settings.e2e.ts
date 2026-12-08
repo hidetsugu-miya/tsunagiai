@@ -894,7 +894,7 @@ describe("settings: Claude", () => {
 
   it("keeps the model selects and the prompt row as they were when only the connection is redrawn", async () => {
     await openSettings([], claudeReady, "claude");
-    await waitForCount("#claude-models select", 6);
+    await waitForCount("#claude-models select", 4);
     await browser.waitUntil(async () => (await textsOf("#claude-prompt .status"))[0] !== "確認中");
     const marks = () => browser.execute(() => {
       const w = window as unknown as { __marks__?: Element[] };
@@ -1344,7 +1344,7 @@ describe("settings: Claude model and effort", () => {
     const wrapped = await browser.execute(() =>
       [...document.querySelectorAll<HTMLElement>("#claude-models .model-grid .who .item-meta")].map((e) => e.getBoundingClientRect().height > 20),
     );
-    expect(wrapped).toEqual([false, false, false]);
+    expect(wrapped).toEqual([false, false]);
   });
 
   it("shows the saved model and effort of each purpose", async () => {

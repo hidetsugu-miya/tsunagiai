@@ -2701,10 +2701,6 @@ mod tests {
         assert!(!none.contains(B));
     }
 
-    fn draft_answer(structured: Value) -> String {
-        json!({"is_error": false, "structured_output": structured}).to_string()
-    }
-
     fn settings(model: Model, effort: Effort) -> ModelSettings {
         ModelSettings { model, effort }
     }
@@ -2730,13 +2726,11 @@ mod tests {
         assert_eq!(args[at("--model") + 1], "opus");
         assert_eq!(args[at("--effort") + 1], "xhigh");
         let mail = mail_args("2026-11-02", B, settings(Model::Haiku, Effort::Low));
-        for (args, model, effort) in [(mail, "haiku", "low")] {
-            let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
-            assert_eq!(args[at("--model") + 1], model);
-            assert_eq!(args[at("--effort") + 1], effort);
-            assert_eq!(args[at("--tools") + 1], "");
-            assert_eq!(args[at("--setting-sources") + 1], "");
-        }
+        let at = |flag: &str| mail.iter().position(|a| a == flag).unwrap();
+        assert_eq!(mail[at("--model") + 1], "haiku");
+        assert_eq!(mail[at("--effort") + 1], "low");
+        assert_eq!(mail[at("--tools") + 1], "");
+        assert_eq!(mail[at("--setting-sources") + 1], "");
     }
 
     #[test]
