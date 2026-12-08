@@ -20,7 +20,7 @@ import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
 import { hideThreadClaude, syncThreadClaude } from "./slack-thread.js";
-import { syncMailClaude } from "./mail-claude.js";
+import { hideMailClaude, syncMailClaude } from "./mail-claude.js";
 import { clearTodoNotices, loadTodo, renderTodo } from "./todo.js";
 import { fetchOpenComments } from "./todo-comments.js";
 import { hidePromptClaude } from "./todo-prompt.js";
@@ -74,7 +74,9 @@ export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" 
 }
 
 export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
-  if (kind === "calendar") {
+  if (kind === "mail") {
+    hideMailClaude();
+  } else if (kind === "calendar") {
     closeDetail();
     closeCreate();
     hideCalendarClaude();
