@@ -105,7 +105,7 @@ export interface PickerOptions {
 
 const idOf = (p: ProjectRow) => `${p.environment ?? ""}\n${p.key}`;
 
-export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: PickedProject[], groupName: string) => void, options: PickerOptions = {}) {
+export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick: (picked: PickedProject[], groupName: string, popout: boolean) => void, options: PickerOptions = {}) {
   const multiple = options.multiple === true;
   const editableLabels = options.editableLabels === true;
   const groupNameOf = (first: ProjectRow) => options.groupName?.(first.name) ?? first.name;
@@ -144,6 +144,8 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   const agentsAt = new Map<string, PickerAgent[]>();
   const asked = new Set<string>();
   const group = tag("span", "picker-group");
+  const popout = tag("button", "text-btn picker-popout", "別ウィンドウで開く");
+  popout.type = "button";
   const open = tag("button", "text-btn primary picker-open", "開く");
   open.type = "button";
   if (multiple) {
@@ -166,7 +168,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       };
       foot.append(addBtn);
     }
-    if (multiple) foot.append(group, open);
+    if (multiple) foot.append(group, popout, open);
     pop.append(foot);
   }
   let shown: ProjectRow[] = [];
@@ -306,6 +308,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     group.hidden = chosen.length < 2;
     group.textContent = chosen.length < 2 ? "" : `グループ「${groupNameOf(chosen[0])}」`;
     open.disabled = chosen.length === 0;
+    popout.disabled = chosen.length === 0;
   };
   const toggle = (project: ProjectRow) => {
     if (isChosen(project)) {
@@ -319,13 +322,13 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     drawChosen();
     input.focus();
   };
-  const take = (picked: ProjectRow[]) => {
+  const take = (picked: ProjectRow[], inWindow = false) => {
     closeMenu();
     const handed: PickedProject[] = picked.map((p) => {
       const worktree = multiple ? treeOf(p) : null;
       return { ...p, kinds: worktree === null ? [] : kindsOf(p).filter((k) => on(p, k.id)).map((k) => k.id), worktree };
     });
-    pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]));
+    pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]), inWindow);
   };
   const recent = (options.recent ?? []).slice(0, 5);
   const draw = () => {
@@ -390,6 +393,9 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   };
   open.onclick = () => {
     if (chosen.length > 0) take(chosen);
+  };
+  popout.onclick = () => {
+    if (chosen.length > 0) take(chosen, true);
   };
   clear.onclick = () => {
     input.value = "";

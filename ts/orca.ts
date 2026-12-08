@@ -2961,7 +2961,7 @@ function openProjectMenu(anchor: Element) {
     .filter((p) => !open.has(groupKey(placeOf(p), p.key)))
     .map((p) => ({ key: p.key, name: p.name, environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
-  openProjectPicker(anchor, projects, (picked, groupName) => void openPickedProjects(picked, groupName, anchor), {
+  openProjectPicker(anchor, projects, (picked, groupName, popout) => void openPickedProjects(picked, groupName, anchor, popout), {
     multiple: true,
     editableLabels: true,
     recent: recentPickerRows(projects),
@@ -3004,13 +3004,14 @@ function ensureGroups(sessions: Active[]) {
   for (const { tab } of sessions) if (tab.projectKey !== "") ensureGroup(tab.environment, tab.projectKey);
 }
 
-async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element) {
+async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element, popout: boolean) {
   if (picked.length === 0) return;
-  if (guardDbForProject(picked[0].key, () => void openPickedProjects(picked, groupName, anchor))) return;
+  if (guardDbForProject(picked[0].key, () => void openPickedProjects(picked, groupName, anchor, popout))) return;
   if (picked.length === 1) {
     recordRecentProject(picked[0].environment, picked[0].key);
     selectProject(picked[0].key);
     await launchPicked(picked, anchor);
+    if (popout) await popOutPicked(picked[0]);
     return;
   }
   const members: GroupProject[] = [];
@@ -3032,6 +3033,12 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
   openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
   selectProject(picked[0].key);
   await launchPicked(picked, anchor);
+  if (popout) await popOutPicked(picked[0]);
+}
+
+async function popOutPicked(first: PickedProject) {
+  const tab = groupTabs().find((t) => t.projects.some((p) => sameProject({ environment: p.environment, projectKey: p.key }, first.key, first.environment)));
+  if (tab !== undefined) await popOutGroupTab(tab);
 }
 
 async function launchPicked(picked: PickedProject[], anchor: Element) {
