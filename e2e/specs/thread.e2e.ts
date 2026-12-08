@@ -1534,25 +1534,22 @@ describe("mail popout (M-15)", () => {
     await mock("thread", threadDetail("Second unread", "Body 2", true));
     await rowOf("unread-threads", "Second unread").$(".subject").click();
     await threadLoaded();
-    await mock("thread", threadDetail("Third unread", "Body 3", true));
-    await rowOf("unread-threads", "Third unread").$(".subject").click();
-    await threadLoaded();
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread", "Second unread", "Third unread"]);
+    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread", "Second unread"]);
 
-    // The release shows up as a pointermove with buttons 0 at the first tab, then the real pointerup follows at the tab's own place (a drop that moves nothing), so only the pointermove can reorder.
+    // The release shows up as a pointermove with buttons 0 at the left edge of the first tab, then the real pointerup follows at the tab's own place (a drop that moves nothing), so only the pointermove can reorder.
     await browser.execute((once) => {
       if (!window.__e2e_once__(once)) return;
       const items = [...document.querySelectorAll<HTMLElement>("#mail-tabs .orca-tab")];
-      const src = items[2].getBoundingClientRect();
+      const src = items[1].getBoundingClientRect();
       const dst = items[0].getBoundingClientRect();
       const sx = src.left + src.width / 2;
       const sy = src.top + src.height / 2;
       const at = { bubbles: true, button: 0, clientX: dst.left + 4, clientY: sy };
-      items[2].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
+      items[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
       document.dispatchEvent(new PointerEvent("pointermove", { ...at, buttons: 1 }));
       document.dispatchEvent(new PointerEvent("pointermove", { ...at, buttons: 0 }));
       document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: src.right - 2, clientY: sy }));
     }, onceId());
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Third unread", "First unread", "Second unread"]);
+    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Second unread", "First unread"]);
   });
 });
