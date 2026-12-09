@@ -4,7 +4,7 @@ import type { MenuSettings } from "./bindings/MenuSettings";
 import { $, isMac, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { hintPopup, toggleHint } from "./hint.js";
-import { CALENDAR_SVG, DATABASE_SVG, DEVELOP_SVG, GRIP_SVG, INBOX_SVG, SLACK_SVG, TASK_SVG } from "./icons.js";
+import { CALENDAR_SVG, DATABASE_SVG, DEVELOP_SVG, GRIP_SVG, INBOX_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawMenu } from "./nav.js";
 
@@ -15,6 +15,7 @@ const SCREENS: Record<MenuScreen, { name: string; icon: string }> = {
   slack: { name: "Slack", icon: SLACK_SVG },
   orca: { name: "開発", icon: DEVELOP_SVG },
   database: { name: "データベース", icon: DATABASE_SVG },
+  jira: { name: "Jira", icon: TICKET_SVG },
 };
 
 let settings: MenuSettings | null = null;

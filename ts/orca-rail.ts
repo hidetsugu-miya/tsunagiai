@@ -1,6 +1,6 @@
 // A-18: the right-edge vertical tool rail of the Orca screen, with top and bottom drop zones.
 import { $, tag } from "./dom.js";
-import { BRANCH_SVG, FOLDER_SVG, SERVER_SVG, SESSION_SVG, TICKET_SVG } from "./icons.js";
+import { BRANCH_SVG, FOLDER_SVG, SERVER_SVG, SESSION_SVG } from "./icons.js";
 import type { FilesMode } from "./orca-files.js";
 
 export type RailZone = "top" | "bottom";
@@ -21,11 +21,10 @@ const ITEMS: Record<FilesMode, { label: string; svg: string }> = {
   files: { label: "ファイル", svg: FOLDER_SVG },
   history: { label: "履歴", svg: BRANCH_SVG },
   server: { label: "言語サーバー", svg: SERVER_SVG },
-  jira: { label: "Jira", svg: TICKET_SVG },
   sessions: { label: "セッション", svg: SESSION_SVG },
 };
 
-export const DEFAULT_RAIL_TOP: FilesMode[] = ["files", "history", "server", "jira", "sessions"];
+export const DEFAULT_RAIL_TOP: FilesMode[] = ["files", "history", "server", "sessions"];
 
 const isMode = (value: string): value is FilesMode => Object.hasOwn(ITEMS, value);
 

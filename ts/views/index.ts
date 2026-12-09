@@ -1,6 +1,7 @@
 import { aiSettingsHtml } from "./ai-settings.js";
 import { calendarHtml } from "./calendar.js";
 import { databaseHtml } from "./database.js";
+import { jiraHtml } from "./jira.js";
 import { leftNavHtml } from "./left-nav.js";
 import { mailHtml } from "./mail.js";
 import { orcaHtml } from "./orca.js";
@@ -18,7 +19,8 @@ const VIEWS: readonly { after: string; html: string }[] = [
   { after: "settings", html: promptHtml },
   { after: "prompt", html: slackHtml },
   { after: "slack-screen", html: databaseHtml },
-  { after: "database", html: orcaHtml },
+  { after: "database", html: jiraHtml },
+  { after: "jira", html: orcaHtml },
   { after: "orca", html: aiSettingsHtml },
 ];
 

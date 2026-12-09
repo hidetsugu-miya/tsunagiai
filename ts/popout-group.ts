@@ -10,6 +10,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, tag } from "./dom.js";
+import { logError } from "./error-card.js";
 import { CLOSE_SVG, COLUMNS_SVG, ROWS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -17,12 +18,12 @@ import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitions
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
 import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
-import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import type { ProjectRow } from "./orca-project-picker.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
-import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon } from "./orca-status.js";
+import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon } from "./orca-status.js";
 import { hideTerminals, type Placement, showTerminals } from "./orca-terminal.js";
 
 const OWNER = "orca-popout";
@@ -34,7 +35,7 @@ export interface GroupWindowHost {
 
 interface WorkTab {
   id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition" | "jira";
+  kind: "claude" | "plain" | "file" | "diff" | "definition";
   status: OrcaStatus;
   label: string;
   title: string;
@@ -52,6 +53,40 @@ interface WorkTab {
 const isDocument = (t: WorkTab) => t.kind !== "claude" && t.kind !== "plain";
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
+const recentKey = (environment: string | null, projectKey: string) => `${environment ?? ""}\n${projectKey}`;
+
+let recentProjects: OrcaProjectRef[] = [];
+
+function loadRecentProjects() {
+  invoke("orca_project_recent_get")
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca-popout", e));
+}
+
+function recordRecentProject(environment: string | null, projectKey: string) {
+  invoke("orca_project_recent_record", { environment, projectKey })
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca-popout", e));
+}
+
+function recentPickerRows(candidates: ProjectRow[]): ProjectRow[] {
+  const byId = new Map(candidates.map((p) => [recentKey(p.environment, p.key), p]));
+  const picked: ProjectRow[] = [];
+  for (const ref of recentProjects) {
+    const id = recentKey(ref.environment, ref.projectKey);
+    const hit = byId.get(id);
+    if (hit !== undefined) {
+      picked.push(hit);
+      byId.delete(id);
+    }
+    if (picked.length >= 5) break;
+  }
+  return picked;
+}
 
 let groupTab: (PopoutTab & { content: { kind: "group" } }) | null = null;
 let host: GroupWindowHost = { fail: () => {}, syncRightPane: () => {} };
@@ -138,7 +173,6 @@ function workTabs(): WorkTab[] {
   for (const ref of members) {
     const pName = projectNameOf(ref);
     const mainWt = mainWorktreeOf(ref);
-    const fallbackPath = mainWt?.path ?? groupTab.files?.path ?? "";
     const fallbackWhere = mainWt ? worktreeLabel(mainWt) : (groupTab.files?.label ?? pName);
 
     for (const r of rows) {
@@ -242,25 +276,6 @@ function workTabs(): WorkTab[] {
         projectName: pName,
       });
     }
-
-    for (const j of jiraTabsOf(ref.environment, ref.projectKey)) {
-      if (byId.has(j.id)) continue;
-      byId.add(j.id);
-      result.push({
-        id: j.id,
-        kind: "jira",
-        status: "done",
-        label: "",
-        title: jiraTitleOf(j),
-        handle: null,
-        path: fallbackPath,
-        where: fallbackWhere,
-        environment: ref.environment,
-        projectKey: ref.projectKey,
-        projectName: pName,
-      });
-    }
-
   }
 
   trackSeen(result);
@@ -331,11 +346,6 @@ async function closeWorkTab(t: WorkTab) {
   }
   if (t.kind === "definition") {
     closeDefinition(t.id);
-    draw();
-    return;
-  }
-  if (t.kind === "jira") {
-    closeJiraTab(t.id);
     draw();
     return;
   }
@@ -476,6 +486,8 @@ const startMenuHost: StartMenuHost = {
   },
   projectName: (key, environment) => projectNameOf({ projectKey: key, environment }),
   projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, path: mainWorktreeOf({ projectKey: p.key, environment: placeOf(p) })?.path ?? null, environment: placeOf(p), group: null, label: null })),
+  recent: recentPickerRows,
+  recordRecent: recordRecentProject,
   worktrees: (key, environment) => (loaded ? worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment) : null),
   start: (kind, worktree, agent) => void start(kind, worktree, agent),
   scratchpad: (anchor, worktree, targetKey) => askScratchpad(anchor, worktree, targetKey),
@@ -491,13 +503,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden || groupTab === null) return;
   failedPlaces.clear();
   readAgents(true);
+  loadRecentProjects();
 });
 
 function tabIcon(t: WorkTab) {
   if (t.kind === "file") return t.outside ? lockIcon() : fileIcon();
   if (t.kind === "diff") return diffIcon();
   if (t.kind === "definition") return definitionIcon();
-  if (t.kind === "jira") return ticketIcon();
   return statusIcon(t.status, t.label);
 }
 
@@ -602,7 +614,6 @@ function draw() {
   const editorPlacements: { id: string; host: HTMLElement }[] = [];
   const diffPlacements: { id: string; host: HTMLElement }[] = [];
   const defPlacements: { id: string; host: HTMLElement }[] = [];
-  const jiraPlacements: { id: string; host: HTMLElement }[] = [];
   const seenHandles = new Set<string>();
 
   const panes = layout?.root ? panesOf(layout.root) : tabs[0] ? [{ kind: "pane" as const, id: "p1", tabs: tabs.map((t) => t.id), selected: tabs[0].id }] : [];
@@ -625,7 +636,6 @@ function draw() {
         if (t.kind === "file") editorPlacements.push({ id: t.id, host: edHost });
         else if (t.kind === "diff") diffPlacements.push({ id: t.id, host: edHost });
         else if (t.kind === "definition") defPlacements.push({ id: t.id, host: edHost });
-        else if (t.kind === "jira") jiraPlacements.push({ id: t.id, host: edHost });
       }
     }
   }
@@ -638,7 +648,6 @@ function draw() {
   showEditors(editorPlacements);
   showDiffs(diffPlacements);
   showDefinitions(defPlacements);
-  showJiraTabs(jiraPlacements);
   host.syncRightPane();
 }
 
@@ -698,6 +707,7 @@ export function showGroup(tab: PopoutTab & { content: { kind: "group" } }, callb
   if (changed) {
     failedPlaces.clear();
     readAgents(true);
+    loadRecentProjects();
     void loadGroup();
   }
 }
@@ -803,20 +813,6 @@ export function openGroupDiff(path: string, relative: string, commit: DiffCommit
   const place = here ? { environment: here.target, project: here.project } : groupActivePlace();
   if (place === null) return;
   const id = openDiff(place.environment, place.project, path, relative, commit);
-  selectTab(id);
-}
-
-export function openGroupJira(key: string, boardId: number) {
-  const place = groupActivePlace();
-  if (place === null) return;
-  const id = openJiraTab(place.environment, place.project, key, boardId).tab.id;
-  selectTab(id);
-}
-
-export function openGroupJiraNew(boardId: number, sprintId: number | null) {
-  const place = groupActivePlace();
-  if (place === null) return;
-  const id = openNewJiraTab(place.environment, place.project, boardId, sprintId).id;
   selectTab(id);
 }
 

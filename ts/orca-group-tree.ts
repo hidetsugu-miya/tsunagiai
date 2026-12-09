@@ -1,5 +1,5 @@
 import { $, tag } from "./dom.js";
-import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG, SLACK_SVG, TASK_SVG } from "./icons.js";
+import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
@@ -19,6 +19,7 @@ const FEATURE_ICONS: Record<FeatureTabKind, string> = {
   todo: TASK_SVG,
   slack: SLACK_SVG,
   database: DATABASE_SVG,
+  jira: TICKET_SVG,
 };
 
 export type GroupPaneId = "p1" | "p2";

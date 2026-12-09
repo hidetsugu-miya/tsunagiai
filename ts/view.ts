@@ -16,7 +16,7 @@ export function setClaudeReady(ready: boolean) {
   syncSummaryButton();
 }
 
-export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt" | "slack-list" | "slack-channel" | "slack-thread" | "orca" | "database" | "new-mail";
+export type View = "list" | "login" | "calendar" | "todo" | "settings" | "prompt" | "slack-list" | "slack-channel" | "slack-thread" | "orca" | "database" | "jira" | "new-mail";
 
 // #main scrolls the inbox list and the new mail compose screen, so the list keeps its own position.
 let listScroll = 0;
@@ -44,6 +44,7 @@ export function show(view: View) {
   const showTodo = !isSettings && (view === "todo" || visibleFeatures.has("todo"));
   const showSlack = !isSettings && (isSlack || visibleFeatures.has("slack"));
   const showDb = !isSettings && (view === "database" || visibleFeatures.has("database"));
+  const showJira = !isSettings && (view === "jira" || visibleFeatures.has("jira"));
 
   $("settings").hidden = view !== "settings";
   $("prompt").hidden = view !== "prompt";
@@ -62,6 +63,7 @@ export function show(view: View) {
     $("slack-thread").hidden = true;
   }
   $("database").hidden = !showDb;
+  $("jira").hidden = !showJira;
   $("mail-screen").hidden = !showMail;
   if (isMail) {
     $("inbox-header").hidden = view !== "list";
@@ -103,7 +105,7 @@ let upcoming: number[] = [];
 let sentToDock = "0:";
 
 // The inbox is always on, so its count is not here.
-const NAV_SCREEN: Record<string, MenuScreen> = { "nav-calendar": "calendar", "nav-todo": "todo", "nav-slack": "slack", "nav-orca": "orca" };
+const NAV_SCREEN: Record<string, MenuScreen> = { "nav-calendar": "calendar", "nav-todo": "todo", "nav-slack": "slack", "nav-orca": "orca", "nav-jira": "jira" };
 // What each button's count was last set to, so that turning its screen off sets it to 0 with the same name.
 const lastCounts = new Map<string, { count: number; name: string; kind: string; ahead?: number[]; cap: number }>();
 for (const [id, screen] of Object.entries(NAV_SCREEN)) {

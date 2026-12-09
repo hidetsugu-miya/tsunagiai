@@ -2478,8 +2478,8 @@ describe("settings: fonts (the Font tab, A-20)", () => {
 describe("settings: menu (the メニュー tab, A-50)", () => {
   type Entry = [string, boolean];
   const list = (...entries: Entry[]) => ({ items: entries.map(([screen, enabled]) => ({ screen, enabled })) });
-  const FIRST: Entry[] = [["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["slack", true], ["database", true]];
-  const SAVED: Entry[] = [["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false]];
+  const FIRST: Entry[] = [["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["slack", true], ["database", true], ["jira", true]];
+  const SAVED: Entry[] = [["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false], ["jira", true]];
 
   async function openMenuTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -2529,7 +2529,7 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
 
   it("draws a row for each screen in the saved order, with its key, and the switch of each but the inbox", async () => {
     await openMenuTab({ side_menu_settings: list(...SAVED) });
-    await waitForCount("#menu-items .menu-row", 6);
+    await waitForCount("#menu-items .menu-row", 7);
     expect(await rows()).toEqual([
       { screen: "slack", name: "Slack", key: "⌘1", on: "true", dimmed: false },
       { screen: "mail", name: "受信トレイ", key: "⌘2", on: null, dimmed: false },
@@ -2537,99 +2537,100 @@ describe("settings: menu (the メニュー tab, A-50)", () => {
       { screen: "calendar", name: "カレンダー", key: "—", on: "false", dimmed: true },
       { screen: "todo", name: "Todo", key: "⌘4", on: "true", dimmed: false },
       { screen: "orca", name: "開発", key: "—", on: "false", dimmed: true },
+      { screen: "jira", name: "Jira", key: "⌘5", on: "true", dimmed: false },
     ]);
     await expect($('#menu-items [data-screen="mail"] .menu-always')).toHaveText("常に表示");
-    expect(await count("#menu-items .switch")).toBe(5);
-    expect(await count("#menu-items .menu-icon svg")).toBe(6);
+    expect(await count("#menu-items .switch")).toBe(6);
+    expect(await count("#menu-items .menu-icon svg")).toBe(7);
     expect(await callsOf("side_menu_settings_set")).toEqual([]);
   });
 
   it("saves the whole list in the new order when a row is dragged, and the sidebar and the keys follow", async () => {
     await openMenuTab();
-    await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["slack", true], ["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["database", true]);
+    await waitForCount("#menu-items .menu-row", 7);
+    const saved = list(["slack", true], ["orca", true], ["mail", true], ["calendar", true], ["todo", true], ["database", true], ["jira", true]);
     const set = await mock("side_menu_settings_set", saved);
     await drag("slack", "orca", "before");
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
-    await browser.waitUntil(async () => (await order()).join() === "slack,orca,mail,calendar,todo,database");
-    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"]);
-    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-orca", "⌘2"], ["nav-mail", "⌘3"], ["nav-calendar", "⌘4"], ["nav-todo", "⌘5"], ["nav-database", "⌘6"]]);
+    await browser.waitUntil(async () => (await order()).join() === "slack,orca,mail,calendar,todo,database,jira");
+    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7"]);
+    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-orca", "⌘2"], ["nav-mail", "⌘3"], ["nav-calendar", "⌘4"], ["nav-todo", "⌘5"], ["nav-database", "⌘6"], ["nav-jira", "⌘7"]]);
   });
 
   it("drags a row to the end of the list, and keeps each row's switch as it was", async () => {
     await openMenuTab({ side_menu_settings: list(...SAVED) });
-    await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false], ["slack", true]);
+    await waitForCount("#menu-items .menu-row", 7);
+    const saved = list(["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false], ["jira", true], ["slack", true]);
     const set = await mock("side_menu_settings_set", saved);
-    await drag("slack", "orca", "after");
+    await drag("slack", "jira", "after");
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
-    await browser.waitUntil(async () => (await sidebar()).map(([id]) => id).join() === "nav-mail,nav-database,nav-todo,nav-slack");
-    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "—", "⌘3", "—", "⌘4"]);
+    await browser.waitUntil(async () => (await sidebar()).map(([id]) => id).join() === "nav-mail,nav-database,nav-todo,nav-jira,nav-slack");
+    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "—", "⌘3", "—", "⌘4", "⌘5"]);
   });
 
   it("saves nothing for a drop where the row was, and for an Escape", async () => {
     await openMenuTab();
-    await waitForCount("#menu-items .menu-row", 6);
+    await waitForCount("#menu-items .menu-row", 7);
     const set = await mock("side_menu_settings_set", list(...FIRST));
     await drag("todo", "todo", "before");
     await drag("todo", "orca", "before", false);
     await browser.waitUntil(async () => (await order())[0] === "todo");
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), onceId());
-    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database");
+    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database,jira");
     await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 6 })), onceId());
     expect(await callsOf(set)).toEqual([]);
-    expect(await order()).toEqual(["orca", "mail", "calendar", "todo", "slack", "database"]);
+    expect(await order()).toEqual(["orca", "mail", "calendar", "todo", "slack", "database", "jira"]);
   });
 
   it("saves the list with the screen off when its switch is pressed, and the sidebar drops it and renumbers the keys", async () => {
     await openMenuTab();
-    await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["orca", true], ["mail", true], ["calendar", false], ["todo", true], ["slack", true], ["database", true]);
+    await waitForCount("#menu-items .menu-row", 7);
+    const saved = list(["orca", true], ["mail", true], ["calendar", false], ["todo", true], ["slack", true], ["database", true], ["jira", true]);
     const set = await mock("side_menu_settings_set", saved);
     await sw("calendar").click();
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
     await browser.waitUntil(async () => (await rows())[2]!.dimmed);
-    expect((await rows()).map((r) => [r.key, r.on])).toEqual([["⌘1", "true"], ["⌘2", null], ["—", "false"], ["⌘3", "true"], ["⌘4", "true"], ["⌘5", "true"]]);
+    expect((await rows()).map((r) => [r.key, r.on])).toEqual([["⌘1", "true"], ["⌘2", null], ["—", "false"], ["⌘3", "true"], ["⌘4", "true"], ["⌘5", "true"], ["⌘6", "true"]]);
     await expect($("#nav-calendar")).not.toBeDisplayed();
-    expect(await sidebar()).toEqual([["nav-orca", "⌘1"], ["nav-mail", "⌘2"], ["nav-todo", "⌘3"], ["nav-slack", "⌘4"], ["nav-database", "⌘5"]]);
+    expect(await sidebar()).toEqual([["nav-orca", "⌘1"], ["nav-mail", "⌘2"], ["nav-todo", "⌘3"], ["nav-slack", "⌘4"], ["nav-database", "⌘5"], ["nav-jira", "⌘6"]]);
     await expect(sw("calendar")).toBeEnabled();
   });
 
   it("saves the list with the screen on when the switch of an off screen is pressed", async () => {
     await openMenuTab({ side_menu_settings: list(...SAVED) });
-    await waitForCount("#menu-items .menu-row", 6);
-    const saved = list(["slack", true], ["mail", true], ["database", true], ["calendar", true], ["todo", true], ["orca", false]);
+    await waitForCount("#menu-items .menu-row", 7);
+    const saved = list(["slack", true], ["mail", true], ["database", true], ["calendar", true], ["todo", true], ["orca", false], ["jira", true]);
     const set = await mock("side_menu_settings_set", saved);
     await sw("calendar").click();
     expect(await waitForCalls(set)).toEqual([{ items: saved.items }]);
     await browser.waitUntil(async () => (await rows())[3]!.key === "⌘4");
     await expect($("#nav-calendar")).toBeDisplayed();
-    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "—"]);
-    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-mail", "⌘2"], ["nav-database", "⌘3"], ["nav-calendar", "⌘4"], ["nav-todo", "⌘5"]]);
+    expect((await rows()).map((r) => r.key)).toEqual(["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "—", "⌘6"]);
+    expect(await sidebar()).toEqual([["nav-slack", "⌘1"], ["nav-mail", "⌘2"], ["nav-database", "⌘3"], ["nav-calendar", "⌘4"], ["nav-todo", "⌘5"], ["nav-jira", "⌘6"]]);
   });
 
   it("shows the message of a failed save of a switch, and puts the rows and the sidebar back as saved", async () => {
     await openMenuTab();
-    await waitForCount("#menu-items .menu-row", 6);
+    await waitForCount("#menu-items .menu-row", 7);
     const set = await mock("side_menu_settings_set", rejects("side-menu.json を書けません"));
     await sw("todo").click();
     await waitForCalls(set);
     await expect($(CARD)).toHaveText("side-menu.json を書けません");
     await browser.waitUntil(async () => (await rows())[3]!.on === "true");
-    expect((await rows()).map((r) => [r.dimmed, r.key])).toEqual([[false, "⌘1"], [false, "⌘2"], [false, "⌘3"], [false, "⌘4"], [false, "⌘5"], [false, "⌘6"]]);
+    expect((await rows()).map((r) => [r.dimmed, r.key])).toEqual([[false, "⌘1"], [false, "⌘2"], [false, "⌘3"], [false, "⌘4"], [false, "⌘5"], [false, "⌘6"], [false, "⌘7"]]);
     await expect($("#nav-todo")).toBeDisplayed();
     await expect(sw("todo")).toBeEnabled();
   });
 
   it("shows the message of a failed save of a drag, and puts the rows back in the saved order", async () => {
     await openMenuTab();
-    await waitForCount("#menu-items .menu-row", 6);
+    await waitForCount("#menu-items .menu-row", 7);
     const set = await mock("side_menu_settings_set", rejects("side-menu.json を書けません"));
     await drag("database", "orca", "before");
     await waitForCalls(set);
     await expect($(CARD)).toHaveText("side-menu.json を書けません");
-    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database");
-    expect((await sidebar()).map(([id]) => id)).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database"]);
+    await browser.waitUntil(async () => (await order()).join() === "orca,mail,calendar,todo,slack,database,jira");
+    expect((await sidebar()).map(([id]) => id)).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database", "nav-jira"]);
   });
 
   it("writes the message of a failed read to the log, and draws no row", async () => {

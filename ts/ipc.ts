@@ -527,8 +527,6 @@ export interface Commands {
   orca_popout_worktree_picked: { args: { path: string; name: string; gitBranch: string }; result: null };
   orca_popout_files_deleted: { args: { path: string; deleted: OrcaDeleteEntry[] }; result: null };
   orca_popout_file_moved: { args: { path: string; from: string; to: string }; result: null };
-  orca_popout_open_jira: { args: { key: string; boardId: number }; result: null };
-  orca_popout_open_jira_new: { args: { boardId: number; sprintId: number | null }; result: null };
   orca_popout_group_edit: { args: { name: string; color: string }; result: null };
   orca_popout_rail_set: { args: { top: string[]; bottom: string[] }; result: null };
   orca_popout_lsp_changed: { args: { target: string | null; project: string }; result: null };

@@ -276,22 +276,6 @@ pub enum PopoutAction {
         from: String,
         to: String,
     },
-    OpenJira {
-        tab: String,
-        key: String,
-        #[cfg_attr(test, ts(type = "number"))]
-        #[serde(rename = "boardId")]
-        board_id: u64,
-    },
-    OpenJiraNew {
-        tab: String,
-        #[cfg_attr(test, ts(type = "number"))]
-        #[serde(rename = "boardId")]
-        board_id: u64,
-        #[cfg_attr(test, ts(type = "number | null"))]
-        #[serde(rename = "sprintId")]
-        sprint_id: Option<u64>,
-    },
     LspChanged {
         tab: String,
         target: Option<String>,
@@ -830,35 +814,6 @@ impl Table {
         })
     }
 
-    fn open_jira_of(
-        &self,
-        label: &str,
-        key: String,
-        board_id: u64,
-    ) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        crate::jira::key_of(&key)?;
-        Ok(PopoutAction::OpenJira {
-            tab: slot.tab.tab.clone(),
-            key,
-            board_id,
-        })
-    }
-
-    fn open_jira_new_of(
-        &self,
-        label: &str,
-        board_id: u64,
-        sprint_id: Option<u64>,
-    ) -> Result<PopoutAction, String> {
-        let slot = self.dev_slot(label)?;
-        Ok(PopoutAction::OpenJiraNew {
-            tab: slot.tab.tab.clone(),
-            board_id,
-            sprint_id,
-        })
-    }
-
     /// Only a group window has a title that names a group, and the screen takes the name as `project_groups` does.
     fn group_edit_of(
         &self,
@@ -889,7 +844,7 @@ impl Table {
         top: Vec<String>,
         bottom: Vec<String>,
     ) -> Result<PopoutAction, String> {
-        const RAIL_MODES: [&str; 4] = ["files", "history", "server", "jira"];
+        const RAIL_MODES: [&str; 4] = ["files", "history", "server", "sessions"];
         let slot = self.dev_slot(label)?;
         let mut seen = [false; RAIL_MODES.len()];
         for mode in top.iter().chain(bottom.iter()) {
@@ -1429,36 +1384,6 @@ pub fn orca_popout_file_moved(
         return Err("このウィンドウは知らせられません".into());
     }
     let action = state.table().file_moved_of(window.label(), path, from, to);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
-pub fn orca_popout_open_jira(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    key: String,
-    board_id: u64,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは開けません".into());
-    }
-    let action = state.table().open_jira_of(window.label(), key, board_id);
-    tell_screen(&state, action)
-}
-
-#[tauri::command]
-pub fn orca_popout_open_jira_new(
-    window: WebviewWindow,
-    state: State<'_, Popouts>,
-    board_id: u64,
-    sprint_id: Option<u64>,
-) -> Result<(), String> {
-    if !is_popout(window.label()) {
-        return Err("このウィンドウは開けません".into());
-    }
-    let action = state
-        .table()
-        .open_jira_new_of(window.label(), board_id, sprint_id);
     tell_screen(&state, action)
 }
 
@@ -2307,62 +2232,6 @@ mod tests {
             .is_err());
     }
 
-    #[test]
-    fn right_pane_jira_actions_validate_inputs_and_refuse_todo_windows() {
-        let mut table = Table::default();
-        let mut no_files = tab("orca:t1", "t1");
-        no_files.files = None;
-        table.open(no_files).unwrap();
-        let todo_tab = PopoutTab {
-            tab: "todo:k1".into(),
-            project: TODO_PROJECT.into(),
-            title: "task".into(),
-            status: OrcaStatus::Done,
-            label: "".into(),
-            environment: None,
-            files: None,
-            content: PopoutContent::Todo(PopoutTodo { id: "k1".into() }),
-        };
-        table.open(todo_tab).unwrap();
-
-        let jira = table.open_jira_of("tab-1", "APP-101".into(), 7).unwrap();
-        assert_eq!(
-            serde_json::to_value(&jira).unwrap(),
-            serde_json::json!({
-                "kind": "openJira",
-                "tab": "orca:t1",
-                "key": "APP-101",
-                "boardId": 7,
-            })
-        );
-        assert!(table.open_jira_of("tab-2", "APP-101".into(), 7).is_err());
-        for bad in ["", "app-1", "../EX-1", "EX-", "123-1"] {
-            assert!(table.open_jira_of("tab-1", bad.into(), 7).is_err(), "{bad}");
-        }
-
-        let jira_new = table.open_jira_new_of("tab-1", 7, Some(42)).unwrap();
-        assert_eq!(
-            serde_json::to_value(&jira_new).unwrap(),
-            serde_json::json!({
-                "kind": "openJiraNew",
-                "tab": "orca:t1",
-                "boardId": 7,
-                "sprintId": 42,
-            })
-        );
-        let jira_new_backlog = table.open_jira_new_of("tab-1", 7, None).unwrap();
-        assert_eq!(
-            serde_json::to_value(&jira_new_backlog).unwrap(),
-            serde_json::json!({
-                "kind": "openJiraNew",
-                "tab": "orca:t1",
-                "boardId": 7,
-                "sprintId": null,
-            })
-        );
-        assert!(table.open_jira_new_of("tab-2", 7, None).is_err());
-    }
-
     fn mail_tab(account: &str, id: &str) -> PopoutTab {
         PopoutTab {
             tab: format!("mail:{account}/{id}"),
@@ -2468,7 +2337,6 @@ mod tests {
         assert!(table
             .open_file_of(&label, "/work/a".into(), "a.rs".into())
             .is_err());
-        assert!(table.open_jira_of(&label, "APP-1".into(), 1).is_err());
         assert!(table.lsp_changed_of(&label, None, "proj_a".into()).is_err());
         assert!(table
             .lsp_started_of(&label, Some("t:l".into()), Some("h1".into()), None)
@@ -2805,15 +2673,18 @@ mod tests {
         assert_eq!(
             table.rail_set_of(
                 &shell,
-                vec!["files".into(), "jira".into()],
+                vec!["files".into(), "sessions".into()],
                 vec!["server".into()],
             ),
             Ok(PopoutAction::RailSet {
                 tab: "orca:t1".into(),
-                top: vec!["files".into(), "jira".into()],
+                top: vec!["files".into(), "sessions".into()],
                 bottom: vec!["server".into()],
             })
         );
+        assert!(table
+            .rail_set_of(&shell, vec!["jira".into()], vec![])
+            .is_err());
         assert!(table
             .rail_set_of(&shell, vec!["unknown".into()], vec![])
             .is_err());

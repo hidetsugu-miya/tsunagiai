@@ -22,6 +22,7 @@ html, body { height: 100%; }
 #st-head,
 #database-side-head,
 #database-header, #database-terminal-head,
+#jira-side-head, #jira-main-head,
 .database-edit-head { box-sizing: border-box; min-height: var(--header-h); }
 body { font-family: var(--ff-base); font-size: calc(14px * var(--fs)); margin: 0; display: flex; flex-direction: column; }
 #app-body { flex: 1; min-height: 0; display: flex; }
@@ -1147,7 +1148,7 @@ button.status:hover { filter: brightness(.95); }
 .orca-ptab-ic[data-feature="todo"] { color: var(--todoist); }
 .orca-ptab-ic[data-feature="slack"] { color: var(--slack); }
 .orca-ptab-ic[data-feature="database"] { color: var(--muted); }
-.orca-gpane-body > #mail-screen, .orca-gpane-body > #calendar, .orca-gpane-body > #todo, .orca-gpane-body > #slack-screen, .orca-gpane-body > #database { flex: 1; min-width: 0; min-height: 0; }
+.orca-gpane-body > #mail-screen, .orca-gpane-body > #calendar, .orca-gpane-body > #todo, .orca-gpane-body > #slack-screen, .orca-gpane-body > #database, .orca-gpane-body > #jira { flex: 1; min-width: 0; min-height: 0; }
 .orca-ptab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-ptab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
 .orca-ptab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -1623,14 +1624,13 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-hfile-add { color: var(--ins); }
 .orca-hfile-del { color: var(--del); }
 #orca-server { flex: 1; min-height: 0; overflow: auto; }
-#orca-jira { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#orca-jira-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
-#orca-jira-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); color: inherit; }
-#orca-jira-bar #orca-jira-filters { order: 1; flex: 1 1 100%; display: flex; gap: 6px; min-width: 0; }
-#orca-jira-reload, #orca-jira-new, #orca-jira-config { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
-#orca-jira-reload { margin-left: auto; }
-#orca-jira-reload svg, #orca-jira-new svg, #orca-jira-config svg { width: 14px; height: 14px; }
-#orca-jira-copy { flex: none; padding: 6px 0 0; }
+#jira-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line); }
+#jira-bar select { flex: 1 1 0; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); color: inherit; }
+#jira-bar #jira-filters { order: 1; flex: 1 1 100%; display: flex; gap: 6px; min-width: 0; }
+#jira-reload, #jira-new, #jira-config { flex: none; width: 24px; height: 24px; color: var(--ink-soft); }
+#jira-reload { margin-left: auto; }
+#jira-reload svg, #jira-new svg, #jira-config svg { width: 14px; height: 14px; }
+#jira-copy { flex: none; padding: 6px 0 0; }
 .orca-jira-copy-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: calc(12.5px * var(--fs)); }
 .orca-jira-copy-row:hover { background: var(--hover); }
 .orca-jira-copy-text { flex: 1; min-width: 0; }
@@ -1641,13 +1641,34 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-jira-copy-row .text-btn { flex: none; }
 .orca-jira-copy-sep { display: flex; align-items: center; gap: 8px; padding: 6px 12px 0; color: var(--muted); font-size: calc(11.5px * var(--fs)); }
 .orca-jira-copy-sep::before, .orca-jira-copy-sep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
-#orca-jira-conn { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 8px; }
-#orca-jira-conn input { box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); font: inherit; font-size: calc(12.5px * var(--fs)); color: inherit; }
-#orca-jira-conn input:focus { outline: 2px solid var(--accent); border-color: transparent; }
-#orca-jira-conn-buttons, #orca-jira-conn-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-#orca-jira-conn-state .orca-file-note { padding: 0; }
-#orca-jira-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 4px 8px; }
-#orca-jira-list .pending { margin: 4px; }
+#jira-conn { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 8px; }
+#jira-conn input { box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: 0 12px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); font: inherit; font-size: calc(12.5px * var(--fs)); color: inherit; }
+#jira-conn input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+#jira-conn-buttons, #jira-conn-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#jira-conn-state .orca-file-note { padding: 0; }
+#jira-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 4px 8px; }
+#jira-list .pending { margin: 4px; }
+#jira { position: relative; flex: 1; min-height: 0; display: flex; }
+#jira-side { flex: none; width: clamp(15%, var(--side-w, 28%), 45%); min-width: 0; display: flex; flex-direction: column; background: var(--bar); }
+#jira-side-split { flex: none; }
+#jira-side-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+#jira-project { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 14px; background: var(--surface); font: inherit; font-size: calc(12.5px * var(--fs)); color: inherit; }
+#jira-project-env { flex: none; margin-left: 0; }
+#jira-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+#jira-main-head { flex: none; display: flex; align-items: flex-end; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+#jira-tabs { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: flex-end; gap: 2px; overflow-x: auto; overflow-y: hidden; }
+.jira-tab { flex: none; display: flex; align-items: center; height: calc(var(--header-h) - 4px); max-width: 220px; min-width: 0; box-sizing: border-box; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); }
+.jira-tab:has(.jira-tab-btn[aria-selected="true"]) { border-color: var(--line); background: var(--surface); color: inherit; }
+.jira-tab-btn { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 4px 0 10px; border: 0; border-radius: 8px 0 0 0; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: inherit; text-align: left; cursor: pointer; }
+.jira-tab-btn:hover { color: var(--accent); }
+.jira-tab-btn[aria-selected="true"] { font-weight: 600; }
+.jira-tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jira-tab-ic { flex: none; display: flex; width: 14px; height: 14px; color: var(--muted); }
+.jira-tab-ic svg { width: 14px; height: 14px; }
+.jira-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jira-tab-close { flex: none; width: 22px; height: 22px; margin-right: 4px; color: inherit; }
+.jira-tab-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#jira-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .orca-jira-none { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 8px; font-size: calc(12.5px * var(--fs)); color: var(--ink-soft); }
 .orca-jira-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px; font-size: calc(12px * var(--fs)); }
 .orca-jira-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

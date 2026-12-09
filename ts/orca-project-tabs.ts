@@ -1,4 +1,5 @@
 import type { OrcaStatus } from "./bindings/OrcaStatus";
+import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import { composing, onEnter, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { GROUP_COLORS, type GroupColor, nextGroupColor } from "./project-groups.js";
@@ -14,7 +15,7 @@ export interface GroupTabProject {
   status: OrcaStatus;
 }
 
-export type FeatureTabKind = "mail" | "calendar" | "todo" | "slack" | "database";
+export type FeatureTabKind = "mail" | "calendar" | "todo" | "slack" | "database" | "jira";
 
 export const FEATURE_TAB_NAMES: Record<FeatureTabKind, string> = {
   mail: "メール",
@@ -22,12 +23,13 @@ export const FEATURE_TAB_NAMES: Record<FeatureTabKind, string> = {
   todo: "Todo",
   slack: "Slack",
   database: "データベース",
+  jira: "Jira",
 };
 
 export const featureTabId = (kind: FeatureTabKind) => `feat:${kind}`;
 
-const POPOUT_FEATURES = new Set<FeatureTabKind>(["mail", "calendar", "todo", "slack", "database"]);
-export const isPopoutFeature = (kind: string | undefined): kind is FeatureTabKind => kind !== undefined && POPOUT_FEATURES.has(kind as FeatureTabKind);
+const POPOUT_FEATURES = new Set<PopoutFeatureKind>(["mail", "calendar", "todo", "slack", "database"]);
+export const isPopoutFeature = (kind: string | undefined): kind is PopoutFeatureKind => kind !== undefined && POPOUT_FEATURES.has(kind as PopoutFeatureKind);
 
 export interface GroupTab {
   id: string;

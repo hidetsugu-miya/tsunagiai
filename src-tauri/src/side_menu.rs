@@ -98,6 +98,7 @@ mod tests {
                 entry(MenuScreen::Todo, true),
                 entry(MenuScreen::Calendar, false),
                 entry(MenuScreen::Slack, true),
+                entry(MenuScreen::Jira, true),
             ],
         };
         save_settings(&dir, &settings).unwrap();
@@ -120,7 +121,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["orca", "mail", "calendar", "todo", "slack", "database"]
+            ["orca", "mail", "calendar", "todo", "slack", "database", "jira"]
         );
         assert_eq!(value["items"][0]["enabled"], json!(true));
         let _ = std::fs::remove_dir_all(&dir);
@@ -157,6 +158,7 @@ mod tests {
                 entry(MenuScreen::Mail, true),
                 entry(MenuScreen::Calendar, true),
                 entry(MenuScreen::Database, true),
+                entry(MenuScreen::Jira, true),
             ]
         );
     }
@@ -166,7 +168,7 @@ mod tests {
         let saved = json!({"items": [{"screen": "mail", "enabled": false}]});
         let mended = mended(Some(&saved));
         assert_eq!(mended.items[0], entry(MenuScreen::Mail, true));
-        assert_eq!(mended.items.len(), 6);
+        assert_eq!(mended.items.len(), 7);
     }
 
     #[test]
@@ -178,6 +180,7 @@ mod tests {
             entry(MenuScreen::Calendar, true),
             entry(MenuScreen::Orca, false),
             entry(MenuScreen::Todo, true),
+            entry(MenuScreen::Jira, false),
         ];
         let settings = checked(items.clone()).unwrap();
         assert_eq!(settings.items, items);
@@ -222,6 +225,7 @@ mod tests {
                 entry(MenuScreen::Slack, true),
                 entry(MenuScreen::Orca, true),
                 entry(MenuScreen::Database, false),
+                entry(MenuScreen::Jira, true),
             ],
         };
         save_settings(&dir, &saved).unwrap();

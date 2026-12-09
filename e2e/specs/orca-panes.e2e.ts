@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { askScreen, callsOf, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -1176,22 +1176,6 @@ describe("orca: a tab in a window of its own (A-46)", () => {
     const reread = await mock("orca_overview", overview());
     await sendPopout({ kind: "branchSwitched", tab: zsh, path: "/work/example-app", branch: "feat/x" });
     await waitForCalls(reread);
-  });
-
-  it("opens Jira tabs in the main work pane when a popout window's right pane asks for them", async () => {
-    await open({
-      orca_popout_main: [shell],
-      jira_issue: jiraDetail("APP-101", { summary: "Search pagination" }),
-      jira_sprints: [],
-      jira_create_meta: [jiraProject("10000", "APP", "App")],
-    });
-    await awayIs([zsh]);
-
-    await sendPopout({ kind: "openJira", tab: zsh, key: "APP-101", boardId: 7 });
-    await browser.waitUntil(async () => (await tabTitles()).includes("APP-101"), { timeoutMsg: "jira tab never opened" });
-    await sendPopout({ kind: "openJiraNew", tab: zsh, boardId: 7, sprintId: 42 });
-    await browser.waitUntil(async () => (await tabTitles()).includes("新しいチケット"), { timeoutMsg: "new jira tab never opened" });
-
   });
 
   it("re-resolves language servers and follows a started Claude tab when a popout window's language server pane reports them", async () => {
@@ -4257,6 +4241,28 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
   });
 
+  it("shows recent projects when the plus menu project switcher opens empty and records the picked project (#2432)", async () => {
+    const recorded = await mock("orca_project_recent_record", []);
+    await openOrca(all(), {
+      project_groups: GROUPS,
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }] },
+      orca_project_recent_get: [
+        { environment: null, projectKey: "proj_example-lib" },
+        { environment: null, projectKey: "proj_example-web" },
+      ],
+    });
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    await pressPlus();
+    await $(".orca-start-project").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await expect($(".project-picker .picker-sec-head")).toHaveText("最近よく使うプロジェクト");
+    expect(await textsOf(".project-picker .orca-project-name")).toEqual(["example-lib", "example-web"]);
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await expect($(".orca-start-project")).toHaveText("example-lib");
+    expect(await waitForCalls(recorded)).toEqual([{ environment: null, projectKey: "proj_example-lib" }]);
+  });
+
   it("creates a persistent group when launching another project from an ungrouped solo tab (#1950)", async () => {
     await openOrca(all(), { project_groups: [] });
     await open("example-web");
@@ -5156,7 +5162,6 @@ describe("orca: the groups of the projects (A-58)", () => {
         { id: "", mode: "files", pressed: "false" },
         { id: "", mode: "history", pressed: "false" },
         { id: "", mode: "server", pressed: "false" },
-        { id: "", mode: "jira", pressed: "false" },
         { id: "", mode: "sessions", pressed: "false" },
       ]);
 

@@ -13,6 +13,7 @@ import { logError } from "./error-card.js";
 import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
+import { hideJira, showJira } from "./jira.js";
 import { pauseLsp } from "./orca-lsp.js";
 import { focusPopout } from "./orca-popout.js";
 import { featureTabId } from "./orca-project-tabs.js";
@@ -29,13 +30,13 @@ import { hidePromptClaude } from "./todo-prompt.js";
 import { todoState } from "./todo-data.js";
 import { show } from "./view.js";
 
-export type Screen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database" | "settings";
+export type Screen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database" | "jira" | "settings";
 
 let screen: Screen | "new-mail" = "orca";
 export const currentScreen = () => screen;
 
 function markNav(name: Screen) {
-  for (const [id, target] of [["nav-mail", "mail"], ["nav-calendar", "calendar"], ["nav-todo", "todo"], ["nav-slack", "slack"], ["nav-orca", "orca"], ["nav-database", "database"], ["nav-settings", "settings"]]) {
+  for (const [id, target] of [["nav-mail", "mail"], ["nav-calendar", "calendar"], ["nav-todo", "todo"], ["nav-slack", "slack"], ["nav-orca", "orca"], ["nav-database", "database"], ["nav-jira", "jira"], ["nav-settings", "settings"]]) {
     if (target === name) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
@@ -63,7 +64,7 @@ export function showNewMailScreen() {
   syncWorkspaceScreen("new-mail");
 }
 
-export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" | "database" | "jira") {
   if (kind === "calendar") {
     syncCalendarClaude();
   } else if (kind === "mail") {
@@ -72,10 +73,12 @@ export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" 
     syncThreadClaude();
   } else if (kind === "database" && currentScreen() !== "database") {
     showDatabase();
+  } else if (kind === "jira" && currentScreen() !== "jira") {
+    showJira();
   }
 }
 
-export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
+export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database" | "jira") {
   if (kind === "mail") {
     hideMailClaude();
   } else if (kind === "calendar") {
@@ -86,6 +89,8 @@ export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "d
     clearTodoNotices();
   } else if (kind === "database") {
     closeDatabaseForm();
+  } else if (kind === "jira") {
+    hideJira();
   } else if (kind === "slack") {
     hideThreadClaude();
   }
@@ -154,6 +159,8 @@ export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, 
     showOrca();
   } else if (name === "database") {
     showDatabase();
+  } else if (name === "jira") {
+    showJira();
   } else if (name === "settings") {
     show("settings");
     selectSettingsTab(tab ?? "google");
@@ -175,9 +182,10 @@ const MENU_BUTTONS: Record<MenuScreen, string> = {
   slack: "nav-slack",
   orca: "nav-orca",
   database: "nav-database",
+  jira: "nav-jira",
 };
 
-let shown: MenuScreen[] = ["orca", "mail", "calendar", "todo", "slack", "database"];
+let shown: MenuScreen[] = ["orca", "mail", "calendar", "todo", "slack", "database", "jira"];
 
 // Only the development section folds; the other five show their rows under the heading only when they have some (A-5).
 function setFeatFolded(sec: HTMLElement, btn: HTMLButtonElement, folded: boolean) {
@@ -208,7 +216,7 @@ function initMenuKeys() {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (!(isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || composing(e) || !/^[1-6]$/.test(e.key)) return;
+      if (!(isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey || e.shiftKey || composing(e) || !/^[1-7]$/.test(e.key)) return;
       const target = shown[Number(e.key) - 1];
       if (!target) return;
       e.preventDefault();
@@ -226,6 +234,7 @@ export function initNav() {
   $("nav-slack").onclick = () => setScreen("slack");
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
+  $("nav-jira").onclick = () => setScreen("jira");
   for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");

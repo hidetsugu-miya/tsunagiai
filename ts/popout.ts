@@ -25,11 +25,10 @@ import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
-import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
-import { askEndGroup, cleanupGroup, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
@@ -370,16 +369,6 @@ async function init() {
     },
     started: (launched, target) => void invoke("orca_popout_lsp_started", { paneKey: launched.paneKey, handle: launched.handle, target }).catch(fail),
   });
-  initOrcaJira({
-    open: (key, boardId) => {
-      if (current?.content.kind === "group") return openGroupJira(key, boardId);
-      void invoke("orca_popout_open_jira", { key, boardId }).catch(fail);
-    },
-    create: (boardId, sprintId) => {
-      if (current?.content.kind === "group") return openGroupJiraNew(boardId, sprintId);
-      void invoke("orca_popout_open_jira_new", { boardId, sprintId }).catch(fail);
-    },
-  });
   initOrcaFiles({
     open: (relative, here) => {
       const ctx = here ?? filesContextOf(current);
@@ -399,17 +388,6 @@ async function init() {
       if (current?.content.kind === "group") return openGroupDiff(ctx.path, relative, commit, ctx);
       void invoke("orca_popout_open_diff", { path: ctx.path, relative, commit }).catch(fail);
     },
-    syncJira: (visible, place) =>
-      syncOrcaJira(
-        visible,
-        place ??
-          (current?.content.kind === "group"
-            ? groupActivePlace()
-            : hasRightPane(current)
-              ? { environment: current!.environment, project: current!.project }
-              : null),
-      ),
-    refreshJira: refreshOrcaJira,
     switched: (here, branch) => {
       const key = projectOptionId(here.target, here.project);
       const existing = pickedWorktrees.get(key);

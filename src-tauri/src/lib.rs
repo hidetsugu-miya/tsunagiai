@@ -538,8 +538,6 @@ pub fn run() {
             orca_popout::orca_popout_worktree_picked,
             orca_popout::orca_popout_files_deleted,
             orca_popout::orca_popout_file_moved,
-            orca_popout::orca_popout_open_jira,
-            orca_popout::orca_popout_open_jira_new,
             orca_popout::orca_popout_group_edit,
             orca_popout::orca_popout_rail_set,
             orca_popout::orca_popout_lsp_changed,

@@ -906,7 +906,6 @@ describe("orca: files and editor (A-18)", () => {
       ["ファイル", "false", "top"],
       ["履歴", "false", "top"],
       ["言語サーバー", "false", "top"],
-      ["Jira", "false", "top"],
       ["セッション", "false", "top"],
     ]);
     await mock("orca_files_list", root());
@@ -919,7 +918,6 @@ describe("orca: files and editor (A-18)", () => {
       ["ファイル", "true"],
       ["履歴", "false"],
       ["言語サーバー", "false"],
-      ["Jira", "false"],
       ["セッション", "false"],
     ]);
     const box = await browser.execute(() => {
@@ -936,7 +934,7 @@ describe("orca: files and editor (A-18)", () => {
     await filesToggle().click();
     await expect($("#orca-files")).not.toBeDisplayed();
     await expect($("#orca-files-split")).not.toBeDisplayed();
-    expect((await fileModeBoxes()).map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "Jira", "セッション"]);
+    expect((await fileModeBoxes()).map((b) => b.label)).toEqual(["ファイル", "履歴", "言語サーバー", "セッション"]);
   });
 
   it("keeps focus on the right rail button when opening and closing (A-18, #2168)", async () => {
@@ -976,11 +974,7 @@ describe("orca: files and editor (A-18)", () => {
     await paneMode("ファイル").click();
     await expect($("#orca-files")).toBeDisplayed();
     await expect($("#orca-files-tree")).toBeDisplayed();
-    await paneMode("Jira").click();
-    await expect($("#orca-jira")).toBeDisplayed();
-    await expect(paneMode("Jira")).toHaveAttribute("aria-pressed", "true");
-    await expect(paneMode("ファイル")).toHaveAttribute("aria-pressed", "false");
-    await paneMode("Jira").click();
+    await paneMode("ファイル").click();
     await expect($("#orca-files")).not.toBeDisplayed();
   });
 
@@ -1003,20 +997,20 @@ describe("orca: files and editor (A-18)", () => {
       window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, button: 0, clientX: sx, clientY: ey, pointerId: 1, isPrimary: true }));
     }, onceId());
     const after = await fileModeBoxes();
-    expect(after.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "Jira", "セッション"]);
+    expect(after.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "セッション"]);
     expect(after.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴"]);
     const calls = (await waitForCalls(saved, 2)) as { selection: { railTop: string[]; railBottom: string[] } | null }[];
     expect(calls[calls.length - 1].selection?.railBottom).toEqual(["history"]);
-    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "jira", "sessions"]);
+    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "sessions"]);
 
-    // A layout saved while the rail still had the database and Todo buttons loses them and keeps the rest.
+    // A layout saved while the rail still had the database, Jira and Todo buttons loses them and keeps the rest.
     await openOrca(orcaOverview(sample(), worktrees()), {
       orca_terminal_read: ["$"],
       orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "database", "jira"], railBottom: ["history", "todo"] },
     });
     await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 1);
     const restored = await fileModeBoxes();
-    expect(restored.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "Jira", "セッション"]);
+    expect(restored.filter((b) => b.zone === "top").map((b) => b.label)).toEqual(["ファイル", "言語サーバー", "セッション"]);
     expect(restored.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴"]);
   });
 
@@ -1026,7 +1020,7 @@ describe("orca: files and editor (A-18)", () => {
       orca_files_list: root(),
       orca_files_ignored: rootIgnored,
       ...historyFixtures(),
-      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "jira"], railBottom: ["history"] },
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "sessions"], railBottom: ["history"] },
     });
     await browser.waitUntil(async () => (await fileModeBoxes()).filter((b) => b.zone === "bottom").length === 1);
     await paneMode("ファイル").click();
