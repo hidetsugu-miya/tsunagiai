@@ -3,24 +3,22 @@ import type { SessionEvent } from "./bindings/SessionEvent";
 import type { SessionEventKind } from "./bindings/SessionEventKind";
 import type { SessionLink } from "./bindings/SessionLink";
 import { $, tag } from "./dom.js";
+import { showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { showFailure } from "./error-card.js";
 
-type ModalMode = "stats" | "links";
-type StatsTab = "summary" | "timeline";
+export type ModalMode = "stats" | "links";
+type ModalTab = "files" | "commands" | "external" | "reject" | "timeline" | "links";
 type TimelineFilter = "all" | "file" | "command" | "external" | "reject";
 type LinksTab = "mentioned" | "referenced" | "failed";
 type LinksKindFilter = "all" | "pr" | "other";
 
 let initialized = false;
 let currentDetail: SessionDetail | null = null;
-let mode: ModalMode = "stats";
-let statsTab: StatsTab = "summary";
+let activeTab: ModalTab = "files";
 let timelineFilter: TimelineFilter = "all";
 let linksTab: LinksTab = "mentioned";
 let linksKind: LinksKindFilter = "all";
-let onPinChange: ((sessionId: string, pinned: boolean) => void) | null = null;
 
 function initModalOnce() {
   if (initialized) return;
@@ -30,19 +28,6 @@ function initModalOnce() {
   closeBtn.addEventListener("click", closeSessionModal);
   $("orca-session-modal").addEventListener("click", (e) => {
     if (e.target === $("orca-session-modal")) closeSessionModal();
-  });
-  $("orca-session-modal-pin").addEventListener("click", () => {
-    if (!currentDetail) return;
-    const sid = currentDetail.session.id;
-    const next = !currentDetail.session.pinned;
-    void invoke("session_pin", { sessionId: sid, pinned: next })
-      .then((ok) => {
-        if (!ok || !currentDetail || currentDetail.session.id !== sid) return;
-        currentDetail.session.pinned = next;
-        drawModal();
-        onPinChange?.(sid, next);
-      })
-      .catch((err) => showFailure("orca", String(err)));
   });
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !$("orca-session-modal").hidden) {
@@ -56,15 +41,9 @@ export function closeSessionModal() {
   currentDetail = null;
 }
 
-export async function openSessionModal(
-  sessionId: string,
-  initialMode: ModalMode,
-  pinCallback?: (sessionId: string, pinned: boolean) => void,
-) {
+export async function openSessionModal(sessionId: string, initialMode: ModalMode) {
   initModalOnce();
-  onPinChange = pinCallback ?? null;
-  mode = initialMode;
-  statsTab = "summary";
+  activeTab = initialMode === "links" ? "links" : "files";
   timelineFilter = "all";
   linksTab = "mentioned";
   linksKind = "all";
@@ -77,6 +56,13 @@ export async function openSessionModal(
   } catch (err) {
     showFailure("orca", String(err));
   }
+}
+
+function relativePath(fullPath: string, cwd: string): string {
+  if (!cwd) return fullPath;
+  const prefix = cwd.endsWith("/") ? cwd : `${cwd}/`;
+  if (fullPath.startsWith(prefix)) return fullPath.slice(prefix.length);
+  return fullPath;
 }
 
 function formatTime(tsMs: number): string {
@@ -127,158 +113,173 @@ function matchesTimelineFilter(ev: SessionEvent, f: TimelineFilter): boolean {
 function drawModal() {
   const detail = currentDetail;
   if (!detail) return;
-  const s = detail.session;
-  const box = $("orca-session-modal-box");
-  box.classList.toggle("narrow", mode === "links");
 
-  $("orca-session-modal-title").textContent = mode === "stats" ? "セッションの統計" : "このセッションのリンク";
-  const agentLabel = s.agent === "claude" ? "Claude" : "Antigravity";
-  $("orca-session-modal-sub").textContent = `${s.title || s.nativeId} · ${agentLabel}${s.truncated ? "（切り捨てあり）" : ""}`;
-
-  const pinBtn = $("orca-session-modal-pin");
-  pinBtn.hidden = mode !== "stats";
-  pinBtn.textContent = s.pinned ? "★ ピン留め済" : "☆ ピン留め";
-  pinBtn.classList.toggle("pinned", s.pinned);
+  const totalRej = detail.session.nHookReject + detail.session.nUserReject;
+  const tabs: Array<{ key: ModalTab; label: string; count: number; danger?: boolean }> = [
+    { key: "files", label: "ファイル", count: detail.files.length },
+    { key: "commands", label: "コマンド", count: detail.commands.length },
+    { key: "external", label: "外部", count: detail.domains.length },
+    { key: "reject", label: "拒否", count: totalRej, danger: totalRej > 0 },
+    { key: "timeline", label: "タイムライン", count: detail.timeline.length },
+    { key: "links", label: "リンク", count: detail.links.length },
+  ];
 
   const tabsEl = $("orca-session-modal-tabs");
   tabsEl.innerHTML = "";
-  if (mode === "stats") {
-    for (const [k, label] of [
-      ["summary", "サマリー"],
-      ["timeline", "タイムライン"],
-    ] as const) {
-      const btn = tag("button", `orca-smodal-tab${statsTab === k ? " active" : ""}`);
-      btn.type = "button";
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", String(statsTab === k));
-      btn.textContent = label;
-      btn.addEventListener("click", () => {
-        statsTab = k;
-        drawModal();
-      });
-      tabsEl.append(btn);
-    }
+  for (const t of tabs) {
+    const btn = tag("button", `orca-smodal-tab${activeTab === t.key ? " active" : ""}`);
+    btn.type = "button";
+    btn.dataset.tab = t.key;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(activeTab === t.key));
+    const lbl = tag("span", "orca-smodal-tab-label");
+    lbl.textContent = t.label;
+    const cnt = tag("span", `orca-smodal-cnt${t.danger ? " danger" : ""}`);
+    cnt.textContent = String(t.count);
+    btn.append(lbl, cnt);
+    btn.addEventListener("click", () => {
+      activeTab = t.key;
+      drawModal();
+    });
+    tabsEl.append(btn);
   }
 
   const body = $("orca-session-modal-body");
   body.innerHTML = "";
-  if (mode === "stats") {
-    if (statsTab === "summary") {
-      body.append(buildSummary(detail));
-    } else {
+  switch (activeTab) {
+    case "files":
+      body.append(buildFiles(detail));
+      break;
+    case "commands":
+      body.append(buildCommands(detail));
+      break;
+    case "external":
+      body.append(buildExternal(detail));
+      break;
+    case "reject":
+      body.append(buildRejections(detail));
+      break;
+    case "timeline":
       body.append(buildTimeline(detail));
-    }
-  } else {
-    body.append(buildLinks(detail));
+      break;
+    case "links":
+      body.append(buildLinks(detail));
+      break;
   }
 }
 
-function buildSummary(detail: SessionDetail): HTMLElement {
-  const grid = tag("div", "orca-ssum-grid");
+function buildFiles(detail: SessionDetail): HTMLElement {
+  const wrap = tag("div", "orca-smodal-pane");
+  const sub = tag("div", "orca-smodal-subbar");
+  sub.textContent = `${detail.files.length} ファイル · 読込 ${detail.session.nRead} · 編集 ${detail.session.nEdit}`;
+  wrap.append(sub);
 
-  // 1. Files
-  const fCard = tag("section", "orca-ssum-card");
-  const fHead = tag("div", "orca-ssum-head");
-  fHead.textContent = `ファイル ${detail.files.length} ファイル・読込 ${detail.session.nRead}・編集 ${detail.session.nEdit}`;
-  fCard.append(fHead);
+  const list = tag("div", "orca-smodal-list");
   if (detail.files.length === 0) {
     const empty = tag("div", "orca-ssum-empty");
-    empty.textContent = "なし";
-    fCard.append(empty);
+    empty.textContent = "ファイル操作はありません";
+    list.append(empty);
   } else {
-    for (const f of detail.files.slice(0, 12)) {
+    for (const f of detail.files) {
       const row = tag("div", "orca-ssum-row");
       const p = tag("span", "orca-ssum-path");
-      p.textContent = f.path;
+      p.textContent = relativePath(f.path, detail.session.cwd);
+      p.title = f.path;
       const v = tag("span", "orca-ssum-val");
-      v.textContent = `読込 ${f.reads} 編集 ${f.edits}`;
+      v.textContent = `読込 ${f.reads} · 編集 ${f.edits}`;
       row.append(p, v);
-      fCard.append(row);
+      list.append(row);
     }
   }
-  grid.append(fCard);
+  wrap.append(list);
+  return wrap;
+}
 
-  // 2. Commands
-  const cCard = tag("section", "orca-ssum-card");
-  const cHead = tag("div", "orca-ssum-head");
-  cHead.textContent = `コマンド ${detail.commands.length} コマンド・実行 ${detail.session.nCmd}・失敗 ${detail.session.nCmdFail}`;
-  cCard.append(cHead);
+function buildCommands(detail: SessionDetail): HTMLElement {
+  const wrap = tag("div", "orca-smodal-pane");
+  const sub = tag("div", "orca-smodal-subbar");
+  sub.textContent = `${detail.commands.length} コマンド · 実行 ${detail.session.nCmd} · 失敗 ${detail.session.nCmdFail}`;
+  wrap.append(sub);
+
+  const list = tag("div", "orca-smodal-list");
   if (detail.commands.length === 0) {
     const empty = tag("div", "orca-ssum-empty");
-    empty.textContent = "なし";
-    cCard.append(empty);
+    empty.textContent = "コマンド実行はありません";
+    list.append(empty);
   } else {
-    for (const c of detail.commands.slice(0, 12)) {
+    for (const c of detail.commands) {
       const row = tag("div", "orca-ssum-row");
       const p = tag("span", "orca-ssum-path");
       p.textContent = c.command;
+      p.title = c.command;
       const v = tag("span", "orca-ssum-val");
-      v.textContent = c.failures > 0 ? `実行 ${c.runs} 失敗 ${c.failures}` : `実行 ${c.runs}`;
+      v.textContent = c.failures > 0 ? `実行 ${c.runs} · 失敗 ${c.failures}` : `実行 ${c.runs}`;
       if (c.failures > 0) v.classList.add("has-fail");
       row.append(p, v);
-      cCard.append(row);
+      list.append(row);
     }
   }
-  grid.append(cCard);
+  wrap.append(list);
+  return wrap;
+}
 
-  // 3. External access
-  const eCard = tag("section", "orca-ssum-card");
-  const eHead = tag("div", "orca-ssum-head");
-  eHead.textContent = `外部アクセス ${detail.domains.length} ドメイン・アクセス ${detail.session.nExternal}`;
-  eCard.append(eHead);
+function buildExternal(detail: SessionDetail): HTMLElement {
+  const wrap = tag("div", "orca-smodal-pane");
+  const sub = tag("div", "orca-smodal-subbar");
+  sub.textContent = `${detail.domains.length} ドメイン · アクセス ${detail.session.nExternal}`;
+  wrap.append(sub);
+
+  const list = tag("div", "orca-smodal-list");
   if (detail.domains.length === 0) {
     const empty = tag("div", "orca-ssum-empty");
-    empty.textContent = "なし";
-    eCard.append(empty);
+    empty.textContent = "外部アクセスはありません";
+    list.append(empty);
   } else {
-    for (const d of detail.domains.slice(0, 8)) {
+    for (const d of detail.domains) {
       const row = tag("div", "orca-ssum-row");
       const p = tag("span", "orca-ssum-path");
       p.textContent = d.domain;
       const v = tag("span", "orca-ssum-val");
-      v.textContent = `${d.count}`;
+      v.textContent = `${d.count} 回`;
       row.append(p, v);
-      eCard.append(row);
+      list.append(row);
     }
   }
-  const allLinksBtn = tag("button", "orca-smodal-link-jump");
-  allLinksBtn.type = "button";
-  allLinksBtn.textContent = `すべてのリンク (${detail.links.length}) →`;
-  allLinksBtn.addEventListener("click", () => {
-    mode = "links";
-    drawModal();
-  });
-  eCard.append(allLinksBtn);
-  grid.append(eCard);
+  wrap.append(list);
+  return wrap;
+}
 
-  // 4. Rejections
-  const rCard = tag("section", "orca-ssum-card");
+function buildRejections(detail: SessionDetail): HTMLElement {
+  const wrap = tag("div", "orca-smodal-pane");
   const totalRej = detail.session.nHookReject + detail.session.nUserReject;
-  const rHead = tag("div", "orca-ssum-head");
-  rHead.textContent = `拒否 ${totalRej}`;
-  rCard.append(rHead);
+  const sub = tag("div", "orca-smodal-subbar");
+  sub.textContent = `拒否 ${totalRej} 件`;
+  wrap.append(sub);
+
+  const list = tag("div", "orca-smodal-list");
   if (detail.denials.length === 0) {
     const empty = tag("div", "orca-ssum-empty");
-    empty.textContent = "なし";
-    rCard.append(empty);
+    empty.textContent = "拒否はありません";
+    list.append(empty);
   } else {
-    for (const d of detail.denials.slice(0, 10)) {
-      const row = tag("div", "orca-ssum-row");
+    for (const d of detail.denials) {
+      const row = tag("div", "orca-ssum-row blocked");
       const p = tag("span", "orca-ssum-path");
       p.textContent = d.target;
+      p.title = d.target;
       const v = tag("span", "orca-ssum-val has-fail");
       v.textContent = `${d.reason} · ${d.count}`;
       row.append(p, v);
-      rCard.append(row);
+      list.append(row);
     }
   }
-  grid.append(rCard);
-
-  return grid;
+  wrap.append(list);
+  return wrap;
 }
 
 function buildTimeline(detail: SessionDetail): HTMLElement {
-  const wrap = tag("div", "orca-stl-wrap");
+  const wrap = tag("div", "orca-smodal-pane");
+  const sub = tag("div", "orca-smodal-subbar");
   const bar = tag("div", "orca-stl-filters");
   const counts: Record<TimelineFilter, number> = {
     all: detail.timeline.length,
@@ -303,9 +304,10 @@ function buildTimeline(detail: SessionDetail): HTMLElement {
     });
     bar.append(chip);
   }
-  wrap.append(bar);
+  sub.append(bar);
+  wrap.append(sub);
 
-  const list = tag("div", "orca-stl-list");
+  const list = tag("div", "orca-smodal-list orca-stl-list");
   const rows = detail.timeline.filter((ev) => matchesTimelineFilter(ev, timelineFilter));
   if (rows.length === 0) {
     const empty = tag("div", "orca-ssum-empty");
@@ -320,7 +322,10 @@ function buildTimeline(detail: SessionDetail): HTMLElement {
       const kind = tag("span", `orca-stl-kind ${km.cls}`);
       kind.textContent = km.label;
       const text = tag("span", "orca-stl-text");
-      text.textContent = ev.summary || ev.name;
+      const rawText = ev.summary || ev.name;
+      text.textContent =
+        ev.kind === "fileRead" || ev.kind === "fileEdit" ? relativePath(rawText, detail.session.cwd) : rawText;
+      text.title = rawText;
       const dur = tag("span", "orca-stl-dur");
       if (ev.kind === "reject") {
         const reason = ev.status === "hook_reject" ? "フックがブロック" : "あなたが拒否";
@@ -351,8 +356,9 @@ function filterLinks(links: SessionLink[], tab: LinksTab, kind: LinksKindFilter)
 }
 
 function buildLinks(detail: SessionDetail): HTMLElement {
-  const wrap = tag("div", "orca-slinks-wrap");
-  const tabBar = tag("div", "orca-slinks-tabs");
+  const wrap = tag("div", "orca-smodal-pane");
+  const sub = tag("div", "orca-smodal-subbar orca-slinks-subbar");
+  const tabBar = tag("div", "orca-stl-filters");
   const cMentioned = detail.links.filter((l) => l.origin === "mentioned").length;
   const cReferenced = detail.links.filter((l) => l.origin === "referenced").length;
   const cFailed = detail.links.filter((l) => l.failed).length;
@@ -361,7 +367,7 @@ function buildLinks(detail: SessionDetail): HTMLElement {
     ["referenced", `AI が参照したもの ${cReferenced}`],
     ["failed", `失敗したもの ${cFailed}`],
   ] as const) {
-    const b = tag("button", `orca-slinks-tab${linksTab === k ? " active" : ""}`);
+    const b = tag("button", `orca-stl-chip${linksTab === k ? " active" : ""}`);
     b.type = "button";
     b.textContent = label;
     b.addEventListener("click", () => {
@@ -370,7 +376,6 @@ function buildLinks(detail: SessionDetail): HTMLElement {
     });
     tabBar.append(b);
   }
-  wrap.append(tabBar);
 
   const kindBar = tag("div", "orca-stl-filters");
   for (const [k, label] of [
@@ -387,9 +392,10 @@ function buildLinks(detail: SessionDetail): HTMLElement {
     });
     kindBar.append(chip);
   }
-  wrap.append(kindBar);
+  sub.append(tabBar, kindBar);
+  wrap.append(sub);
 
-  const list = tag("div", "orca-slinks-list");
+  const list = tag("div", "orca-smodal-list orca-slinks-list");
   const items = filterLinks(detail.links, linksTab, linksKind);
   const agentLabel = detail.session.agent === "claude" ? "Claude" : "Antigravity";
   if (items.length === 0) {

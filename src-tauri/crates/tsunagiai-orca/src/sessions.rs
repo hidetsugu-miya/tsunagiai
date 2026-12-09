@@ -11,7 +11,7 @@ use tsunagiai_sessions::store::{ListFilter, SessionStore};
 
 const DB_FILE: &str = "sessions.db";
 const LOCAL_MACHINE_ID: &str = "local";
-const SYNC_INTERVAL: Duration = Duration::from_secs(60);
+const SYNC_INTERVAL: Duration = Duration::from_secs(15);
 const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FILES_PER_ROUND: usize = 60;
 

@@ -21,6 +21,7 @@ export interface PaneModel {
   terminal: boolean;
   editor: boolean;
   plusDisabled: boolean;
+  sessionHandle?: string | null;
 }
 export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; direction: Direction; children: TreeModel[]; sizes: number[] };
 
@@ -40,6 +41,7 @@ export interface TreeHandlers {
   popoutAt?: (tab: string, at: PopoutPosition) => void;
   resize: (before: string, after: string, share: number) => void;
   menu: (anchor: Element, tab: string, pane: string) => void;
+  drawSessionBar?: (bar: HTMLElement, handle: string | null) => void;
 }
 
 export interface PaneTreeInstance {
@@ -58,6 +60,7 @@ interface PaneEl {
   empty: HTMLElement;
   host: HTMLElement;
   editor: HTMLElement;
+  sessionBar: HTMLElement;
   key: string | null;
   tabCount: number;
 }
@@ -158,7 +161,9 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     termHost.hidden = true;
     const editor = tag("div", "orca-edit-host");
     editor.hidden = true;
-    el.append(tabbar, tools, empty, termHost, editor);
+    const sessionBar = tag("div", "orca-pane-sbar");
+    sessionBar.hidden = true;
+    el.append(tabbar, tools, empty, termHost, editor, sessionBar);
     // Pressing anywhere in a pane gives it the focus (capturing: the terminal and the tabs take the press themselves).
     el.addEventListener("pointerdown", () => handlers.focus(id), true);
     // Focus that moves into a pane by the keyboard gives it the focus too (the terminal that is shown takes the keyboard after a press, which is the same pane).
@@ -170,7 +175,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
       e.preventDefault();
       handlers.menu(tab, tab.dataset.tab!, id);
     });
-    return { el, tabbar, strip, plus, tools, title, empty, host: termHost, editor, key: null, tabCount: 0 };
+    return { el, tabbar, strip, plus, tools, title, empty, host: termHost, editor, sessionBar, key: null, tabCount: 0 };
   }
 
   function drawPane(p: PaneEl, m: PaneModel) {
@@ -189,6 +194,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     p.host.hidden = !m.terminal;
     p.editor.hidden = !m.editor;
     p.plus.disabled = m.plusDisabled;
+    if (handlers.drawSessionBar) handlers.drawSessionBar(p.sessionBar, m.sessionHandle ?? null);
   }
 
   function build(tree: TreeModel): HTMLElement {

@@ -12,14 +12,17 @@ type AgentFilter = "all" | "claude" | "antigravity" | "pinned";
 
 let initialized = false;
 let panelOpen = false;
+let devVisible = false;
 let panelTab: PanelTab = "live";
 let agentFilter: AgentFilter = "all";
 let searchQuery = "";
 let items: SessionItem[] = [];
+let allItems: SessionItem[] = [];
 let liveBindings: SessionLiveBinding[] = [];
-let activeTerminal: string | null = null;
 let pollTimer: number | null = null;
 let searchTimer: number | null = null;
+let fetching = false;
+let pendingFetch = false;
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -93,23 +96,6 @@ export function initSessions() {
       void fetchList();
     });
   }
-
-  const barLinks = document.getElementById("orca-session-bar-links");
-  const barStats = document.getElementById("orca-session-bar-stats");
-  const barPin = document.getElementById("orca-session-bar-pin");
-  barLinks?.addEventListener("click", () => {
-    const s = currentBarSession();
-    if (s) void openSessionModal(s.id, "links", handlePinChanged);
-  });
-  barStats?.addEventListener("click", () => {
-    const s = currentBarSession();
-    if (s) void openSessionModal(s.id, "stats", handlePinChanged);
-  });
-  barPin?.addEventListener("click", () => {
-    const s = currentBarSession();
-    if (!s) return;
-    void togglePin(s);
-  });
 }
 
 function syncTabButtons() {
@@ -120,8 +106,10 @@ function syncTabButtons() {
 function handlePinChanged(sessionId: string, pinned: boolean) {
   const hit = items.find((x) => x.id === sessionId);
   if (hit) hit.pinned = pinned;
+  const allHit = allItems.find((x) => x.id === sessionId);
+  if (allHit) allHit.pinned = pinned;
   drawList();
-  drawStatusBar();
+  drawAllPaneBars();
 }
 
 async function togglePin(item: SessionItem) {
@@ -139,8 +127,9 @@ async function deleteItem(item: SessionItem) {
     const ok = await invoke("session_delete", { sessionId: item.id });
     if (ok) {
       items = items.filter((x) => x.id !== item.id);
+      allItems = allItems.filter((x) => x.id !== item.id);
       drawList();
-      drawStatusBar();
+      drawAllPaneBars();
     }
   } catch (err) {
     showFailure("orca", String(err));
@@ -148,11 +137,17 @@ async function deleteItem(item: SessionItem) {
 }
 
 async function fetchList() {
+  if (fetching) {
+    pendingFetch = true;
+    return;
+  }
+  fetching = true;
   const agent: SessionAgent | null =
     agentFilter === "claude" ? "claude" : agentFilter === "antigravity" ? "antigravity" : null;
   const pinnedOnly = agentFilter === "pinned";
+  const hasFilter = Boolean(searchQuery) || agent !== null || pinnedOnly;
   try {
-    const [list, bindings] = await Promise.all([
+    const [list, bindings, unfiltered] = await Promise.all([
       invoke("session_list", {
         query: searchQuery || null,
         agent,
@@ -161,13 +156,29 @@ async function fetchList() {
         limit: 120,
       }),
       invoke("session_live_bindings"),
+      hasFilter
+        ? invoke("session_list", {
+            query: null,
+            agent: null,
+            pinnedOnly: false,
+            environment: null,
+            limit: 120,
+          })
+        : Promise.resolve(null),
     ]);
     items = list;
+    allItems = unfiltered ?? list;
     liveBindings = bindings;
     drawList();
-    drawStatusBar();
+    drawAllPaneBars();
   } catch (err) {
     showFailure("orca", String(err));
+  } finally {
+    fetching = false;
+    if (pendingFetch) {
+      pendingFetch = false;
+      void fetchList();
+    }
   }
 }
 
@@ -182,14 +193,12 @@ export async function refreshSessions(syncFirst = false) {
   await fetchList();
 }
 
-export function syncSessions(open: boolean) {
-  initSessions();
-  panelOpen = open;
-  if (open) {
-    void fetchList();
+function updatePolling(fetchNow: boolean) {
+  if (devVisible) {
+    if (fetchNow) void fetchList();
     if (pollTimer === null) {
       pollTimer = window.setInterval(() => {
-        if (!panelOpen || document.hidden) return;
+        if (!devVisible || document.hidden) return;
         void fetchList();
       }, 5000);
     }
@@ -199,14 +208,18 @@ export function syncSessions(open: boolean) {
   }
 }
 
-export function setActiveSessionTerminal(terminal: string | null) {
+export function syncSessions(open: boolean) {
   initSessions();
-  activeTerminal = terminal;
-  if (terminal !== null && items.length === 0) {
-    void fetchList();
-  } else {
-    drawStatusBar();
-  }
+  const changed = panelOpen !== open;
+  panelOpen = open;
+  updatePolling(open && changed);
+}
+
+export function syncSessionPolling(visible: boolean) {
+  initSessions();
+  const becameVisible = visible && !devVisible;
+  devVisible = visible;
+  updatePolling(becameVisible);
 }
 
 function liveSessionIds(): Set<string> {
@@ -217,51 +230,74 @@ function liveSessionIds(): Set<string> {
   return set;
 }
 
-function currentBarSession(): SessionItem | null {
-  if (activeTerminal) {
-    const b = liveBindings.find((x) => x.terminal === activeTerminal);
-    if (b?.sessionId) {
-      const hit = items.find((s) => s.id === b.sessionId);
-      if (hit) return hit;
-    }
-    const byTerm = items.find((s) => s.terminal === activeTerminal);
-    if (byTerm) return byTerm;
+function findSessionForTerminal(terminal: string | null): SessionItem | null {
+  if (!terminal) return null;
+  const b = liveBindings.find((x) => x.terminal === terminal);
+  if (b?.sessionId) {
+    const hit = allItems.find((s) => s.id === b.sessionId);
+    if (hit) return hit;
   }
-  return items[0] ?? null;
+  return allItems.find((s) => s.terminal === terminal) ?? null;
 }
 
-function drawStatusBar() {
-  const bar = document.getElementById("orca-session-bar");
-  if (!bar) return;
-  const s = currentBarSession();
+export function renderPaneSessionBar(bar: HTMLElement, terminal: string | null) {
+  initSessions();
+  bar.dataset.sessionTerminal = terminal ?? "";
+  const s = findSessionForTerminal(terminal);
   if (!s) {
     bar.hidden = true;
+    bar.dataset.sessionKey = "";
     return;
   }
+  const mainTok = s.tokIn + s.tokOut + s.tokCacheRead + s.tokCacheWrite;
+  const dur = formatDuration(elapsedOf(s));
+  const key = `${s.id}:${s.agent}:${mainTok}:${s.subTokTotal}:${dur}:${s.nLinks}:${s.pinned}`;
   bar.hidden = false;
-  const metrics = $("orca-session-bar-metrics");
-  metrics.innerHTML = "";
+  if (bar.dataset.sessionKey === key) return;
+  bar.dataset.sessionKey = key;
+
+  bar.innerHTML = "";
+  const metrics = tag("div", "orca-sbar-metrics");
   const agent = tag("span", `orca-sbar-agent ${s.agent}`);
   agent.textContent = s.agent === "claude" ? "Claude" : "Antigravity";
-  const mainTok = s.tokIn + s.tokOut + s.tokCacheRead + s.tokCacheWrite;
   const tokSpan = tag("span", "orca-sbar-tok");
   tokSpan.textContent =
     s.subTokTotal > 0
-      ? `${formatTokens(mainTok)} セッション · ${formatTokens(s.subTokTotal)} エージェント`
-      : `${formatTokens(mainTok)} セッション`;
+      ? `${formatTokens(mainTok)} · ${formatTokens(s.subTokTotal)}`
+      : formatTokens(mainTok);
   const durSpan = tag("span", "orca-sbar-dur");
-  durSpan.textContent = formatDuration(elapsedOf(s));
+  durSpan.textContent = dur;
   const syncSpan = tag("span", "orca-sbar-sync");
   syncSpan.textContent = "自動保存済";
   metrics.append(agent, tokSpan, durSpan, syncSpan);
 
-  const linkBtn = $("orca-session-bar-links");
+  const actions = tag("div", "orca-sbar-actions");
+  const linkBtn = tag("button", "orca-sbar-btn orca-sbar-links");
+  linkBtn.type = "button";
+  linkBtn.setAttribute("aria-label", "このセッションのリンク");
   linkBtn.innerHTML = `${LINK_SVG}<span>${s.nLinks}</span>`;
-  const statsBtn = $("orca-session-bar-stats");
+  linkBtn.addEventListener("click", () => void openSessionModal(s.id, "links"));
+
+  const statsBtn = tag("button", "orca-sbar-btn orca-sbar-stats");
+  statsBtn.type = "button";
+  statsBtn.setAttribute("aria-label", "セッションの統計");
   statsBtn.innerHTML = `${SESSION_SVG}<span>統計</span>`;
-  const pinBtn = $("orca-session-bar-pin");
+  statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats"));
+
+  const pinBtn = tag("button", `orca-sbar-btn orca-sbar-pin${s.pinned ? " pinned" : ""}`);
+  pinBtn.type = "button";
+  pinBtn.setAttribute("aria-label", s.pinned ? "ピン留めを外す" : "ピン留め");
   pinBtn.innerHTML = STAR_SVG;
-  pinBtn.classList.toggle("pinned", s.pinned);
+  pinBtn.addEventListener("click", () => void togglePin(s));
+
+  actions.append(linkBtn, statsBtn, pinBtn);
+  bar.append(metrics, actions);
+}
+
+function drawAllPaneBars() {
+  for (const bar of document.querySelectorAll<HTMLElement>(".orca-pane-sbar")) {
+    renderPaneSessionBar(bar, bar.dataset.sessionTerminal || null);
+  }
 }
 
 function drawList() {
@@ -297,12 +333,12 @@ function drawList() {
     const statsBtn = tag("button", "orca-session-act orca-session-act-stats");
     statsBtn.type = "button";
     statsBtn.innerHTML = `${SESSION_SVG}<span>統計</span>`;
-    statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats", handlePinChanged));
+    statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats"));
 
     const linksBtn = tag("button", "orca-session-act");
     linksBtn.type = "button";
     linksBtn.innerHTML = `${LINK_SVG}<span>${s.nLinks}</span>`;
-    linksBtn.addEventListener("click", () => void openSessionModal(s.id, "links", handlePinChanged));
+    linksBtn.addEventListener("click", () => void openSessionModal(s.id, "links"));
 
     const pinBtn = tag("button", `orca-session-act${s.pinned ? " pinned" : ""}`);
     pinBtn.type = "button";

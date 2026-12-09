@@ -59,12 +59,8 @@ fn discover_macos(environment: Option<&str>) -> Vec<SessionLiveBinding> {
             }
             if let Some(info) = env_map.get(&rec.pid) {
                 // Guard against PID reuse when procStart is present.
-                if let (Some(expected), Some(actual)) =
-                    (rec.proc_start.as_deref(), info.lstart.as_deref())
-                {
-                    if expected.trim() != actual.trim() {
-                        continue;
-                    }
+                if !proc_start_matches(rec.proc_start.as_deref(), info.lstart.as_deref()) {
+                    continue;
                 }
                 bindings.push(SessionLiveBinding {
                     environment: environment.map(str::to_string),
@@ -179,6 +175,8 @@ fn read_ps_orca_envs() -> HashMap<u32, ProcOrcaInfo> {
             .collect::<Vec<_>>()
             .join(",");
         if let Ok(out) = Command::new("/bin/ps")
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
             .args(["-p", &pid_arg, "-o", "pid=,lstart="])
             .output()
         {
@@ -238,4 +236,40 @@ fn agy_open_conversation_id(pid: u32) -> Option<String> {
         }
     }
     None
+}
+
+/// Compare Claude's `procStart` (formatted in UTC by Claude Code) against
+/// `ps -o lstart=` (run with `TZ=UTC`), normalizing consecutive spaces.
+fn proc_start_matches(expected: Option<&str>, actual: Option<&str>) -> bool {
+    let (Some(exp), Some(act)) = (expected, actual) else {
+        return true;
+    };
+    let mut e = exp.split_whitespace();
+    let mut a = act.split_whitespace();
+    loop {
+        match (e.next(), a.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::proc_start_matches;
+
+    #[test]
+    fn proc_start_matches_normalizes_whitespace() {
+        assert!(proc_start_matches(
+            Some("Wed Dec  9 21:10:15 2026"),
+            Some("Wed Dec 9 21:10:15 2026")
+        ));
+        assert!(proc_start_matches(None, Some("Wed Dec  9 21:10:15 2026")));
+        assert!(proc_start_matches(Some("Wed Dec  9 21:10:15 2026"), None));
+        assert!(!proc_start_matches(
+            Some("Wed Dec  9 21:10:15 2026"),
+            Some("Thu Dec 10 06:10:15 2026")
+        ));
+    }
 }
