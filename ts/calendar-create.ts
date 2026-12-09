@@ -1,7 +1,7 @@
 // A scroll or a resize of the week moves the popover with the draft instead of closing it, so that what was written stays.
 import type { Info } from "./bindings/Info";
 import type { NewEvent } from "./bindings/NewEvent";
-import { addAccount } from "./accounts.js";
+import { reloginAccount } from "./calendar-login.js";
 import { closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
 import { $, composing, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
@@ -85,7 +85,7 @@ const writeLogins = new Set<string>();
 export function writeRelogin(account: string, text: string) {
   const key = `calendar-write:relogin:${account}`;
   writeLogins.add(key);
-  setNotice(key, { text, warn: true, actions: [{ label: "再ログイン", run: (button) => addAccount(account, button) }] });
+  setNotice(key, { text, warn: true, actions: [{ label: "再ログイン", run: (button) => reloginAccount(account, button) }] });
 }
 
 const colorOf = (c: Choice) => c.color || avatarColor(c.account);

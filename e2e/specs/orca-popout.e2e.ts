@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, claudeReady, count, emitEvent, fire, holds, image, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1152,6 +1152,123 @@ describe("orca: the window of a tab (A-46)", () => {
     expect(await real("orca_popout_open", { tab: shell })).toBe(label);
     expect(await browser.getWindowHandles()).toEqual(expect.arrayContaining(["main", label]));
     expect((await browser.getWindowHandles()).length).toBe(2);
+  });
+
+  describe("a mail feature tab (#2303)", () => {
+    const feat = popoutTab("feat:mail", "", "メール", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "mail" } });
+    const fixtures = () => ({ inbox: inbox(), thread: threadDetail("First unread", "Hello in the window", true), set_read: true, claude_status: claudeReady });
+
+    it("draws the inbox with no left sidebar, no right tool rail and no thread, with the unread and the read in their own lists", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#popout-name")).toHaveText("メール");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#popout-feature")).toBeDisplayed();
+      await expect($("#popout-mail")).not.toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      expect(await count("#left-nav")).toBe(0);
+      await waitForCount("#unread-threads li", 2);
+      expect(await textsOf("#unread-threads li .subject")).toEqual([expect.stringContaining("First unread"), expect.stringContaining("Second unread")]);
+      expect(await count("#read-threads li")).toBe(1);
+      await expect($("#unread-count")).toHaveText("2");
+      await expect($("#mail-side")).not.toBeDisplayed();
+      expect(await count("#thread")).toBe(1);
+    });
+
+    it("opens the thread at the right of the list when a row is pressed, and marks it read in the list", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      await rowOf("unread-threads", "First unread").click();
+      await expect($("#mail-side")).toBeDisplayed();
+      await threadLoaded();
+      await expect($("#thread-subject")).toHaveText("First unread");
+      await expect($("#messages .plain")).toHaveText("Hello in the window");
+      expect(await waitForCalls("set_read")).toEqual([{ account, id: "t1", read: true }]);
+      await waitForCount("#unread-threads li", 1);
+      expect(await count("#read-threads li")).toBe(2);
+      await expect($("#unread-count")).toHaveText("1");
+    });
+
+    it("turns the read mark of a row without opening the thread", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      await rowOf("unread-threads", "Second unread").$(".read-box").click();
+      expect(await waitForCalls("set_read")).toEqual([{ account, id: "t2", read: true }]);
+      await waitForCount("#unread-threads li", 1);
+      await expect($("#mail-side")).not.toBeDisplayed();
+    });
+
+    it("takes the row out of the list and closes the thread when it is archived from the detail, and keeps the window", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      await rowOf("unread-threads", "First unread").click();
+      await threadLoaded();
+      const archived = await mock("archive", true);
+      const closed = await mock("orca_popout_close", null);
+      await $("#archive").click();
+      expect(await waitForCalls(archived)).toEqual([{ account, id: "t1" }]);
+      await waitForCount("#unread-threads li", 1);
+      await expect($("#mail-side")).not.toBeDisplayed();
+      expect(await callsOf(closed)).toHaveLength(0);
+    });
+
+    it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+  });
+
+  describe("a calendar feature tab (#2303)", () => {
+    const feat = popoutTab("feat:calendar", "", "カレンダー", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "calendar" } });
+    const fixtures = () => ({ calendar_week: weekOfToday(), calendar_choices: calendarChoices(), calendar_first_day: 0 });
+
+    it("draws the week with no left sidebar, no right tool rail and no Claude pane", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#popout-name")).toHaveText("カレンダー");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#popout-feature")).toBeDisplayed();
+      await expect($("#calendar")).toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      expect(await count("#left-nav")).toBe(0);
+      expect(await count("#cal-bar-claude")).toBe(0);
+      expect(await count("#cal-claude")).toBe(0);
+      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await expect($("#cal-allday .cal-chip")).toHaveText("Holiday");
+    });
+
+    it("lists the calendars at the left of the week, and reads the next week when the arrow is pressed", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForCount("#cal-side-feed .cal-side-item", 2);
+      await $("#cal-next").click();
+      const calls = (await waitForCalls("calendar_week", 2)) as { date: string }[];
+      expect(new Set(calls.map((c) => c.date)).size).toBeGreaterThan(1);
+    });
+
+    it("opens the detail of an event beside it", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await $('//button[contains(@class, "cal-event")][contains(., "Team sync")]').click();
+      await expect($(".cal-pop h2")).toHaveText("Team sync");
+      await expect($(".cal-pop .cal-pop-when")).toHaveText("11月2日（月）10:00 - 11:00");
+    });
+
+    it("opens the form of a new event when an empty place of a day is pressed", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await $("#cal-allday .cal-cell").click();
+      await expect($(".cal-pop.cal-create")).toBeDisplayed();
+    });
+
+    it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
   });
 
   describe("a mail thread (M-15)", () => {

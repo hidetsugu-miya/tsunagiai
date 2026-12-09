@@ -2,7 +2,7 @@
 import type { DirectoryPeople } from "./bindings/DirectoryPeople";
 import type { DirectoryPerson } from "./bindings/DirectoryPerson";
 import type { PersonWeek } from "./bindings/PersonWeek";
-import { addAccount } from "./accounts.js";
+import { reloginAccount } from "./calendar-login.js";
 import { $, composing, el, tag } from "./dom.js";
 import { setNotice, setRelogin, showFailure } from "./error-card.js";
 import { avatarColor, initials } from "./format.js";
@@ -83,7 +83,7 @@ export function drawGuestNotices() {
     for (const g of guests) if (weeks.get(idOf(g))?.needsLogin) login.add(g.account);
     for (const [a, message] of Object.entries(found?.failed ?? {})) texts.set(`calendar-guests:failed:${a}`, `${a} のユーザー検索に失敗しました: ${message}`);
   }
-  setRelogin("calendar-guests", [...login], (a) => `${a} はユーザーを探すため再ログインが必要です`, addAccount);
+  setRelogin("calendar-guests", [...login], (a) => `${a} はユーザーを探すため再ログインが必要です`, reloginAccount);
   for (const key of noticeKeys) if (!texts.has(key)) setNotice(key, null);
   for (const [key, text] of texts) setNotice(key, { text });
   noticeKeys = new Set(texts.keys());

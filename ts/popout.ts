@@ -29,6 +29,8 @@ import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
 import { askEndGroup, cleanupGroup, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { showCalendarFeature } from "./popout-calendar-feature.js";
+import { showMailFeature } from "./popout-mail-feature.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -110,10 +112,12 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
     });
   },
   feature: (tab) => {
-    if (tab.content.feature === "todo") {
-      showBody("feature");
-      showTodoFeature({ fail });
-    }
+    const { feature } = tab.content;
+    if (feature !== "todo" && feature !== "mail" && feature !== "calendar") return;
+    showBody("feature");
+    if (feature === "todo") showTodoFeature({ fail });
+    else if (feature === "mail") showMailFeature({ fail });
+    else showCalendarFeature();
   },
 };
 

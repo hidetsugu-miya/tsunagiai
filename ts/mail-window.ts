@@ -12,6 +12,8 @@ export interface MailWindowPage {
   fail: (e: unknown) => void;
   named: (name: string) => void;
   gone: () => void;
+  // The thread was marked read by the open (A-57: the window of the mail tab draws a list too).
+  read?: (account: string, id: string) => void;
 }
 
 const ACTIONS = ["thread-summary", "trash", "archive"];
@@ -54,6 +56,7 @@ function draw(t: ThreadDetail, account: string, id: string, seq: number) {
 async function markRead(account: string, id: string) {
   try {
     await invoke("set_read", { account, id, read: true });
+    page?.read?.(account, id);
   } catch (e) {
     logError("mail-window", e);
   }
@@ -136,7 +139,7 @@ async function load(account: string, id: string, title: string) {
   resetReply();
   $("thread-subject").textContent = title || "(件名なし)";
   $("messages").replaceChildren();
-  $("popout-mail").scrollTop = 0;
+  $("thread").parentElement!.scrollTop = 0;
   $("thread").setAttribute("aria-busy", "true");
   for (const button of ACTIONS) $<HTMLButtonElement>(button).disabled = true;
   $("trash").hidden = $("archive").hidden = $("thread-label").hidden = false;
@@ -165,6 +168,15 @@ async function load(account: string, id: string, title: string) {
     if (body.isConnected) $("messages").replaceChildren();
     page?.fail(e);
   }
+}
+
+// The window of the mail tab (A-57) shows another thread, or none, in the same pane: the next `showMail` of the same thread draws it again.
+export function clearMail() {
+  openCount++;
+  currentKey = null;
+  opened = null;
+  clearSummary();
+  resetReply();
 }
 
 export function showMail(account: string, id: string, title: string, shown: MailWindowPage) {
