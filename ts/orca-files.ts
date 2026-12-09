@@ -103,9 +103,6 @@ let treeAgain = false;
 let switchedTo: string | null = null;
 let gone: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void = () => {};
 let hold: (here: FilesContext, relative: string) => Promise<(to: string | null) => void> = async () => () => {};
-// Optional hook for the one non-worktree mode (Jira), supplied by the host screen so `popout.html` does not pull in the main-window screen modules.
-let syncJira: (visible: boolean, place: { environment: string | null; project: string } | null) => void = () => {};
-let refreshJira: () => void = () => {};
 let onModesChange: (modes: Set<FilesMode>) => void = () => {};
 
 // The heading as it is drawn (the label and the branch), so that the branch button stays while the list under it is open.
@@ -118,7 +115,7 @@ let allFilesBusy = false;
 let allFilesQueued = false;
 let allFilesToken = 0;
 
-export type FilesMode = "files" | "history" | "server" | "jira" | "sessions";
+export type FilesMode = "files" | "history" | "server" | "sessions";
 
 const isProjectMode = (m: FilesMode | null) => m === "files" || m === "history" || m === "server";
 const isModeOpen = (m: FilesMode) => topMode === m || bottomMode === m;
@@ -180,7 +177,7 @@ function syncModes() {
   const topSlot = $("orca-files-top");
   const bottomSlot = $("orca-files-bottom");
   const vsplit = $("orca-files-vsplit");
-  for (const m of ["files", "history", "server", "jira", "sessions"] as const) {
+  for (const m of ["files", "history", "server", "sessions"] as const) {
     const el = $(panelIdOf(m));
     if (topMode === m) {
       if (el.parentElement !== topSlot) topSlot.append(el);
@@ -208,7 +205,6 @@ function syncModes() {
   const serverCtx = contextOfMode("server");
   syncHistory(historyCtx === null ? null : { target: historyCtx.target, path: historyCtx.path }, isModeOpen("history"));
   syncLsp(serverCtx === null ? null : { target: serverCtx.target, project: serverCtx.project, path: serverCtx.path }, isModeOpen("server"));
-  syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
   syncSessions(isModeOpen("sessions"));
   drawDrop();
   drawTitle();
@@ -558,7 +554,6 @@ async function reload(quiet = false, clock = false, only?: string[]) {
 
 export function refreshFiles(clock = false) {
   if (!filesShown() || context === null) return;
-  if (isModeOpen("jira") && !clock) refreshJira();
   if (isModeOpen("history")) {
     if (clock) void checkHistory();
     else refreshHistory();
@@ -1556,7 +1551,7 @@ export function syncFiles(next: FilesContext | null, open: Set<string>, options:
   branchMoved();
 }
 
-export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; syncJira?: (visible: boolean, place: { environment: string | null; project: string } | null) => void; refreshJira?: () => void; onModesChange?: (modes: Set<FilesMode>) => void }) {
+export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; onModesChange?: (modes: Set<FilesMode>) => void }) {
   openFile = on.open;
   openDiff = on.diff;
   openCommitDiff = on.commitDiff;
@@ -1567,8 +1562,6 @@ export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext
   modeChanged = on.watching;
   gone = on.deleted;
   hold = on.moving;
-  syncJira = on.syncJira ?? (() => {});
-  refreshJira = on.refreshJira ?? (() => {});
   onModesChange = on.onModesChange ?? (() => {});
   initHistory({ open: (relative, commit) => openCommitDiff(relative, commit, contextOfMode("history") ?? undefined) });
   $("orca-files-search-btn").innerHTML = SEARCH_SVG;

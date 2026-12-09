@@ -1048,11 +1048,11 @@ describe("orca: file pane views, git and drop (A-22, A-24, A-25, A-27, A-31, A-4
       onceId(),
     );
 
-  it("has the buttons of the history, of the language server, of Jira and of the files in the top row, and shows the files at the start without reading the history (A-27, A-34)", async () => {
+  it("has the buttons of the files, the history, the language server and the sessions in the top row, and shows the files at the start without reading the history (A-27, A-34)", async () => {
     await openFiles(historyFixtures());
     await waitForCount("#orca-files-tree .orca-file", 4);
     const bar = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-rail .orca-rail-btn")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-pressed"), b.querySelector("svg") !== null]));
-    expect(bar).toEqual([["ファイル", "true", true], ["履歴", "false", true], ["言語サーバー", "false", true], ["Jira", "false", true], ["セッション", "false", true]]);
+    expect(bar).toEqual([["ファイル", "true", true], ["履歴", "false", true], ["言語サーバー", "false", true], ["セッション", "false", true]]);
     await expect($("#orca-files-tree")).toBeDisplayed();
     await expect($("#orca-history")).not.toBeDisplayed();
     expect(await callsOf("orca_git_history")).toEqual([]);
@@ -1788,7 +1788,7 @@ describe("orca: file pane views, git and drop (A-22, A-24, A-25, A-27, A-31, A-4
       lsp_detect: [],
       lsp_launches: [],
       lsp_status: [],
-      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "jira"], railBottom: ["history"] },
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }], railTop: ["files", "server", "sessions"], railBottom: ["history"] },
     });
     await browser.waitUntil(async () => (await count("#orca-rail-bottom .orca-rail-btn")) === 1);
     await paneMode("ファイル").click();

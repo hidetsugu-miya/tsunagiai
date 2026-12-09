@@ -12,7 +12,6 @@ import { setNotice, showFailure } from "./error-card.js";
 import { EDIT_SVG, RELOAD_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
-import { applyJiraChange, reloadJiraSections } from "./orca-jira.js";
 import { createRichEditor, type RichEditor } from "./rich-editor.js";
 import { markdownHtml } from "./todo-data.js";
 
@@ -673,20 +672,3 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
 
   return { setOnCreated, openTab, openNewTab, tabsOf, hasDraft, closeTab, showTabs, getTab };
 }
-
-const orcaStore = createJiraTabStore({
-  noticePrefix: "orca-jira",
-  editorPrefix: "orca-jira",
-  onChange: applyJiraChange,
-  onReloadSections: reloadJiraSections,
-});
-
-export function initJiraTab(on: { created: (t: JiraTab) => void }) {
-  orcaStore.setOnCreated(on.created);
-}
-export const openJiraTab = orcaStore.openTab;
-export const openNewJiraTab = orcaStore.openNewTab;
-export const jiraTabsOf = orcaStore.tabsOf;
-export const hasJiraDraft = orcaStore.hasDraft;
-export const closeJiraTab = orcaStore.closeTab;
-export const showJiraTabs = orcaStore.showTabs;

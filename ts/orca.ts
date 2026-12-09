@@ -31,7 +31,6 @@ import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
-import { confirmCloseDraft } from "./hint.js";
 import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, restoreFeatureView, setScreen } from "./nav.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
@@ -39,7 +38,6 @@ import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind
 import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
-import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -52,14 +50,13 @@ import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstanc
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
-import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon } from "./orca-status.js";
+import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
-import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initSessions, renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
@@ -220,7 +217,7 @@ function forgetNotices() {
 
 interface Tab {
   id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition" | "jira";
+  kind: "claude" | "plain" | "file" | "diff" | "definition";
   status: OrcaStatus;
   label: string;
   title: string;
@@ -241,8 +238,7 @@ interface Tab {
   gem?: boolean;
 }
 
-// The page of a Jira ticket has the main worktree of its project, so the file pane keeps its worktree.
-const isDocument = (t: Tab) => t.kind === "file" || t.kind === "diff" || t.kind === "definition" || t.kind === "jira";
+const isDocument = (t: Tab) => t.kind === "file" || t.kind === "diff" || t.kind === "definition";
 
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 
@@ -317,10 +313,6 @@ function tabsOf(key: string, environment = projectPlace(key)): Tab[] {
   for (const d of definitionsOf(environment, key)) {
     const where = tabs.find((t) => t.path === d.query.path)?.where ?? mix.worktrees.find((w) => w.path === d.query.path && placeOf(w) === d.target) ?? gitWorktrees.get(gitKey(d.target, d.query.path))?.label;
     tabs.push({ id: d.id, kind: "definition", status: "done", label: "", title: `定義 ・ ${d.query.word}`, latest: null, handle: null, path: d.query.path, where: where === undefined ? "" : typeof where === "string" ? where : worktreeLabel(where), environment: d.target, projectKey: key, projectName });
-  }
-  const main = mix.worktrees.find((w) => w.projectKey === key && placeOf(w) === environment && w.isMain);
-  for (const j of jiraTabsOf(environment, key)) {
-    tabs.push({ id: j.id, kind: "jira", status: "done", label: "", title: jiraTitleOf(j), latest: null, handle: null, path: main?.path ?? "", where: main === undefined ? "" : worktreeLabel(main), environment: j.target, projectKey: key, projectName });
   }
   // A Claude row that got its handle after it was first seen keeps the place it had under its id.
   for (const t of tabs) if (!seen.has(keyOfTab(t))) seen.set(keyOfTab(t), seen.get(t.id) ?? seen.size);
@@ -1103,7 +1095,7 @@ function tabNode(t: Tab, selected: boolean) {
   select.type = "button";
   select.setAttribute("role", "tab");
   select.setAttribute("aria-selected", String(selected));
-  const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : t.kind === "jira" ? ticketIcon() : statusIcon(t.status, t.label);
+  const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : statusIcon(t.status, t.label);
   select.append(icon);
   if (titleBelow(t)) {
     // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
@@ -1117,7 +1109,6 @@ function tabNode(t: Tab, selected: boolean) {
     }
   } else select.append(tag("span", "orca-tab-title", t.title));
   if (t.kind === "definition") wrap.dataset.definition = "true";
-  if (t.kind === "jira") wrap.dataset.jira = "true";
   if (t.kind === "file") {
     wrap.dataset.file = "true";
     if (t.outside) {
@@ -1138,8 +1129,7 @@ function tabNode(t: Tab, selected: boolean) {
   close.setAttribute("aria-label", "閉じる");
   close.innerHTML = CLOSE_SVG;
   close.disabled = (t.kind === "claude" && t.handle === null) || closing.has(t.id);
-  // A Jira tab with a description or a comment typed and not saved asks first (J-2, "Closing"); every other tab closes at once.
-  close.onclick = () => (t.kind === "jira" && hasJiraDraft(t.id) ? confirmCloseDraft(close, () => void closeTab(t)) : closeTab(t));
+  close.onclick = () => void closeTab(t);
   wrap.append(select, close);
   return wrap;
 }
@@ -1612,18 +1602,6 @@ function syncDefinition(items: WorkPane[] = visibleWorkPanes()) {
   showDefinitions(placements);
 }
 
-function syncJira(items: WorkPane[] = visibleWorkPanes()) {
-  const placements: { id: string; host: HTMLElement }[] = [];
-  const seenIds = new Set<string>();
-  for (const item of items) {
-    if (item.tab.kind === "jira" && item.editorHost && !seenIds.has(item.tab.id)) {
-      seenIds.add(item.tab.id);
-      placements.push({ id: item.tab.id, host: item.editorHost });
-    }
-  }
-  showJiraTabs(placements);
-}
-
 const gitWorktrees = new Map<string, { project: string; target: string | null; path: string; label: string; gitBranch: string }>();
 const gitKey = (target: string | null, path: string) => `${target ?? ""}\n${path}`;
 const pickedWorktrees = new Map<string, { tab: string; path: string; label: string }>();
@@ -1908,22 +1886,6 @@ registerDraftTarget("terminal-open", {
   write: openTerminal,
 });
 
-function openJiraIssue(key: string, boardId: number) {
-  const active = activeProject(activeTabs());
-  if (active === null || view === null) return;
-  started = null;
-  chooseTab(openJiraTab(active.environment, active.key, key, boardId).tab.id);
-  draw();
-}
-
-function openNewJiraTicket(boardId: number, sprintId: number | null) {
-  const active = activeProject(activeTabs());
-  if (active === null || view === null) return;
-  started = null;
-  chooseTab(openNewJiraTab(active.environment, active.key, boardId, sprintId).id);
-  draw();
-}
-
 function openDiff(relative: string, commit: DiffCommit | null = null, here?: FilesContext) {
   const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
   if (worktree === null || view === null) return;
@@ -2034,7 +1996,6 @@ function forgetGone() {
     ...awayIn(m.key, []),
     ...diffsOf(m.environment, m.key).map((d) => d.id),
     ...definitionsOf(m.environment, m.key).map((d) => d.id),
-    ...jiraTabsOf(m.environment, m.key).map((j) => j.id),
   ]);
   const live = new Set<string>([...mix.rows.flatMap((r) => (r.paneKey === null ? [] : [r.handle ?? claudeTabId(r.paneKey)])), ...mix.terminals.map((t) => t.handle), ...docs]);
   for (const key of seen.keys()) if (!live.has(key)) seen.delete(key);
@@ -2078,7 +2039,6 @@ function draw() {
 
 export function watchFiles() {
   drawNotice(listShown());
-  drawJiraNotices();
   syncFileWatches(shown() && !document.hidden, streamsEnvironment);
 }
 
@@ -2103,13 +2063,12 @@ function drawScreen() {
   }
   const tabs = focusedDev !== null ? tabsOfGroupTab(focusedDev) : activeTabs();
   drawFiles(tabs);
-  // Found once: the five syncs read the same panes.
+  // Found once: the four syncs read the same panes.
   const panes = visibleWorkPanes();
   syncTerminal(tabs, panes);
   syncEditor(panes);
   syncDiff(panes);
   syncDefinition(panes);
-  syncJira(panes);
 }
 
 const localStreaming = () => {
@@ -3314,7 +3273,7 @@ function pickTerminal(t: OrcaTerminal) {
   chooseTab(plainTabId(t.handle));
 }
 
-// A file in a window is closed by the page of its window, so it says no. A diff, a definition and a Jira tab are closed here, whether a window shows them or not.
+// A file in a window is closed by the page of its window, so it says no. A diff and a definition tab are closed here, whether a window shows them or not.
 async function closeTab(tab: Tab): Promise<boolean> {
   if (closing.has(tab.id)) return false;
   closing.add(tab.id);
@@ -3326,8 +3285,8 @@ async function closeTab(tab: Tab): Promise<boolean> {
     draw();
     return false;
   }
-  if (tab.kind === "diff" || tab.kind === "definition" || tab.kind === "jira") {
-    (tab.kind === "diff" ? closeDiff : tab.kind === "definition" ? closeDefinition : closeJiraTab)(tab.id);
+  if (tab.kind === "diff" || tab.kind === "definition") {
+    (tab.kind === "diff" ? closeDiff : closeDefinition)(tab.id);
     closing.delete(tab.id);
     draw();
     return true;
@@ -3699,26 +3658,6 @@ function popoutFileMoved(entry: PopoutTab, path: string, from: string, to: strin
   });
 }
 
-function openPopoutJira(entry: PopoutTab, key: string, boardId: number) {
-  if (view === null) return;
-  const id = openJiraTab(entry.environment, entry.project, key, boardId).tab.id;
-  if (inActiveGroup(entry.project, entry.environment)) {
-    started = null;
-    chooseTab(id);
-  }
-  draw();
-}
-
-function openPopoutJiraNew(entry: PopoutTab, boardId: number, sprintId: number | null) {
-  if (view === null) return;
-  const id = openNewJiraTab(entry.environment, entry.project, boardId, sprintId).id;
-  if (inActiveGroup(entry.project, entry.environment)) {
-    started = null;
-    chooseTab(id);
-  }
-  draw();
-}
-
 function reopenFile(entry: PopoutTab) {
   if (entry.content.kind === "file") {
     const id = openEditorFile(entry.environment, entry.project, entry.content.path, entry.content.relative, entry.content.server, entry.tab);
@@ -3963,8 +3902,6 @@ export function initOrca() {
     worktreePicked: popoutWorktreePicked,
     filesDeleted: popoutFilesDeleted,
     fileMoved: popoutFileMoved,
-    openJira: openPopoutJira,
-    openJiraNew: openPopoutJiraNew,
     groupEdit: (entry, name, color) => void editPopoutGroup(entry, name, color),
     railSet: (top, bottom) => {
       const prev = railLayout();
@@ -4006,20 +3943,8 @@ export function initOrca() {
   });
   initLsp({ changed: ({ target, project }) => resolveServers(target, project), started: followLsp });
   initDefinition({ open: openPlace });
-  initJiraTab({
-    created: (t) => {
-      if (inActiveGroup(t.project, t.target)) chooseTab(t.id);
-      draw();
-    },
-  });
-  initOrcaJira({
-    open: openJiraIssue,
-    create: openNewJiraTicket,
-    active: devPaneVisible,
-    projectName: listedProjectName,
-  });
   initSessions();
-  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncJira: syncOrcaJira, refreshJira: refreshOrcaJira,
+  initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here),
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
     switched: (here, branch) => {

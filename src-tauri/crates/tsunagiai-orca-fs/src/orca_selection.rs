@@ -15,7 +15,7 @@ use crate::{accounts::write_atomic, auth::config_dir};
 const FILE: &str = "orca-selection.json";
 const NAME_LIMIT: usize = 256;
 const OPEN_LIMIT: usize = 64;
-const RAIL_MODES: [&str; 6] = ["files", "history", "server", "database", "jira", "todo"];
+const RAIL_MODES: [&str; 6] = ["files", "history", "server", "sessions", "database", "todo"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(any(test, feature = "test-helpers"), derive(TS))]
@@ -359,7 +359,7 @@ mod tests {
                 "files".to_owned(),
                 "server".to_owned(),
                 "database".to_owned(),
-                "jira".to_owned(),
+                "sessions".to_owned(),
             ]),
             rail_bottom: Some(vec!["history".to_owned(), "todo".to_owned()]),
         };
@@ -367,6 +367,7 @@ mod tests {
         assert_eq!(load(&dir), Some(with_rail.clone()));
 
         for (top, bottom) in [
+            (vec!["jira"], vec![]),
             (vec!["unknown"], vec![]),
             (vec!["files", "files"], vec![]),
             (vec!["files"], vec!["files"]),
@@ -381,6 +382,14 @@ mod tests {
             assert!(set(&dir, Some(bad)).is_err());
         }
         assert_eq!(load(&dir), Some(with_rail));
+
+        // Legacy orca-selection.json with "jira" in railTop is safely ignored on load.
+        std::fs::write(
+            dir.join(FILE),
+            r#"{"kind": "project", "environment": null, "projectKey": "proj_a", "railTop": ["files", "jira"]}"#,
+        )
+        .unwrap();
+        assert_eq!(load(&dir), None);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

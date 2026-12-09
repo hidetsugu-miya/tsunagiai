@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -100,7 +100,7 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-label", "最前面に固定");
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira", "sessions"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "sessions"]);
     expect(await count("#popout-modes")).toBe(0);
     expect(await count("#orca-files-bar")).toBe(0);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
@@ -937,7 +937,7 @@ describe("orca: the window of a tab (A-46)", () => {
           environment: null,
           projectKey: "proj_example-app",
           openProjects: [],
-          railTop: ["files", "server", "jira"],
+          railTop: ["files", "server", "sessions"],
           railBottom: ["history"],
         },
         orca_files_list: rootDir,
@@ -1073,31 +1073,6 @@ describe("orca: the window of a tab (A-46)", () => {
       const lspStarted = await mock("orca_popout_lsp_started", null);
       await $("#orca-lsp-ask").click();
       expect(await waitForCalls(lspStarted)).toEqual([{ paneKey: "p9:l9", handle: "term_lsp", target: null }]);
-    });
-
-    it("loads Jira tickets and opens a ticket or new-ticket tab in main (J-2)", async () => {
-      await openWindow(shell, {
-        orca_terminal_read: ["$"],
-        jira_settings: { site: "https://example.atlassian.net", email: "me@example.com", hasToken: true, boardId: null },
-        jira_myself: { accountId: null, displayName: "", emailAddress: null },
-        jira_boards: [jiraBoard(7, "App board")],
-        jira_sprints: [jiraSprint(42, "Sprint 42")],
-        jira_issues_of: { 42: jiraIssues([jiraIssue("APP-101", "Search pagination", "In Progress", "indeterminate")]) },
-        jira_backlog: jiraIssues([]),
-      });
-
-      await $("#orca-rail-mode-jira").click();
-      await expect($("#orca-jira")).toBeDisplayed();
-      await expect($("#orca-files-head")).not.toBeDisplayed();
-      await waitForCount('#orca-jira-list .orca-jira-issue[data-key="APP-101"]', 1);
-
-      const openJira = await mock("orca_popout_open_jira", null);
-      await $('#orca-jira-list .orca-jira-issue[data-key="APP-101"]').click();
-      expect(await waitForCalls(openJira)).toEqual([{ key: "APP-101", boardId: 7 }]);
-
-      const openJiraNew = await mock("orca_popout_open_jira_new", null);
-      await $("#orca-jira-new").click();
-      expect(await waitForCalls(openJiraNew)).toEqual([{ boardId: 7, sprintId: 42 }]);
     });
 
     it("refreshes git change marks without re-listing folders on the 10s clock in files mode, and re-lists on focus (#1684)", async () => {
@@ -1518,7 +1493,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       await expect($("#popout-name")).toHaveText("feature-dev");
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira", "sessions"]);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "sessions"]);
       await waitForCount("#popout-group .orca-tab", 2);
       expect(await textsOf("#popout-group .orca-tab-proj")).toEqual(["example-app", "example-app"]);
       expect(await count("#popout-group .orca-tab-title")).toBe(0);

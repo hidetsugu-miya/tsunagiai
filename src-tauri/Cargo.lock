@@ -6335,7 +6335,6 @@ dependencies = [
  "tsunagiai-claude",
  "tsunagiai-core",
  "tsunagiai-database",
- "tsunagiai-jira",
  "tsunagiai-mail",
  "tsunagiai-orca-fs",
  "tsunagiai-sessions",

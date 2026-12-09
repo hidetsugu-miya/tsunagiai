@@ -27,8 +27,6 @@ export interface PopoutHost {
   worktreePicked: (entry: PopoutTab, path: string, name: string, gitBranch: string) => void;
   filesDeleted: (entry: PopoutTab, path: string, deleted: OrcaDeleteEntry[]) => void;
   fileMoved: (entry: PopoutTab, path: string, from: string, to: string) => void;
-  openJira: (entry: PopoutTab, key: string, boardId: number) => void;
-  openJiraNew: (entry: PopoutTab, boardId: number, sprintId: number | null) => void;
   groupEdit: (entry: PopoutTab, name: string, color: string) => void;
   railSet: (top: string[], bottom: string[]) => void;
   lspChanged: (place: { target: string | null; project: string }) => void;
@@ -66,8 +64,6 @@ let host: PopoutHost = {
   worktreePicked: () => {},
   filesDeleted: () => {},
   fileMoved: () => {},
-  openJira: () => {},
-  openJiraNew: () => {},
   groupEdit: () => {},
   railSet: () => {},
   lspChanged: () => {},
@@ -227,14 +223,6 @@ async function act(action: PopoutAction) {
       movePopoutFiles(entry.environment, entry.project, action.path, action.from, action.to);
       host.fileMoved(entry, action.path, action.from, action.to);
     }
-    return;
-  }
-  if (action.kind === "openJira") {
-    if (entry !== undefined) host.openJira(entry, action.key, action.boardId);
-    return;
-  }
-  if (action.kind === "openJiraNew") {
-    if (entry !== undefined) host.openJiraNew(entry, action.boardId, action.sprintId);
     return;
   }
   if (action.kind === "lspChanged") {

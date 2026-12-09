@@ -608,11 +608,3 @@ export function createJiraListController(prefix: string) {
 
   return { init, sync, applyChange, reloadSections, refresh, drawNotices };
 }
-
-const orcaJira = createJiraListController("orca-jira");
-export const drawNotices = orcaJira.drawNotices;
-export const syncOrcaJira = orcaJira.sync;
-export const applyJiraChange = orcaJira.applyChange;
-export const reloadJiraSections = orcaJira.reloadSections;
-export const refreshOrcaJira = orcaJira.refresh;
-export const initOrcaJira = orcaJira.init;
