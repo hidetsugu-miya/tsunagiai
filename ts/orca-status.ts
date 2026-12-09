@@ -1,7 +1,8 @@
 // Apart from the Orca screen: the window of a tab (A-46, `ts/popout.ts`) draws these in its header and does not load the screen.
 import type { OrcaStatus } from "./bindings/OrcaStatus";
+import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import { tag } from "./dom.js";
-import { ACTIVITY_SVG, ASK_SVG, DATABASE_SVG, DEFINITION_SVG, DIFF_SVG, FILE_SVG, LOCK_SVG, MAIL_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
+import { ACTIVITY_SVG, ASK_SVG, CALENDAR_SVG, DATABASE_SVG, DEFINITION_SVG, DIFF_SVG, FILE_SVG, INBOX_SVG, LOCK_SVG, MAIL_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 
 export const STATUS_LABELS: Record<OrcaStatus, string> = { question: "入力待ち", failed: "失敗", working: "作業中", monitoring: "監視中", interrupted: "中断", done: "完了", idle: "動いていない" };
 
@@ -22,6 +23,16 @@ export const databaseIcon = () => documentIcon(DATABASE_SVG);
 export const ticketIcon = () => documentIcon(TICKET_SVG);
 export const todoIcon = () => documentIcon(TODO_SVG);
 export const mailIcon = () => documentIcon(MAIL_SVG);
+
+const FEATURE_ICONS: Record<PopoutFeatureKind, string> = {
+  mail: INBOX_SVG,
+  calendar: CALENDAR_SVG,
+  todo: TASK_SVG,
+  slack: SLACK_SVG,
+  database: DATABASE_SVG,
+};
+
+export const featureIcon = (kind: PopoutFeatureKind) => documentIcon(FEATURE_ICONS[kind]);
 
 export function lockIcon() {
   const icon = tag("span", "orca-ic orca-file-tab-ic");

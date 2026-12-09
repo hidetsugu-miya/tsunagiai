@@ -1894,6 +1894,11 @@ body#popout { flex-direction: column; overflow: hidden; }
 #popout-mail > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #popout-group { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 #popout-group > .orca-panes { flex: 1; min-height: 0; display: flex; }
+#popout-feature { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+#popout-feature > #todo { flex: 1; min-width: 0; min-height: 0; }
+#popout-feature #todo-body > header { display: flex; align-items: center; gap: 12px; }
+#popout-feature #todo-body > header #todo-title { flex: 1; min-width: 0; }
+#popout-feature #todo-search { flex: 0 1 240px; max-width: 280px; }
 .claude-code-pane { position: relative; flex: 1; min-height: 0; background: var(--term-bg); }
 .orca-drop { position: fixed; z-index: 30; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: var(--soft); opacity: .65; pointer-events: none; transition: left .1s ease, top .1s ease, width .1s ease, height .1s ease, opacity .12s ease; }
 .orca-drop-split { border-style: dashed; animation: drop-pulse .2s ease-out; }

@@ -46,7 +46,7 @@ import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown,
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
-import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, openGroupCreate, openGroupEdit } from "./orca-project-tabs.js";
+import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -1256,7 +1256,7 @@ function featureTabOf(kind: FeatureTabKind): GroupTab {
 
 function allUnifiedTabs(): GroupTab[] {
   const devTabs = groupTabs();
-  const featTabs = openFeatureTabs.map(featureTabOf);
+  const featTabs = openFeatureTabs.filter((k) => !isAway(featureTabId(k))).map(featureTabOf);
   const byId = new Map<string, GroupTab>();
   for (const t of devTabs) byId.set(t.id, t);
   for (const t of featTabs) byId.set(t.id, t);
@@ -1393,6 +1393,10 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
   }
   const kind: FeatureTabKind = screen === "new-mail" ? "mail" : screen;
   const id = featureTabId(kind);
+  if (isAway(id)) {
+    focusPopout(id);
+    return;
+  }
   if (!openFeatureTabs.includes(kind)) openFeatureTabs.push(kind);
   if (!unifiedTabOrder.includes(id)) unifiedTabOrder.push(id);
   if (rightTabIds.includes(id)) {
@@ -2903,6 +2907,7 @@ function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneI
   if (tab.feature !== undefined) {
     const items: MenuItem[] = [];
     if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
+    if (isPopoutFeature(tab.feature)) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutFeatureTab(tab.feature!)));
     items.push(item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)));
     openMenu(anchor, items);
     return;
@@ -3368,6 +3373,7 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
 
 // The tab of a window as the list has it now: its terminal is the one that stays when its id changes (a plain terminal where Claude starts). null when the list no longer has it; undefined when the list of its place cannot say.
 function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
+  if (entry.content.kind === "feature") return entry;
   if (entry.content.kind === "group") {
     const { groupId, groupName, projects, color: wasColor } = entry.content;
     const envs = new Set(projects.map((p) => p.environment));
@@ -3490,6 +3496,42 @@ async function popOutGroupTab(gt: GroupTab, at: PopoutPosition | null = null) {
   drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen(wasVisible);
   draw();
+}
+
+function featurePopoutTab(kind: FeatureTabKind): PopoutTab {
+  return {
+    tab: featureTabId(kind),
+    project: "__feature__",
+    title: FEATURE_TAB_NAMES[kind],
+    status: "done",
+    label: "",
+    environment: null,
+    files: null,
+    content: { kind: "feature", feature: kind },
+  };
+}
+
+async function popOutFeatureTab(kind: FeatureTabKind, at: PopoutPosition | null = null) {
+  const entry = featurePopoutTab(kind);
+  if (focusPopout(entry.tab)) return;
+  const id = entry.tab;
+  const wasVisible = visibleFeatureSnapshot();
+  const shown = allUnifiedTabs();
+  const gt = shown.find((t) => t.id === id);
+  const wasInRight = rightTabIds.includes(id);
+  const wasSelectedInPane = wasInRight ? rightSelectedId === id : leftSelectedId === id;
+  openFeatureTabs = openFeatureTabs.filter((k) => k !== kind);
+  if (wasInRight) rightTabIds = rightTabIds.filter((x) => x !== id);
+  if (gt !== undefined && wasSelectedInPane) selectBesideGroupTab(gt, shown, wasInRight);
+  await popOut(entry, at);
+  drawGroupPanes(allUnifiedTabs());
+  syncFocusedScreen(wasVisible);
+  draw();
+}
+
+function returnFeatureTab(entry: PopoutTab) {
+  if (entry.content.kind !== "feature") return;
+  setScreen(entry.content.feature);
 }
 
 function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[], inRight = false) {
@@ -3881,6 +3923,7 @@ export function initOrca() {
     reopen: reopenFile,
     returnGroup: returnGroupTab,
     endGroup: endGroupWindow,
+    returnFeature: returnFeatureTab,
     definition: askPopoutDefinition,
     place: openPopoutPlace,
     openFile: openPopoutFile,
@@ -4064,8 +4107,13 @@ export function initOrca() {
     reorder: reorderGroupTab,
     splitRight: splitRightGroupTab,
     popoutAt: (id, at) => {
-      const gt = groupTabs().find((t) => t.id === id);
-      if (gt !== undefined) void popOutGroupTab(gt, at);
+      const gt = allUnifiedTabs().find((t) => t.id === id);
+      if (gt === undefined) return;
+      if (gt.feature !== undefined) {
+        if (isPopoutFeature(gt.feature)) void popOutFeatureTab(gt.feature, at);
+        return;
+      }
+      void popOutGroupTab(gt, at);
     },
   });
   groupTreeReady = true;

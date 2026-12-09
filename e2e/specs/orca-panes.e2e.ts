@@ -5164,5 +5164,87 @@ describe("orca: the groups of the projects (A-58)", () => {
     });
   });
 
+  describe("feature tab popout (A-46, A-57, #2302)", () => {
+    it("pops out the Todo feature tab via context menu, focuses on #nav-todo click, returns on restore, and stays closed on close", async () => {
+      await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-ptab[data-feature="todo"]')).toExist();
+
+      const opened = await mock("orca_popout_open", "tab-1");
+      await rightClickTab('.orca-ptab[data-feature="todo"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("別ウィンドウで開く");
+      const [call] = (await waitForCalls(opened, 1)) as { tab: PopoutTab }[];
+      expect(call.tab).toEqual({
+        tab: "feat:todo",
+        project: "__feature__",
+        title: "Todo",
+        status: "done",
+        label: "",
+        environment: null,
+        files: null,
+        content: { kind: "feature", feature: "todo" },
+      });
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
+      await expect($("#todo")).not.toBeDisplayed();
+
+      // Clicking #nav-todo while popped out focuses the popout instead of opening a main-window tab.
+      const focused = await mock("orca_popout_focus", null);
+      await $("#nav-todo").click();
+      expect(await waitForCalls(focused, 1)).toEqual([{ tab: "feat:todo" }]);
+      expect(await count('.orca-ptab[data-feature="todo"]')).toBe(0);
+      await expect($("#todo")).not.toBeDisplayed();
+
+      // Restore brings the Todo feature tab back and activates it.
+      const ended = await mock("orca_popout_end", null);
+      await sendPopout({ kind: "restore", tab: "feat:todo" });
+      expect(await waitForCalls(ended, 1)).toEqual([{ tab: "feat:todo" }]);
+      await waitForCount('.orca-ptab[data-feature="todo"]', 1);
+      await expect($('.orca-ptab[data-feature="todo"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+      await expect($("#todo")).toBeDisplayed();
+
+      // Pop out again and close: ends window without returning tab to strip; clicking #nav-todo reopens it in main.
+      await rightClickTab('.orca-ptab[data-feature="todo"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("別ウィンドウで開く");
+      await waitForCalls(opened, 2);
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
+
+      await sendPopout({ kind: "close", tab: "feat:todo" });
+      expect(await waitForCalls(ended, 2)).toEqual([{ tab: "feat:todo" }, { tab: "feat:todo" }]);
+      expect(await count('.orca-ptab[data-feature="todo"]')).toBe(0);
+
+      await $("#nav-todo").click();
+      await waitForCount('.orca-ptab[data-feature="todo"]', 1);
+      await expect($("#todo")).toBeDisplayed();
+    });
+
+    it("pops out the Todo feature tab at the release position when dragged outside the window", async () => {
+      await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-ptab[data-feature="todo"]')).toExist();
+
+      const opened = await mock("orca_popout_open", "tab-1");
+      await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return;
+        const fire = (target: EventTarget, type: string, x: number, y: number, sx: number, sy: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: sx, screenY: sy, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 19, isPrimary: true }));
+        const fromBtn = document.querySelector<HTMLElement>('.orca-ptab[data-feature="todo"] .orca-ptab-btn')!;
+        const rect = fromBtn.getBoundingClientRect();
+        fire(fromBtn, "pointerdown", rect.left + rect.width / 2, rect.top + rect.height / 2, 0, 0);
+        const x = window.innerWidth + 40;
+        const y = rect.top + rect.height / 2;
+        fire(document, "pointermove", x, y, window.screenX + x, window.screenY + y);
+        fire(document, "pointerup", x, y, 1111, 222);
+      }, onceId());
+      const [sent] = (await waitForCalls(opened, 1)) as { tab: PopoutTab; position?: { x: number; y: number } }[];
+      expect(sent.position).toEqual({ x: 1111, y: 222 });
+      expect(sent.tab).toMatchObject({ tab: "feat:todo", project: "__feature__", content: { kind: "feature", feature: "todo" } });
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
+    });
+  });
+
   const ptabNamesOf = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");
 });

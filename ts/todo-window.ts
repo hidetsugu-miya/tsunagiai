@@ -83,6 +83,8 @@ export function rereadTodo() {
 
 // The screen gives the tab again when its name changes, and tells the page after each of its reads of the tasks (`rereadTodo`): the page then reads what that read kept.
 export function showTodo(id: string, shown: TodoWindowPage) {
+  const detail = $("todo-detail");
+  if (detail.parentElement !== $("popout-todo")) $("popout-todo").append(detail);
   if (page === null) start(shown);
   const first = taskId !== id;
   taskId = id;

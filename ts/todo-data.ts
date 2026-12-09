@@ -139,7 +139,7 @@ export const useTaskWindow = () => {
 };
 
 export function setTodoCount(tasks: TaskItem[]) {
-  if (taskWindow) return;
+  if (taskWindow || !$("nav-todo")) return;
   counted = tasks;
   recountTodo();
 }
@@ -182,7 +182,8 @@ export function reminderLabel(r: ReminderItem) {
 // The subtask field and the comment field count only while they have text: the first is emptied on Enter, and the redraw must show the subtask just added; the second is emptied once its comment is sent.
 export function editingField() {
   if (todoState.dragging) return true;
-  const a = document.activeElement as HTMLElement;
+  const a = document.activeElement as HTMLElement | null;
+  if (!a) return false;
   // The name of a project being made or renamed (T-8) is in the left menu, which a refresh draws again.
   if (a.matches(".proj-new-input, .proj-rename-input")) return true;
   // The window of a task (T-11) has no list.

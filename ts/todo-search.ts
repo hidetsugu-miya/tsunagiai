@@ -33,8 +33,10 @@ export function clearSearch() {
   todoState.query = "";
   todoState.hits = [];
   todoState.searchSeq++;
-  $<HTMLInputElement>("todo-search-input").value = "";
-  $("todo-search-clear").hidden = true;
+  const input = $<HTMLInputElement>("todo-search-input");
+  if (input) input.value = "";
+  const clear = $("todo-search-clear");
+  if (clear) clear.hidden = true;
 }
 
 export function initTodoSearch() {

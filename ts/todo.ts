@@ -69,8 +69,10 @@ function layoutPanes() {
 export function todoMode(mode: "token" | "list") {
   $("todo-token").hidden = mode !== "token";
   tokenForm = mode === "token";
-  $("todo-nav").hidden = mode === "token";
-  $("todo-nav-split").hidden = mode === "token";
+  const nav = $("todo-nav");
+  if (nav) nav.hidden = mode === "token";
+  const navSplit = $("todo-nav-split");
+  if (navSplit) navSplit.hidden = mode === "token";
   $("todo-add").hidden = mode !== "list";
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
@@ -103,8 +105,8 @@ export function clearTodoForSwitch() {
   todoState.selected = null;
   clearSearch();
   clearTodoNotices();
-  $("left-todo-cards").replaceChildren();
-  $("todo-projects").replaceChildren();
+  $("left-todo-cards")?.replaceChildren();
+  $("todo-projects")?.replaceChildren();
   $("todo-list").replaceChildren();
   $("todo-tabs").replaceChildren();
   $("todo-detail").hidden = true;
@@ -201,10 +203,11 @@ function drawTabs() {
     wrap.oncontextmenu = (e) => {
       e.preventDefault();
       const canClose = (tabId: string) => !isDraftTab(tabId) || !draftSaving(tabId);
+      const inPopout = document.body.id === "popout";
       const items: MenuItem[] = [];
-      if (!draft) items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) });
+      if (!draft && !inPopout) items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) });
       items.push(
-        { label: "現在のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !canClose(id), divider: !draft, pick: () => closeOneTab(id) },
+        { label: "現在のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !canClose(id), divider: !draft && !inPopout, pick: () => closeOneTab(id) },
         { label: "他のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some((other) => other !== id && canClose(other)), pick: () => closeOtherTabs(id) },
         { label: "全部のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some(canClose), pick: () => closeAllTabs() },
       );
@@ -217,7 +220,7 @@ function drawTabs() {
   $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function renderSide() {
+export function renderTodoSide() {
   layoutPanes();
   const id = todoState.selected;
   const draft = id !== null && isDraftTab(id);
@@ -271,7 +274,7 @@ export function renderTodo() {
   renderProjects();
   renderLeftTodoCards();
   renderList();
-  renderSide();
+  renderTodoSide();
   syncTodoPopouts(lookTask);
 }
 
@@ -442,6 +445,11 @@ async function refreshTodo() {
   }
 }
 
+export function initTodoWorkSplit() {
+  split = initSplit($("todo-work"), $("todo-split"), { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL } });
+  split.lie(true);
+}
+
 export function initTodo() {
   initTodoPopout({
     restore: (id) => {
@@ -460,8 +468,7 @@ export function initTodo() {
   onScreenChanged("todo", () => scheduleTodoReload(false));
   initSplit($("todo"), $("todo-nav-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
   // Always stacked vertically under the task list: height between 35% and 65%, starting at 50%.
-  split = initSplit($("todo-work"), $("todo-split"), { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL } });
-  split.lie(true);
+  initTodoWorkSplit();
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-token-input");

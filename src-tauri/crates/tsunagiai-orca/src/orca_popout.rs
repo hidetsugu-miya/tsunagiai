@@ -124,6 +124,40 @@ pub struct PopoutGroup {
     pub streamed: Vec<Option<String>>,
 }
 
+/// The feature tab of the main screen (A-46, A-57) shown in a window of its own.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub enum PopoutFeatureKind {
+    Mail,
+    Calendar,
+    Todo,
+    Slack,
+    Database,
+}
+
+impl PopoutFeatureKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Mail => "mail",
+            Self::Calendar => "calendar",
+            Self::Todo => "todo",
+            Self::Slack => "slack",
+            Self::Database => "database",
+        }
+    }
+}
+
+/// A feature tab (A-46, A-57) shown in a window of its own. The tab's id is `feat:{feature}`, its project is `__feature__`, and it has no environment or right pane.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutFeature {
+    pub feature: PopoutFeatureKind,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -137,6 +171,7 @@ pub enum PopoutContent {
     Todo(PopoutTodo),
     Mail(PopoutMail),
     Group(PopoutGroup),
+    Feature(PopoutFeature),
 }
 
 /// The worktree that the right pane of a window (A-46, A-18) shows: its path, the heading (`{repo} ・ {branch}`), and its git branch (null when the branch is no button of A-25).
@@ -359,6 +394,8 @@ fn check_task_id(id: &str) -> Result<(), String> {
 
 /// The Mail screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
 const MAIL_PROJECT: &str = "mail";
+/// A feature tab is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
+const FEATURE_PROJECT: &str = "__feature__";
 const MAX_MAIL_ACCOUNT: usize = 320;
 /// The most that the id of a mail thread holds (an iCloud hex thread id can reach 1,996 bytes).
 const MAX_MAIL_ID: usize = MAX_TEXT;
@@ -502,6 +539,15 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 check_text("接続先", env)?;
             }
         }
+        PopoutContent::Feature(f) => {
+            if tab.tab != format!("feat:{}", f.feature.as_str())
+                || tab.project != FEATURE_PROJECT
+                || tab.environment.is_some()
+                || tab.files.is_some()
+            {
+                return Err("機能タブが正しくありません".into());
+            }
+        }
     }
     Ok(())
 }
@@ -641,7 +687,7 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_)
+            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::Feature(_)
         ) {
             return Err("このウィンドウには右ペインがありません".into());
         }
@@ -655,7 +701,7 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_)
+            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::Feature(_)
         ) || slot.tab.files.is_none()
         {
             return Err("このウィンドウにはファイル欄がありません".into());
@@ -1178,7 +1224,13 @@ pub fn orca_popout_reload_preview(
 }
 
 fn reads_todo(tab: &PopoutTab) -> bool {
-    matches!(tab.content, PopoutContent::Todo(_))
+    matches!(
+        tab.content,
+        PopoutContent::Todo(_)
+            | PopoutContent::Feature(PopoutFeature {
+                feature: PopoutFeatureKind::Todo
+            })
+    )
 }
 
 #[tauri::command]
@@ -2769,6 +2821,59 @@ mod tests {
             .is_err());
         assert!(table
             .rail_set_of("tab-99", vec!["files".into()], vec![])
+            .is_err());
+    }
+
+    fn feature_tab(feature: PopoutFeatureKind) -> PopoutTab {
+        PopoutTab {
+            tab: format!("feat:{}", feature.as_str()),
+            project: FEATURE_PROJECT.into(),
+            title: "Todo".into(),
+            status: OrcaStatus::Done,
+            label: String::new(),
+            environment: None,
+            files: None,
+            content: PopoutContent::Feature(PopoutFeature { feature }),
+        }
+    }
+
+    #[test]
+    fn feature_tab_checks_shape_reads_todo_and_rejects_right_pane() {
+        for kind in [
+            PopoutFeatureKind::Mail,
+            PopoutFeatureKind::Calendar,
+            PopoutFeatureKind::Todo,
+            PopoutFeatureKind::Slack,
+            PopoutFeatureKind::Database,
+        ] {
+            let valid = feature_tab(kind);
+            assert!(check(&valid).is_ok(), "{kind:?}");
+            assert!(!has_document(&valid.content));
+            assert_eq!(reads_todo(&valid), kind == PopoutFeatureKind::Todo);
+        }
+
+        let mut wrong_tab = feature_tab(PopoutFeatureKind::Todo);
+        wrong_tab.tab = "feat:mail".into();
+        assert!(check(&wrong_tab).is_err());
+
+        let mut wrong_project = feature_tab(PopoutFeatureKind::Todo);
+        wrong_project.project = "todo".into();
+        assert!(check(&wrong_project).is_err());
+
+        let mut with_env = feature_tab(PopoutFeatureKind::Todo);
+        with_env.environment = Some("Studio".into());
+        assert!(check(&with_env).is_err());
+
+        let mut with_files = feature_tab(PopoutFeatureKind::Todo);
+        with_files.files = Some(files());
+        assert!(check(&with_files).is_err());
+
+        let mut table = Table::default();
+        let (feat, _) = table.open(feature_tab(PopoutFeatureKind::Todo)).unwrap();
+        assert!(table.dev_slot(&feat).is_err());
+        assert!(table.files_slot(&feat).is_err());
+        assert!(table
+            .rail_set_of(&feat, vec!["files".into()], vec![])
             .is_err());
     }
 }

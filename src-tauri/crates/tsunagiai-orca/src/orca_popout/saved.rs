@@ -358,7 +358,10 @@ mod tests {
     use super::*;
     use crate::{
         orca::OrcaStatus,
-        orca_popout::{PopoutDiff, PopoutGroup, PopoutMail, PopoutTerminal, PopoutTodo},
+        orca_popout::{
+            PopoutDiff, PopoutFeature, PopoutFeatureKind, PopoutGroup, PopoutMail, PopoutTerminal,
+            PopoutTodo,
+        },
         orca_selection::OrcaProjectRef,
     };
 
@@ -939,6 +942,45 @@ mod tests {
         assert_eq!(
             parse(&rows.to_string()).unwrap(),
             vec![entry(group, Some(frame(200.0, 150.0)), true)]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_feature_popout_round_trips_through_saved_json_with_frame_and_pin() {
+        let feat = PopoutTab {
+            tab: "feat:todo".into(),
+            project: "__feature__".into(),
+            title: "Todo".into(),
+            label: String::new(),
+            content: PopoutContent::Feature(PopoutFeature {
+                feature: PopoutFeatureKind::Todo,
+            }),
+            ..shell("x")
+        };
+        assert!(restorable(&feat.content));
+
+        let dir = temp_dir("feature-roundtrip");
+        let saved = Saved::default();
+        assert_eq!(saved.load(&dir), None);
+        {
+            let mut book = saved.book();
+            assert!(book.upsert(feat.clone(), Some(frame(80.0, 60.0)), true));
+        }
+        saved.flush().unwrap();
+        assert_eq!(
+            read(&dir).unwrap(),
+            vec![entry(feat.clone(), Some(frame(80.0, 60.0)), true)]
+        );
+        let mut bad = feat.clone();
+        bad.tab = "feat:mail".into();
+        let rows = serde_json::json!([
+            entry(feat.clone(), Some(frame(80.0, 60.0)), true),
+            entry(bad, None, false),
+        ]);
+        assert_eq!(
+            parse(&rows.to_string()).unwrap(),
+            vec![entry(feat, Some(frame(80.0, 60.0)), true)]
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

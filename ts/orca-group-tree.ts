@@ -3,7 +3,7 @@ import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG,
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
-import { closeGroupEdit, type FeatureTabKind, type GroupTab, syncGroupEdit } from "./orca-project-tabs.js";
+import { closeGroupEdit, type FeatureTabKind, type GroupTab, isPopoutFeature, syncGroupEdit } from "./orca-project-tabs.js";
 import type { FilesMode } from "./orca-files.js";
 import { onRailLayoutChange, type RailZone, railLayoutKey, renderAuxRail } from "./orca-rail.js";
 import { statusIcon } from "./orca-status.js";
@@ -537,7 +537,7 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
   if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-ptab-close")) return;
   const fromId = wrap.dataset.groupTab;
   if (!fromId) return;
-  const allowPopout = wrap.dataset.feature === undefined;
+  const allowPopout = wrap.dataset.feature === undefined || isPopoutFeature(wrap.dataset.feature);
   const startedAt = performance.now();
   const tabsAtDown = (fromPane === "p2" && secondary !== null ? secondary : primary).strip.querySelectorAll(".orca-ptab").length;
   const selectionAtDown = document.getSelection()?.type || "-";
@@ -597,7 +597,7 @@ function startTabDrag(down: PointerEvent, fromPane: GroupPaneId) {
       ["panes", s.panes],
       ["from", fromPane],
       ["tabs", tabsAtDown],
-      ["kind", allowPopout ? "dev" : "feature"],
+      ["kind", wrap.dataset.feature === undefined ? "dev" : "feature"],
       ["x", s.x],
       ["y", s.y],
       ["ms", s.ms],
