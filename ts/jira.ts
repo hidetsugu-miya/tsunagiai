@@ -25,8 +25,12 @@ const store = createJiraTabStore({
   noticePrefix: "jira",
   editorPrefix: "jira",
   onCreated: () => drawTabs(),
-  onChange: (key, patch) => list.applyChange(key, patch),
-  onReloadSections: () => void list.reloadSections(),
+  onChange: (target, project, key, patch) => {
+    if (samePlace(currentPlace, { environment: target, project })) list.applyChange(key, patch);
+  },
+  onReloadSections: (target, project) => {
+    if (samePlace(currentPlace, { environment: target, project })) void list.reloadSections();
+  },
 });
 
 const placeKey = (p: JiraPlace) => JSON.stringify([p.environment, p.project]);

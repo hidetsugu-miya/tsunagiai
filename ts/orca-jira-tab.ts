@@ -63,8 +63,8 @@ export interface JiraTabStoreOptions {
   noticePrefix?: string;
   editorPrefix?: string;
   onCreated?: (t: JiraTab) => void;
-  onChange?: (key: string, patch: Partial<JiraIssue>) => void;
-  onReloadSections?: () => void;
+  onChange?: (target: string | null, project: string, key: string, patch: Partial<JiraIssue>) => void;
+  onReloadSections?: (target: string | null, project: string) => void;
 }
 
 export const jiraTitleOf = (t: JiraTab) => (t.key === "" ? "新しいチケット" : t.key);
@@ -186,12 +186,12 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
     void menuOf(
       anchor,
       async () => (await invoke("jira_transitions", { ...at(t), key: t.key })).filter((x) => x.status !== issue.status),
-      (x) => ({ label: x.status, color: CATEGORY_COLOR[x.statusCategory] ?? "var(--muted)", current: false, pick: () => void write(t, { status: x.status, statusCategory: x.statusCategory }, () => invoke("jira_transition", { ...at(t), key: t.key, transitionId: x.id }), () => onChange(t.key, { status: x.status, statusCategory: x.statusCategory })) }),
+      (x) => ({ label: x.status, color: CATEGORY_COLOR[x.statusCategory] ?? "var(--muted)", current: false, pick: () => void write(t, { status: x.status, statusCategory: x.statusCategory }, () => invoke("jira_transition", { ...at(t), key: t.key, transitionId: x.id }), () => onChange(t.target, t.project, t.key, { status: x.status, statusCategory: x.statusCategory })) }),
     );
   }
 
   function editAssignee(t: JiraTab, issue: JiraIssueDetail, anchor: HTMLButtonElement) {
-    const to = (accountId: string | null, name: string | null) => () => name === issue.assignee || void write(t, { assignee: name }, () => invoke("jira_assign", { ...at(t), key: t.key, accountId }), () => onChange(t.key, { assignee: name, assigneeAccountId: accountId }));
+    const to = (accountId: string | null, name: string | null) => () => name === issue.assignee || void write(t, { assignee: name }, () => invoke("jira_assign", { ...at(t), key: t.key, accountId }), () => onChange(t.target, t.project, t.key, { assignee: name, assigneeAccountId: accountId }));
     void menuOf(
       anchor,
       () => invoke("jira_assignable", { ...at(t), key: t.key }),
@@ -210,7 +210,7 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
   }
 
   function editSprint(t: JiraTab, issue: JiraIssueDetail, anchor: HTMLButtonElement) {
-    const to = (sprintId: number | null, name: string | null) => () => name === issue.sprint || void write(t, { sprint: name }, () => invoke("jira_set_sprint", { ...at(t), key: t.key, sprintId }), () => void onReloadSections());
+    const to = (sprintId: number | null, name: string | null) => () => name === issue.sprint || void write(t, { sprint: name }, () => invoke("jira_set_sprint", { ...at(t), key: t.key, sprintId }), () => void onReloadSections(t.target, t.project));
     void menuOf(
       anchor,
       () => invoke("jira_sprints", { ...at(t), boardId: t.boardId }),
@@ -615,7 +615,7 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
     t.issue = null;
     onCreated(t);
     if (made.sprintError !== null) showFailure(noticePrefix, made.sprintError);
-    void onReloadSections();
+    void onReloadSections(t.target, t.project);
     void read(t);
   }
 
