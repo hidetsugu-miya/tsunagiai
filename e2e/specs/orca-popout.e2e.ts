@@ -100,7 +100,7 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-label", "最前面に固定");
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
     await expect($("#popout-restore")).toHaveAttribute("aria-label", "戻す");
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira", "sessions"]);
     expect(await count("#popout-modes")).toBe(0);
     expect(await count("#orca-files-bar")).toBe(0);
     expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
@@ -1518,7 +1518,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-term")).not.toBeDisplayed();
       await expect($("#popout-file")).not.toBeDisplayed();
       await expect($("#popout-name")).toHaveText("feature-dev");
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira"]);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-rail-top button")].map((b) => (b as HTMLElement).dataset.mode))).toEqual(["files", "history", "server", "jira", "sessions"]);
       await waitForCount("#popout-group .orca-tab", 2);
       expect(await textsOf("#popout-group .orca-tab-proj")).toEqual(["example-app", "example-app"]);
       expect(await count("#popout-group .orca-tab-title")).toBe(0);

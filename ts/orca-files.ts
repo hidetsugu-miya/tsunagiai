@@ -16,6 +16,7 @@ import { closeBranchDialog, openBranchDialog } from "./orca-branch.js";
 import type { DiffCommit } from "./orca-diff.js";
 import { checkHistory, initHistory, refreshHistory, reloadHistory, syncHistory } from "./orca-history.js";
 import { syncLsp } from "./orca-lsp.js";
+import { syncSessions } from "./orca-sessions.js";
 import { type Dropped, fileBase64, listenForDrops } from "./orca-attach.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
@@ -117,7 +118,7 @@ let allFilesBusy = false;
 let allFilesQueued = false;
 let allFilesToken = 0;
 
-export type FilesMode = "files" | "history" | "server" | "jira";
+export type FilesMode = "files" | "history" | "server" | "jira" | "sessions";
 
 const isProjectMode = (m: FilesMode | null) => m === "files" || m === "history" || m === "server";
 const isModeOpen = (m: FilesMode) => topMode === m || bottomMode === m;
@@ -179,7 +180,7 @@ function syncModes() {
   const topSlot = $("orca-files-top");
   const bottomSlot = $("orca-files-bottom");
   const vsplit = $("orca-files-vsplit");
-  for (const m of ["files", "history", "server", "jira"] as const) {
+  for (const m of ["files", "history", "server", "jira", "sessions"] as const) {
     const el = $(panelIdOf(m));
     if (topMode === m) {
       if (el.parentElement !== topSlot) topSlot.append(el);
@@ -208,6 +209,7 @@ function syncModes() {
   syncHistory(historyCtx === null ? null : { target: historyCtx.target, path: historyCtx.path }, isModeOpen("history"));
   syncLsp(serverCtx === null ? null : { target: serverCtx.target, project: serverCtx.project, path: serverCtx.path }, isModeOpen("server"));
   syncJira(isModeOpen("jira"), defaultContext === null ? null : { environment: defaultContext.target, project: defaultContext.project });
+  syncSessions(isModeOpen("sessions"));
   drawDrop();
   drawTitle();
   syncSearchControls();

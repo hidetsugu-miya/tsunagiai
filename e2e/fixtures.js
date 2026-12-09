@@ -164,6 +164,12 @@ const answers = {
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },
   machine_resources: [{ environment: null, name: "my-mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
   ai_usage_all: { claudeAccounts: [], antigravity: null },
+  session_list: [],
+  session_detail: null,
+  session_pin: true,
+  session_delete: true,
+  session_live_bindings: [],
+  session_sync_now: null,
   ai_usage_settings: {
     dailyPercent: 10,
     reservePercent: 16,

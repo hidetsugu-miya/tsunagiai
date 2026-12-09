@@ -71,6 +71,25 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
             <div id="orca-lsp-cards"></div>
           </section>
         </div>
+        <div id="orca-sessions" hidden>
+          <div id="orca-sessions-head">
+            <div class="orca-sessions-seg" role="tablist" aria-label="セッション表示">
+              <button id="orca-sessions-tab-live" type="button" role="tab" aria-selected="true">ライブ</button>
+              <button id="orca-sessions-tab-history" type="button" role="tab" aria-selected="false">履歴</button>
+            </div>
+            <button id="orca-sessions-reload" class="icon-btn" type="button" aria-label="再読み込み"></button>
+          </div>
+          <div id="orca-sessions-controls">
+            <input id="orca-sessions-search" type="text" aria-label="セッションを検索" autocomplete="off" spellcheck="false">
+            <div id="orca-sessions-filters">
+              <button id="orca-sessions-f-all" class="orca-session-chip active" type="button">すべて</button>
+              <button id="orca-sessions-f-claude" class="orca-session-chip" type="button">Claude</button>
+              <button id="orca-sessions-f-agy" class="orca-session-chip" type="button">Antigravity</button>
+              <button id="orca-sessions-f-pinned" class="orca-session-chip" type="button">ピン留め</button>
+            </div>
+          </div>
+          <div id="orca-sessions-list"></div>
+        </div>
         </div>
       </aside>
       <aside id="orca-rail" aria-label="ツール">
@@ -84,7 +103,31 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
         <div id="orca-gpanes-row">
           <div id="orca-gpanes"></div>
         </div>
+        <div id="orca-session-bar" hidden>
+          <div id="orca-session-bar-metrics"></div>
+          <div id="orca-session-bar-actions">
+            <button id="orca-session-bar-links" class="orca-sbar-btn" type="button" aria-label="このセッションのリンク"></button>
+            <button id="orca-session-bar-stats" class="orca-sbar-btn" type="button" aria-label="セッションの統計"></button>
+            <button id="orca-session-bar-pin" class="orca-sbar-btn" type="button" aria-label="ピン留め"></button>
+          </div>
+        </div>
         <div id="orca-stash" hidden></div>
+        <div id="orca-session-modal" class="orca-session-scrim" role="dialog" aria-modal="true" hidden>
+          <div id="orca-session-modal-box" class="orca-session-modal-box">
+            <header id="orca-session-modal-head">
+              <div id="orca-session-modal-title-wrap">
+                <h2 id="orca-session-modal-title"></h2>
+                <span id="orca-session-modal-sub"></span>
+              </div>
+              <div id="orca-session-modal-right">
+                <button id="orca-session-modal-pin" class="orca-sbar-btn" type="button"></button>
+                <div id="orca-session-modal-tabs" role="tablist"></div>
+                <button id="orca-session-modal-close" class="icon-btn" type="button" aria-label="閉じる"></button>
+              </div>
+            </header>
+            <div id="orca-session-modal-body"></div>
+          </div>
+        </div>
 ${orcaFilesHtml}
       </div>
       </div>

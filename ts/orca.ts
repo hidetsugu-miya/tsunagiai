@@ -59,6 +59,7 @@ import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
+import { initSessions, setActiveSessionTerminal } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
@@ -1696,6 +1697,8 @@ function drawFiles(tabs: Tab[]) {
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
   const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
   syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
+  const curTab = tabOfId(tabs, selectedTab() ?? "");
+  setActiveSessionTerminal(curTab !== undefined && "handle" in curTab ? (curTab.handle ?? null) : null);
 }
 
 function openFile(relative: string, here?: FilesContext) {
@@ -4000,6 +4003,7 @@ export function initOrca() {
     active: devPaneVisible,
     projectName: listedProjectName,
   });
+  initSessions();
   initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncJira: syncOrcaJira, refreshJira: refreshOrcaJira,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.

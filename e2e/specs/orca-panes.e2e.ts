@@ -5157,6 +5157,7 @@ describe("orca: the groups of the projects (A-58)", () => {
         { id: "", mode: "history", pressed: "false" },
         { id: "", mode: "server", pressed: "false" },
         { id: "", mode: "jira", pressed: "false" },
+        { id: "", mode: "sessions", pressed: "false" },
       ]);
 
       // Clicking files on p1's aux rail focuses p1 and opens #orca-files there.
