@@ -31,7 +31,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     tokCacheWrite: 0,
     subTokTotal: 4000,
     activeMs: 45_000,
-    terminal: "term_1",
+    terminal: "term_example-app",
     lastSyncedAt: 1_700_000_120_000,
   };
 
@@ -59,7 +59,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
       orca_files_ignored: [],
       editor_settings: { autosaveMs: 100 },
       session_list: [sampleSession],
-      session_live_bindings: [{ environment: null, terminal: "term_1", paneKey: null, agent: "claude", nativeId: "sess-1", sessionId: "local:claude:sess-1" }],
+      session_live_bindings: [{ environment: null, terminal: "term_example-app", paneKey: null, agent: "claude", nativeId: "sess-1", sessionId: "local:claude:sess-1" }],
       session_detail: sampleDetail,
       session_pin: true,
     });

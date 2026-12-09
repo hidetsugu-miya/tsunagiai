@@ -17,10 +17,12 @@ let panelTab: PanelTab = "live";
 let agentFilter: AgentFilter = "all";
 let searchQuery = "";
 let items: SessionItem[] = [];
+let allItems: SessionItem[] = [];
 let liveBindings: SessionLiveBinding[] = [];
 let pollTimer: number | null = null;
 let searchTimer: number | null = null;
 let fetching = false;
+let pendingFetch = false;
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -104,6 +106,8 @@ function syncTabButtons() {
 function handlePinChanged(sessionId: string, pinned: boolean) {
   const hit = items.find((x) => x.id === sessionId);
   if (hit) hit.pinned = pinned;
+  const allHit = allItems.find((x) => x.id === sessionId);
+  if (allHit) allHit.pinned = pinned;
   drawList();
   drawAllPaneBars();
 }
@@ -123,6 +127,7 @@ async function deleteItem(item: SessionItem) {
     const ok = await invoke("session_delete", { sessionId: item.id });
     if (ok) {
       items = items.filter((x) => x.id !== item.id);
+      allItems = allItems.filter((x) => x.id !== item.id);
       drawList();
       drawAllPaneBars();
     }
@@ -132,13 +137,17 @@ async function deleteItem(item: SessionItem) {
 }
 
 async function fetchList() {
-  if (fetching) return;
+  if (fetching) {
+    pendingFetch = true;
+    return;
+  }
   fetching = true;
   const agent: SessionAgent | null =
     agentFilter === "claude" ? "claude" : agentFilter === "antigravity" ? "antigravity" : null;
   const pinnedOnly = agentFilter === "pinned";
+  const hasFilter = Boolean(searchQuery) || agent !== null || pinnedOnly;
   try {
-    const [list, bindings] = await Promise.all([
+    const [list, bindings, unfiltered] = await Promise.all([
       invoke("session_list", {
         query: searchQuery || null,
         agent,
@@ -147,8 +156,18 @@ async function fetchList() {
         limit: 120,
       }),
       invoke("session_live_bindings"),
+      hasFilter
+        ? invoke("session_list", {
+            query: null,
+            agent: null,
+            pinnedOnly: false,
+            environment: null,
+            limit: 120,
+          })
+        : Promise.resolve(null),
     ]);
     items = list;
+    allItems = unfiltered ?? list;
     liveBindings = bindings;
     drawList();
     drawAllPaneBars();
@@ -156,6 +175,10 @@ async function fetchList() {
     showFailure("orca", String(err));
   } finally {
     fetching = false;
+    if (pendingFetch) {
+      pendingFetch = false;
+      void fetchList();
+    }
   }
 }
 
@@ -171,12 +194,11 @@ export async function refreshSessions(syncFirst = false) {
 }
 
 function updatePolling(fetchNow: boolean) {
-  const active = panelOpen || devVisible;
-  if (active) {
+  if (devVisible) {
     if (fetchNow) void fetchList();
     if (pollTimer === null) {
       pollTimer = window.setInterval(() => {
-        if ((!panelOpen && !devVisible) || document.hidden) return;
+        if (!devVisible || document.hidden) return;
         void fetchList();
       }, 5000);
     }
@@ -212,10 +234,10 @@ function findSessionForTerminal(terminal: string | null): SessionItem | null {
   if (!terminal) return null;
   const b = liveBindings.find((x) => x.terminal === terminal);
   if (b?.sessionId) {
-    const hit = items.find((s) => s.id === b.sessionId);
+    const hit = allItems.find((s) => s.id === b.sessionId);
     if (hit) return hit;
   }
-  return items.find((s) => s.terminal === terminal) ?? null;
+  return allItems.find((s) => s.terminal === terminal) ?? null;
 }
 
 export function renderPaneSessionBar(bar: HTMLElement, terminal: string | null) {

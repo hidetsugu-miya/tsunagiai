@@ -176,6 +176,7 @@ fn read_ps_orca_envs() -> HashMap<u32, ProcOrcaInfo> {
             .join(",");
         if let Ok(out) = Command::new("/bin/ps")
             .env("TZ", "UTC")
+            .env("LC_ALL", "C")
             .args(["-p", &pid_arg, "-o", "pid=,lstart="])
             .output()
         {
