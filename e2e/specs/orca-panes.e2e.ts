@@ -3036,7 +3036,7 @@ describe("orca: project tabs (A-57)", () => {
     );
   const cursorOn = () => browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].filter((r) => r.dataset.cursor === "true").map((r) => r.dataset.key), PICKER);
 
-  it("opens a project from the plus, picking a row of the projects that are not open", async () => {
+  it("opens a project from the plus, picking a row of the projects, the open ones among them (#2402)", async () => {
     // A group is asked only for a project with a path, so example-web gets a worktree here; the list's own draw asks for it and an asked project is not asked again, so the mock is there before the screen is.
     await openOrca(orcaOverview(sample(), [...worktrees(), orcaWorktree("example-web", "main")]), { project_group_create: [] });
     await pickProject("example-app");
@@ -3045,7 +3045,7 @@ describe("orca: project tabs (A-57)", () => {
     await expect($(PICKER)).toBeDisplayed();
     expect(await count(`${PICKER} .orca-project`)).toBe(0);
     await $(`${PICKER} input`).setValue("example");
-    expect(await pickerNames()).toEqual(["example-web", "example-api", "example-lib"]);
+    expect(await pickerNames()).toEqual(["example-app", "example-web", "example-api", "example-lib"]);
     await pressRow("example-web");
     await expect($(PICKER)).toBeDisplayed();
     await $(`${PICKER} .picker-open`).click();
@@ -3113,9 +3113,9 @@ describe("orca: project tabs (A-57)", () => {
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
     await $(`${PICKER} input`).setValue("example");
-    expect(await cursorOn()).toEqual(["proj_example-web"]);
+    expect(await cursorOn()).toEqual(["proj_example-app"]);
     await browser.keys("ArrowDown");
-    expect(await cursorOn()).toEqual(["proj_example-api"]);
+    expect(await cursorOn()).toEqual(["proj_example-web"]);
     await browser.keys("ArrowDown");
     await browser.keys("ArrowDown");
     expect(await cursorOn()).toEqual(["proj_example-lib"]);
@@ -3136,13 +3136,26 @@ describe("orca: project tabs (A-57)", () => {
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
   });
 
-  it("says there is no project when every project is open", async () => {
-    await openOrca(orcaOverview([sample()[0]], [orcaWorktree("example-app", "feat/a")]));
+  it("finds a project that is open, and opening it selects its tab and opens no second one (#2402)", async () => {
+    await openOrca(orcaOverview([sample()[0], sample()[1]], worktrees()));
     await pickProject("example-app");
+    await mock("orca_selection_set");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
-    expect(await count(`${PICKER} .orca-project`)).toBe(0);
-    await expect($(`${PICKER} .feed-empty`)).toHaveText("プロジェクトがありません");
+    await $(`${PICKER} input`).setValue("api");
+    await pressRow("example-api");
+    await $(`${PICKER} .picker-open`).click();
+    await expect($(PICKER)).not.toExist();
+    await expect(selectedProjectTab()).toHaveText("example-api");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} input`).setValue("app");
+    expect(await pickerNames()).toEqual(["example-app"]);
+    await pressRow("example-app");
+    await $(`${PICKER} .picker-open`).click();
+    await expect($(PICKER)).not.toExist();
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+    await expect(selectedProjectTab()).toHaveText("example-app");
   });
 
   it("draws the picker as a modal in the middle of the window over a dimmed screen, with no row for an empty field and its place fixed while a text is typed (A-57)", async () => {
@@ -3167,7 +3180,7 @@ describe("orca: project tabs (A-57)", () => {
     expect(await place()).toEqual(before);
   });
 
-  it("shows up to 5 recent unopened projects when empty, hides the heading while searching, keeps fixed height, and records opens (#2211)", async () => {
+  it("shows up to 5 recent projects when empty, hides the heading while searching, keeps fixed height, and records opens (#2211)", async () => {
     const extraProjects = ["p1", "p2", "p3", "p4", "p5", "p6"].map((name) => ({ key: `proj_${name}`, name, status: "idle" as const, sessions: 0, atMs: 0 }));
     const data = orcaOverview(sample(), worktrees());
     data.projects.push(...extraProjects);
@@ -3252,7 +3265,7 @@ describe("orca: project tabs (A-57)", () => {
     await pickProject("studio-1");
     await pressPlusOfTabs();
     await expect($(PICKER)).toBeDisplayed();
-    await $(`${PICKER} input`).setValue("studio");
+    await $(`${PICKER} input`).setValue("studio-2");
     expect(await pickerNames()).toEqual(["studio-2"]);
     const [row] = await browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].map((r) => [[...r.querySelector(".orca-project-main")!.children].map((c) => c.className.split(" ")[0]), r.querySelector<HTMLElement>(".project-label")?.dataset.color, r.querySelector(".orca-env")?.textContent]), PICKER);
     expect(row).toEqual([["picker-check", "orca-project-name", "project-label", "orca-env"], "orange", "Studio"]);
