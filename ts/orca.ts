@@ -59,6 +59,7 @@ import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
+import { initSessions } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
@@ -4000,6 +4001,7 @@ export function initOrca() {
     active: devPaneVisible,
     projectName: listedProjectName,
   });
+  initSessions();
   initOrcaFiles({ open: (relative, here) => openFile(relative, here), diff: (relative, here) => openDiff(relative, null, here), commitDiff: (relative, commit, here) => openDiff(relative, commit, here), syncJira: syncOrcaJira, refreshJira: refreshOrcaJira,
     // A-25: after the app's own switch the tabs shown are read again with the tree, and the list (a streamed one is read again by Rust, which the switch told).
     // A git worktree that Orca's list lacks is on the branch the switch made, which the list cannot say.
