@@ -21,14 +21,16 @@ const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount =
 const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
 
 describe("sidebar", () => {
-  it("shows no AI usage tile and no Claude avatar with no usage, and the footer right is the version then settings", async () => {
+  it("keeps the AI usage heading and settings button visible with no usage, shows no Claude avatar, and the footer right is the version then settings", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady, machine_resources: [] });
     await $("#nav-orca").click();
     await waitForCalls("ai_usage_all");
     await expect($("#sidebar")).not.toExist();
     await expect($("#left-nav #ai-usage")).not.toExist();
-    await expect($("#orca-dock")).not.toBeDisplayed();
-    await expect($("#ai-usage")).not.toBeDisplayed();
+    await expect($("#orca-dock")).toBeDisplayed();
+    await expect($("#ai-usage")).toBeDisplayed();
+    await expect($("#ai-usage-settings-btn")).toBeDisplayed();
+    await expect($(".ai-tile")).not.toExist();
     await expect($("#claude-btn")).not.toExist();
     expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
     await expect($("#add-account")).not.toExist();
@@ -784,9 +786,9 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCount(".ai-tile", 4);
     await expect($("#left-nav #ai-usage")).not.toExist();
     await expect($("#orca-dock")).toBeDisplayed();
-    await expect($("#ai-usage > .orca-dock-head > svg")).toExist();
+    await expect($("#ai-usage > .orca-dock-head > .orca-dock-fold > svg")).toExist();
     expect(
-      await browser.execute(() => document.querySelector("#ai-usage > .orca-dock-head > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
+      await browser.execute(() => document.querySelector("#ai-usage > .orca-dock-head > .orca-dock-fold > svg")!.innerHTML !== document.querySelector('.ai-tile[data-kind="antigravity"] .ai-icon svg')!.innerHTML),
     ).toBe(true);
     // Each account opens with a chevron that CSS turns, not with a character.
     expect(await browser.execute(() => document.querySelectorAll("#ai-usage .ai-toggle > svg").length)).toBe(4);
@@ -950,6 +952,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(popup.$(".status")).not.toExist();
     expect(await popupRows()).toEqual([["Week", "67%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
     await popup.$("button=設定を開く").click();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-settings-tab-antigravity")).toHaveAttribute("aria-selected", "true");
     await expect($("#settings-panel-antigravity")).toBeDisplayed();
     await expect(popup).not.toBeDisplayed();
   });
@@ -999,8 +1003,9 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await drawn()).toHaveLength(3);
     await mock("ai_usage_all", usageAll([], null));
     await waitForCount(".ai-tile", 0);
-    await expect($("#ai-usage")).not.toBeDisplayed();
-    await expect($("#orca-dock")).not.toBeDisplayed();
+    await expect($("#ai-usage")).toBeDisplayed();
+    await expect($("#orca-dock")).toBeDisplayed();
+    await expect($("#ai-usage-settings-btn")).toBeDisplayed();
   });
 
   it("keeps the open popup's nodes and focus across a periodic read with the same answer, so Escape returns focus to the tile", async () => {
@@ -1071,20 +1076,24 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await waitForCalls(machines);
   });
 
-  it("draws the heading as a collapsible button in the form of the feature headings (32px), and folds the accounts and closes the popup when pressed", async () => {
+  it("draws the heading in the form of the feature headings (32px) with fold and settings buttons, and folds the accounts and closes the popup when pressed", async () => {
     await start();
     await waitForCount(".ai-tile", 4);
     const shape = await browser.execute(() => {
       const head = document.querySelector<HTMLElement>("#ai-usage > .orca-dock-head")!;
+      const fold = head.querySelector<HTMLElement>(".orca-dock-fold")!;
+      const gear = head.querySelector<HTMLElement>("#ai-usage-settings-btn")!;
       const feat = document.querySelector<HTMLElement>("#left-nav .feat-head")!;
       const dock = getComputedStyle(document.getElementById("orca-dock")!);
       const rows = [...document.querySelectorAll<HTMLElement>(".ai-account")].map((r) => getComputedStyle(r));
       const tile = getComputedStyle(document.querySelector<HTMLElement>(".ai-tile")!);
       return {
         tag: head.tagName,
+        foldTag: fold.tagName,
+        gearTag: gear.tagName,
         feat: head.classList.contains("feat-head"),
-        expanded: head.getAttribute("aria-expanded"),
-        chevron: head.querySelectorAll(".ai-fold-chevron > svg").length,
+        expanded: fold.getAttribute("aria-expanded"),
+        chevron: fold.querySelectorAll(".ai-fold-chevron > svg").length,
         sameHeight: head.getBoundingClientRect().height === feat.getBoundingClientRect().height,
         ground: getComputedStyle(head).backgroundColor === getComputedStyle(feat).backgroundColor,
         headLine: [getComputedStyle(head).borderBottomWidth, getComputedStyle(head).borderBottomColor === getComputedStyle(feat).borderBottomColor],
@@ -1094,7 +1103,9 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       };
     });
     expect(shape).toEqual({
-      tag: "BUTTON",
+      tag: "DIV",
+      foldTag: "BUTTON",
+      gearTag: "BUTTON",
       feat: true,
       expanded: "true",
       chevron: 1,
@@ -1108,15 +1119,15 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await openAccounts("claude:u1");
     await tileOf("claude:u2").click();
     await expect($("#account-popup")).toBeDisplayed();
-    // Pressing the heading folds the section and closes the popup.
-    await $("#ai-usage > .orca-dock-head").click();
-    await expect($("#ai-usage > .orca-dock-head")).toHaveAttribute("aria-expanded", "false");
+    // Pressing the fold button folds the section and closes the popup.
+    await $("#ai-usage .orca-dock-fold").click();
+    await expect($("#ai-usage .orca-dock-fold")).toHaveAttribute("aria-expanded", "false");
     await expect($("#ai-usage")).toHaveElementClass("folded");
     expect(await drawn()).toEqual(["AI 使用量"]);
     await expect($("#account-popup")).not.toBeDisplayed();
     // Pressing again reopens it, preserving which accounts were open.
-    await $("#ai-usage > .orca-dock-head").click();
-    await expect($("#ai-usage > .orca-dock-head")).toHaveAttribute("aria-expanded", "true");
+    await $("#ai-usage .orca-dock-fold").click();
+    await expect($("#ai-usage .orca-dock-fold")).toHaveAttribute("aria-expanded", "true");
     expect(await drawn()).toHaveLength(5);
     expect((await lines()).map((t) => [t.key, t.toggle])).toEqual([["claude:u1", "true"], ["claude:u2", "false"], ["claude:u3", "false"], ["antigravity", "false"]]);
   });
@@ -1464,5 +1475,47 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect((await lines()).map((t) => [t.key, t.hot])).toEqual([["antigravity", true]]);
     await openAccounts("antigravity");
     expect((await lines())[0].subs.map((x) => [x.label, x.pctClasses.includes("ai-level-out")])).toEqual([["Week", false], ["5hour", true]]);
+  });
+
+  it("opens the AI settings slide-over pane from the AI usage header gear, syncs the 2-handle slider and inputs, saves, and applies thresholds live", async () => {
+    await start({
+      ai_usage_all: usageAll([account({ accountUuid: "u1", usedPercent: 72 })], null),
+    });
+    await waitForCount(".ai-tile", 1);
+    expect((await lines())[0].hot).toBe(false);
+    await expect($("#ai-settings-pane")).not.toBeDisplayed();
+    await $("#ai-usage-settings-btn").click();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-usage-settings-btn")).toHaveAttribute("aria-expanded", "true");
+    await expect($("#ai-set-edge")).toHaveText("24%");
+
+    // Keyboard adjustment on the left slider thumb updates dailyPercent (10 -> 11), edge (24 -> 18), and calls ai_usage_settings_set.
+    const refreshMock = await mock("ai_usage_all", usageAll([account({ accountUuid: "u1", usedPercent: 72 })], null));
+    await browser.execute(() => {
+      document.getElementById("ai-alloc-thumb-left")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_settings_set", 1);
+    await waitForCalls(refreshMock, 1);
+    await expect($("#ai-set-edge")).toHaveText("18%");
+    expect(await browser.execute(() => (document.getElementById("ai-set-daily") as HTMLInputElement).value)).toBe("11");
+
+    // Lowering hotPercent to 70 marks the 72% account hot immediately.
+    await browser.execute(() => {
+      const input = document.getElementById("ai-set-hot") as HTMLInputElement;
+      input.value = "70";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await waitForCalls("ai_usage_settings_set", 2);
+    expect((await lines())[0].hot).toBe(true);
+
+    // Reset restores defaults.
+    await $("#ai-usage-reset-defaults").click();
+    await waitForCalls("ai_usage_settings_set", 3);
+    await expect($("#ai-set-edge")).toHaveText("24%");
+    expect((await lines())[0].hot).toBe(false);
+
+    await $("#ai-settings-pane-close").click();
+    await expect($("#ai-settings-pane")).not.toBeDisplayed();
+    await expect($("#ai-usage-settings-btn")).toHaveAttribute("aria-expanded", "false");
   });
 });

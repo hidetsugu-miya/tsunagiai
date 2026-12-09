@@ -9,7 +9,6 @@ import { $, tag } from "./dom.js";
 import { CLAUDE_SVG, KEY_SVG, LINK_SVG } from "./icons.js";
 import { drawUsage } from "./ai-usage-tiles.js";
 import { code, confirmUnlink, hintPopup, toggleHint } from "./hint.js";
-import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { invoke } from "./ipc.js";
 import { itemRow } from "./settings.js";
 import { refreshSlackThread } from "./slack-thread.js";
@@ -306,13 +305,11 @@ async function loadConnection() {
 // A start without the settings never asks, so it never asks Anthropic about a key.
 export function showClaudeTab() {
   if (!connectionAsked) loadConnection();
-  void loadAiUsageLaunchd("claude");
 }
 
 export function initClaude() {
   redrawConnection();
   redrawPromptRow();
-  mountAiUsageSettings($("claude-ai-usage"), "claude");
   $("claude-recheck").onclick = loadConnection;
   $("claude-key").onsubmit = async (e) => {
     e.preventDefault();

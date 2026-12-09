@@ -14,15 +14,15 @@ const settled = () =>
 
 async function openPrompt(claude: unknown = claudeReady, state = todoPrompt) {
   await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claude, claude_todo_prompt: state });
-  await $("#nav-settings").click();
-  await $("#settings-tab-claude").click();
+  await $("#ai-usage-settings-btn").click();
+  await $("#ai-settings-tab-claude").click();
   await settled();
   await $("#claude-prompt .text-btn").click();
   await expect($("#prompt")).toBeDisplayed();
 }
 
 describe("todo prompt screen", () => {
-  it("shows the fixed part and the saved instructions, with nothing to save, and 戻る returns to the settings", async () => {
+  it("shows the fixed part and the saved instructions, with nothing to save, and 戻る returns to the AI settings pane", async () => {
     await openPrompt();
     await expect($("#nav-settings")).toHaveAttribute("aria-current", "page");
     await expect($("#prompt-fixed")).toHaveText(expect.stringContaining("Today is {today}."));
@@ -33,9 +33,8 @@ describe("todo prompt screen", () => {
     await expect($("#prompt-save")).toBeDisabled();
     await expect($("#prompt-reset")).toBeDisabled();
     await $("#prompt-back").click();
-    await expect($("#settings")).toBeDisplayed();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
     await expect($("#prompt")).not.toBeDisplayed();
-    await expect($("#nav-settings")).toHaveAttribute("aria-current", "page");
   });
 
   it("makes the header a place to drag the window by", async () => {
@@ -43,12 +42,11 @@ describe("todo prompt screen", () => {
     await expect($("#prompt > header")).toHaveAttribute("data-tauri-drag-region", "deep");
   });
 
-  it("returns to the Claude tab it was opened from, not to Google", async () => {
+  it("returns to the Claude tab in the AI settings pane it was opened from", async () => {
     await openPrompt();
     await $("#prompt-back").click();
-    await expect($("#settings-tab-claude")).toHaveAttribute("aria-selected", "true");
+    await expect($("#ai-settings-tab-claude")).toHaveAttribute("aria-selected", "true");
     await expect($("#settings-panel-claude")).toBeDisplayed();
-    await expect($("#settings-panel-google")).not.toBeDisplayed();
   });
 
   it("marks an edited field 未保存の変更 and saves it with 保存", async () => {
@@ -126,7 +124,7 @@ describe("todo prompt screen", () => {
     await body().setValue("Typed by hand");
     const reads = (await callsOf("claude_todo_prompt")).length;
     await $("#prompt-back").click();
-    await expect($("#settings")).toBeDisplayed();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
     await waitForCalls("claude_todo_prompt", reads + 1);
     await settled();
     await $("#claude-prompt .text-btn").click();
@@ -162,8 +160,8 @@ describe("todo prompt screen: Claude Code", () => {
 
   it("starts nothing before the screen is opened, and starts the process once while the screen is left and opened again", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, claude_todo_prompt: todoPrompt });
-    await $("#nav-settings").click();
-    await $("#settings-tab-claude").click();
+    await $("#ai-usage-settings-btn").click();
+    await $("#ai-settings-tab-claude").click();
     await settled();
     expect(await callsOf("claude_code_start")).toEqual([]);
     await $("#claude-prompt .text-btn").click();
@@ -203,7 +201,7 @@ describe("todo prompt screen: Claude Code", () => {
     await $("#prompt-back").click();
     expect(await askScreen("read", "todo-prompt")).toEqual({ ok: false, error: expect.stringContaining("画面が開いていません") });
     expect((await askScreen("write", "todo-prompt", { body: "x" })).ok).toBe(false);
-    await expect($("#settings")).toBeDisplayed();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
   });
 
   it("writes the field as it is, saves nothing, shows 元に戻す before デフォルトに戻す, and puts the text back", async () => {

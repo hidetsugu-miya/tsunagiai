@@ -30,6 +30,7 @@ pub const FETCH_ARG: &str = "--fetch-ai-usage";
 
 const DATA_FOLDERS: [&str; 3] = [".local", "share", "tsunagiai"];
 const USAGE_FILE: &str = "ai-usage.json";
+const SETTINGS_FILE: &str = "ai-usage-settings.json";
 #[cfg(any(target_os = "macos", test))]
 const LEGACY_SCRIPT_FILE: &str = "fetch-ai-usage.sh";
 #[cfg(any(target_os = "macos", test))]
@@ -38,8 +39,138 @@ const MCP_BINARY: &str = "tsunagiai-mcp";
 const LAUNCHD_LABEL: &str = "jp.mysis.tsunagiai.ai-usage";
 #[cfg(any(target_os = "macos", test))]
 const PLIST_FILE: &str = "jp.mysis.tsunagiai.ai-usage.plist";
-#[cfg(any(target_os = "macos", test))]
-const START_INTERVAL_SECS: u32 = 180;
+pub const START_INTERVAL_SECS: u32 = 180;
+
+pub const DEFAULT_DAILY_PERCENT: u32 = 10;
+pub const DEFAULT_RESERVE_PERCENT: u32 = 16;
+pub const DEFAULT_TODAY_LOW_PERCENT: u32 = 30;
+pub const DEFAULT_RESERVE_OUT_PERCENT: u32 = 5;
+pub const DEFAULT_HOT_PERCENT: u32 = 80;
+pub const DEFAULT_SESSION_STEP_PERCENT: u32 = 10;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageSettings {
+    pub daily_percent: u32,
+    pub reserve_percent: u32,
+    pub today_low_percent: u32,
+    pub reserve_out_percent: u32,
+    pub hot_percent: u32,
+    pub session_step_percent: u32,
+    pub fetch_interval_secs: u32,
+}
+
+impl Default for AiUsageSettings {
+    fn default() -> Self {
+        Self {
+            daily_percent: DEFAULT_DAILY_PERCENT,
+            reserve_percent: DEFAULT_RESERVE_PERCENT,
+            today_low_percent: DEFAULT_TODAY_LOW_PERCENT,
+            reserve_out_percent: DEFAULT_RESERVE_OUT_PERCENT,
+            hot_percent: DEFAULT_HOT_PERCENT,
+            session_step_percent: DEFAULT_SESSION_STEP_PERCENT,
+            fetch_interval_secs: START_INTERVAL_SECS,
+        }
+    }
+}
+
+pub fn is_valid_fetch_interval(secs: u32) -> bool {
+    matches!(secs, 60 | 180 | 300 | 600)
+}
+
+pub fn validate_settings(s: &AiUsageSettings) -> Result<(), String> {
+    if !(1..=16).contains(&s.daily_percent) {
+        return Err("通常日の1日配分は 1〜16% の範囲で指定してください".to_owned());
+    }
+    if s.reserve_percent > 50 {
+        return Err("予備枠は 0〜50% の範囲で指定してください".to_owned());
+    }
+    if s.daily_percent
+        .saturating_mul(6)
+        .saturating_add(s.reserve_percent)
+        > 100
+    {
+        return Err("通常日×6 と予備枠の合計は 100% 以下にしてください".to_owned());
+    }
+    if !(5..=90).contains(&s.today_low_percent) {
+        return Err("Today の残り少なめしきい値は 5〜90% の範囲で指定してください".to_owned());
+    }
+    if !(1..=30).contains(&s.reserve_out_percent) {
+        return Err("Budget の残り危険しきい値は 1〜30% の範囲で指定してください".to_owned());
+    }
+    if !(50..=100).contains(&s.hot_percent) {
+        return Err("Week / 5hour の警告しきい値は 50〜100% の範囲で指定してください".to_owned());
+    }
+    if !(5..=20).contains(&s.session_step_percent) {
+        return Err("5hour ペース基準は 5〜20% の範囲で指定してください".to_owned());
+    }
+    if !is_valid_fetch_interval(s.fetch_interval_secs) {
+        return Err("取得間隔は 1分・3分・5分・10分 のいずれかを選んでください".to_owned());
+    }
+    Ok(())
+}
+
+pub fn read_settings_in(config: &Path) -> AiUsageSettings {
+    let Ok(text) = std::fs::read_to_string(config.join(SETTINGS_FILE)) else {
+        return AiUsageSettings::default();
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else {
+        return AiUsageSettings::default();
+    };
+    let def = AiUsageSettings::default();
+    let read_u32 = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+    };
+    let mut daily_percent = read_u32("dailyPercent")
+        .filter(|v| (1..=16).contains(v))
+        .unwrap_or(def.daily_percent);
+    let mut reserve_percent = read_u32("reservePercent")
+        .filter(|v| *v <= 50)
+        .unwrap_or(def.reserve_percent);
+    if daily_percent
+        .saturating_mul(6)
+        .saturating_add(reserve_percent)
+        > 100
+    {
+        daily_percent = def.daily_percent;
+        reserve_percent = def.reserve_percent;
+    }
+    let today_low_percent = read_u32("todayLowPercent")
+        .filter(|v| (5..=90).contains(v))
+        .unwrap_or(def.today_low_percent);
+    let reserve_out_percent = read_u32("reserveOutPercent")
+        .filter(|v| (1..=30).contains(v))
+        .unwrap_or(def.reserve_out_percent);
+    let hot_percent = read_u32("hotPercent")
+        .filter(|v| (50..=100).contains(v))
+        .unwrap_or(def.hot_percent);
+    let session_step_percent = read_u32("sessionStepPercent")
+        .filter(|v| (5..=20).contains(v))
+        .unwrap_or(def.session_step_percent);
+    let fetch_interval_secs = read_u32("fetchIntervalSecs")
+        .filter(|v| is_valid_fetch_interval(*v))
+        .unwrap_or(def.fetch_interval_secs);
+    AiUsageSettings {
+        daily_percent,
+        reserve_percent,
+        today_low_percent,
+        reserve_out_percent,
+        hot_percent,
+        session_step_percent,
+        fetch_interval_secs,
+    }
+}
+
+pub fn write_settings_in(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
+    validate_settings(settings)?;
+    let text = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("AI 使用量設定を JSON にできません: {e}"))?;
+    write_atomic_file(config, SETTINGS_FILE, &text, None)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1506,7 +1637,7 @@ fn resolve_mcp_program_path(home: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn render_plist(program_path: &Path) -> Result<String, String> {
+fn render_plist_with_interval(program_path: &Path, interval_secs: u32) -> Result<String, String> {
     let program = program_path
         .to_str()
         .ok_or_else(|| "プログラムのパスが UTF-8 ではありません".to_owned())?;
@@ -1529,13 +1660,27 @@ fn render_plist(program_path: &Path) -> Result<String, String> {
     <string>{FETCH_ARG}</string>
   </array>
   <key>StartInterval</key>
-  <integer>{START_INTERVAL_SECS}</integer>
+  <integer>{interval_secs}</integer>
   <key>RunAtLoad</key>
   <true/>
 </dict>
 </plist>
 "#
     ))
+}
+
+#[cfg(test)]
+fn render_plist(program_path: &Path) -> Result<String, String> {
+    render_plist_with_interval(program_path, START_INTERVAL_SECS)
+}
+
+#[cfg(any(all(target_os = "macos", not(feature = "e2e")), test))]
+fn extract_plist_interval(text: &str) -> Option<u32> {
+    let (_, after_key) = text.split_once("<key>StartInterval</key>")?;
+    let (_, after_open) = after_key.split_once("<integer>")?;
+    let (num, _) = after_open.split_once("</integer>")?;
+    let secs = num.trim().parse::<u32>().ok()?;
+    is_valid_fetch_interval(secs).then_some(secs)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1563,8 +1708,13 @@ fn sync_plist_in(
     if !plist_path.is_file() {
         return Ok(false);
     }
-    let expected = render_plist(program_path)?;
-    if matches!(std::fs::read_to_string(&plist_path), Ok(ref current) if current == &expected) {
+    let current = std::fs::read_to_string(&plist_path).ok();
+    let interval_secs = current
+        .as_deref()
+        .and_then(extract_plist_interval)
+        .unwrap_or(START_INTERVAL_SECS);
+    let expected = render_plist_with_interval(program_path, interval_secs)?;
+    if matches!(current.as_deref(), Some(cur) if cur == expected) {
         remove_if_exists(&legacy_script_path_in(home))?;
         return Ok(false);
     }
@@ -1643,13 +1793,14 @@ pub fn launchd_status() -> Result<bool, String> {
 /// `register` fails the plist is taken away again, so that `launchd_status_in`, which only looks for
 /// the file, does not report an agent that launchd never loaded. On success the legacy script goes.
 #[cfg(any(target_os = "macos", test))]
-fn install_plist_in(
+fn install_plist_with_interval_in(
     home: &Path,
     program_path: &Path,
+    interval_secs: u32,
     register: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let plist_path = plist_path_in(home);
-    let plist = render_plist(program_path)?;
+    let plist = render_plist_with_interval(program_path, interval_secs)?;
     write_atomic_file(&launch_agents_dir_in(home), PLIST_FILE, &plist, None)?;
     if let Err(e) = register(&plist_path) {
         let _ = remove_if_exists(&plist_path);
@@ -1658,14 +1809,26 @@ fn install_plist_in(
     remove_if_exists(&legacy_script_path_in(home))
 }
 
-pub fn set_launchd(enabled: bool) -> Result<bool, String> {
+#[cfg(test)]
+fn install_plist_in(
+    home: &Path,
+    program_path: &Path,
+    register: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    install_plist_with_interval_in(home, program_path, START_INTERVAL_SECS, register)
+}
+
+pub fn set_launchd_with_interval(enabled: bool, interval_secs: u32) -> Result<bool, String> {
+    if !is_valid_fetch_interval(interval_secs) {
+        return Err("取得間隔は 1分・3分・5分・10分 のいずれかを選んでください".to_owned());
+    }
     #[cfg(target_os = "macos")]
     {
         let home = home_dir()?;
         let uid = unsafe { libc::geteuid() };
         if enabled {
             let program_path = resolve_mcp_program_path(&home)?;
-            install_plist_in(&home, &program_path, |plist_path| {
+            install_plist_with_interval_in(&home, &program_path, interval_secs, |plist_path| {
                 launchctl_bootout(uid);
                 launchctl_bootstrap(uid, plist_path)
             })?;
@@ -1679,9 +1842,13 @@ pub fn set_launchd(enabled: bool) -> Result<bool, String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = enabled;
+        let _ = (enabled, interval_secs);
         Err("定期取得の設定は macOS のみ対応しています".to_owned())
     }
+}
+
+pub fn set_launchd(enabled: bool) -> Result<bool, String> {
+    set_launchd_with_interval(enabled, START_INTERVAL_SECS)
 }
 
 fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote::Pin)> {
@@ -1690,18 +1857,16 @@ fn pinned_environments_in(config: &Path) -> Vec<(String, crate::formation_remote
         .unwrap_or_default()
 }
 
-/// Weekly reserve pool percentage (100% − 84% across the 8 slots).
-const WEEKLY_RESERVE_PERCENT: i64 = 16;
-
-/// The 7-day cycle is split into 8 local-calendar-day slots (slots 2..=7 are 10% each; slot 8
-/// before reset gets the reset hour rounded up `0..=24`, slot 1 after reset gets `24 - slot 8`,
-/// and the remaining 16% is the reserve). Returns `None` if `resets_at <= 0` or any timestamp /
-/// timezone offset is out of range.
-pub fn day_budget(
+/// The 7-day cycle is split into 8 local-calendar-day slots (slots 2..=7 get `daily_percent`
+/// each; slots 1 and 8 share `100 - daily_percent * 6 - reserve_percent` proportionally to the
+/// reset hour rounded up `0..=24`, and `reserve_percent` is the weekly reserve pool). Returns
+/// `None` if `resets_at <= 0` or any timestamp / timezone offset is out of range.
+pub fn day_budget_with_settings(
     used_percent: u32,
     resets_at: i64,
     now: i64,
     tz_offset_secs: i32,
+    settings: &AiUsageSettings,
 ) -> Option<DayBudget> {
     if resets_at <= 0 {
         return None;
@@ -1710,38 +1875,45 @@ pub fn day_budget(
     let reset_local = DateTime::<Utc>::from_timestamp(resets_at, 0)?.with_timezone(&offset);
     let now_local = DateTime::<Utc>::from_timestamp(now, 0)?.with_timezone(&offset);
 
-    let trailing = (reset_local.hour()
+    let daily = settings.daily_percent;
+    let reserve_pool = settings.reserve_percent;
+    let edge_total = 100u32.saturating_sub(daily.saturating_mul(6).saturating_add(reserve_pool));
+    let hours = (reset_local.hour()
         + u32::from(reset_local.minute() > 0 || reset_local.second() > 0))
     .min(24);
-    let leading = 24 - trailing;
+    let trailing = ((edge_total * hours + 12) / 24).min(edge_total);
+    let leading = edge_total - trailing;
 
     let start_date = reset_local
         .date_naive()
         .checked_sub_signed(Duration::days(7))?;
     let slot = ((now_local.date_naive() - start_date).num_days() + 1).clamp(1, 8) as usize;
 
-    let slots: [u32; 8] = [leading, 10, 10, 10, 10, 10, 10, trailing];
+    let slots: [u32; 8] = [leading, daily, daily, daily, daily, daily, daily, trailing];
     let current_slot_alloc = slots[slot - 1];
     let cumulative: u32 = slots[..slot].iter().sum();
 
     let today = cumulative.saturating_sub(used_percent);
     let excess = i64::from(used_percent) - i64::from(cumulative);
     let reserve = (excess >= 1).then(|| {
-        (WEEKLY_RESERVE_PERCENT - excess).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        (i64::from(reserve_pool) - excess).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     });
 
     let today_level = if today == 0 {
         TodayLevel::Out
     } else if today >= current_slot_alloc {
         TodayLevel::Intact
-    } else if u64::from(today) * 10 < u64::from(current_slot_alloc) * 3 {
+    } else if u64::from(today) * 100
+        < u64::from(current_slot_alloc) * u64::from(settings.today_low_percent)
+    {
         TodayLevel::Low
     } else {
         TodayLevel::Cutting
     };
 
+    let reserve_out = i32::try_from(settings.reserve_out_percent).unwrap_or(5);
     let reserve_level = reserve.map(|r| {
-        if r >= 5 {
+        if r >= reserve_out {
             ReserveLevel::Low
         } else {
             ReserveLevel::Out
@@ -1756,13 +1928,39 @@ pub fn day_budget(
     })
 }
 
-fn attach_day_budgets(merged: &mut AiUsageAll, now: i64, tz_offset_secs: i32) {
+pub fn day_budget(
+    used_percent: u32,
+    resets_at: i64,
+    now: i64,
+    tz_offset_secs: i32,
+) -> Option<DayBudget> {
+    day_budget_with_settings(
+        used_percent,
+        resets_at,
+        now,
+        tz_offset_secs,
+        &AiUsageSettings::default(),
+    )
+}
+
+fn attach_day_budgets(
+    merged: &mut AiUsageAll,
+    now: i64,
+    tz_offset_secs: i32,
+    settings: &AiUsageSettings,
+) {
     for account in &mut merged.claude_accounts {
-        account.day_budget =
-            day_budget(account.used_percent, account.resets_at, now, tz_offset_secs);
+        account.day_budget = day_budget_with_settings(
+            account.used_percent,
+            account.resets_at,
+            now,
+            tz_offset_secs,
+            settings,
+        );
     }
     if let Some(ag) = &mut merged.antigravity {
-        ag.day_budget = day_budget(ag.used_percent, ag.resets_at, now, tz_offset_secs);
+        ag.day_budget =
+            day_budget_with_settings(ag.used_percent, ag.resets_at, now, tz_offset_secs, settings);
     }
 }
 
@@ -1858,26 +2056,29 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
 #[tauri::command]
 pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     let config = crate::auth::config_dir(&app).ok();
-    let (local_name, local_usage, envs, inputs) = tokio::task::spawn_blocking(move || {
-        let local_name = crate::machine_stats::local_machine_name();
-        let local_usage = read_ai_usage().unwrap_or_default();
-        let envs = config
-            .as_deref()
-            .map(pinned_environments_in)
-            .unwrap_or_default();
-        // The secret key and the addresses are read once here and shared by every environment.
-        let inputs = ConnectInputs::read(envs.iter().map(|(env, _)| env.as_str()));
-        (local_name, local_usage, envs, inputs)
-    })
-    .await
-    .unwrap_or_else(|_| {
-        (
-            crate::machine_stats::local_machine_name(),
-            AiUsage::default(),
-            Vec::new(),
-            ConnectInputs::unread(),
-        )
-    });
+    let (local_name, local_usage, envs, inputs, settings) =
+        tokio::task::spawn_blocking(move || {
+            let local_name = crate::machine_stats::local_machine_name();
+            let local_usage = read_ai_usage().unwrap_or_default();
+            let envs = config
+                .as_deref()
+                .map(pinned_environments_in)
+                .unwrap_or_default();
+            // The secret key and the addresses are read once here and shared by every environment.
+            let inputs = ConnectInputs::read(envs.iter().map(|(env, _)| env.as_str()));
+            let settings = config.as_deref().map(read_settings_in).unwrap_or_default();
+            (local_name, local_usage, envs, inputs, settings)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            (
+                crate::machine_stats::local_machine_name(),
+                AiUsage::default(),
+                Vec::new(),
+                ConnectInputs::unread(),
+                AiUsageSettings::default(),
+            )
+        });
     let inputs = &inputs;
     let local = MachineAiUsage {
         environment: None,
@@ -1908,8 +2109,87 @@ pub async fn ai_usage_all(app: tauri::AppHandle) -> AiUsageAll {
     all.extend(remotes);
     let mut merged = merge_ai_usage(all);
     let now = Local::now();
-    attach_day_budgets(&mut merged, now.timestamp(), now.offset().local_minus_utc());
+    attach_day_budgets(
+        &mut merged,
+        now.timestamp(),
+        now.offset().local_minus_utc(),
+        &settings,
+    );
     merged
+}
+
+#[tauri::command]
+pub async fn ai_usage_settings(app: tauri::AppHandle) -> AiUsageSettings {
+    let Ok(config) = crate::auth::config_dir(&app) else {
+        return AiUsageSettings::default();
+    };
+    tokio::task::spawn_blocking(move || read_settings_in(&config))
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn ai_usage_settings_set(
+    app: tauri::AppHandle,
+    settings: AiUsageSettings,
+) -> Result<AiUsageSettings, String> {
+    validate_settings(&settings)?;
+    let config = crate::auth::config_dir(&app)?;
+    let config_for_write = config.clone();
+    let (interval_changed, envs, inputs) = tokio::task::spawn_blocking(move || {
+        let prev = read_settings_in(&config_for_write);
+        write_settings_in(&config_for_write, &settings)?;
+        let changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
+        let envs = if changed {
+            pinned_environments_in(&config_for_write)
+        } else {
+            Vec::new()
+        };
+        let inputs = if changed {
+            ConnectInputs::read(envs.iter().map(|(env, _)| env.as_str()))
+        } else {
+            ConnectInputs::unread()
+        };
+        Ok::<_, String>((changed, envs, inputs))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if interval_changed {
+        let interval = settings.fetch_interval_secs;
+        let local_update = tokio::task::spawn_blocking(move || {
+            if matches!(launchd_status(), Ok(true)) {
+                if let Err(e) = set_launchd_with_interval(true, interval) {
+                    crate::gmail::log_failure("ai_usage_settings", "local", e);
+                }
+            }
+        });
+        let inputs_ref = &inputs;
+        let remote_updates = join_all(envs.into_iter().map(|(env, pin)| async move {
+            let res = tokio::time::timeout(REMOTE_WRITE_TIMEOUT, async {
+                let mut client =
+                    connect_with_inputs_within(inputs_ref, &pin, &env, REMOTE_WRITE_TIMEOUT)
+                        .await?;
+                if client.ai_usage_launchd_status().await? {
+                    let _ = client.ai_usage_launchd_set(true, Some(interval)).await?;
+                }
+                Ok::<(), String>(())
+            })
+            .await;
+            if let Err(e) = match res {
+                Ok(inner) => inner,
+                Err(_) => Err(format!(
+                    "{} 秒以内に答えがありません",
+                    REMOTE_WRITE_TIMEOUT.as_secs()
+                )),
+            } {
+                crate::gmail::log_failure("ai_usage_settings", &env, e);
+            }
+        }));
+        let _ = tokio::join!(local_update, remote_updates);
+    }
+
+    Ok(settings)
 }
 
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
@@ -1993,17 +2273,23 @@ pub async fn ai_usage_launchd_set(
     environment: Option<String>,
     enabled: bool,
 ) -> Result<bool, String> {
+    let config = crate::auth::config_dir(&app)?;
+    let interval = {
+        let cfg = config.clone();
+        tokio::task::spawn_blocking(move || read_settings_in(&cfg).fetch_interval_secs)
+            .await
+            .unwrap_or(START_INTERVAL_SECS)
+    };
     let Some(env) = environment else {
-        return tokio::task::spawn_blocking(move || set_launchd(enabled))
+        return tokio::task::spawn_blocking(move || set_launchd_with_interval(enabled, interval))
             .await
             .map_err(|e| e.to_string())?;
     };
-    let config = crate::auth::config_dir(&app)?;
     tokio::time::timeout(REMOTE_WRITE_TIMEOUT, async {
         let mut client =
             crate::formation_remote::connect_pinned_within(&config, &env, REMOTE_WRITE_TIMEOUT)
                 .await?;
-        client.ai_usage_launchd_set(enabled).await
+        client.ai_usage_launchd_set(enabled, Some(interval)).await
     })
     .await
     .unwrap_or_else(|_| {
@@ -3601,7 +3887,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             .get("dayBudget")
             .is_none());
 
-        attach_day_budgets(&mut merged, now, JST);
+        attach_day_budgets(&mut merged, now, JST, &AiUsageSettings::default());
 
         let v0 = serde_json::to_value(&merged.claude_accounts[0]).unwrap();
         assert_eq!(v0["dayBudget"]["today"], 0);
@@ -3751,7 +4037,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         assert!(before.get("dayBudget").is_none());
         assert_eq!(before["session"]["usedPercent"], 3);
 
-        attach_day_budgets(&mut merged, now, JST);
+        attach_day_budgets(&mut merged, now, JST, &AiUsageSettings::default());
 
         let v = serde_json::to_value(merged.antigravity.as_ref().unwrap()).unwrap();
         assert_eq!(v["dayBudget"]["today"], 0);
@@ -3872,6 +4158,118 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
                         .timestamp()
                 ),
             })
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn settings_default_validate_roundtrip_and_fallback() {
+        let dir = temp_home("ai-usage-settings");
+        assert_eq!(read_settings_in(&dir), AiUsageSettings::default());
+
+        let custom = AiUsageSettings {
+            daily_percent: 12,
+            reserve_percent: 20,
+            today_low_percent: 25,
+            reserve_out_percent: 8,
+            hot_percent: 75,
+            session_step_percent: 15,
+            fetch_interval_secs: 300,
+        };
+        write_settings_in(&dir, &custom).unwrap();
+        assert_eq!(read_settings_in(&dir), custom);
+
+        // Rejects invalid bounds and sum > 100
+        let mut bad = custom;
+        bad.daily_percent = 15;
+        bad.reserve_percent = 15; // 15*6 + 15 = 105 > 100
+        assert!(write_settings_in(&dir, &bad).is_err());
+
+        bad = custom;
+        bad.fetch_interval_secs = 120;
+        assert!(write_settings_in(&dir, &bad).is_err());
+
+        bad = custom;
+        bad.hot_percent = 40;
+        assert!(write_settings_in(&dir, &bad).is_err());
+
+        // Partial/corrupt JSON falls back field by field
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 11, "reservePercent": 999, "fetchIntervalSecs": 60}"#,
+        )
+        .unwrap();
+        let read = read_settings_in(&dir);
+        assert_eq!(read.daily_percent, 11);
+        assert_eq!(read.reserve_percent, DEFAULT_RESERVE_PERCENT);
+        assert_eq!(read.fetch_interval_secs, 60);
+        assert_eq!(read.hot_percent, DEFAULT_HOT_PERCENT);
+
+        // Sum > 100 on disk resets daily+reserve pair
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 16, "reservePercent": 20}"#,
+        )
+        .unwrap();
+        let read2 = read_settings_in(&dir);
+        assert_eq!(read2.daily_percent, DEFAULT_DAILY_PERCENT);
+        assert_eq!(read2.reserve_percent, DEFAULT_RESERVE_PERCENT);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn day_budget_uses_custom_settings_and_plist_preserves_interval() {
+        let resets_at = DateTime::parse_from_rfc3339("2026-12-10T12:00:00+09:00")
+            .unwrap()
+            .timestamp();
+        // Slot 3 (2 days after start_date = 2026-12-03 -> 2026-12-05)
+        let now = DateTime::parse_from_rfc3339("2026-12-05T10:00:00+09:00")
+            .unwrap()
+            .timestamp();
+        let settings = AiUsageSettings {
+            daily_percent: 12,
+            reserve_percent: 10, // edge_total = 18, at 12:00 -> leading=9, trailing=9
+            today_low_percent: 50,
+            reserve_out_percent: 6,
+            hot_percent: 80,
+            session_step_percent: 10,
+            fetch_interval_secs: 300,
+        };
+        // cumulative for slot 3 = 9 + 12 + 12 = 33
+        let b = day_budget_with_settings(28, resets_at, now, 9 * 3600, &settings).unwrap();
+        assert_eq!(b.today, 5); // 5/12 < 50% -> Low
+        assert_eq!(b.today_level, TodayLevel::Low);
+        assert_eq!(b.reserve, None);
+
+        // Excess into reserve: used = 38 -> excess = 5, reserve = 10 - 5 = 5 (< 6 -> Out)
+        let b2 = day_budget_with_settings(38, resets_at, now, 9 * 3600, &settings).unwrap();
+        assert_eq!(b2.today, 0);
+        assert_eq!(b2.reserve, Some(5));
+        assert_eq!(b2.reserve_level, Some(ReserveLevel::Out));
+
+        // sync_plist_in preserves a valid custom StartInterval
+        let home = temp_home("plist-preserve-interval");
+        let prog = home.join("tsunagiai-mcp");
+        let custom_plist = render_plist_with_interval(&prog, 600).unwrap();
+        write_atomic_file(
+            &launch_agents_dir_in(&home),
+            PLIST_FILE,
+            &custom_plist,
+            None,
+        )
+        .unwrap();
+        let mut reloaded = false;
+        let changed = sync_plist_in(&home, &prog, |_| {
+            reloaded = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!changed);
+        assert!(!reloaded);
+        assert_eq!(
+            extract_plist_interval(&std::fs::read_to_string(plist_path_in(&home)).unwrap()),
+            Some(600)
         );
         let _ = std::fs::remove_dir_all(&home);
     }

@@ -6,14 +6,35 @@ import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, GAUGE_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, GAUGE_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { setScreen } from "./nav.js";
 
 const AI_USAGE_MS = 60_000;
-const HOT = 80;
 const SESSION_WINDOW_SECS = 5 * 3600;
 const NONE = "—";
+
+let hotPercent = 80;
+let sessionStepPercent = 10;
+let settingsOpen = false;
+let onSettingsToggle: (() => void) | null = null;
+let onSettingsOpenTab: ((tab: "claude" | "antigravity") => void) | null = null;
+
+export function setAiUsageThresholds(hot: number, step: number) {
+  if (hotPercent === hot && sessionStepPercent === step) return;
+  hotPercent = hot;
+  sessionStepPercent = step;
+  drawUsage();
+}
+
+export function syncAiSettingsButton(open: boolean) {
+  settingsOpen = open;
+  document.getElementById("ai-usage-settings-btn")?.setAttribute("aria-expanded", String(open));
+}
+
+export function setAiSettingsHandlers(toggle: () => void, openTab: (tab: "claude" | "antigravity") => void) {
+  onSettingsToggle = toggle;
+  onSettingsOpenTab = openTab;
+}
 
 let all: AiUsageAll | null = null;
 let reading = false;
@@ -104,25 +125,26 @@ function loggedInEmail(): string {
 
 const isLoggedIn = (s: Shown) => s.kind === "claude" && loggedInEmail() !== "" && s.email.toLowerCase() === loggedInEmail();
 
-const hot = (pct: number) => (pct >= HOT ? " hot" : "");
+const hot = (pct: number) => (pct >= hotPercent ? " hot" : "");
 
 type SessionLevel = "intact" | "cutting" | "low" | "out";
 
 // 30-minute step pace alert for the 5-hour session window:
-// red when used > max(10, floor(elapsedMin / 30) * 10); 0% is blue; <= max(10, redOver - 10) is green; otherwise orange.
+// red when used > max(step, floor(elapsedMin / 30) * step); 0% is blue; <= max(step, redOver - step) is green; otherwise orange.
 function sessionLevel(session: SessionUsage, nowMs = Date.now()): SessionLevel {
   const pct = session.usedPercent;
+  const step = sessionStepPercent;
   if (session.resetsAt == null) {
     if (pct === 0) return "intact";
-    return pct >= HOT ? "out" : "cutting";
+    return pct >= hotPercent ? "out" : "cutting";
   }
   const remainingSecs = Math.max(0, session.resetsAt - Math.floor(nowMs / 1000));
   const elapsedMins = Math.max(0, Math.min(300, Math.floor((SESSION_WINDOW_SECS - remainingSecs) / 60)));
   const slot = Math.min(9, Math.floor(elapsedMins / 30));
-  const redOver = Math.max(10, slot * 10);
+  const redOver = Math.max(step, slot * step);
   if (pct > redOver) return "out";
   if (pct === 0) return "intact";
-  if (pct <= Math.max(10, redOver - 10)) return "cutting";
+  if (pct <= Math.max(step, redOver - step)) return "cutting";
   return "low";
 }
 
@@ -185,7 +207,7 @@ function detailOf(s: Shown, nowMs: number) {
   return detail;
 }
 
-const isHot = (s: Shown) => s.usedPercent >= HOT || (s.session?.usedPercent ?? 0) >= HOT;
+const isHot = (s: Shown) => s.usedPercent >= hotPercent || (s.session?.usedPercent ?? 0) >= hotPercent;
 
 // The opening button and the row that opens the popup are two buttons side by side, never one inside the other.
 function accountOf(s: Shown, nowMs: number) {
@@ -212,30 +234,36 @@ function accountOf(s: Shown, nowMs: number) {
 
 function drawTiles(shown: Shown[], nowMs: number) {
   const box = $("ai-usage");
-  box.hidden = shown.length === 0;
-  box.classList.toggle("folded", sectionFolded);
-  if (shown.length === 0) {
-    box.replaceChildren();
-    syncOrcaDock();
-    return;
-  }
+  box.hidden = false;
+  box.classList.toggle("folded", sectionFolded || shown.length === 0);
   const active = document.activeElement;
   const focus = active instanceof HTMLElement && box.contains(active) ? active.dataset.focus : undefined;
-  const head = tag("button", "feat-head orca-dock-head");
-  head.type = "button";
-  head.dataset.focus = "ai-usage-fold";
-  head.setAttribute("aria-expanded", String(!sectionFolded));
+  const head = el("feat-head orca-dock-head");
+  const fold = tag("button", "orca-dock-fold");
+  fold.type = "button";
+  fold.dataset.focus = "ai-usage-fold";
+  fold.setAttribute("aria-expanded", String(!sectionFolded));
   const chevron = span("ai-fold-chevron", "");
   chevron.setAttribute("aria-hidden", "true");
   chevron.innerHTML = CHEVRON_SVG;
-  head.append(chevron);
-  head.insertAdjacentHTML("beforeend", GAUGE_SVG);
-  head.append(span("ai-head-label", "AI 使用量"));
-  head.onclick = () => {
+  fold.append(chevron);
+  fold.insertAdjacentHTML("beforeend", GAUGE_SVG);
+  fold.append(span("ai-head-label", "AI 使用量"));
+  fold.onclick = () => {
     sectionFolded = !sectionFolded;
     if (sectionFolded && openKey !== null) openKey = null;
     drawUsage();
   };
+  const gear = tag("button", "icon-btn feat-add");
+  gear.id = "ai-usage-settings-btn";
+  gear.type = "button";
+  gear.dataset.focus = "ai-usage-settings";
+  gear.setAttribute("aria-label", "AI 設定");
+  gear.setAttribute("aria-controls", "ai-settings-pane");
+  gear.setAttribute("aria-expanded", String(settingsOpen));
+  gear.innerHTML = SETTINGS_SVG;
+  gear.onclick = () => onSettingsToggle?.();
+  head.append(fold, gear);
   box.replaceChildren(head, ...(sectionFolded ? [] : shown.map((s) => accountOf(s, nowMs))));
   // A redraw replaces the buttons, so the focus is put back on the one that had it.
   if (focus) [...box.querySelectorAll<HTMLElement>("[data-focus]")].find((n) => n.dataset.focus === focus)?.focus();
@@ -291,7 +319,7 @@ function popupOf(s: Shown, nowMs: number) {
   const open = tag("button", "text-btn", "設定を開く");
   open.onclick = () => {
     closeUsagePopup();
-    setScreen("settings", s.kind);
+    onSettingsOpenTab?.(s.kind);
   };
   return [...head, rows, open];
 }
@@ -331,7 +359,7 @@ export function drawUsage() {
   const nowMs = Date.now();
   const shown = shownAll();
   const levels = shown.map((s) => (s.session ? sessionLevel(s.session, nowMs) : null));
-  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels]);
+  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels, hotPercent, sessionStepPercent]);
   if (key !== drawnKey) {
     drawnKey = key;
     drawTiles(shown, nowMs);
@@ -364,6 +392,7 @@ export function initAiUsageTiles() {
     if (inside) tile?.focus();
   });
   window.addEventListener("resize", placePopup);
+  drawUsage();
   onOrcaShown(refreshAiUsage);
   setInterval(() => {
     if (orcaShown()) refreshAiUsage();

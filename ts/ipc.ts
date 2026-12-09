@@ -1,6 +1,7 @@
 // A command with no arguments is called as `invoke("inbox")`. An answer of `null` is what a Rust `()` or `None` becomes.
 import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
+import type { AiUsageSettings } from "./bindings/AiUsageSettings";
 import type { AntigravityStatus } from "./bindings/AntigravityStatus";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { AttachedFile } from "./bindings/AttachedFile";
@@ -433,6 +434,9 @@ export interface Commands {
   machine_resources: { args: undefined; result: MachineResources[] };
   // A-48 (#1652, #1655, #1700, #1762): Claude and Antigravity weekly usage of this Mac (environment null) and each pinned remote PC (`machines`; unreachable PCs return empty usage), and the same merged across the PCs by account (`claudeAccounts`, `antigravity`).
   ai_usage_all: { args: undefined; result: AiUsageAll };
+  // A-48 (#2397): reads or saves the AI usage budget/threshold/interval settings in `ai-usage-settings.json`.
+  ai_usage_settings: { args: undefined; result: AiUsageSettings };
+  ai_usage_settings_set: { args: { settings: AiUsageSettings }; result: AiUsageSettings };
   // A-48 (#1652, #1700): whether the launchd periodic fetcher for AI usage is installed on this Mac (environment null) and each pinned remote PC.
   ai_usage_launchd_list: { args: undefined; result: AiUsageLaunchdTarget[] };
   // A-48 (#1652, #1697, #1700): enables or disables the launchd periodic fetcher for AI usage on this Mac (environment null) or a pinned remote PC; answers the resulting enabled state.

@@ -16,8 +16,6 @@ export const settingsHtml = `    <section id="settings" hidden>
           <button id="settings-tab-todoist" class="tab" role="tab" aria-controls="settings-panel-todoist" aria-selected="false" tabindex="-1">Todo</button>
           <button id="settings-tab-slack" class="tab" role="tab" aria-controls="settings-panel-slack" aria-selected="false" tabindex="-1">Slack</button>
           <button id="settings-tab-notion" class="tab" role="tab" aria-controls="settings-panel-notion" aria-selected="false" tabindex="-1">Notion</button>
-          <button id="settings-tab-claude" class="tab" role="tab" aria-controls="settings-panel-claude" aria-selected="false" tabindex="-1">Claude</button>
-          <button id="settings-tab-antigravity" class="tab" role="tab" aria-controls="settings-panel-antigravity" aria-selected="false" tabindex="-1">Antigravity</button>
           <button id="settings-tab-orca" class="tab" role="tab" aria-controls="settings-panel-orca" aria-selected="false" tabindex="-1">開発</button>
           <button id="settings-tab-menu" class="tab" role="tab" aria-controls="settings-panel-menu" aria-selected="false" tabindex="-1">メニュー</button>
           <button id="settings-tab-font" class="tab" role="tab" aria-controls="settings-panel-font" aria-selected="false" tabindex="-1">フォント</button>

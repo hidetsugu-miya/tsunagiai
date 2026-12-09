@@ -1,3 +1,4 @@
+import { aiSettingsHtml } from "./ai-settings.js";
 import { calendarHtml } from "./calendar.js";
 import { databaseHtml } from "./database.js";
 import { leftNavHtml } from "./left-nav.js";
@@ -18,6 +19,7 @@ const VIEWS: readonly { after: string; html: string }[] = [
   { after: "prompt", html: slackHtml },
   { after: "slack-screen", html: databaseHtml },
   { after: "database", html: orcaHtml },
+  { after: "orca", html: aiSettingsHtml },
 ];
 
 // Before fillIcons and every init*: they look for the elements of the views.

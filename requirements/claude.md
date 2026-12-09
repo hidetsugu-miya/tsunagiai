@@ -76,13 +76,12 @@ Retired at the owner's instruction (2026-12-04, issue #1925, part 1 of #1924). T
 
 ## A-53 Antigravity settings tab
 
-The settings screen has a tab 「Antigravity」, right below 「Claude」 in the settings side pane (A-3, #1701). The frontend is `ts/antigravity.ts` (`#settings-panel-antigravity`), and the Rust command `antigravity_status` (`AntigravityStatus { installed, path, version }`) lives in `src-tauri/src/claude_code.rs`. No help text is shown on the screen (`frontend.md`).
+The AI settings slide-over pane (`#ai-settings-pane`, opened from the AI usage heading's gear button, A-48, #2399; previously a tab of the global settings screen, #1701) has a tab 「Antigravity」, right after 「Claude」. The frontend is `ts/antigravity.ts` (`#settings-panel-antigravity`), and the Rust command `antigravity_status` (`AntigravityStatus { installed, path, version }`) lives in `src-tauri/src/claude_code.rs`. No help text is shown on the screen (`frontend.md`).
 
-The tab panel holds two cards:
+The tab panel holds one card:
 - 「Antigravity の接続」 (`#antigravity-items`, with 「確認する」 `#antigravity-recheck` and `?` `#antigravity-help`): lazily calls `antigravity_status` the first time the tab is shown (never on startup or another tab) and whenever 「確認する」 is pressed (disabling the button while in flight and dropping stale answers). `antigravity_status` checks `agy_path()` (`~/.local/bin/agy`, `PATH`, `/usr/local/bin`, `/opt/homebrew/bin`) and, when found, runs `agy --version` with a 5-second timeout (`ssh::run_process`) and parses the first trimmed non-empty stdout line; missing `agy` or a failing version call never panics or rejects (`installed: false` or `version: None`). When installed, the row shows `.status.ok` 「利用可能」 with version and path; when missing, `.status.off` 「未インストール」 with 「agy が見つかりません」. The `?` hint explains installing `agy` and the search order.
-- 「AI 使用量」 (`#antigravity-ai-usage`): mounts the shared per-PC `launchd` periodic fetcher switch list (`mountAiUsageSettings` / `loadAiUsageLaunchd` in `ts/ai-usage-settings.ts`, A-48 #1700), keeping toggle states synchronized with the Claude tab.
 
-Unit tests (`cargo test`, `claude_code.rs`): `parse_agy_version` (single line, blank lines and whitespace, multi-line first line, empty/whitespace) and `build_antigravity_status` (installed with version, installed when version fails, missing without invoking version reader). E2E (`settings.e2e.ts`, "settings: tabs" and "settings: Antigravity (A-53)"): 13 tabs with Antigravity after Claude, lazy `antigravity_status`, installed/uninstalled rows, 「確認する」 refresh, `?` hint popup, and per-PC AI usage switch sync with the Claude tab.
+Unit tests (`cargo test`, `claude_code.rs`): `parse_agy_version` (single line, blank lines and whitespace, multi-line first line, empty/whitespace) and `build_antigravity_status` (installed with version, installed when version fails, missing without invoking version reader). E2E (`settings.e2e.ts`, "settings: tabs" and "settings: Antigravity (A-53)"): 11 tabs in global settings without Claude/Antigravity, lazy `antigravity_status` in the AI settings pane, installed/uninstalled rows, 「確認する」 refresh, and `?` hint popup.
 
 ## A-54 Browser OAuth login for MCP servers via tsunagiai-mcp
 

@@ -164,6 +164,15 @@ const answers = {
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },
   machine_resources: [{ environment: null, name: "my-mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
   ai_usage_all: { claudeAccounts: [], antigravity: null },
+  ai_usage_settings: {
+    dailyPercent: 10,
+    reservePercent: 16,
+    todayLowPercent: 30,
+    reserveOutPercent: 5,
+    hotPercent: 80,
+    sessionStepPercent: 10,
+    fetchIntervalSecs: 180,
+  },
   ai_usage_launchd_list: [{ environment: null, name: "my-mac", enabled: false, error: null }],
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
@@ -268,6 +277,7 @@ const selectedIn = {};
 const orderIn = {};
 const computed = {
   ai_usage_launchd_set: (args) => Boolean(args?.enabled),
+  ai_usage_settings_set: ({ settings }) => settings,
   calendar_month: ({ year, month, firstDay }) => {
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const back = (d) => (d.getDay() + 7 - firstDay) % 7;

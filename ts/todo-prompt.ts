@@ -1,11 +1,12 @@
+import { closeAiSettingsPane, openAiSettingsPane } from "./ai-settings-pane.js";
 import type { TodoPrompt } from "./bindings/TodoPrompt";
 import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
 import { redrawPromptRow } from "./claude.js";
 import { $, tag } from "./dom.js";
 import { invoke } from "./ipc.js";
-import { setScreen, showPromptScreen } from "./nav.js";
+import { currentScreen, type Screen, setScreen, showPromptScreen } from "./nav.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
-import { itemRow, settingsTab } from "./settings.js";
+import { itemRow } from "./settings.js";
 import { toast } from "./toast.js";
 import { logError, showFailure } from "./error-card.js";
 
@@ -15,6 +16,7 @@ let draft: string | null = null;
 
 let busy = false;
 let resetTimer = 0;
+let returnScreen: Screen = "orca";
 
 // The id of the pane (Rust names the process by it) and its owner in ts/orca-terminal.ts.
 const ID = "todo-prompt";
@@ -88,6 +90,9 @@ function disarmReset() {
 }
 
 async function openPrompt() {
+  const cur = currentScreen();
+  returnScreen = cur === "new-mail" ? "orca" : cur;
+  closeAiSettingsPane();
   showPromptScreen();
   if (draft === null) {
     if (saved === null) await loadPromptState();
@@ -125,7 +130,10 @@ function writeFields(fields: Fields) {
 }
 
 export function initPrompt() {
-  $("prompt-back").onclick = () => setScreen("settings", settingsTab());
+  $("prompt-back").onclick = () => {
+    setScreen(returnScreen);
+    openAiSettingsPane("claude");
+  };
   $<HTMLTextAreaElement>("prompt-body").oninput = (e) => {
     draft = (e.currentTarget as HTMLTextAreaElement).value;
     refreshPrompt();
