@@ -19,6 +19,10 @@ tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["net", "io-util", "macros", "rt", "sync", "time"] }
 url = "2"
 
+# `keychain.rs` holds the app and `tsunagiai-mcp` apart with a `flock`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
