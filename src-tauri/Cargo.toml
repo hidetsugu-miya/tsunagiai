@@ -10,6 +10,7 @@ members = [
     "crates/tsunagiai-notion",
     "crates/tsunagiai-orca",
     "crates/tsunagiai-orca-fs",
+    "crates/tsunagiai-sessions",
     "crates/tsunagiai-slack",
     "crates/tsunagiai-todoist",
 ]
@@ -80,6 +81,7 @@ tsunagiai-mcp = { path = "crates/tsunagiai-mcp" }
 tsunagiai-notion = { path = "crates/tsunagiai-notion" }
 tsunagiai-orca = { path = "crates/tsunagiai-orca" }
 tsunagiai-orca-fs = { path = "crates/tsunagiai-orca-fs" }
+tsunagiai-sessions = { path = "crates/tsunagiai-sessions" }
 tsunagiai-slack = { path = "crates/tsunagiai-slack" }
 tsunagiai-todoist = { path = "crates/tsunagiai-todoist" }
 url = "2"
