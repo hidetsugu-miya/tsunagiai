@@ -4080,7 +4080,7 @@ describe("orca: the groups of the projects (A-58)", () => {
   });
 
   it("creates an empty group from the development header +, shows it in the sidebar, edits it, and deletes it via right-click (#2393)", async () => {
-    await openOrca(orcaOverview([orcaProject("example-app", "idle", 0)], [orcaWorktree("example-app", "main")]), { project_groups: [] });
+    await openOrca(orcaOverview([], [orcaWorktree("example-app", "main")]), { project_groups: [] });
     await expect($("#orca-feed .feed-empty")).toBeDisplayed();
     await expect($("#orca-group-add")).toBeDisplayed();
 
@@ -5084,17 +5084,17 @@ describe("orca: the groups of the projects (A-58)", () => {
     });
   });
 
-  describe("tool rail in unfocused dev pane when split (A-18, A-57, #2293)", () => {
-    const rightClickTab = (selector: string) =>
-      browser.execute(
-        (sel, once) => {
-          if (!window.__e2e_once__(once)) return;
-          document.querySelector<HTMLElement>(sel)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
-        },
-        selector,
-        onceId(),
-      );
+  const rightClickTab = (selector: string) =>
+    browser.execute(
+      (sel, once) => {
+        if (!window.__e2e_once__(once)) return;
+        document.querySelector<HTMLElement>(sel)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+      },
+      selector,
+      onceId(),
+    );
 
+  describe("tool rail in unfocused dev pane when split (A-18, A-57, #2293)", () => {
     it("shows the tool rail on both dev panes when split, and clicking a button on the unfocused pane focuses it and opens the file pane there", async () => {
       await openOrca(all(), { project_groups: GROUPS, orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [] });
       await open("example-app", "example-lib");

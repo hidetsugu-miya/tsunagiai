@@ -826,7 +826,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#todo-search")).toBeDisplayed();
       await expect($("#todo-add")).toBeDisplayed();
       await waitForCount("#todo-list li.task", 1);
-      expect(await textsOf("#todo-list li.task .name")).toEqual(["Write report"]);
+      expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
 
       // Clicking a task row opens the task detail pane without leaving the list.
       await $("#todo-list li.task").click();
@@ -847,9 +847,9 @@ describe("orca: the window of a tab (A-46)", () => {
 
       // Search
       await $("#todo-search-input").setValue("Plan");
-      await browser.waitUntil(async () => (await textsOf("#todo-list li.task .name")).includes("Plan trip"));
+      await browser.waitUntil(async () => (await textsOf("#todo-list li.task .tname")).includes("Plan trip"));
       await $("#todo-search-clear").click();
-      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .name")) === JSON.stringify(["Write report"]));
+      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .tname")) === JSON.stringify(["Write report"]));
 
       // Add
       await $("#todo-add-input").setValue("Buy milk");
@@ -862,7 +862,7 @@ describe("orca: the window of a tab (A-46)", () => {
       const kept = await mock("todoist_cached", { ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, content: "Write final report" } : t)) });
       await sendPopoutTodoRead();
       expect(await waitForCalls(kept, 1)).toHaveLength(1);
-      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .name")) === JSON.stringify(["Write final report"]));
+      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .tname")) === JSON.stringify(["Write final report"]));
       expect((await callsOf("todoist_load")).length).toBe(beforeLoads);
     });
 

@@ -43,7 +43,7 @@ export interface GroupTab {
 // What the edit reads of a tab: the window of a group (A-46) has no more than this of it.
 export type GroupEditTab = Pick<GroupTab, "id" | "name" | "color">;
 
-type GroupEdit = { id: string | null; inStrip: boolean; pop: HTMLElement; anchor: HTMLElement; close: () => void };
+type GroupEdit = { id: string | null; inStrip: boolean; inFeed: boolean; feedAnchor: string | null; pop: HTMLElement; anchor: HTMLElement; close: () => void };
 let edit: GroupEdit | null = null;
 
 export function closeGroupEdit(stripOnly = false) {
@@ -56,13 +56,23 @@ function placeEdit(pop: HTMLElement, anchor: HTMLElement) {
   pop.style.top = `${Math.max(8, Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 8))}px`;
 }
 
-export function syncGroupEdit(root: ParentNode) {
+export function syncGroupEdit(root?: ParentNode) {
   if (edit === null) return;
+  if (edit.inFeed && edit.id !== null) {
+    const feed = document.getElementById("orca-feed");
+    const box = feed === null ? undefined : [...feed.querySelectorAll<HTMLElement>("[data-group-box]")].find((el) => el.dataset.groupBox === edit!.id);
+    const anchor = box?.querySelector<HTMLElement>(edit.feedAnchor ?? ".orca-active-group-edit") ?? box?.querySelector<HTMLElement>(".orca-active-group-head") ?? null;
+    if (anchor === null) return edit.close();
+    edit.anchor = anchor;
+    placeEdit(edit.pop, anchor);
+    return;
+  }
   if (!edit.inStrip) {
     if (!edit.anchor.isConnected) return edit.close();
     placeEdit(edit.pop, edit.anchor);
     return;
   }
+  if (root === undefined) return;
   const anchor = [...root.querySelectorAll<HTMLElement>(".orca-ptab")].find((el) => el.dataset.groupTab === edit!.id);
   if (anchor === undefined) return edit.close();
   edit.anchor = anchor;
@@ -155,7 +165,9 @@ function openGroupPopup(opts: GroupPopupOptions) {
   save.onclick = () => void submit();
 
   const inStrip = opts.id !== null && opts.anchor.closest(".orca-ptab") !== null;
-  edit = { id: opts.id, inStrip, pop, anchor: opts.anchor, close };
+  const inFeed = opts.id !== null && opts.anchor.closest("#orca-feed") !== null;
+  const feedAnchor = !inFeed ? null : opts.anchor.classList.contains("orca-active-group-edit") ? ".orca-active-group-edit" : ".orca-active-group-head";
+  edit = { id: opts.id, inStrip, inFeed, feedAnchor, pop, anchor: opts.anchor, close };
   document.body.append(pop);
   placeEdit(pop, opts.anchor);
   document.addEventListener("pointerdown", onPress, true);
