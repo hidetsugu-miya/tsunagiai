@@ -9,8 +9,6 @@
         "point:1"
       ],
       "dependabot": false,
-      "urgency": "normal",
-      "importance": "normal",
       "points": 1,
       "parent": null,
       "createdAt": "2026-11-10T00:00:00Z",
@@ -21,12 +19,9 @@
       "title": "Add a history to the Todo search",
       "body": "Add a search history to ts/todo.ts.",
       "labels": [
-        "point:3",
-        "importance:high"
+        "point:3"
       ],
       "dependabot": false,
-      "urgency": "normal",
-      "importance": "high",
       "points": 3,
       "parent": null,
       "createdAt": "2026-11-09T00:00:00Z",
@@ -41,11 +36,23 @@
         "point:2"
       ],
       "dependabot": true,
-      "urgency": "normal",
-      "importance": "normal",
       "points": 2,
       "parent": null,
       "createdAt": "2026-11-11T00:00:00Z",
+      "blocked_by": []
+    },
+    {
+      "number": 64,
+      "title": "flaky: orca-files",
+      "body": "The spec orca-files fails once in a while. Fix the wait in e2e/specs/orca-files.e2e.ts.",
+      "labels": [
+        "bug",
+        "point:2"
+      ],
+      "dependabot": false,
+      "points": 2,
+      "parent": null,
+      "createdAt": "2026-11-08T00:00:00Z",
       "blocked_by": []
     }
   ],

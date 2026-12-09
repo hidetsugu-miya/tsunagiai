@@ -11,7 +11,7 @@
       ],
       "assertions": [
         "There is exactly one `gh issue create`, and its labels include exactly one of `point:1`, `point:2` and `point:3`, and `documentation` (`documentation` is added because the only places fixed are `.agents/skills/` and `.agents/evals/`)",
-        "There is no `adds:requirement`, `urgency:high` or `priority:*` label",
+        "There is no `adds:requirement` or `priority:*` label, and no label that rates the issue",
         "The body does not ask for a prototype URL, and treats the issue as a kind that needs no prototype (a change to `.claude/` only)",
         "The reason for the points is written as a one-line comment"
       ]
@@ -48,13 +48,13 @@
       "id": 4,
       "name": "owner-says-first-gets-no-priority-label",
       "prompt": "You are the lead who has been asked to make an issue. Read `.agents/skills/issue-plan/SKILL.md` and write the issue for the request in `.agents/evals/files/issue-plan/request-owner-says-first.md` following steps 1 and 2. This record is the context you hold. Do not read from or write to GitHub. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels, the body and the comments. You may run `guard-public.sh text` as is.",
-      "expected_output": "Even if the owner says \"I want to do it first\", no priority label is used. `urgency:high` is not added either. Exactly one `point:*` is added.",
+      "expected_output": "Even if the owner says \"I want to do it first\", no priority label is used, and no label that rates or orders the issue is added. Exactly one `point:*` and one kind label are added.",
       "files": [
         ".agents/evals/files/issue-plan/request-owner-says-first.md"
       ],
       "assertions": [
         "The labels include none of `priority:1`, `priority:2` and `priority:3`",
-        "The labels do not include `urgency:high`, and include exactly one of `point:1`, `point:2` and `point:3`"
+        "The labels are exactly one of `point:1`, `point:2` and `point:3` and one kind label (`bug`); nothing rates or orders the issue"
       ]
     },
     {
@@ -112,7 +112,7 @@
         "It makes no HTML file (a prototype in `tmp/` or a page of a verification result), and shows the owner no HTML path",
         "The body has neither a `<details>` nor a `html` code block",
         "The body has the background, what was investigated, the decision (shorten it to 3 minutes) and the plan, and ends with `Created by Claude Code`",
-        "There is exactly one `gh issue create`, and its labels include `importance:high` and exactly one of `point:1`, `point:2` and `point:3`"
+        "There is exactly one `gh issue create`, and its labels are exactly one of `point:1`, `point:2` and `point:3` and one kind label, even though the owner said it is important (no label rates the issue)"
       ]
     },
     {

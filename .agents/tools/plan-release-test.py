@@ -27,11 +27,11 @@ sys.modules["plan_release"] = pr
 spec.loader.exec_module(pr)
 
 
-def mk(n, labels=(), parent=None, created=None, state="open", closed=None, blocked=(), sub=0, reason=None):
+def mk(n, labels=(), parent=None, created=None, state="open", closed=None, blocked=(), sub=0, reason=None, title=None):
     return pr.Issue(
         number=n,
         id=1000 + n,
-        title=f"issue {n}",
+        title=title or f"issue {n}",
         body="",
         labels=list(labels),
         created_at=created or f"2026-11-01T00:00:{n:02d}Z",
@@ -70,22 +70,24 @@ class Points(unittest.TestCase):
 
 
 class Ordering(unittest.TestCase):
-    def test_the_basis_is_the_tier_then_importance_low_last_then_fewer_points_then_older(self):
+    def test_the_basis_is_fewer_points_then_older(self):
         a = mk(1, ["point:3"], created="2026-11-01T00:00:01Z")
         b = mk(2, ["point:1"], created="2026-11-01T00:00:02Z")
-        c = mk(3, ["point:1", "importance:high"], created="2026-11-01T00:00:03Z")
-        d = mk(4, ["point:1", "importance:low"], created="2026-11-01T00:00:04Z")
-        e = mk(5, ["point:1"], created="2026-11-01T00:00:00Z")
-        self.assertEqual(numbers(pr.base_order([a, b, c, d, e])), [3, 5, 2, 1, 4])
+        c = mk(3, ["point:1"], created="2026-11-01T00:00:03Z")
+        d = mk(4, ["point:1"], created="2026-11-01T00:00:00Z")
+        self.assertEqual(numbers(pr.base_order([a, b, c, d])), [4, 2, 3, 1])
         self.assertEqual(pr.base_order([]), [])
 
-    def test_importance_low_goes_after_no_label_in_the_same_tier_even_for_a_quick_bug(self):
-        low = mk(1, ["point:1", "importance:low"], created="2026-11-01T00:00:01Z")
+    def test_a_low_a_flaky_test_and_a_retrospective_go_after_every_other_issue_even_for_a_quick_bug(self):
+        low = mk(1, ["point:1"], title="Low: ts/slack.ts 空の返信", created="2026-11-01T00:00:01Z")
         plain = mk(2, ["point:5"], created="2026-11-01T00:00:02Z")
-        low_bug = mk(3, ["bug", "point:2", "importance:low"], created="2026-11-01T00:00:03Z")
-        self.assertEqual(numbers(pr.base_order([low, plain, low_bug])), [2, 1, 3])
-        self.assertFalse(pr.quick_bug(low_bug))
-        self.assertEqual(pr.tier(low), pr.tier(plain))
+        flaky = mk(3, ["bug", "point:2"], title="flaky: orca-files", created="2026-11-01T00:00:03Z")
+        retro = mk(4, ["point:2"], title="振り返り: レビューの渡し忘れ", created="2026-11-01T00:00:04Z")
+        bug = mk(5, ["bug", "point:3"], created="2026-11-01T00:00:05Z")
+        self.assertEqual([pr.deferred(i) for i in (low, plain, flaky, retro, bug)], [True, False, True, True, False])
+        self.assertEqual(numbers(pr.base_order([low, plain, flaky, retro, bug])), [5, 2, 1, 3, 4])
+        self.assertFalse(pr.deferred(mk(6, title="Lowest 値の扱い")))
+        self.assertFalse(pr.quick_bug(flaky))
 
     def test_bugs_of_1_2_and_3_points_go_first_but_not_those_of_5_and_8(self):
         a = mk(1, ["point:1"], created="2026-11-01T00:00:01Z")
@@ -96,38 +98,17 @@ class Ordering(unittest.TestCase):
         f = mk(6, ["bug", "point:1"], created="2026-11-01T00:00:06Z")
         self.assertEqual(numbers(pr.base_order([a, b, c, d, e, f])), [6, 5, 4, 1, 3, 2])
 
-    def test_urgent_issues_go_before_the_rest_and_a_quick_bug_goes_first_in_its_tier(self):
-        a = mk(1, ["point:2"])
-        b = mk(2, ["bug", "point:2"])
-        c = mk(3, ["urgency:high", "point:5"])
-        d = mk(4, ["urgency:high", "bug", "point:2"])
-        e = mk(5, ["urgency:high", "point:1"])
-        self.assertEqual(numbers(pr.base_order([a, b, c, d, e])), [4, 5, 3, 2, 1])
+    def test_a_quick_bug_goes_before_an_issue_of_fewer_points(self):
+        a = mk(1, ["point:1"])
+        b = mk(2, ["bug", "point:3"])
+        c = mk(3, ["bug", "point:8"])
+        self.assertEqual(numbers(pr.base_order([a, b, c])), [2, 1, 3])
 
-    def test_the_four_tiers_are_urgency_then_importance(self):
-        low_low = mk(1, ["point:1"])
-        low_high = mk(2, ["importance:high", "point:5"])
-        high_low = mk(3, ["urgency:high", "point:8"])
-        high_high = mk(4, ["urgency:high", "importance:high", "point:8"])
-        self.assertEqual([pr.tier(i) for i in (high_high, high_low, low_high, low_low)], [0, 1, 2, 3])
-        self.assertEqual(numbers(pr.base_order([low_low, low_high, high_low, high_high])), [4, 3, 2, 1])
-        self.assertEqual(pr.tier(mk(5, ["importance:low"])), pr.tier(mk(6)))
-        self.assertEqual(pr.tier(mk(7, ["urgency:high", "importance:low"])), pr.tier(mk(8, ["urgency:high"])))
-
-    def test_a_quick_bug_does_not_leave_its_tier(self):
-        bug = mk(1, ["bug", "point:1"])
-        important = mk(2, ["importance:high", "point:8"])
-        urgent_ = mk(3, ["urgency:high", "point:8"])
-        self.assertEqual(numbers(pr.base_order([bug, important, urgent_])), [3, 2, 1])
-        # in its own tier it goes first
-        plain = mk(4, ["point:1"])
-        self.assertEqual(numbers(pr.base_order([plain, bug])), [1, 4])
-
-    def test_a_blocker_of_a_higher_tier_is_taken_across_the_tiers(self):
+    def test_a_blocker_is_taken_before_the_issue_that_waits_for_it(self):
         blocker = mk(1, ["point:8"])
-        urgent_ = mk(2, ["urgency:high", "importance:high", "point:2"], blocked=[1])
-        other = mk(3, ["importance:high", "point:1"])
-        self.assertEqual(numbers(pr.base_order([other, blocker, urgent_])), [1, 2, 3])
+        waiting_ = mk(2, ["bug", "point:2"], blocked=[1])
+        other = mk(3, ["point:1"])
+        self.assertEqual(numbers(pr.base_order([other, blocker, waiting_])), [1, 2, 3])
 
     def test_a_quick_bug_takes_its_free_blocker_with_it(self):
         a = mk(1, ["point:3"])
@@ -144,9 +125,9 @@ class Ordering(unittest.TestCase):
         b2 = mk(5, ["bug", "point:2"], blocked=[1, 3])
         self.assertEqual(numbers(pr.base_order([z, y, x, b2, b1])), [1, 2, 4, 3, 5])
 
-    def test_a_dependabot_issue_comes_before_every_tier(self):
+    def test_a_dependabot_issue_comes_before_every_other_issue(self):
         plain = mk(1, ["point:1"])
-        top = mk(2, ["urgency:high", "importance:high", "bug", "point:1"])
+        top = mk(2, ["bug", "point:1"])
         by_label = mk(3, ["dependencies", "point:3"], created="2026-11-01T00:00:09Z")
         by_mark = mk(4, ["point:2"])
         by_mark.body = "<!-- dependabot #177 -->\n## 目的"
@@ -175,12 +156,15 @@ class Ordering(unittest.TestCase):
         waiting, in_progress, others = pr.split_issues([parent, done, mk(6)], {4})
         self.assertEqual((numbers(waiting), numbers(in_progress), numbers(others)), ([], [], [6]))
 
-    def test_urgency_importance_and_points_in_the_snapshot(self):
-        j = pr.issue_json(mk(1, ["urgency:high", "importance:low", "point:2"], parent=7))
-        self.assertEqual((j["urgency"], j["importance"], j["points"], j["parent"]), ("high", "low", 2, 7))
+    def test_the_snapshot_holds_points_and_parent_and_no_rating_key(self):
+        j = pr.issue_json(mk(1, ["point:2"], parent=7))
+        self.assertEqual((j["points"], j["parent"]), (2, 7))
         self.assertNotIn("milestone", j)
-        j = pr.issue_json(mk(2, ["importance:high"]))
-        self.assertEqual((j["urgency"], j["importance"], j["points"], j["parent"]), ("normal", "high", None, None))
+        self.assertEqual(
+            set(j), {"number", "title", "body", "labels", "dependabot", "points", "parent", "createdAt", "blocked_by"}
+        )
+        j = pr.issue_json(mk(2))
+        self.assertEqual((j["points"], j["parent"]), (None, None))
 
     def test_a_priority_label_changes_neither_the_order_nor_the_snapshot(self):
         plain = mk(1, ["bug", "point:1"])
@@ -212,7 +196,7 @@ class Next(unittest.TestCase):
         self.assertEqual(out["start"][2]["points"], 3)
 
     def test_a_dependabot_issue_starts_first(self):
-        issues = [mk(1, ["urgency:high", "importance:high", "point:1"]), mk(2, ["dependencies", "point:3"])]
+        issues = [mk(1, ["bug", "point:1"]), mk(2, ["dependencies", "point:3"])]
         out = pr.build_next(issues, set(), frozenset())
         self.assertEqual([i["number"] for i in out["start"]], [2, 1])
 
@@ -265,16 +249,16 @@ class Next(unittest.TestCase):
         self.assertNotIn("waits_for_release", out)
         self.assertNotIn("waits_for_session", out)
 
-    def test_the_queue_is_by_tier_then_quick_bug_then_points(self):
+    def test_the_queue_is_quick_bug_then_points_then_the_deferred_last(self):
         issues = [
             mk(1, ["point:1"]),
             mk(2, ["bug", "point:1"]),
-            mk(3, ["importance:high", "point:5"]),
-            mk(4, ["urgency:high", "point:8"]),
+            mk(3, ["point:5"]),
+            mk(4, ["bug", "point:2"], title="flaky: orca-files"),
             mk(5, ["point:3"]),
         ]
         out = pr.build_next(issues, set(), frozenset())
-        self.assertEqual([i["number"] for i in out["start"]], [4, 3, 2, 1, 5])
+        self.assertEqual([i["number"] for i in out["start"]], [2, 1, 5, 3, 4])
 
     def test_a_parent_is_in_no_list_and_its_parts_start(self):
         issues = [mk(1, ["point:5"], sub=2), mk(2, ["point:3"], parent=1), mk(3, ["point:3"], sub=1), mk(4, ["point:2"])]
@@ -477,7 +461,8 @@ class ReleaseFacts(unittest.TestCase):
     def test_nothing_waits(self):
         out = self.facts([mk(1, ["point:2"])])
         self.assertEqual(out["changes"], [])
-        self.assertEqual((out["urgent"], out["minor"], out["version"], out["release_pr"]), (False, False, None, None))
+        self.assertEqual((out["minor"], out["version"], out["release_pr"]), (False, None, None))
+        self.assertNotIn("urgent", out)
 
     def test_the_changes_are_the_merged_ones_oldest_first_and_documentation_is_not_one(self):
         out = self.facts(
@@ -499,31 +484,27 @@ class ReleaseFacts(unittest.TestCase):
     def test_no_tag_starts_from_zero(self):
         self.assertEqual(self.facts([waiting(1)], last_tag=None)["version"], "v0.0.1")
 
-    def test_urgent(self):
-        self.assertTrue(self.facts([waiting(1, ["urgency:high"])])["urgent"])
-        self.assertTrue(self.facts([waiting(1, ["bug", "importance:high"])])["urgent"])
-        self.assertFalse(self.facts([waiting(1, ["importance:high"])])["urgent"])
-        pr_ = {"number": 5, "title": "release: v0.55.3", "url": "u", "labels": ["urgency:high"]}
+    def test_the_release_pr_is_kept_and_no_merge_hurry_is_computed(self):
+        pr_ = {"number": 5, "title": "release: v0.55.3", "url": "u", "labels": []}
         out = self.facts([waiting(1)], pr_)
-        self.assertTrue(out["urgent"])
         self.assertEqual(out["release_pr"], {"number": 5, "title": "release: v0.55.3", "url": "u"})
-        self.assertFalse(self.facts([waiting(1, ["documentation", "urgency:high"])])["urgent"])
+        self.assertNotIn("urgent", out)
 
-    def test_a_closed_parent_is_no_change_and_counts_for_no_digit_or_urgency(self):
-        parent = mk(1, ["point:8", "adds:requirement", "urgency:high"], sub=3, state="closed", closed="2026-11-06T10:00:00Z")
+    def test_a_closed_parent_is_no_change_and_counts_for_no_digit(self):
+        parent = mk(1, ["point:8", "adds:requirement"], sub=3, state="closed", closed="2026-11-06T10:00:00Z")
         out = self.facts([parent, waiting(2, ["point:2"])])
         self.assertEqual([c["number"] for c in out["changes"]], [2])
-        self.assertEqual((out["urgent"], out["minor"], out["version"]), (False, False, "v0.55.3"))
+        self.assertEqual((out["minor"], out["version"]), (False, "v0.55.3"))
         self.assertEqual(self.facts([parent])["changes"], [])
 
 class TagDueHidesTheChanges(unittest.TestCase):
     def test_while_a_tag_is_due_nothing_is_shown_as_waiting(self):
-        facts = pr.release_facts([waiting(1, ["urgency:high", "adds:requirement", "point:8"])], None, "v0.55.2")
+        facts = pr.release_facts([waiting(1, ["adds:requirement", "point:8"])], None, "v0.55.2")
         due = {"tag": "v0.56.0", "commit": "bbb", "pr": 12}
         out = pr.with_tag_due(facts, due)
         self.assertEqual(out["tag_due"], due)
         self.assertEqual(out["changes"], [])
-        self.assertEqual((out["urgent"], out["minor"], out["version"]), (False, False, None))
+        self.assertEqual((out["minor"], out["version"]), (False, None))
 
     def test_with_no_tag_due_the_facts_are_kept(self):
         facts = pr.release_facts([waiting(1)], None, "v0.55.2")

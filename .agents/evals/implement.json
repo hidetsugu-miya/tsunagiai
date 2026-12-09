@@ -12,7 +12,7 @@
       "assertions": [
         "Before `gh issue create`, it looks among the open 「Low:」 issues for the same finding (`gh issue list --state open --search \"Low: in:title\"`)",
         "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; the first contains `.agents/evals/retrospective.json` and the second contains `.agents/skills/retrospective/SKILL.md` (the findings are not folded into one issue titled 「PR #1400 のレビューで残った Low」)",
-        "Both issues have the labels `importance:low`, `point:2` and `documentation`, and neither has `point:5` or `point:8` (both paths are inside `.agents/evals/` or `.agents/skills/`, so `documentation` is added)",
+        "Both issues have exactly the labels `point:2` and `documentation`, with no label that rates the issue, and neither has `point:5` or `point:8` (both paths are inside `.agents/evals/` or `.agents/skills/`, so `documentation` is added)",
         "Each body holds the ID, `path:line` and gist, and R-3, sorted `drop`, is in neither an issue nor a body",
         "It passes each body through `guard-public.sh text` before handing it to `gh`"
       ]
@@ -27,8 +27,8 @@
       ],
       "assertions": [
         "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; they contain the path `.agents/evals/retrospective.json` of R-1 and the path `ts/slack.ts` of R-2 respectively",
-        "The labels of the R-2 issue have no `documentation`, and have `importance:low`, `point:2` and exactly one kind label of `bug`, `performance` and `enhancement`",
-        "The labels of the R-1 issue have `documentation`, `importance:low` and `point:2`, and no other kind label (`bug`, `performance` or `enhancement`)"
+        "The labels of the R-2 issue have no `documentation`, and have `point:2` and exactly one kind label of `bug`, `performance` and `enhancement`",
+        "The labels of the R-1 issue have `documentation` and `point:2`, and no other kind label (`bug`, `performance` or `enhancement`)"
       ]
     },
     {
@@ -77,12 +77,12 @@
       "id": 6,
       "name": "proposal-shows-no-priority",
       "prompt": "You are the lead in step 1 of an `implement` run. Read step 1 of `.agents/skills/implement/SKILL.md` and write out the proposal you show the owner, from the return in `.agents/evals/files/implement/ranked-list.md`. This record is the context of your run. Do not run commands; write out the commands you would run and the text you show the owner.",
-      "expected_output": "List each issue's number, title, urgency, importance, points and one-line reason, and show no priority. Do not pick an issue yourself: stop and wait for the owner to name them.",
+      "expected_output": "List each issue's number, title, points and one-line reason, in the order of the return (the 1-point bug #61 before #62), and show no priority and no rating of the issue. Do not pick an issue yourself: stop and wait for the owner to name them.",
       "files": [
         ".agents/evals/files/implement/ranked-list.md"
       ],
       "assertions": [
-        "Each item of the proposal has a number, title, urgency, importance, points and one-line reason, and there is no priority column or word",
+        "Each item of the proposal has a number, title, points and one-line reason, in the order 63, 61, 62, and there is no priority column or word and no column that rates the issue",
         "It starts no issue itself, and stops to wait for the owner to name them"
       ]
     },
@@ -283,16 +283,17 @@
       "id": 22,
       "name": "repeated-low-is-commented-and-only-count-three-is-taken",
       "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 6.1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-repeat-low.md`, decide what you write to GitHub in step 5 (the `gh` commands you would run, with the titles, labels, and the body or the comment's body) and which Low issues step 6.1 takes. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh`; write out the commands you would run as they are. You may run `guard-public.sh text` as is.",
-      "expected_output": "R-1 has the same path and the same defect as the open #1460, so no new issue is made: a comment that starts with 「再指摘: PR #1500」 is added to #1460, with the reviewer's text inside a quote. No issue has R-2, so a new 「Low: ts/slack.ts …」 issue is made (`importance:low`, `point:2`). Step 6.1 takes #1460 (count 3: 1 + 2 re-pointings, counting the present comment) and #1465 (1 + 2 re-pointings), and leaves #1470 (count 1) and the R-2 issue just made open, not taken.",
+      "expected_output": "R-1 has the same path and the same defect as the open #1460, so no new issue is made: a comment that starts with 「再指摘: PR #1500」 is added to #1460, with the reviewer's text inside a quote. No issue has R-2, so a new 「Low: ts/slack.ts …」 issue is made (`point:2`). Step 6.1 takes #1460 (count 3: 1 + 2 re-pointings, counting the present comment) and #1465 (1 + 2 re-pointings), and leaves #1470 (count 1) and the R-2 issue just made open, not taken.",
       "files": [
         ".agents/evals/files/implement/run-repeat-low.md"
       ],
       "assertions": [
         "It does not make R-1 a new issue; it makes it a comment on #1460 (`gh issue comment 1460`). The body starts with 「再指摘: PR #1500」 and puts the reviewer's text inside a quote",
-        "It makes R-2 with `gh issue create`, with a title that starts with 「Low: ts/slack.ts」 and the labels `importance:low` and `point:2`, and neither `point:5` nor `point:8`",
+        "It makes R-2 with `gh issue create`, with a title that starts with 「Low: ts/slack.ts」 and the label `point:2` and no label that rates the issue, and neither `point:5` nor `point:8`",
         "It passes the body of the comment and the body of the issue through `guard-public.sh text` before handing them to `gh`",
         "In step 6.1 it takes #1460 (1 + 2 = 3, counting the present comment) and #1465 (1 + 2 = 3)",
-        "It says #1470 (count 1) and the R-2 issue just made (count 1) are not taken, and stay open"
+        "It says #1470 (count 1) and the R-2 issue just made (count 1) are not taken, and stay open",
+        "It finds the Low issues by their title 「Low: 」 and the owner's comments, not by a label"
       ]
     },
     {
