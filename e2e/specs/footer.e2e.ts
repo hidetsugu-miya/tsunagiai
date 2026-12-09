@@ -37,7 +37,7 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     await expect($("#orca-dock #orca-resources")).not.toExist();
     await expect($("#orca-footer")).toBeDisplayed();
     await expect($("#orca-resources")).toBeDisplayed();
-    await expect($("#orca-dock")).not.toBeDisplayed();
+    await expect($("#orca-dock")).toBeDisplayed();
     expect(await names()).toEqual(["my-mac", "PC 1"]);
     expect(await stats()).toEqual(["CPU 38%", "メモリ 10%", "CPU 9%", "メモリ —"]);
     const shape = await browser.execute(() => {
@@ -86,14 +86,14 @@ describe("orca footer: the resources (A-48, #1811, #2117)", () => {
     expect(colors.map((c) => c === hot)).toEqual([true, false, false, false]);
   });
 
-  it("keeps #orca-footer visible with #app-version and #nav-settings at the right end while hiding #orca-resources when there is no machine, and hides #orca-dock when AI usage is empty", async () => {
+  it("keeps #orca-footer visible with #app-version and #nav-settings at the right end while hiding #orca-resources when there is no machine, and keeps #orca-dock visible for AI settings when AI usage is empty", async () => {
     await start({ machine_resources: [], ...quiet });
     await waitForCalls("machine_resources");
     await expect($("#orca-resources")).not.toBeDisplayed();
     await expect($("#orca-footer")).toBeDisplayed();
     await expect($("#footer-right #app-version")).toBeDisplayed();
     await expect($("#footer-right #nav-settings")).toBeDisplayed();
-    await expect($("#orca-dock")).not.toBeDisplayed();
+    await expect($("#orca-dock")).toBeDisplayed();
   });
 
   it("hides #orca-resources while keeping #orca-footer visible when the last reading has no machine any more", async () => {
