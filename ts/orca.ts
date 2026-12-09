@@ -414,6 +414,10 @@ function activeGroupProjects(): { key: string; environment: string | null }[] {
 
 const inActiveGroup = (key: string, environment: string | null) => activeGroupProjects().some((m) => m.key === key && m.environment === environment);
 
+// Not only the selected project's group: a group tab in the other pane (p2) shows its terminals too, and a terminal is shown in one place at a time.
+const inShownGroup = (key: string, environment: string | null) =>
+  inActiveGroup(key, environment) || visibleGroupPanes.some((vp) => vp.groupTab !== null && projectsOfGroupTab(vp.groupTab).some((m) => m.key === key && m.environment === environment));
+
 function activeAway(ids: string[]): string[] {
   const members = activeGroupProjects();
   if (members.length === 0) return [];
@@ -726,8 +730,8 @@ function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; 
   const { tab: t } = item;
   const key = t.projectKey;
   const items: MenuItem[] = [];
-  // A terminal is shown in one place at a time: the selected project's is in the work pane, and a session with no terminal has none to show.
-  const canPeek = !inActiveGroup(key, t.environment) && (tabsOf(key, t.environment).find((x) => x.id === t.id)?.handle ?? null) !== null;
+  // A terminal is shown in one place at a time: the one of a project in a pane of the work area is there, and a session with no terminal has none to show.
+  const canPeek = !inShownGroup(key, t.environment) && (tabsOf(key, t.environment).find((x) => x.id === t.id)?.handle ?? null) !== null;
   if (canPeek) {
     items.push({
       label: "プレビューで覗く",
@@ -2044,7 +2048,7 @@ function syncPeek() {
   const at = peeking();
   if (at === null) return;
   const place = projectPlace(at.project);
-  const t = listOpen && !inActiveGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
+  const t = listOpen && !inShownGroup(at.project, place) ? tabsOf(at.project, place).find((x) => x.id === at.tab) : undefined;
   // A session in a window of its own (A-46) has its terminal there, and a terminal is shown in one place at a time.
   if (t === undefined || t.handle === null || isAway(t.id)) return closePeek();
   const name = mix.projects.find((p) => p.key === at.project)?.name ?? "";

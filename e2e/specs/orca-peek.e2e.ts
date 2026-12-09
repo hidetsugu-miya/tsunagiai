@@ -1,4 +1,4 @@
-import { callsOf, mock, orcaRow, orcaWorktree, sendStream, sendTerm, textsOf, timers, waitForCalls } from "../support";
+import { callsOf, mock, onceId, orcaRow, orcaWorktree, sendStream, sendTerm, textsOf, timers, waitForCalls, waitForCount } from "../support";
 import { claudeTab, openOrca, orcaOverview, sample, selectedTab, selectProject, streamList, worktrees } from "../orca-support";
 
 const studioOnly = { target: "Studio", environments: ["Studio"] };
@@ -115,6 +115,30 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await browser.keys("Escape");
     await expect($("#orca-peek")).not.toBeDisplayed();
     expect(await browser.execute(() => document.querySelectorAll("#orca-peek-term .orca-term-box").length)).toBe(0);
+  });
+
+  it("omits プレビューで覗く on a session of a project that the right split pane shows, and keeps it for a project that no pane shows", async () => {
+    await openOrca(orcaOverview(sample(), trees()));
+    await mock("orca_terminal_read", ["$"]);
+    await selectProject("example-app");
+    await selectProject("example-api");
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector('#orca-ptabs .orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    }, onceId());
+    await pickItem("右に分割");
+    await waitForCount(".orca-gpane", 2);
+    await selectProject("example-app");
+    await expect(projectTabOf("example-app")).toHaveAttribute("aria-selected", "true");
+    await openList("example-api");
+    await openList("example-lib");
+    expect(await rightClick("example-api")).toBe(true);
+    expect(await textsOf('.menu[role="menu"] button')).not.toContain("プレビューで覗く");
+    await browser.keys("Escape");
+    expect(await rightClick("example-lib")).toBe(true);
+    expect(await textsOf('.menu[role="menu"] button')).toContain("プレビューで覗く");
+    await browser.keys("Escape");
+    await expect($("#orca-peek")).not.toBeDisplayed();
   });
 
   it("closes with Escape, keeps the work pane and its terminal as they were, and stops reading the terminal of the modal", async () => {
