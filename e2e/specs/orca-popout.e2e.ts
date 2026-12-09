@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1234,13 +1234,13 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await count("#left-nav")).toBe(0);
       expect(await count("#cal-bar-claude")).toBe(0);
       expect(await count("#cal-claude")).toBe(0);
-      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
       await expect($("#cal-allday .cal-chip")).toHaveText("Holiday");
     });
 
     it("lists the calendars at the left of the week, and reads the next week when the arrow is pressed", async () => {
       await openWindow(feat, fixtures());
-      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
       await waitForCount("#cal-side-feed .cal-side-item", 2);
       await $("#cal-next").click();
       const calls = (await waitForCalls("calendar_week", 2)) as { date: string }[];
@@ -1249,7 +1249,7 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("opens the detail of an event beside it", async () => {
       await openWindow(feat, fixtures());
-      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
       await $('//button[contains(@class, "cal-event")][contains(., "Team sync")]').click();
       await expect($(".cal-pop h2")).toHaveText("Team sync");
       await expect($(".cal-pop .cal-pop-when")).toHaveText("11月2日（月）10:00 - 11:00");
@@ -1257,14 +1257,14 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("opens the form of a new event when an empty place of a day is pressed", async () => {
       await openWindow(feat, fixtures());
-      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
       await $("#cal-allday .cal-cell").click();
       await expect($(".cal-pop.cal-create")).toBeDisplayed();
     });
 
     it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
       await openWindow(feat, fixtures());
-      await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
@@ -1294,7 +1294,7 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await count("#st-claude")).toBe(0);
       expect(await count("#reply-chat")).toBe(0);
       await waitForCount("#slack-feed .feed-row", 2);
-      await waitForCount('#slack-side [data-key^="T1/"]', 2);
+      await waitForCount('#slack-side .slack-side-btn[data-key^="T1/"]', 2);
     });
 
     it("opens the thread of a pressed row in place of the list, and shows the list again with the back button", async () => {
@@ -1311,7 +1311,7 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("shows the history of a channel that is pressed in the side menu", async () => {
       await openWindow(feat, fixtures());
-      await waitForCount('#slack-side [data-key^="T1/"]', 2);
+      await waitForCount('#slack-side .slack-side-btn[data-key^="T1/"]', 2);
       const history = await mock("slack_channel_history", []);
       await $('#slack-side [data-key="T1/C0123ABCD"]').click();
       expect(await waitForCalls(history)).toHaveLength(1);

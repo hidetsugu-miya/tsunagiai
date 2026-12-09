@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { askScreen, callsOf, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, slackLoad, slackTs, textsOf, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -5272,6 +5272,23 @@ describe("orca: the groups of the projects (A-58)", () => {
         await waitForCount(`.orca-ptab[data-feature="${feature}"]`, 0);
       });
     }
+
+    it("reads the Slack list in the main window only from Rust's cache while the Slack tab is in a window of its own (S-5, #2304)", async () => {
+      const list = timeline([timelineMessage(slackTs(5, 1), "Alice Example", "dev", "Please review the deploy notes.")], { refreshSecs: 1 });
+      await openOrca(all(), { project_groups: GROUPS, slack_load: slackLoad, slack_timeline: list });
+      await open("example-app");
+      await $("#nav-slack").click();
+      await expect($('.orca-ptab[data-feature="slack"]')).toExist();
+      const opened = await mock("orca_popout_open", "tab-1");
+      await rightClickTab('.orca-ptab[data-feature="slack"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("別ウィンドウで開く");
+      await waitForCalls(opened, 1);
+      await waitForCount('.orca-ptab[data-feature="slack"]', 0);
+      const before = (await callsOf("slack_timeline")).length;
+      await waitForCalls("slack_timeline", before + 2);
+      for (const call of (await callsOf("slack_timeline")).slice(before)) expect(call).toEqual({ cached: true });
+    });
 
     it("asks before the database feature tab leaves its pane while a records tab holds a change, keeps the tab on キャンセル and pops it out on 捨てる (#2304, D-10)", async () => {
       const page = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], {
