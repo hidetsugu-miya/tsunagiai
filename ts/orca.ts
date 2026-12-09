@@ -3029,7 +3029,15 @@ function dropTabToGroupBar(gpaneId: string, tabId: string, x: number, y: number)
 
 function openProjectMenu(anchor: Element) {
   const rows = projectRows();
-  const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)].map((p) => ({ key: p.key, name: p.name, path: projectPathOf(placeOf(p), p.key), environment: placeOf(p), group: groupOfProject(placeOf(p), p.key), label: labelNode(placeOf(p), p.key) }));
+  const projects = [...rows.filter((p) => !isNotRunning(p)), ...rows.filter(isNotRunning)].map((p) => ({
+    key: p.key,
+    name: p.name,
+    path: projectPathOf(placeOf(p), p.key),
+    environment: placeOf(p),
+    group: groupOfProject(placeOf(p), p.key),
+    label: labelNode(placeOf(p), p.key),
+    open: openProjects.some((o) => sameProject(o, p.key, placeOf(p))),
+  }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
   openProjectPicker(anchor, projects, (picked, groupName, popout) => void openPickedProjects(picked, groupName, anchor, popout), {
     multiple: true,

@@ -3158,6 +3158,29 @@ describe("orca: project tabs (A-57)", () => {
     await expect(selectedProjectTab()).toHaveText("example-app");
   });
 
+  it("marks a project that is open with 「開いている」 in the picker, and no other project (#2255)", async () => {
+    await openOrca(orcaOverview([sample()[0], sample()[1]], worktrees()));
+    await pickProject("example-app");
+    await pressPlusOfTabs();
+    await expect($(PICKER)).toBeDisplayed();
+    await $(`${PICKER} input`).setValue("example");
+    const marks = async () =>
+      browser.execute((picker) => [...document.querySelectorAll<HTMLElement>(`${picker} .orca-project`)].map((row) => [row.querySelector(".orca-project-name")!.textContent, row.querySelector(".picker-open-mark")?.textContent ?? null]).sort(), PICKER);
+    expect(await marks()).toEqual([
+      ["example-api", null],
+      ["example-app", "開いている"],
+    ]);
+    await pressRow("example-api");
+    await $(`${PICKER} .picker-open`).click();
+    await expect($(PICKER)).not.toExist();
+    await pressPlusOfTabs();
+    await $(`${PICKER} input`).setValue("example");
+    expect(await marks()).toEqual([
+      ["example-api", "開いている"],
+      ["example-app", "開いている"],
+    ]);
+  });
+
   it("draws the picker as a modal in the middle of the window over a dimmed screen, with no row for an empty field and its place fixed while a text is typed (A-57)", async () => {
     await openOrca();
     await pickProject("example-app");
