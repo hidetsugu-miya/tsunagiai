@@ -493,6 +493,8 @@ pub fn run() {
             orca_browse::orca_browse_dir,
             machine_stats::machine_resources,
             ai_usage::ai_usage_all,
+            ai_usage::ai_usage_settings,
+            ai_usage::ai_usage_settings_set,
             ai_usage::ai_usage_launchd_list,
             ai_usage::ai_usage_launchd_set,
             orca_pairing::orca_pairing_status,

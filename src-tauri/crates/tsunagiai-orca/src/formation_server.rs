@@ -492,8 +492,11 @@ fn map_html_read_error(error: String) -> String {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AiUsageLaunchdSetParams {
     enabled: bool,
+    #[serde(default)]
+    interval_secs: Option<u32>,
 }
 
 struct Reply {
@@ -559,7 +562,13 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
             else {
                 return bad_params();
             };
-            match crate::ai_usage::set_launchd(params.enabled) {
+            let interval = params
+                .interval_secs
+                .unwrap_or(crate::ai_usage::START_INTERVAL_SECS);
+            if !crate::ai_usage::is_valid_fetch_interval(interval) {
+                return bad_params();
+            }
+            match crate::ai_usage::set_launchd_with_interval(params.enabled, interval) {
                 Ok(enabled) => Reply::ok(json!({"enabled": enabled})),
                 Err(e) => Reply::error(&e),
             }
@@ -1157,10 +1166,16 @@ impl Client {
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
-    pub async fn ai_usage_launchd_set(&mut self, enabled: bool) -> Result<bool, String> {
-        let result = self
-            .call("ai_usage.launchd_set", json!({"enabled": enabled}))
-            .await?;
+    pub async fn ai_usage_launchd_set(
+        &mut self,
+        enabled: bool,
+        interval_secs: Option<u32>,
+    ) -> Result<bool, String> {
+        let params = match interval_secs {
+            Some(secs) => json!({"enabled": enabled, "intervalSecs": secs}),
+            None => json!({"enabled": enabled}),
+        };
+        let result = self.call("ai_usage.launchd_set", params).await?;
         result["enabled"]
             .as_bool()
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
