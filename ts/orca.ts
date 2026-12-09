@@ -25,7 +25,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, DELETE_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
 import { closeJiraTab, hasJiraDraft, initJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
@@ -46,7 +46,7 @@ import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown,
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
-import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupTab, type GroupTabProject, openGroupEdit } from "./orca-project-tabs.js";
+import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
@@ -824,13 +824,25 @@ async function addPickedProjectToGroup(group: GroupOf | null, tab: GroupTab | un
   selectProject(picked.key);
 }
 
+function editBoxGroup(anchor: HTMLElement, id: string, group: GroupOf | null, tab: GroupTab | undefined, name: string) {
+  const target: GroupEditTab & Pick<GroupTab, "groupName" | "projects"> = tab ?? { id, groupName: group?.name ?? null, name, color: group?.color ?? null, projects: [] };
+  openGroupEdit(target, anchor, async (t, nextName, nextColor) => {
+    await saveGroupEdit(t, nextName, nextColor);
+    if (isGroupAway(id)) {
+      retitleGroupPopout(id, nextName.trim(), nextColor);
+      syncPopouts(lookPopout);
+    }
+  });
+}
+
 function activeNodes(sessions: Active[], now: number): HTMLElement[] {
-  if (sessions.length === 0) return [emptyNode("作業中のセッションがありません")];
+  const emptyGroups = projectGroups().filter((g) => g.projects.length === 0);
+  if (sessions.length === 0 && emptyGroups.length === 0) return [emptyNode("作業中のセッションがありません")];
   const list = tag("div", "orca-actives");
   const sorted = [...sessions].sort((a, b) => activeAt(b) - activeAt(a));
   const tabs = groupTabs();
   const order = new Map(tabs.map((t, i) => [t.id, i]));
-  const boxes = new Map<string, { id: string; group: GroupOf | null; tab: GroupTab | undefined; name: string; items: Active[] }>();
+  const boxes = new Map<string, { id: string; group: GroupOf | null; tab: GroupTab | undefined; name: string; items: Active[]; empty: boolean }>();
   const solo: Active[] = [];
   for (const item of sorted) {
     const { environment, projectKey } = item.tab;
@@ -841,15 +853,22 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
       continue;
     }
     const tab = tabs.find((t) => t.id === id);
-    (boxes.get(id) ?? boxes.set(id, { id, group, tab, name: group?.name ?? tab!.name, items: [] }).get(id)!).items.push(item);
+    (boxes.get(id) ?? boxes.set(id, { id, group, tab, name: group?.name ?? tab!.name, items: [], empty: false }).get(id)!).items.push(item);
+  }
+  for (const g of emptyGroups) {
+    const id = `group:${g.name}`;
+    if (boxes.has(id)) continue;
+    const group: GroupOf = { name: g.name, color: groupColorOf(g.color), path: "" };
+    boxes.set(id, { id, group, tab: undefined, name: g.name, items: [], empty: true });
   }
   if (boxes.size === 0) {
     list.append(...solo.map((item) => activeNode(item, now)));
     return [list];
   }
   const place = (id: string) => order.get(id) ?? tabs.length;
-  for (const { id, group, tab, name, items } of [...boxes.values()].sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))) {
+  for (const { id, group, tab, name, items, empty } of [...boxes.values()].sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))) {
     const box = tag("div", group === null ? "orca-active-tab" : "orca-active-group");
+    box.dataset.groupBox = id;
     const folded = foldedBoxes.has(id);
     box.classList.toggle("folded", folded);
     box.classList.toggle("has-selected", folded && items.some(isSelectedActive));
@@ -896,15 +915,39 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
         e.preventDefault();
         openGroupTabMenu(tab, head, rightTabIds.includes(tab.id) ? "p2" : "p1");
       };
+    } else if (group !== null) {
+      head.oncontextmenu = (e) => {
+        e.preventDefault();
+        const menuItems: MenuItem[] = [{ label: "グループを編集", color: "var(--accent)", icon: EDIT_SVG, current: false, pick: () => editBoxGroup(head, id, group, tab, name) }];
+        if (empty) {
+          menuItems.push({
+            label: "グループを削除",
+            color: "",
+            icon: DELETE_SVG,
+            current: false,
+            danger: true,
+            divider: true,
+            pick: () => {
+              deleteProjectGroup(group.name).catch((err) => showFailure("orca", err));
+            },
+          });
+        }
+        openMenu(head, menuItems);
+      };
     }
     const headRow = tag("div", "orca-active-group-row");
+    const editBtn = tag("button", "icon-btn orca-active-group-edit");
+    editBtn.type = "button";
+    editBtn.setAttribute("aria-label", `${name} を編集`);
+    editBtn.innerHTML = EDIT_SVG;
+    editBtn.onclick = () => editBoxGroup(editBtn, id, group, tab, name);
     const addBtn = tag("button", "icon-btn orca-active-group-add");
     addBtn.type = "button";
     addBtn.setAttribute("aria-label", `${name} にプロジェクトを追加`);
     addBtn.setAttribute("aria-haspopup", "menu");
     addBtn.innerHTML = PLUS_SVG;
     addBtn.onclick = () => openAddToGroupPicker(addBtn, group, tab);
-    headRow.append(head, addBtn);
+    headRow.append(head, editBtn, addBtn);
     box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now, true))));
     list.append(box);
   }
@@ -1015,7 +1058,10 @@ function drawFeed() {
   const sessions = activeSessions();
   if (listShown()) ensureGroups(sessions);
   const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort(), [...foldedCards].sort()]);
+  const emptyGroups = projectGroups()
+    .filter((g) => g.projects.length === 0)
+    .map((g) => [g.name, g.color]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), emptyGroups, awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort(), [...foldedCards].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
@@ -1033,6 +1079,7 @@ function drawFeed() {
   }
   if (focused) $("orca-list").querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   if (selected !== null && field?.isConnected) field.setSelectionRange(selected.start, selected.end, selected.direction ?? undefined);
+  syncGroupEdit();
 }
 
 const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
@@ -1211,7 +1258,7 @@ function featureTabOf(kind: FeatureTabKind): GroupTab {
 
 function allUnifiedTabs(): GroupTab[] {
   const devTabs = groupTabs();
-  const featTabs = openFeatureTabs.map(featureTabOf);
+  const featTabs = openFeatureTabs.filter((k) => !isAway(featureTabId(k))).map(featureTabOf);
   const byId = new Map<string, GroupTab>();
   for (const t of devTabs) byId.set(t.id, t);
   for (const t of featTabs) byId.set(t.id, t);
@@ -1348,6 +1395,10 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
   }
   const kind: FeatureTabKind = screen === "new-mail" ? "mail" : screen;
   const id = featureTabId(kind);
+  if (isAway(id)) {
+    focusPopout(id);
+    return;
+  }
   if (!openFeatureTabs.includes(kind)) openFeatureTabs.push(kind);
   if (!unifiedTabOrder.includes(id)) unifiedTabOrder.push(id);
   if (rightTabIds.includes(id)) {
@@ -2021,7 +2072,7 @@ function drawScreen() {
   drawNotice(listShown());
   drawFeed();
   if (!listShown()) {
-    closeGroupEdit();
+    closeGroupEdit(true);
     if (groupTreeReady && currentScreen() !== "settings") drawGroupPanes(allUnifiedTabs());
     return pauseLsp();
   }
@@ -2738,6 +2789,7 @@ function renameGroupTabId(oldId: string, newId: string) {
   unifiedTabOrder = unifiedTabOrder.map((id) => (id === oldId ? newId : id));
   if (rightSelectedId === oldId) rightSelectedId = newId;
   if (leftSelectedId === oldId) leftSelectedId = newId;
+  if (foldedBoxes.delete(oldId)) foldedBoxes.add(newId);
 }
 
 async function saveGroupEdit(tab: Pick<GroupTab, "groupName" | "projects">, name: string, color: string) {
@@ -2857,6 +2909,7 @@ function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneI
   if (tab.feature !== undefined) {
     const items: MenuItem[] = [];
     if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
+    if (isPopoutFeature(tab.feature)) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutFeatureTab(tab.feature!)));
     items.push(item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)));
     openMenu(anchor, items);
     return;
@@ -3322,6 +3375,7 @@ function popoutTab(t: Tab, project: string): PopoutTab | null {
 
 // The tab of a window as the list has it now: its terminal is the one that stays when its id changes (a plain terminal where Claude starts). null when the list no longer has it; undefined when the list of its place cannot say.
 function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
+  if (entry.content.kind === "feature") return entry;
   if (entry.content.kind === "group") {
     const { groupId, groupName, projects, color: wasColor } = entry.content;
     const envs = new Set(projects.map((p) => p.environment));
@@ -3444,6 +3498,42 @@ async function popOutGroupTab(gt: GroupTab, at: PopoutPosition | null = null) {
   drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen(wasVisible);
   draw();
+}
+
+function featurePopoutTab(kind: FeatureTabKind): PopoutTab {
+  return {
+    tab: featureTabId(kind),
+    project: "__feature__",
+    title: FEATURE_TAB_NAMES[kind],
+    status: "done",
+    label: "",
+    environment: null,
+    files: null,
+    content: { kind: "feature", feature: kind },
+  };
+}
+
+async function popOutFeatureTab(kind: FeatureTabKind, at: PopoutPosition | null = null) {
+  const entry = featurePopoutTab(kind);
+  if (focusPopout(entry.tab)) return;
+  const id = entry.tab;
+  const wasVisible = visibleFeatureSnapshot();
+  const shown = allUnifiedTabs();
+  const gt = shown.find((t) => t.id === id);
+  const wasInRight = rightTabIds.includes(id);
+  const wasSelectedInPane = wasInRight ? rightSelectedId === id : leftSelectedId === id;
+  openFeatureTabs = openFeatureTabs.filter((k) => k !== kind);
+  if (wasInRight) rightTabIds = rightTabIds.filter((x) => x !== id);
+  if (gt !== undefined && wasSelectedInPane) selectBesideGroupTab(gt, shown, wasInRight);
+  await popOut(entry, at);
+  drawGroupPanes(allUnifiedTabs());
+  syncFocusedScreen(wasVisible);
+  draw();
+}
+
+function returnFeatureTab(entry: PopoutTab) {
+  if (entry.content.kind !== "feature") return;
+  setScreen(entry.content.feature);
 }
 
 function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[], inRight = false) {
@@ -3784,7 +3874,10 @@ export function syncAppListToggle() {
 function toggleList() {
   const focused = document.activeElement?.classList.contains("list-toggle") ?? false;
   listOpen = !listOpen;
-  if (!listOpen) closeUsagePopup();
+  if (!listOpen) {
+    closeUsagePopup();
+    closeGroupEdit();
+  }
   $("orca-list").hidden = !listOpen;
   $("orca-split").hidden = !listOpen;
   document.body.classList.toggle("list-closed", !listOpen);
@@ -3832,6 +3925,7 @@ export function initOrca() {
     reopen: reopenFile,
     returnGroup: returnGroupTab,
     endGroup: endGroupWindow,
+    returnFeature: returnFeatureTab,
     definition: askPopoutDefinition,
     place: openPopoutPlace,
     openFile: openPopoutFile,
@@ -3991,6 +4085,12 @@ export function initOrca() {
   drawListToggle(toggle, listOpen);
   $("orca-header").prepend(toggle);
   $("app-list-toggle").onclick = toggleList;
+  const groupAdd = $("orca-group-add");
+  groupAdd.onclick = () => {
+    openGroupCreate(groupAdd, async (name, color) => {
+      await createProjectGroup(name, color, []);
+    });
+  };
   syncAppListToggle();
   initGroupTree($("orca-gpanes"), {
     select: selectGroupTab,
@@ -4009,8 +4109,13 @@ export function initOrca() {
     reorder: reorderGroupTab,
     splitRight: splitRightGroupTab,
     popoutAt: (id, at) => {
-      const gt = groupTabs().find((t) => t.id === id);
-      if (gt !== undefined) void popOutGroupTab(gt, at);
+      const gt = allUnifiedTabs().find((t) => t.id === id);
+      if (gt === undefined) return;
+      if (gt.feature !== undefined) {
+        if (isPopoutFeature(gt.feature)) void popOutFeatureTab(gt.feature, at);
+        return;
+      }
+      void popOutGroupTab(gt, at);
     },
   });
   groupTreeReady = true;

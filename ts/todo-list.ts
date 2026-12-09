@@ -28,7 +28,7 @@ function openView(view: string) {
     renderTodo();
   };
   // The list is in the Todo side pane, and may also be called after creating a project.
-  if (currentScreen() === "todo") open();
+  if (!document.getElementById("nav-todo") || currentScreen() === "todo") open();
   else setScreen("todo", undefined, open);
 }
 
@@ -211,6 +211,7 @@ function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
 }
 
 export function renderProjects() {
+  if (!$("todo-projects")) return;
   const todo = todoState.todo!;
   const inbox = inboxOf();
   const counts = new Map<string, number>();

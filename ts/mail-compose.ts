@@ -6,9 +6,10 @@ import { initMailClaude, setMailKey } from "./mail-claude.js";
 import { addDraftSide, clearUndo, type DraftSide, refreshUndo } from "./mail-draft.js";
 import { mailAttachments } from "./mail-attach.js";
 import { recipientRows } from "./mail-recipients.js";
-import { setScreen, showNewMailScreen } from "./nav.js";
+import { currentScreen, setScreen, showNewMailScreen } from "./nav.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
+import { show } from "./view.js";
 
 const recipients = recipientRows("new-mail");
 let attachments: ReturnType<typeof mailAttachments>;
@@ -58,10 +59,14 @@ async function openCompose() {
   $("new-mail-to-input").focus();
 }
 
-function leave() {
+function clearCompose() {
   openCount++;
   attachments.clear();
   clearUndo(side);
+}
+
+function leave() {
+  clearCompose();
   setScreen("mail");
 }
 
@@ -88,7 +93,13 @@ async function send() {
     // The text stays when the account must log in again.
     if (done === null) return applySync(sender, { kind: "needsLogin" });
     toast("送信しました");
-    if (seq === openCount && !$("mail-screen").hidden && !$("new-mail").hidden) leave();
+    if (seq === openCount && !$("mail-screen").hidden && !$("new-mail").hidden) {
+      if (currentScreen() === "new-mail") leave();
+      else {
+        clearCompose();
+        show("list");
+      }
+    }
   } catch (e) {
     showFailure("mail-compose", e);
   } finally {

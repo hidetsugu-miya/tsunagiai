@@ -14,13 +14,15 @@ import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { pauseLsp } from "./orca-lsp.js";
+import { focusPopout } from "./orca-popout.js";
+import { featureTabId } from "./orca-project-tabs.js";
 import { closeLabelEdit } from "./project-labels.js";
 import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
 import { hideThreadClaude, syncThreadClaude } from "./slack-thread.js";
-import { syncMailClaude } from "./mail-claude.js";
+import { hideMailClaude, syncMailClaude } from "./mail-claude.js";
 import { clearTodoNotices, loadTodo, renderTodo } from "./todo.js";
 import { fetchOpenComments } from "./todo-comments.js";
 import { hidePromptClaude } from "./todo-prompt.js";
@@ -74,7 +76,9 @@ export function restoreFeatureView(kind: "mail" | "calendar" | "todo" | "slack" 
 }
 
 export function cleanupFeature(kind: "mail" | "calendar" | "todo" | "slack" | "database") {
-  if (kind === "calendar") {
+  if (kind === "mail") {
+    hideMailClaude();
+  } else if (kind === "calendar") {
     closeDetail();
     closeCreate();
     hideCalendarClaude();
@@ -105,6 +109,7 @@ export function focusScreen(name: Screen) {
 }
 
 export function setScreen(name: Screen, tab?: SettingsTab, onDone?: () => void, preserveSubView = false) {
+  if (name !== "orca" && name !== "settings" && focusPopout(featureTabId(name))) return;
   // The changes that the records tab gathered and did not send go when the database screen is actually hidden, so it asks first (D-10).
   const callerGuarded = name === "orca" && onDone !== undefined;
   const dbStaysVisible = name !== "settings" && isDatabaseMounted(name);

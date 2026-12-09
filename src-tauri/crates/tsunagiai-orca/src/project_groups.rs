@@ -288,10 +288,14 @@ fn auto_color(groups: &[ProjectGroup]) -> &'static str {
 }
 
 fn take_out(groups: &mut Vec<ProjectGroup>, project: &GroupProject, except: &str) {
-    for g in groups.iter_mut().filter(|g| g.name != except) {
+    groups.retain_mut(|g| {
+        if g.name == except {
+            return true;
+        }
+        let before = g.projects.len();
         g.projects.retain(|p| p != project);
-    }
-    groups.retain(|g| !g.projects.is_empty());
+        g.projects.len() == before || !g.projects.is_empty()
+    });
 }
 
 fn missing(name: &str) -> String {
@@ -407,7 +411,9 @@ fn apply(groups: &mut Vec<ProjectGroup>, caller: Caller, op: &GroupOp) -> Result
                         .retain(|p| p.environment.as_deref() != Some(pc)),
                 },
             }
-            next.retain(|g| !g.projects.is_empty());
+            if next[at].projects.is_empty() {
+                next.remove(at);
+            }
         }
     }
     if next == *groups {
@@ -523,9 +529,6 @@ fn create_group(
     if let Some(color) = color {
         check_color(color)?;
     }
-    if projects.is_empty() {
-        return Err("プロジェクトを 1 つ以上指定してください".to_owned());
-    }
     if projects.len() > MAX_PROJECTS {
         return Err(format!("プロジェクトは {MAX_PROJECTS} 件までです"));
     }
@@ -606,7 +609,9 @@ fn remove_project_from_group(
                 "グループ「{name}」にそのプロジェクトは入っていません"
             ));
         }
-        next.retain(|g| !g.projects.is_empty());
+        if next[at].projects.is_empty() {
+            next.remove(at);
+        }
         *groups = next;
         Ok(true)
     })
@@ -1347,12 +1352,91 @@ mod tests {
             create_group(&dir, "second", None, vec![project(None, "/w/c")]).unwrap_err(),
             "グループ名「second」はすでに使われています"
         );
-        assert_eq!(
-            create_group(&dir, "empty", None, vec![]).unwrap_err(),
-            "プロジェクトを 1 つ以上指定してください"
-        );
+        assert!(create_group(&dir, " ", None, vec![]).is_err());
         assert!(create_group(&dir, "bad", None, vec![project(None, "rel")]).is_err());
         assert!(create_group(&dir, "bad", Some("pink"), vec![project(None, "/w/c")]).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ui_empty_group_lifecycle_and_isolation_from_other_ops_and_pc() {
+        let dir = temp_dir("ui-empty-group");
+
+        // Create empty groups with auto and explicit colors.
+        let (groups, changed) = create_group(&dir, " backlog ", None, vec![]).unwrap();
+        assert!(changed);
+        assert_eq!(groups, vec![group("backlog", "blue", vec![])]);
+
+        let (groups, changed) = create_group(&dir, "ideas", Some("teal"), vec![]).unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![
+                group("backlog", "blue", vec![]),
+                group("ideas", "teal", vec![]),
+            ]
+        );
+
+        // Rename and recolor an empty group.
+        let (groups, changed) = update_group(&dir, "backlog", "planned", "orange").unwrap();
+        assert!(changed);
+        assert_eq!(groups[0], group("planned", "orange", vec![]));
+
+        // A saved environment's PC does not see empty groups and cannot take their names.
+        assert_eq!(list(&dir, Caller::Pc("pc")), vec![]);
+        assert_eq!(
+            run(&dir, Caller::Pc("pc"), &add("planned", "/srv/x")).unwrap_err(),
+            "グループ名「planned」は使えません"
+        );
+
+        // Operations on other groups must not drop existing empty groups.
+        create_group(&dir, "one", Some("green"), vec![project(None, "/w/a")]).unwrap();
+        create_group(&dir, "two", Some("red"), vec![project(None, "/w/a")]).unwrap();
+        fn names(gs: &[ProjectGroup]) -> Vec<&str> {
+            gs.iter().map(|g| g.name.as_str()).collect()
+        }
+        assert_eq!(
+            names(&groups_of(&dir).unwrap()),
+            ["planned", "ideas", "two"]
+        );
+
+        run(&dir, HERE, &set("three", &["/w/a"], Some("purple"))).unwrap();
+        assert_eq!(
+            names(&groups_of(&dir).unwrap()),
+            ["planned", "ideas", "three"]
+        );
+
+        run(&dir, HERE, &add("four", "/w/a")).unwrap();
+        assert_eq!(
+            names(&groups_of(&dir).unwrap()),
+            ["planned", "ideas", "four"]
+        );
+
+        remove_project_from_group(&dir, "four", project(None, "/w/a")).unwrap();
+        assert_eq!(names(&groups_of(&dir).unwrap()), ["planned", "ideas"]);
+
+        run(&dir, HERE, &add("temp", "/w/b")).unwrap();
+        run(&dir, HERE, &remove("temp", Some("/w/b"))).unwrap();
+        assert_eq!(names(&groups_of(&dir).unwrap()), ["planned", "ideas"]);
+
+        // Add a project to an empty group.
+        let (groups, changed) =
+            add_project_to_group(&dir, "planned", project(None, "/w/p")).unwrap();
+        assert!(changed);
+        assert_eq!(
+            groups,
+            vec![
+                group("planned", "orange", vec![project(None, "/w/p")]),
+                group("ideas", "teal", vec![]),
+            ]
+        );
+
+        // Delete an empty group while keeping other groups.
+        let left = delete_group(&dir, "ideas").unwrap();
+        assert_eq!(
+            left,
+            vec![group("planned", "orange", vec![project(None, "/w/p")])]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

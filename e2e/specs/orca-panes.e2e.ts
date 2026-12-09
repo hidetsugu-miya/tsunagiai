@@ -4079,6 +4079,98 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await waitForCalls(closed)).toEqual([{ handle: "term_example-api", environment: null }]);
   });
 
+  it("creates an empty group from the development header +, shows it in the sidebar, edits it, and deletes it via right-click (#2393)", async () => {
+    await openOrca(orcaOverview([], [orcaWorktree("example-app", "main")]), { project_groups: [] });
+    await expect($("#orca-feed .feed-empty")).toBeDisplayed();
+    await expect($("#orca-group-add")).toBeDisplayed();
+
+    const created = [group("backlog", "green")];
+    const create = await mock("project_group_create", created);
+    await $("#orca-group-add").click();
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await expect($(".project-group-pop")).toHaveAttribute("aria-label", "グループを追加");
+    await expect($(".project-group-actions .primary")).toHaveText("追加");
+    await expect($(".project-group-input")).toHaveValue("");
+    await $('.project-group-swatch[data-group-color="green"]').click();
+    await $(".project-group-input").setValue("backlog");
+    await $(".project-group-actions .primary").click();
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(create)).toEqual([{ name: "backlog", color: "green", projects: [] }]);
+
+    await waitForCount('#orca-feed .orca-active-group[data-group="backlog"]', 1);
+    expect(await count("#orca-feed .feed-empty")).toBe(0);
+
+    // Edit the empty group via sidebar edit button.
+    const editBtn = '#orca-feed .orca-active-group[data-group="backlog"] .orca-active-group-edit';
+    expect(await styleOf(editBtn, "visibility")).toBe("hidden");
+    const updated = [group("ideas", "teal")];
+    const update = await mock("project_group_update", updated);
+    await browser.execute((sel) => document.querySelector<HTMLElement>(sel)!.click(), editBtn);
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await expect($(".project-group-pop")).toHaveAttribute("aria-label", "グループを編集");
+    await expect($(".project-group-input")).toHaveValue("backlog");
+    await $('.project-group-swatch[data-group-color="teal"]').click();
+    await $(".project-group-input").setValue("ideas");
+    await browser.keys("Enter");
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(update)).toEqual([{ name: "backlog", newName: "ideas", color: "teal" }]);
+    await waitForCount('#orca-feed .orca-active-group[data-group="ideas"][data-group-color="teal"]', 1);
+
+    // Right-click menu on empty group offers edit and delete; deleting removes the box.
+    const del = await mock("project_group_delete", []);
+    await browser.execute(() => {
+      document.querySelector('#orca-feed .orca-active-group[data-group="ideas"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["グループを編集", "グループを削除"]);
+    await pickItem("グループを削除");
+    expect(await waitForCalls(del)).toEqual([{ name: "ideas" }]);
+    await waitForCount("#orca-feed .orca-active-group", 0);
+    await expect($("#orca-feed .feed-empty")).toBeDisplayed();
+  });
+
+  it("edits both an open group tab and a popped-out group from the sidebar edit button (#2393)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+
+    // 1. Edit a group with an open tab in the main window via sidebar edit button.
+    const updateMain = await mock("project_group_update", [group("feature-renamed", "orange", "example-app", "example-api"), GROUPS[1]]);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-edit')!.click());
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await $('.project-group-swatch[data-group-color="orange"]').click();
+    await $(".project-group-input").setValue("feature-renamed");
+    await $(".project-group-actions .primary").click();
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(updateMain)).toEqual([{ name: "feature-dev", newName: "feature-renamed", color: "orange" }]);
+    await waitForCount('#orca-feed .orca-active-group[data-group="feature-renamed"][data-group-color="orange"]', 1);
+
+    // 2. Pop out bugfix, then edit it via sidebar edit button and confirm popout update.
+    const opened = await mock("orca_popout_open", "tab-1");
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("別ウィンドウで開く");
+    await waitForCalls(opened);
+    await browser.waitUntil(async () => !(await ptabNamesOf()).includes("bugfix"));
+
+    // Right-click menu on popped-out group offers edit only (not empty-group delete).
+    await browser.execute(() => {
+      document.querySelector('#orca-feed .orca-active-group[data-group="bugfix"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["グループを編集"]);
+    await browser.keys("Escape");
+
+    const updatePop = await mock("project_group_update", [group("feature-renamed", "orange", "example-app", "example-api"), group("hotfix", "red", "example-lib")]);
+    const moved = await mock("orca_popout_update", null);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="bugfix"] .orca-active-group-edit')!.click());
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await $('.project-group-swatch[data-group-color="red"]').click();
+    await $(".project-group-input").setValue("hotfix");
+    await browser.keys("Enter");
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(updatePop)).toEqual([{ name: "bugfix", newName: "hotfix", color: "red" }]);
+    const [sent] = (await waitForCalls(moved)) as { was: string; tab: PopoutTab }[];
+    expect(sent.was).toBe("group:bugfix");
+    expect(sent.tab).toMatchObject({ tab: "group:hotfix", title: "hotfix", content: { kind: "group", groupName: "hotfix", color: "red" } });
+  });
+
   it("writes a failed read to the log and draws no group", async () => {
     await openOrca(all(), { project_groups: rejects("project-groups.json を読めません") });
     await open("example-app");
@@ -4992,17 +5084,17 @@ describe("orca: the groups of the projects (A-58)", () => {
     });
   });
 
-  describe("tool rail in unfocused dev pane when split (A-18, A-57, #2293)", () => {
-    const rightClickTab = (selector: string) =>
-      browser.execute(
-        (sel, once) => {
-          if (!window.__e2e_once__(once)) return;
-          document.querySelector<HTMLElement>(sel)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
-        },
-        selector,
-        onceId(),
-      );
+  const rightClickTab = (selector: string) =>
+    browser.execute(
+      (sel, once) => {
+        if (!window.__e2e_once__(once)) return;
+        document.querySelector<HTMLElement>(sel)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+      },
+      selector,
+      onceId(),
+    );
 
+  describe("tool rail in unfocused dev pane when split (A-18, A-57, #2293)", () => {
     it("shows the tool rail on both dev panes when split, and clicking a button on the unfocused pane focuses it and opens the file pane there", async () => {
       await openOrca(all(), { project_groups: GROUPS, orca_files_list: { entries: [], total: 0 }, orca_files_ignored: [] });
       await open("example-app", "example-lib");
@@ -5069,6 +5161,88 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).not.toBeDisplayed();
       await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
       expect(await count('.orca-gpane[data-gpane="p2"] #orca-rail')).toBe(0);
+    });
+  });
+
+  describe("feature tab popout (A-46, A-57, #2302)", () => {
+    it("pops out the Todo feature tab via context menu, focuses on #nav-todo click, returns on restore, and stays closed on close", async () => {
+      await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-ptab[data-feature="todo"]')).toExist();
+
+      const opened = await mock("orca_popout_open", "tab-1");
+      await rightClickTab('.orca-ptab[data-feature="todo"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("別ウィンドウで開く");
+      const [call] = (await waitForCalls(opened, 1)) as { tab: PopoutTab }[];
+      expect(call.tab).toEqual({
+        tab: "feat:todo",
+        project: "__feature__",
+        title: "Todo",
+        status: "done",
+        label: "",
+        environment: null,
+        files: null,
+        content: { kind: "feature", feature: "todo" },
+      });
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
+      await expect($("#todo")).not.toBeDisplayed();
+
+      // Clicking #nav-todo while popped out focuses the popout instead of opening a main-window tab.
+      const focused = await mock("orca_popout_focus", null);
+      await $("#nav-todo").click();
+      expect(await waitForCalls(focused, 1)).toEqual([{ tab: "feat:todo" }]);
+      expect(await count('.orca-ptab[data-feature="todo"]')).toBe(0);
+      await expect($("#todo")).not.toBeDisplayed();
+
+      // Restore brings the Todo feature tab back and activates it.
+      const ended = await mock("orca_popout_end", null);
+      await sendPopout({ kind: "restore", tab: "feat:todo" });
+      expect(await waitForCalls(ended, 1)).toEqual([{ tab: "feat:todo" }]);
+      await waitForCount('.orca-ptab[data-feature="todo"]', 1);
+      await expect($('.orca-ptab[data-feature="todo"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
+      await expect($("#todo")).toBeDisplayed();
+
+      // Pop out again and close: ends window without returning tab to strip; clicking #nav-todo reopens it in main.
+      await rightClickTab('.orca-ptab[data-feature="todo"] .orca-ptab-btn');
+      await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+      await pickItem("別ウィンドウで開く");
+      await waitForCalls(opened, 2);
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
+
+      await sendPopout({ kind: "close", tab: "feat:todo" });
+      expect(await waitForCalls(ended, 2)).toEqual([{ tab: "feat:todo" }, { tab: "feat:todo" }]);
+      expect(await count('.orca-ptab[data-feature="todo"]')).toBe(0);
+
+      await $("#nav-todo").click();
+      await waitForCount('.orca-ptab[data-feature="todo"]', 1);
+      await expect($("#todo")).toBeDisplayed();
+    });
+
+    it("pops out the Todo feature tab at the release position when dragged outside the window", async () => {
+      await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
+      await open("example-app");
+      await $("#nav-todo").click();
+      await expect($('.orca-ptab[data-feature="todo"]')).toExist();
+
+      const opened = await mock("orca_popout_open", "tab-1");
+      await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return;
+        const fire = (target: EventTarget, type: string, x: number, y: number, sx: number, sy: number) =>
+          target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: sx, screenY: sy, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerId: 19, isPrimary: true }));
+        const fromBtn = document.querySelector<HTMLElement>('.orca-ptab[data-feature="todo"] .orca-ptab-btn')!;
+        const rect = fromBtn.getBoundingClientRect();
+        fire(fromBtn, "pointerdown", rect.left + rect.width / 2, rect.top + rect.height / 2, 0, 0);
+        const x = window.innerWidth + 40;
+        const y = rect.top + rect.height / 2;
+        fire(document, "pointermove", x, y, window.screenX + x, window.screenY + y);
+        fire(document, "pointerup", x, y, 1111, 222);
+      }, onceId());
+      const [sent] = (await waitForCalls(opened, 1)) as { tab: PopoutTab; position?: { x: number; y: number } }[];
+      expect(sent.position).toEqual({ x: 1111, y: 222 });
+      expect(sent.tab).toMatchObject({ tab: "feat:todo", project: "__feature__", content: { kind: "feature", feature: "todo" } });
+      await waitForCount('.orca-ptab[data-feature="todo"]', 0);
     });
   });
 

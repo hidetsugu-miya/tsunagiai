@@ -2253,6 +2253,37 @@ fn create_worktree_here(
     Ok((path, made))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedFolderWorktree {
+    pub path: String,
+    pub branch: Option<String>,
+    pub close_warning: Option<String>,
+}
+
+/// Closes every terminal that Orca opened in a newly made worktree (`teammate_folder`, #2386).
+fn close_worktree_terminals_args(path: &str, environment: Option<&str>) -> Vec<String> {
+    with_environment(
+        vec![
+            "terminal".into(),
+            "close".into(),
+            "--worktree".into(),
+            format!("path:{path}"),
+            "--all".into(),
+            "--json".into(),
+        ],
+        environment,
+    )
+}
+
+fn close_warning_of(reason: &str) -> String {
+    let line = plain_line(reason);
+    if line.is_empty() {
+        "the initial terminal of the worktree could not be closed".to_owned()
+    } else {
+        format!("the initial terminal of the worktree could not be closed: {line}")
+    }
+}
+
 /// Call it in a thread of `blocking`.
 pub fn create_folder_worktree(
     project: &str,
@@ -2260,8 +2291,20 @@ pub fn create_folder_worktree(
     branch: Option<&str>,
     base: Option<&str>,
     environment: Option<&str>,
-) -> Result<(String, Option<String>), String> {
-    create_worktree_here(project, name, branch, base, environment)
+) -> Result<CreatedFolderWorktree, String> {
+    let (path, made) = create_worktree_here(project, name, branch, base, environment)?;
+    let close_warning = call(
+        &close_worktree_terminals_args(&path, environment),
+        READ_TIMEOUT,
+    )
+    .map_err(message_of)
+    .err()
+    .map(|reason| close_warning_of(&reason));
+    Ok(CreatedFolderWorktree {
+        path,
+        branch: made,
+        close_warning,
+    })
 }
 
 pub fn worktree_listed(path: &str, environment: Option<&str>) -> Result<bool, String> {
@@ -8296,6 +8339,37 @@ mod tests {
                 "--json",
                 "--environment=Studio"
             ]
+        );
+        assert_eq!(
+            close_worktree_terminals_args("/w/repo-work", None),
+            [
+                "terminal",
+                "close",
+                "--worktree",
+                "path:/w/repo-work",
+                "--all",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            close_worktree_terminals_args("/w/repo-work", Some("Studio")),
+            [
+                "terminal",
+                "close",
+                "--worktree",
+                "path:/w/repo-work",
+                "--all",
+                "--json",
+                "--environment=Studio"
+            ]
+        );
+        assert_eq!(
+            close_warning_of("timeout\nsecond line"),
+            "the initial terminal of the worktree could not be closed: timeout"
+        );
+        assert_eq!(
+            close_warning_of("   "),
+            "the initial terminal of the worktree could not be closed"
         );
     }
 

@@ -18,6 +18,7 @@ export interface PopoutHost {
   reopen: (entry: PopoutTab) => void;
   returnGroup?: (entry: PopoutTab, select: boolean) => void;
   endGroup?: (entry: PopoutTab) => void;
+  returnFeature?: (entry: PopoutTab) => void;
   definition: (query: DefinitionQuery) => void;
   place: (place: DefinitionOpen) => void;
   openFile: (entry: PopoutTab, path: string, relative: string) => void;
@@ -119,6 +120,9 @@ export async function popOut(tab: PopoutTab, at: PopoutPosition | null = null) {
       } else if (tab.content.kind === "group") {
         host.returnGroup?.(tab, true);
         host.changed();
+      } else if (tab.content.kind === "feature") {
+        host.returnFeature?.(tab);
+        host.changed();
       } else {
         // A file left the editor of this page to be saved and opened in the window: it is opened here again.
         host.reopen(tab);
@@ -178,6 +182,14 @@ async function act(action: PopoutAction) {
     // The window's page asked the owner first (A-46): the red button ends the group, and only the restore returns its tab.
     if (action.kind === "close") host.endGroup?.(entry);
     else host.returnGroup?.(entry, true);
+    host.changed();
+    return;
+  }
+  if (entry?.content.kind === "feature") {
+    if (action.kind !== "close" && action.kind !== "restore") return;
+    windows.delete(action.tab);
+    await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
+    if (action.kind === "restore") host.returnFeature?.(entry);
     host.changed();
     return;
   }
@@ -256,7 +268,7 @@ export const syncPopouts = (look: (entry: PopoutTab) => PopoutTab | null | undef
 
 export const syncTodoPopouts = (look: (entry: PopoutTab) => PopoutTab | null | undefined) => sync(true, look);
 
-export const hasTodoPopouts = () => [...windows.values()].some((entry) => entry.content.kind === "todo");
+export const hasTodoPopouts = () => [...windows.values()].some((entry) => entry.content.kind === "todo" || (entry.content.kind === "feature" && entry.content.feature === "todo"));
 
 // Keeps `windows` and Rust's `slot.tab` in sync, so that later `orca_popout_update`, `restore` and `awayFile` use the new path.
 export function movePopoutFiles(environment: string | null, project: string, path: string, from: string, to: string) {

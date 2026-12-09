@@ -66,7 +66,13 @@ scripts/make-latest-json.sh "$tag" "$sig" "$repo" > "$tmp/latest.json"
 
 at=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f1)
 if [ -z "$at" ]; then
-  git tag -a "$tag" -m "$tag" "$sha"
+  local_at=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
+  if [ -z "$local_at" ]; then
+    git tag -a "$tag" -m "$tag" "$sha"
+  elif [ "$local_at" != "$sha" ]; then
+    echo "ローカルタグ $tag は別のコミット ($local_at) を指しています。" >&2
+    exit 1
+  fi
   git push origin "refs/tags/$tag"
 elif [ "$at" != "$sha" ]; then
   echo "リモートタグ $tag は別のコミット ($at) を指しています。" >&2

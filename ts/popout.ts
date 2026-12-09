@@ -26,9 +26,10 @@ import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
 import { initLsp } from "./orca-lsp.js";
-import { definitionIcon, diffIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
+import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
 import { askEndGroup, cleanupGroup, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { orcaFilesHtml } from "./views/orca.js";
@@ -108,6 +109,12 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
       syncRightPane: () => syncRightPane(),
     });
   },
+  feature: (tab) => {
+    if (tab.content.feature === "todo") {
+      showBody("feature");
+      showTodoFeature({ fail });
+    }
+  },
 };
 
 // It is opened again only when the tab's conditions are other than the ones it was opened with, because the screen gives the tab at each change of its name or status too.
@@ -123,12 +130,13 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-function showBody(shown: "term" | "file" | "todo" | "mail" | "group") {
+function showBody(shown: "term" | "file" | "todo" | "mail" | "group" | "feature") {
   $("popout-term").hidden = shown !== "term";
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
   $("popout-mail").hidden = shown !== "mail";
   $("popout-group").hidden = shown !== "group";
+  $("popout-feature").hidden = shown !== "feature";
 }
 
 function showFile(tab: PopoutTab & { content: { kind: "file" } }) {
@@ -186,10 +194,11 @@ function iconOf(tab: PopoutTab) {
   if (content.kind === "definition") return definitionIcon();
   if (content.kind === "todo") return todoIcon();
   if (content.kind === "mail") return mailIcon();
+  if (content.kind === "feature") return featureIcon(content.feature);
   return statusIcon(tab.status, tab.label);
 }
 
-const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail";
+const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "feature";
 
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
@@ -260,6 +269,8 @@ async function drawLook() {
   if (fonts.app.size !== 14) root.setProperty("--fs-app", String(fonts.app.size / 14));
   if (fonts.mail.family) root.setProperty("--ff-mail", `${JSON.stringify(fonts.mail.family)}, var(--ff-base)`);
   if (fonts.mail.size !== 14) root.setProperty("--fs-mail", String(fonts.mail.size / 14));
+  if (fonts.todoWork.family) root.setProperty("--ff-todo-work", `${JSON.stringify(fonts.todoWork.family)}, var(--ff-base)`);
+  if (fonts.todoWork.size !== 14) root.setProperty("--fs-todo-work", String(fonts.todoWork.size / 14));
   if (fonts.mono.family) root.setProperty("--ff-mono", `${JSON.stringify(fonts.mono.family)},`);
   const colorsOf = (name: string) => themes.themes.find((t) => t.name === name)?.colors;
   const [light, dark] = [colorsOf(themes.selection.light), colorsOf(themes.selection.dark)];
@@ -506,6 +517,7 @@ async function init() {
     }
     if (page.kind === "todoRead") {
       if (current?.content.kind === "todo") rereadTodo();
+      else if (current?.content.kind === "feature" && current.content.feature === "todo") rereadTodoFeature();
       return;
     }
     if (JSON.stringify(page.tab) === JSON.stringify(current)) return;

@@ -111,7 +111,8 @@ let deniedSummaries = 0;
 function summaryFailed(e: unknown) {
   const text = `要約できませんでした: ${e}`;
   if (!text.includes("権限がありません")) return showFailure("todo-add", text);
-  setNotice(`todo-add:summary-${++deniedSummaries}`, { text, warn: true, actions: [{ label: "設定を開く", run: () => setScreen("settings", "slack") }] });
+  const actions = document.getElementById("settings") !== null ? [{ label: "設定を開く", run: () => setScreen("settings", "slack") }] : [];
+  setNotice(`todo-add:summary-${++deniedSummaries}`, { text, warn: true, actions });
 }
 
 const draftHooks: DraftHooks = {

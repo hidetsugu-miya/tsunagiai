@@ -1473,6 +1473,8 @@ pub struct FolderAnswer {
     pub path: String,
     pub branch: Option<String>,
     pub created: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1555,7 +1557,7 @@ fn folder_with(
     environment: Option<&str>,
     request: &FolderRequest,
     listed: impl Fn(&str) -> Result<bool, String>,
-    create: impl FnOnce(&FolderRequest) -> Result<(String, Option<String>), String>,
+    create: impl FnOnce(&FolderRequest) -> Result<orca::CreatedFolderWorktree, String>,
 ) -> Result<FolderAnswer, String> {
     let _lock = folders_lock();
     let mut folders = read_folders(dir)?;
@@ -1573,24 +1575,27 @@ fn folder_with(
                 path: f.path.clone(),
                 branch: f.branch.clone(),
                 created: false,
+                close_warning: None,
             });
         }
         folders.remove(i);
     }
-    let (path, branch) = create(request)?;
+    let made = create(request)?;
     folders.push(Folder {
         name: request.name.clone(),
         project: request.project.clone(),
-        path: path.clone(),
-        branch: branch.clone(),
+        path: made.path.clone(),
+        branch: made.branch.clone(),
         environment: environment.map(str::to_owned),
     });
-    write_folders(dir, &folders).map_err(|e| format!("{e}（worktree {path} は作成済みです）"))?;
+    write_folders(dir, &folders)
+        .map_err(|e| format!("{e}（worktree {} は作成済みです）", made.path))?;
     Ok(FolderAnswer {
         name: request.name.clone(),
-        path,
-        branch,
+        path: made.path,
+        branch: made.branch,
         created: true,
+        close_warning: made.close_warning,
     })
 }
 
@@ -4530,6 +4535,14 @@ mod tests {
         assert!(check_folder("/w/repo", "w", Some("a"), Some("b c")).is_err());
     }
 
+    fn created_worktree(path: &str, branch: Option<&str>) -> orca::CreatedFolderWorktree {
+        orca::CreatedFolderWorktree {
+            path: path.to_owned(),
+            branch: branch.map(str::to_owned),
+            close_warning: None,
+        }
+    }
+
     #[test]
     fn a_new_name_makes_the_folder_and_records_it_and_the_same_name_again_makes_nothing() {
         let dir = folders_dir("make");
@@ -4538,7 +4551,7 @@ mod tests {
         let create = |r: &FolderRequest| {
             made.set(made.get() + 1);
             assert_eq!(r.project, "/w/repo");
-            Ok(("/w/repo-work".to_owned(), Some("feat/a".to_owned())))
+            Ok(created_worktree("/w/repo-work", Some("feat/a")))
         };
         let first = folder_with(&dir, None, &request, |_| Ok(true), create).unwrap();
         assert_eq!(
@@ -4548,6 +4561,7 @@ mod tests {
                 path: "/w/repo-work".into(),
                 branch: Some("feat/a".into()),
                 created: true,
+                close_warning: None,
             }
         );
         assert_eq!(
@@ -4580,6 +4594,55 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_close_failure_still_creates_the_folder_and_reports_the_warning() {
+        let dir = folders_dir("close-warn");
+        let request = folder_request("/w/repo", "work", Some("feat/a"));
+        let warning = "the initial terminal of the worktree could not be closed: timeout";
+        let first = folder_with(
+            &dir,
+            None,
+            &request,
+            |_| Ok(true),
+            |_| {
+                Ok(orca::CreatedFolderWorktree {
+                    path: "/w/repo-work".to_owned(),
+                    branch: Some("feat/a".to_owned()),
+                    close_warning: Some(warning.to_owned()),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            first,
+            FolderAnswer {
+                name: "work".into(),
+                path: "/w/repo-work".into(),
+                branch: Some("feat/a".into()),
+                created: true,
+                close_warning: Some(warning.to_owned()),
+            }
+        );
+        assert_eq!(read_folders(&dir).unwrap().len(), 1);
+        let again = folder_with(
+            &dir,
+            None,
+            &request,
+            |p| Ok(p == "/w/repo-work"),
+            |_| panic!("the folder is listed, so nothing is made or closed"),
+        )
+        .unwrap();
+        assert_eq!(
+            again,
+            FolderAnswer {
+                created: false,
+                close_warning: None,
+                ..first
+            }
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_record_that_orca_no_longer_lists_is_replaced_and_another_project_is_refused() {
         let dir = folders_dir("replace");
         let request = folder_request("/w/repo", "work", None);
@@ -4588,7 +4651,7 @@ mod tests {
             None,
             &request,
             |_| Ok(true),
-            |_| Ok(("/w/old".into(), None)),
+            |_| Ok(created_worktree("/w/old", None)),
         )
         .unwrap();
         let replaced = folder_with(
@@ -4596,7 +4659,7 @@ mod tests {
             None,
             &request,
             |_| Ok(false),
-            |_| Ok(("/w/new".into(), Some("b".into()))),
+            |_| Ok(created_worktree("/w/new", Some("b"))),
         )
         .unwrap();
         assert!(replaced.created);
@@ -4661,7 +4724,7 @@ mod tests {
                 None,
                 &request,
                 |_| Ok(true),
-                |_| Ok((path.into(), None)),
+                |_| Ok(created_worktree(path, None)),
             )
             .unwrap();
         }
@@ -5068,9 +5131,20 @@ mod tests {
             path: "/w/x".into(),
             branch: None,
             created: true,
+            close_warning: None,
         };
         let fields = folder_to_fields(&answer);
+        assert!(!fields[RESULT_FIELD].contains("close_warning"));
         assert_eq!(folder_of_fields::<FolderAnswer>(&fields), Ok(answer));
+        let warned = FolderAnswer {
+            name: "w".into(),
+            path: "/w/x".into(),
+            branch: None,
+            created: true,
+            close_warning: Some("could not close".into()),
+        };
+        let fields = folder_to_fields(&warned);
+        assert_eq!(folder_of_fields::<FolderAnswer>(&fields), Ok(warned));
         assert!(folder_of_fields::<FolderAnswer>(&Fields::new()).is_err());
     }
 
@@ -5556,7 +5630,7 @@ mod tests {
         let dir = folders_dir("environment");
         let request = folder_request("/srv/repo", "work", Some("feat/a"));
         let made = |path: &'static str| {
-            move |_: &FolderRequest| Ok((path.to_owned(), Some("feat/a".to_owned())))
+            move |_: &FolderRequest| Ok(created_worktree(path, Some("feat/a")))
         };
         let here = folder_with(&dir, None, &request, |_| Ok(true), made("/srv/repo-here")).unwrap();
         let there = folder_with(

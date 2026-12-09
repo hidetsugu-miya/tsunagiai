@@ -810,6 +810,70 @@ describe("orca: the window of a tab (A-46)", () => {
     });
   });
 
+  describe("a Todo feature tab (#2302)", () => {
+    const feat = popoutTab("feat:todo", "", "Todo", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "todo" } });
+
+    it("draws the Todo work area without a left sidebar or right tool rail, keeps a single #todo-detail, and opens task details in tabs", async () => {
+      await openWindow(feat, { todoist_load: todoData(), todoist_comments: [] });
+      await expect($("#popout-name")).toHaveText("Todo");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#popout-feature")).toBeDisplayed();
+      await expect($("#popout-todo")).not.toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      expect(await count("#todo-nav")).toBe(0);
+      expect(await count("#todo-nav-split")).toBe(0);
+      expect(await count("#todo-detail")).toBe(1);
+      await expect($("#todo-search")).toBeDisplayed();
+      await expect($("#todo-add")).toBeDisplayed();
+      await waitForCount("#todo-list li.task", 1);
+      expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
+
+      // Clicking a task row opens the task detail pane without leaving the list.
+      await $("#todo-list li.task").click();
+      await expect($("#todo-side")).toBeDisplayed();
+      await expect($("#todo-detail")).toBeDisplayed();
+      expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report"]);
+      const detailName = await browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
+      expect(detailName).toBe("Write report");
+    });
+
+    it("supports search, add, and todoRead refreshes via todoist_cached", async () => {
+      await openWindow(feat, {
+        todoist_load: todoData(),
+        todoist_search: [{ taskId: "k2", content: [{ text: "Plan trip", hit: true }], description: null }],
+        todoist_add: true,
+      });
+      await waitForCount("#todo-list li.task", 1);
+
+      // Search
+      await $("#todo-search-input").setValue("Plan");
+      await browser.waitUntil(async () => (await textsOf("#todo-list li.task .tname")).includes("Plan trip"));
+      await $("#todo-search-clear").click();
+      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .tname")) === JSON.stringify(["Write report"]));
+
+      // Add
+      await $("#todo-add-input").setValue("Buy milk");
+      await $("#todo-add-button").click();
+      expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: null, today: true }]);
+
+      // todoRead refreshes from todoist_cached without calling todoist_load again
+      const beforeLoads = (await callsOf("todoist_load")).length;
+      const data = todoData();
+      const kept = await mock("todoist_cached", { ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, content: "Write final report" } : t)) });
+      await sendPopoutTodoRead();
+      expect(await waitForCalls(kept, 1)).toHaveLength(1);
+      await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .tname")) === JSON.stringify(["Write final report"]));
+      expect((await callsOf("todoist_load")).length).toBe(beforeLoads);
+    });
+
+    it("is refused by Rust for invalid feature tab fields", async () => {
+      await browser.switchToWindow("main");
+      expect(await real("orca_popout_open", { tab: { ...feat, tab: "feat:mail" } })).toEqual({ refused: "機能タブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...feat, project: "todo" } })).toEqual({ refused: "機能タブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...feat, files: { path: "/work/example-app", label: "example-app ・ main", branch: "main" } } })).toEqual({ refused: "機能タブが正しくありません" });
+    });
+  });
+
   describe("right pane", () => {
     const rootDir = {
       entries: [

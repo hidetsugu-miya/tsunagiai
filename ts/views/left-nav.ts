@@ -1,9 +1,10 @@
-import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, SLACK_SVG, TASK_SVG } from "../icons.js";
+import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, SLACK_SVG, TASK_SVG } from "../icons.js";
 
 export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   <div class="feat-head">
     <button class="icon-btn feat-fold" type="button" aria-label="開発を折りたたむ" aria-expanded="true">${CHEVRON_SVG}</button>
     <button id="nav-orca" class="nav-item" type="button" aria-label="開発" aria-current="page">${CODE_SVG}<span class="nav-label">開発</span><span class="nav-count" aria-hidden="true" hidden></span></button>
+    <button id="orca-group-add" class="icon-btn feat-add" type="button" aria-label="グループを追加">${PLUS_SVG}</button>
   </div>
   <div class="feat-body"><div id="orca-feed"></div></div>
 </section>

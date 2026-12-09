@@ -47,6 +47,8 @@ export function syncMailClaude() {
   if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
 }
 
+export const hideMailClaude = () => hideClaudeCode(OWNER);
+
 function openMailClaude() {
   open = true;
   syncMailClaude();
