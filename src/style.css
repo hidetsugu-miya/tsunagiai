@@ -80,6 +80,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .left-item-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); color: var(--muted); }
 .left-item-actions { position: absolute; top: 5px; right: 6px; display: inline-flex; align-items: center; gap: 2px; padding-left: 4px; border-radius: 0; }
 .left-item-card:not(:hover):not(:focus-within) .left-item-actions { visibility: hidden; }
+.left-item-card:hover .left-item-actions, .left-item-card:focus-within .left-item-actions { background: linear-gradient(var(--row-hover), var(--row-hover)) var(--bar); }
 .left-item-card:hover .left-item-date, .left-item-card:focus-within .left-item-date { visibility: hidden; }
 .left-item-act { width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-soft); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 .left-item-act:hover:not(:disabled) { background: var(--soft); color: var(--accent-text); }
@@ -1276,6 +1277,7 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-group:not([hidden]) + .picker-popout { margin-left: 0; }
 .picker-open { flex: none; }
 .picker-open:disabled, .picker-popout:disabled { opacity: .5; cursor: default; }
+.picker-open-mark { flex: none; font-size: calc(11px * var(--fs)); color: var(--muted); white-space: nowrap; }
 .project-picker-add:hover { background: var(--soft); color: var(--ink); }
 .project-picker-add:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

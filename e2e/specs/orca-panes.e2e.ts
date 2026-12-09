@@ -5256,6 +5256,23 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($("#todo")).toBeDisplayed();
     });
 
+    for (const feature of ["mail", "calendar"] as const) {
+      it(`offers 「別ウィンドウで開く」 on the ${feature} feature tab and pops it out (#2303)`, async () => {
+        await openOrca(all(), { project_groups: GROUPS });
+        await open("example-app");
+        await $(`#nav-${feature}`).click();
+        await expect($(`.orca-ptab[data-feature="${feature}"]`)).toExist();
+
+        const opened = await mock("orca_popout_open", "tab-1");
+        await rightClickTab(`.orca-ptab[data-feature="${feature}"] .orca-ptab-btn`);
+        await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+        await pickItem("別ウィンドウで開く");
+        const [call] = (await waitForCalls(opened, 1)) as { tab: PopoutTab }[];
+        expect(call.tab).toMatchObject({ tab: `feat:${feature}`, project: "__feature__", content: { kind: "feature", feature } });
+        await waitForCount(`.orca-ptab[data-feature="${feature}"]`, 0);
+      });
+    }
+
     it("pops out the Todo feature tab at the release position when dragged outside the window", async () => {
       await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });
       await open("example-app");
