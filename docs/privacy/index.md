@@ -383,7 +383,7 @@ API キーに切り替えると、本アプリは `claude auth logout` を実行
 Gmail のメールそのものは消えません。
 
 本アプリへのアクセス権は、Google アカウントの「[サードパーティ製のアプリとサービス](https://myaccount.google.com/connections)」からいつでも取り消せます。
-保存したリフレッシュトークンは、macOS ではキーチェーンアクセスで「jp.mysis.tsunagiai」の項目を、Windows では資格情報マネージャーの「Windows 資格情報」で名前が「jp.mysis.tsunagiai」で終わる項目を削除すると消せます。
+保存したリフレッシュトークンは、macOS ではキーチェーンアクセスで「jp.mysis.tsunagiai.secrets」の項目を、Windows では資格情報マネージャーの「Windows 資格情報」で名前が「jp.mysis.tsunagiai.secrets」で終わる項目を削除すると消せます。この項目にはつなぎAIの秘密がすべてまとまっているので、ほかのトークンやパスワードも一緒に消えます。
 Todoist のトークンは、設定画面の「Todoist の接続を解除」か、同じ場所で「jp.mysis.tsunagiai.todoist」の項目（Windows では名前がそれで終わる項目）を削除すると消せます。
 Slack のトークンは、設定画面の「接続を解除」か、同じ場所で「jp.mysis.tsunagiai.slack」の項目（ワークスペースごと。Windows では名前がそれで終わる項目）を削除すると消せます。
 データベースの画面のパスワードは、その接続を削除するか、同じ場所で「jp.mysis.tsunagiai.database」の項目（接続ごと。Windows では名前がそれで終わる項目）を削除すると消せます。
