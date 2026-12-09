@@ -243,6 +243,7 @@ const answers = {
     selection: { light: "Builtin Tango Light", dark: "Ghostty Default Style Dark", appearance: "system" },
   },
   fetch_images: {},
+  slack_fetch_icons: {},
   claude_status: { state: "missing" },
   claude_model_settings: Object.fromEntries(
     ["slackSummary", "mailSummary"].map((purpose) => [purpose, { model: "sonnet", effort: "medium" }]),

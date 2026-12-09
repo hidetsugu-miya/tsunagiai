@@ -4,7 +4,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PaneLayout } from "../../ts/bindings/PaneLayout";
 import type { PaneNode } from "../../ts/bindings/PaneNode";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
-import { askScreen, callsOf, count, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
+import { askScreen, callsOf, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, jiraDetail, jiraProject, logged, mock, mocks, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, sendPopout, sendStream, sendTerm, settle, textsOf, timers, todoData, waitForCalls, waitForCard, waitForCount, waitForLog, CARD, CARDS } from "../support";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, CONTENT, dragDivider, expectCount, filesToggle, finished, focusWindow, marked, menuItems, noPane, onThisMachine, openOrca, orcaOverview, type OrcaTestRow as Row, PANE, pickItem, pickProject, plus, plusIn, pressPlus, projectTab, reply, sample, SCRATCHPAD, screenText, selectedTab, selectProject, showAgain, STOPPED_AT, streamList, studio, tabOf, tabTitles, TERMINAL, twoWorktrees, typeIn, waitForText, working, worktrees } from "../orca-support";
 
 describe("orca: links in a terminal (A-8, A-12)", () => {
@@ -5256,7 +5256,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($("#todo")).toBeDisplayed();
     });
 
-    for (const feature of ["mail", "calendar"] as const) {
+    for (const feature of ["mail", "calendar", "slack", "database"] as const) {
       it(`offers 「別ウィンドウで開く」 on the ${feature} feature tab and pops it out (#2303)`, async () => {
         await openOrca(all(), { project_groups: GROUPS });
         await open("example-app");
@@ -5272,6 +5272,59 @@ describe("orca: the groups of the projects (A-58)", () => {
         await waitForCount(`.orca-ptab[data-feature="${feature}"]`, 0);
       });
     }
+
+    it("asks before the database feature tab leaves its pane while a records tab holds a change, keeps the tab on キャンセル and pops it out on 捨てる (#2304, D-10)", async () => {
+      const page = databaseRecords(["id", "name"], [[databaseCell("1", "number"), databaseCell("Alice")]], {
+        key: ["id"],
+        summary: "1–1 行目",
+        edits: [{ canChange: true, cells: [true, true] }],
+      });
+      await openOrca(all(), {
+        project_groups: GROUPS,
+        database_profiles: [databaseProfile("p1", "Example direct")],
+        database_connect: ["shop"],
+        database_tables: [databaseTable("users")],
+        database_records: page,
+      });
+      await open("example-app");
+      await $("#nav-database").click();
+      await expect($('.orca-ptab[data-feature="database"]')).toExist();
+      await waitForCount("#database-side-feed .database-item", 1);
+      await $('#database-side-feed [data-key="p1"]').click();
+      await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
+      await $('#database-side-feed [data-key="p1/d/shop"]').click();
+      await waitForCount('#database-side-feed [data-key^="p1/d/shop/t/"]', 1);
+      await $('#database-side-feed [data-key="p1/d/shop/t/users"]').click();
+      await expect($("#database-work .database-range")).toHaveText("1–1 行目");
+      await browser.execute((once) => {
+        if (!window.__e2e_once__(once)) return;
+        document.querySelector("#database-work .database-grid tbody tr:nth-child(1) td:nth-child(3)")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      }, onceId());
+      await $("#database-work .database-cell input").waitForExist();
+      await $("#database-work .database-cell input").setValue("Alicia");
+      await browser.keys("Enter");
+      await expect($("#database-work .database-changes")).toHaveText("変更 1 件");
+
+      const opened = await mock("orca_popout_open", "tab-1");
+      const popOutFromTab = async () => {
+        await rightClickTab('.orca-ptab[data-feature="database"] .orca-ptab-btn');
+        await browser.waitUntil(async () => (await count('.menu[role="menu"] button')) > 0);
+        await pickItem("別ウィンドウで開く");
+        await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
+      };
+      await popOutFromTab();
+      await $('.pop[role="alertdialog"] .text-btn:not(.danger)').click();
+      await expect($('.pop[role="alertdialog"]')).not.toExist();
+      expect(await callsOf(opened)).toEqual([]);
+      await expect($('.orca-ptab[data-feature="database"]')).toExist();
+      await expect($("#database-work .database-changes")).toHaveText("変更 1 件");
+
+      await popOutFromTab();
+      await $('.pop[role="alertdialog"] .text-btn.danger').click();
+      const [call] = (await waitForCalls(opened, 1)) as { tab: PopoutTab }[];
+      expect(call.tab).toMatchObject({ tab: "feat:database", project: "__feature__", content: { kind: "feature", feature: "database" } });
+      await waitForCount('.orca-ptab[data-feature="database"]', 0);
+    });
 
     it("pops out the Todo feature tab at the release position when dragged outside the window", async () => {
       await openOrca(all(), { project_groups: GROUPS, todo_list: todoData() });

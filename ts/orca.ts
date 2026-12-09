@@ -3525,6 +3525,8 @@ function featurePopoutTab(kind: FeatureTabKind): PopoutTab {
 async function popOutFeatureTab(kind: FeatureTabKind, at: PopoutPosition | null = null) {
   const entry = featurePopoutTab(kind);
   if (focusPopout(entry.tab)) return;
+  // The changes gathered in a records tab live in this window's database.ts and are lost when the window is made (D-10).
+  if (kind === "database" && confirmCloseDatabase($("nav-orca"), () => void popOutFeatureTab(kind, at))) return;
   const id = entry.tab;
   const wasVisible = visibleFeatureSnapshot();
   const shown = allUnifiedTabs();
