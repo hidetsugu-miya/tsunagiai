@@ -71,7 +71,7 @@ Bad:  #13 is 2,000 lines -> point:8
 `implement` proposes the open issues in this order, and the owner names the ones to implement (at the owner's instruction, 2026-11-21; #1207: the order is a proposal, and is not saved).
 `plan-release.py` (`snapshot` and `next`) prints them in the basic order below, and `issue-ranker` ranks them from it, with the dependencies and the parts of one feature kept together:
 - An issue made for a Dependabot pull request (the label `dependencies`, or the mark `<!-- dependabot #N -->` in its body; `dependabot-issues.sh`) comes before every other issue (at the owner's instruction, 2026-11-21; #1207).
-- Then every issue whose title starts with 「Low: 」, 「flaky: 」 or 「振り返り:」 comes after every other issue, because it is fixed only when the reviews have pointed it out three times (`review.md`; at the owner's instruction, 2026-12-05; #2050).
+- Then every issue whose title starts with 「Low: 」, 「flaky: 」 or 「振り返り:」 comes after every other issue, because step 6 of `implement` takes it before the Release PR (`review.md`; at the owner's instruction, 2026-12-05; #2050).
 - Then a bug of 1, 2 or 3 points (`bug` with `point:1`, `point:2` or `point:3`) comes first, so that a quick fix is done first (at the owner's instruction, 2026-11-07). A bug of 5 or 8 points is not moved forward.
 - Then fewer points first (1 < 2 < 3 < 5 < 8), then the older issue first.
 

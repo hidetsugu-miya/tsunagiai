@@ -116,7 +116,7 @@ DEFERRED_PREFIXES = ("Low: ", "flaky: ", "振り返り:")
 
 
 def deferred(issue):
-    """A Low of a review, a flaky test or a retrospective (the title starts with one of the prefixes): it waits for its count of three (.agents/skills/implement/SKILL.md, step 6), so it comes after every other issue."""
+    """A Low of a review, a flaky test or a retrospective (the title starts with one of the prefixes): step 6 of .agents/skills/implement/SKILL.md takes it before the Release PR, so it comes after every other issue."""
     return issue.title.startswith(DEFERRED_PREFIXES)
 
 
