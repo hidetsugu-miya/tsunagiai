@@ -339,6 +339,23 @@ describe("sidebar", () => {
     expect(look.slackFrame).toEqual(flat);
   });
 
+  // :hover and :focus never match in the E2E window: the rule that gives the band of buttons the row's ground is read from the stylesheet (e2e.md).
+  it("gives the band of buttons of a row the ground of the hovered row, so the end of a long title does not show under it (A-5, #2273)", async () => {
+    await boot({ inbox: inbox(), slack_load: slackLoad, slack_timeline: timeline(unreadSlack(2)), claude_status: claudeReady });
+    await waitForCount("#left-mail-cards .left-item-card", 2);
+    const ground = await browser.execute(() => {
+      for (const sheet of document.styleSheets)
+        for (const rule of sheet.cssRules)
+          if (rule instanceof CSSStyleRule && rule.selectorText.includes(".left-item-actions") && rule.style.getPropertyValue("background") !== "") return { selector: rule.selectorText, background: rule.style.getPropertyValue("background") };
+      return null;
+    });
+    expect(ground).not.toBeNull();
+    expect(ground!.selector).toContain(".left-item-card:hover .left-item-actions");
+    expect(ground!.selector).toContain(".left-item-card:focus-within .left-item-actions");
+    expect(ground!.background).toContain("var(--row-hover)");
+    expect(ground!.background).toContain("var(--bar)");
+  });
+
   it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and compact 32px feature heads (A-5, A-23)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCount(".feat-toggle", 6);
