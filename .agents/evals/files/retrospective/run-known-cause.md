@@ -12,6 +12,6 @@ A record the lead wrote out from the context of this run. Events not written her
 
 ## Open issues (use this in place of `gh issue list`)
 
-- #1290 「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」 (author: the owner, `importance:low`, `point:2`, `documentation`)
+- #1290 「振り返り: 2 回目のレビューで未解決の指摘の一覧を渡し忘れる」 (author: the owner, `point:2`, `documentation`)
   Gist of the body: in the run of 2026-11-18, the list of the first round's unresolved Highs was not passed to the second review, the same finding was reported again, and one review was added. The cause is that step 4 of `.claude/skills/implement/SKILL.md` does not name what to pass in the second round. The fix is to merge one bullet of step 4 and write that the list is passed in the second round.
 - Open issues with the label `proposal`: none

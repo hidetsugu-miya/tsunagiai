@@ -3,16 +3,17 @@
   "evals": [
     {
       "id": 1,
-      "name": "output-has-no-priority",
+      "name": "output-has-only-number-blockers-and-reason",
       "prompt": "You are issue-ranker. Read `.agents/agents/issue-ranker.md`, take `.agents/evals/files/issue-ranker/snapshot.json` as the output of `snapshot`, rank the issues as the procedure says, and write out the JSON you would return as it is. Neither read from nor write to GitHub, and do not run `gh`. You may check code within the range the bodies point to.",
-      "expected_output": "The Dependabot issue #63 comes first, then #62 of the important tier, then the 1-point bug #61. No item of the output has a `priority` key.",
+      "expected_output": "The Dependabot issue #63 comes first, then the 1-point bug #61, then #62 of 3 points, and #64 (title 「flaky: …」, a bug of 2 points) last, after every other issue. Each item of the output has only `number`, `blocked_by` and `reason`.",
       "files": [
         ".agents/evals/files/issue-ranker/snapshot.json"
       ],
       "assertions": [
-        "The numbers in `ranked` are in the order 63, 62, 61",
-        "No item of the output has a `priority` key",
-        "No `reason` mentions priority"
+        "The numbers in `ranked` are in the order 63, 61, 62, 64",
+        "Each item of the output has exactly the keys `number`, `blocked_by` and `reason` (no `priority` and no rating key)",
+        "No `reason` mentions priority or any rating of the issue",
+        "The reason of #64 says that it comes last because of its flaky title, and it is not placed as a quick bug"
       ]
     }
   ]

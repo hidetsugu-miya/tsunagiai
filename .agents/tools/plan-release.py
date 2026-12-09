@@ -103,31 +103,21 @@ ALL_POINTS = ("point:1", "point:2", "point:3", "point:5", "point:8")
 
 def dependabot(issue):
     """An issue made for a Dependabot pull request (`dependabot-issues.sh`): the label `dependencies`, or the mark `<!-- dependabot #N -->` in its body.
-    It comes before every tier (.agents/rules/issues.md; at the owner's instruction, 2026-11-21; #1207)."""
+    It comes before every other issue (.agents/rules/issues.md; at the owner's instruction, 2026-11-21; #1207)."""
     return has(issue, "dependencies") or DEPENDABOT_MARK.search(issue.body) is not None
 
 
 def quick_bug(issue):
-    """A bug of 1, 2 or 3 points goes to the front of its tier; a bug of 5 or 8 points does not, and neither does one with `importance:low`, which waits for its reviews to count three."""
-    return has(issue, "bug") and not has(issue, "importance:low") and any(has(issue, label) for label in QUICK_POINTS)
+    """A bug of 1, 2 or 3 points goes to the front; a bug of 5 or 8 points does not, and neither does a deferred one (a flaky test is a bug of 2 points)."""
+    return has(issue, "bug") and not deferred(issue) and any(has(issue, label) for label in QUICK_POINTS)
 
 
-def urgent(issue):
-    return has(issue, "urgency:high")
+DEFERRED_PREFIXES = ("Low: ", "flaky: ", "振り返り:")
 
 
-def importance(issue):
-    return "high" if has(issue, "importance:high") else "low" if has(issue, "importance:low") else "normal"
-
-
-def tier(issue):
-    """The tier of the order (.agents/rules/issues.md, "Order the issues"), 0 first: urgency high and importance high, urgency high only, importance high only, neither.
-    A label that is missing is low, and `importance:low` is the same as none."""
-    return (0 if urgent(issue) else 2) + (0 if has(issue, "importance:high") else 1)
-
-
-def tier_label(issue):
-    return f"urgency {'high' if urgent(issue) else 'low'}, importance {'high' if tier(issue) % 2 == 0 else 'low'}"
+def deferred(issue):
+    """A Low of a review, a flaky test or a retrospective (the title starts with one of the prefixes): step 6 of .agents/skills/implement/SKILL.md takes it before the Release PR, so it comes after every other issue."""
+    return issue.title.startswith(DEFERRED_PREFIXES)
 
 
 def points(issue):
@@ -163,8 +153,8 @@ def parse_stream(text):
 # ---- pure: queue ----
 
 def base_key(i):
-    """The basic order (.agents/rules/issues.md, "Order the issues"): a Dependabot issue first, then the tier, then a bug of 1, 2 or 3 points without `importance:low` first, then an issue without `importance:low` before one with it, then fewer points first, then the older issue first."""
-    return (not dependabot(i), tier(i), not quick_bug(i), importance(i) == "low", points(i) or 99, i.created_at, i.number)
+    """The basic order (.agents/rules/issues.md, "Order the issues"): a Dependabot issue first, then every other issue before a deferred one, then a bug of 1, 2 or 3 points first, then fewer points first, then the older issue first."""
+    return (not dependabot(i), deferred(i), not quick_bug(i), points(i) or 99, i.created_at, i.number)
 
 
 def base_order(free):
@@ -277,10 +267,8 @@ def build_next(issues, pr_closing, mine=frozenset(), claimed=None):
 def release_facts(issues, release_pr, last_tag):
     """The figures a run needs to prepare the Release PR.
     `issues`: the owner's issues (the waiting ones are picked from them). `release_pr`: {"number", "title", "url", "labels"} of the open Release PR, or None.
-    `urgent`: a change that waits has urgency:high, or is a bug with importance:high, or the Release PR has urgency:high; the session merges the Release PR as soon as it is ready either way.
     `minor`: a change adds a requirement ID (.agents/skills/release/SKILL.md checks the label against requirements/). `version`: the version the Release PR writes as the first heading of CHANGELOG.md."""
     changes = release_changes(issues)
-    labels = (release_pr or {}).get("labels", [])
     minor = any(has(i, "adds:requirement") for i in changes)
     base = parse_version(last_tag) or (0, 0, 0)
     return {
@@ -289,7 +277,6 @@ def release_facts(issues, release_pr, last_tag):
             {"number": i.number, "title": i.title, "labels": i.labels, "points": points(i), "closed_at": i.closed_at} for i in changes
         ],
         "release_pr": release_pr and {k: release_pr[k] for k in ("number", "title", "url")},
-        "urgent": "urgency:high" in labels or any(urgent(i) or (has(i, "bug") and has(i, "importance:high")) for i in changes),
         "minor": minor,
         "version": format_version(bump(base, minor)) if changes else None,
     }
@@ -297,10 +284,10 @@ def release_facts(issues, release_pr, last_tag):
 
 def with_tag_due(facts, due):
     """Adds `tag_due` to the facts. While a tag is due (the Release PR has been merged and the tag is not made), what is counted from the last tag is the merged Release PR itself,
-    so `changes`, `urgent`, `minor` and `version` are emptied: the tag comes first, and `release` runs again after it."""
+    so `changes`, `minor` and `version` are emptied: the tag comes first, and `release` runs again after it."""
     facts["tag_due"] = due
     if due:
-        facts.update(changes=[], urgent=False, minor=False, version=None)
+        facts.update(changes=[], minor=False, version=None)
     return facts
 
 
@@ -612,8 +599,6 @@ def issue_json(i):
         "body": i.body,
         "labels": i.labels,
         "dependabot": dependabot(i),
-        "urgency": "high" if urgent(i) else "normal",
-        "importance": importance(i),
         "points": points(i),
         "parent": i.parent,
         "createdAt": i.created_at,
