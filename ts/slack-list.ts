@@ -22,7 +22,7 @@ import { openSlackThread } from "./slack-thread.js";
 import { decorateAvatar, loadIcons, slackMs, workspaceColor } from "./slack-view.js";
 import { toast } from "./toast.js";
 import { type Notice, setNotice, showFailure } from "./error-card.js";
-import { inSlackWindow, showSlack, slackTabAway } from "./slack-show.js";
+import { inSlackWindow, showSlack } from "./slack-show.js";
 import { setNavCount } from "./view.js";
 
 let workspaces: Workspace[] | null = null;
@@ -839,24 +839,26 @@ function draw() {
 // Reads the list. `cached` asks Rust to make it again from what it holds, with no call to Slack (after a channel was hidden or put back): it is not a read of Slack, so it does not move `lastTry`.
 // Only the latest request is used. A read of Slack that is passed over by a cached one still left what it read in Rust's cache, so one cached read follows it.
 async function load(cached = false) {
-  // A read that the clock or an event asks for becomes a cached one while the window of the Slack tab reads for both windows, but it still moves `lastTry`, so the clock keeps its period.
-  const fromCache = cached || slackTabAway();
   const seq = ++loadSeq;
-  latestCached = fromCache;
-  if (!fromCache) fullReads++;
-  if (!cached) lastTry = Date.now();
+  latestCached = cached;
+  if (!cached) {
+    fullReads++;
+    lastTry = Date.now();
+  }
   let next: Timeline | null = null;
   let error = "";
   try {
-    next = await invoke("slack_timeline", fromCache ? { cached: true } : undefined);
+    next = await invoke("slack_timeline", cached ? { cached: true } : undefined);
   } catch (e) {
     error = String(e);
   }
-  if (!cached) lastTry = Date.now();
-  if (!fromCache) fullReads--;
+  if (!cached) {
+    fullReads--;
+    lastTry = Date.now();
+  }
   const passedOver = seq !== loadSeq || changing > 0;
   if (passedOver) {
-    if (!fromCache && latestCached && changing === 0) load(true);
+    if (!cached && latestCached && changing === 0) load(true);
     runPendingResync();
     return;
   }
