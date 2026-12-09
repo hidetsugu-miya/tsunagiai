@@ -16,16 +16,10 @@ import {
   boot,
   claudeReady,
   isoDate,
-  mock,
   orcaRow,
   orcaTerminal,
-  para,
-  plain,
   setClock,
-  slackThread,
-  span,
   task,
-  threadMessage,
   timeline,
   timelineMessage,
   timelineReply,
@@ -100,7 +94,6 @@ const specs: Spec[] = [
 ];
 const rows = () =>
   specs.map(([repo, branch, line, extra], i) => orcaRow(repo, branch, line, { handle: `term_${i}`, paneKey: `tab_${i}:leaf_1`, path: path(repo, branch), atMs: minutesAgo(extra.minutes ?? 2) - 5_000, ...extra }));
-// The worktree of `main` is the project's own folder (`isMain`), which a handoff without 新規作成 starts in (A-9).
 // Its `status` is the icon of its row in the list (A-8): its session's, and idle when it has none; none is archived.
 const STATUS_OF: Record<OrcaRow["group"], OrcaStatus> = { waiting: "question", working: "working", done: "done" };
 const worktreeOf = (repo: string, branch: string): OrcaWorktree => {
@@ -111,8 +104,6 @@ const worktreeList = (): OrcaWorktree[] => [
   ...specs.map(([repo, branch]) => worktreeOf(repo, branch)),
   ...["billing-api", "shop-web", "mobile-api", "admin-console", "design-docs", "auth-service", "notify-worker", "data-batch", "ops-scripts", "landing-page"].map((repo) => worktreeOf(repo, "main")),
 ];
-// The instruction typed in the Orca tab of the Slack thread of the handoff photo (A-9).
-const INSTRUCTION = "夜間バッチが遅くなった原因を調べて、割引の集計にインデックスを足す修正を入れてください。";
 const overview = () => orcaOverview(rows(), worktreeList(), { terminals: [orcaTerminal("billing-api", "zsh", { branch: "fix/invoice-discount" })] });
 
 // ---- calendar ----
@@ -307,22 +298,6 @@ function side(): SideWorkspace[] {
     { teamId: wsB.teamId, team: wsB.team, channels: [ch("D1", "lab-雑談", { unread: 2 }), ch("D2", "study-notes")] },
   ];
 }
-const slackDetail = () => ({
-  ...slackThread([
-    threadMessage(rootTs, "渡辺 大和", "夜間バッチの集計が、昨日から 20 分ほど遅くなっています。心当たりのある方はいますか？"),
-    threadMessage(tsAgo(40, 11), "佐藤 葵", "請求データの件数は先週とほぼ同じでした。遅くなったのは割引の集計の段階です。", { rich: [para(span("請求データの件数は先週とほぼ同じでした。遅くなったのは"), span("割引の集計", "b"), span("の段階です。"))] }),
-    threadMessage(tsAgo(33, 12), "渡辺 大和", "ありがとうございます。実行計画を見てみます。", {}),
-    threadMessage(tsAgo(21, 13), "高橋 湊", "月曜に入れた discount_logs の変更が関係しているかもしれません。", {
-      rich: [para(span("月曜に入れた "), span("discount_logs", "c"), span(" の変更が関係しているかもしれません。"))],
-    }),
-    threadMessage(tsAgo(19, 14), "佐藤 葵", "変更前と後で実行計画を比べました。割引の集計で、全件を読むようになっています。", {}),
-    threadMessage(tsAgo(16, 15), "渡辺 大和", "それですね。今夜のバッチまでに直せそうですか？", {}),
-    threadMessage(tsAgo(14, 16), "佐藤 葵", "インデックスを足せば直りそうです。テスト環境で試します。", {}),
-    threadMessage(tsAgo(9, 6), "小林 樹", "月初の明細が増えたぶんだと思います。インデックスを確認してみます。", { rich: plain("月初の明細が増えたぶんだと思います。インデックスを確認してみます。") }),
-  ]),
-  teamId: wsA.teamId,
-  channel: "C4",
-});
 
 // ---- the shots ----
 
@@ -348,25 +323,6 @@ async function start(extra: Record<string, unknown> = {}) {
 }
 
 describe("readme shots", () => {
-  it("handoff", async () => {
-    await start();
-    await mock("slack_thread", slackDetail());
-    await $("#nav-slack").click();
-    await expect($("#slack-list")).toBeDisplayed();
-    // The thread of #dev-billing: its row holds the unread reply, and the window is wide enough for the pane to be on the right of the thread (S-7).
-    await $('//*[contains(@class, "feed-row")][contains(., "夜間バッチの集計が、昨日から")]//button[contains(@class, "feed-open")]').click();
-    await waitForCount("#st-msgs .st-msg", 8);
-    await $("#reply-tab-orca").click();
-    await expect($("#st-orca")).toBeDisplayed();
-    // The list of Orca is read when the tab opens: the project chip is enabled once the projects are in.
-    await expect($("#st-orca .ho-project")).toBeEnabled();
-    await $("#st-orca .ho-project").click();
-    await $('//div[@role="menu"]//button[normalize-space(.)="billing-api"]').click();
-    await $("#st-orca textarea").setValue(INSTRUCTION);
-    await expect($("#st-orca .ho-form .chat-send")).toBeEnabled();
-    await shot("handoff");
-  });
-
   it("inbox", async () => {
     await start();
     await shot("inbox");
