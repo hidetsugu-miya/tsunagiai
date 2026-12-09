@@ -10,6 +10,7 @@ import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, tag } from "./dom.js";
+import { logError } from "./error-card.js";
 import { CLOSE_SVG, COLUMNS_SVG, ROWS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -20,6 +21,7 @@ import { type FilesContext, type FilesProjectOption, projectOptionId } from "./o
 import { closeJiraTab, jiraTabsOf, jiraTitleOf, openJiraTab, openNewJiraTab, showJiraTabs } from "./orca-jira-tab.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import type { ProjectRow } from "./orca-project-picker.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
 import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon, ticketIcon } from "./orca-status.js";
@@ -52,6 +54,40 @@ interface WorkTab {
 const isDocument = (t: WorkTab) => t.kind !== "claude" && t.kind !== "plain";
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
+const recentKey = (environment: string | null, projectKey: string) => `${environment ?? ""}\n${projectKey}`;
+
+let recentProjects: OrcaProjectRef[] = [];
+
+function loadRecentProjects() {
+  invoke("orca_project_recent_get")
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca-popout", e));
+}
+
+function recordRecentProject(environment: string | null, projectKey: string) {
+  invoke("orca_project_recent_record", { environment, projectKey })
+    .then((refs) => {
+      recentProjects = refs;
+    })
+    .catch((e) => logError("orca-popout", e));
+}
+
+function recentPickerRows(candidates: ProjectRow[]): ProjectRow[] {
+  const byId = new Map(candidates.map((p) => [recentKey(p.environment, p.key), p]));
+  const picked: ProjectRow[] = [];
+  for (const ref of recentProjects) {
+    const id = recentKey(ref.environment, ref.projectKey);
+    const hit = byId.get(id);
+    if (hit !== undefined) {
+      picked.push(hit);
+      byId.delete(id);
+    }
+    if (picked.length >= 5) break;
+  }
+  return picked;
+}
 
 let groupTab: (PopoutTab & { content: { kind: "group" } }) | null = null;
 let host: GroupWindowHost = { fail: () => {}, syncRightPane: () => {} };
@@ -476,6 +512,8 @@ const startMenuHost: StartMenuHost = {
   },
   projectName: (key, environment) => projectNameOf({ projectKey: key, environment }),
   projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, path: mainWorktreeOf({ projectKey: p.key, environment: placeOf(p) })?.path ?? null, environment: placeOf(p), group: null, label: null })),
+  recent: recentPickerRows,
+  recordRecent: recordRecentProject,
   worktrees: (key, environment) => (loaded ? worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment) : null),
   start: (kind, worktree, agent) => void start(kind, worktree, agent),
   scratchpad: (anchor, worktree, targetKey) => askScratchpad(anchor, worktree, targetKey),
@@ -491,6 +529,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden || groupTab === null) return;
   failedPlaces.clear();
   readAgents(true);
+  loadRecentProjects();
 });
 
 function tabIcon(t: WorkTab) {
@@ -698,6 +737,7 @@ export function showGroup(tab: PopoutTab & { content: { kind: "group" } }, callb
   if (changed) {
     failedPlaces.clear();
     readAgents(true);
+    loadRecentProjects();
     void loadGroup();
   }
 }

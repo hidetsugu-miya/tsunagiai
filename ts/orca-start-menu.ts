@@ -15,6 +15,8 @@ export interface StartMenuHost {
   active(): { key: string; environment: string | null } | null;
   projectName(key: string, environment: string | null): string;
   projects(): ProjectRow[];
+  recent(projects: ProjectRow[]): ProjectRow[];
+  recordRecent(environment: string | null, projectKey: string): void;
   worktrees(key: string, environment: string | null): OrcaWorktree[] | null;
   start(kind: StartKind, worktree: OrcaWorktree, agent?: string): unknown;
   scratchpad(anchor: Element, worktree: OrcaWorktree, targetKey: string): unknown;
@@ -97,7 +99,18 @@ export async function openStartMenu(anchor: Element, chosen?: { key: string; env
   chevron.setAttribute("aria-hidden", "true");
   chevron.innerHTML = CHEVRON_SVG;
   header.append(chevron);
-  header.onclick = () => openProjectPicker(anchor, host.projects(), ([picked]) => void openStartMenu(anchor, { key: picked.key, environment: picked.environment }));
+  header.onclick = () => {
+    const projects = host.projects();
+    openProjectPicker(
+      anchor,
+      projects,
+      ([picked]) => {
+        host.recordRecent(picked.environment, picked.key);
+        void openStartMenu(anchor, { key: picked.key, environment: picked.environment });
+      },
+      { recent: host.recent(projects) },
+    );
+  };
   const row = (label: string, icon: string, pick: (worktree: OrcaWorktree) => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick: () => chooseWorktree(anchor, target.key, place, pick) });
   const rows: MenuItem[] = [
     ...(list?.some((a) => a.id === "claude") ? [row("Claude を起動", withClass(CLAUDE_SVG, "orca-start-claude"), (w) => host.start("claude", w))] : []),

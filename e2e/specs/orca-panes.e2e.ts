@@ -4257,6 +4257,28 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
   });
 
+  it("shows recent projects when the plus menu project switcher opens empty and records the picked project (#2432)", async () => {
+    const recorded = await mock("orca_project_recent_record", []);
+    await openOrca(all(), {
+      project_groups: GROUPS,
+      orca_selection_get: { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [{ environment: null, projectKey: "proj_example-app" }] },
+      orca_project_recent_get: [
+        { environment: null, projectKey: "proj_example-lib" },
+        { environment: null, projectKey: "proj_example-web" },
+      ],
+    });
+    await waitForCount(".orca-tabs .orca-tab", 2);
+    await pressPlus();
+    await $(".orca-start-project").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    await expect($(".project-picker .picker-sec-head")).toHaveText("最近よく使うプロジェクト");
+    expect(await textsOf(".project-picker .orca-project-name")).toEqual(["example-lib", "example-web"]);
+    await $('.project-picker .orca-project[data-key="proj_example-lib"]').click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await expect($(".orca-start-project")).toHaveText("example-lib");
+    expect(await waitForCalls(recorded)).toEqual([{ environment: null, projectKey: "proj_example-lib" }]);
+  });
+
   it("creates a persistent group when launching another project from an ungrouped solo tab (#1950)", async () => {
     await openOrca(all(), { project_groups: [] });
     await open("example-web");

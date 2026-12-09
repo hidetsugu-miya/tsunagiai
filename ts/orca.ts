@@ -3927,6 +3927,8 @@ export function initOrca() {
         group: groupOfProject(placeOf(p), p.key),
         label: labelNode(placeOf(p), p.key),
       })),
+    recent: recentPickerRows,
+    recordRecent: recordRecentProject,
     worktrees: (key, environment) => (view === null ? null : mix.worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment)),
     start: (kind, worktree, agent) => void start(kind, worktree, agent),
     scratchpad: (anchor, w, targetKey) => void askScratchpad(anchor, w.path, placeOf(w), targetKey),

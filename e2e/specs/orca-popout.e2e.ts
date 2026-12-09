@@ -1982,6 +1982,25 @@ describe("orca: the window of a tab (A-46)", () => {
         await $('#popout-group .orca-tab[data-tab="orca:term_2"] .orca-tab-btn').click();
         await expect($(PLUS)).toBeEnabled();
       });
+
+      it("shows recent projects when the plus menu project switcher opens empty and records the picked project (#2432)", async () => {
+        const recent = [
+          { environment: null, projectKey: "proj_example-api" },
+          { environment: null, projectKey: "proj_example-app" },
+        ];
+        await openWindow(groupOf(APP), base({ orca_project_recent_get: recent }));
+        await expect($(PLUS)).toBeEnabled();
+        const recorded = await mock("orca_project_recent_record", recent);
+        await pressPlus(PLUS);
+        await $(".orca-start-project").click();
+        await expect($(".project-picker")).toBeDisplayed();
+        await expect($(".project-picker .picker-sec-head")).toHaveText("最近よく使うプロジェクト");
+        expect(await textsOf(".project-picker .orca-project-name")).toEqual(["example-api", "example-app"]);
+        await $('.project-picker .orca-project[data-key="proj_example-api"]').click();
+        await expect($('.menu[role="menu"]')).toBeDisplayed();
+        await expect($(".orca-start-project-name")).toHaveText("example-api");
+        expect(await waitForCalls(recorded)).toEqual([{ environment: null, projectKey: "proj_example-api" }]);
+      });
     });
 
     it("turns the window of a single project into the window of the group the project joined, and keeps the group out of the strip of the main window (#2069)", async () => {
