@@ -59,7 +59,7 @@ import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
-import { initSessions, setActiveSessionTerminal } from "./orca-sessions.js";
+import { initSessions, setActiveSessionTerminal, syncSessionPolling } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
@@ -1353,6 +1353,7 @@ export function syncWorkspaceScreen(screen: import("./nav.js").Screen | "new-mai
   const wasSettings = $("orca").hidden;
   if (screen === "settings") {
     $("orca").dataset.devVisible = "false";
+    syncSessionPolling(false);
     mountFeatureElements(new Map());
     return;
   }
@@ -1524,7 +1525,9 @@ function drawGroupPanes(allTabs: GroupTab[]) {
     $("orca-rail").hidden = true;
   }
   syncAuxRails(devPanes, devPaneForFiles, pressAuxRailTool);
-  $("orca").dataset.devVisible = anyDevVisible && currentScreen() !== "settings" ? "true" : "false";
+  const devShowing = anyDevVisible && currentScreen() !== "settings";
+  $("orca").dataset.devVisible = devShowing ? "true" : "false";
+  syncSessionPolling(devShowing);
 }
 
 type WorkPane = { gpaneId: string; focused: boolean; tab: Tab; termHost: HTMLElement | undefined; editorHost: HTMLElement | null };

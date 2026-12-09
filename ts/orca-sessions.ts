@@ -12,6 +12,7 @@ type AgentFilter = "all" | "claude" | "antigravity" | "pinned";
 
 let initialized = false;
 let panelOpen = false;
+let devVisible = false;
 let panelTab: PanelTab = "live";
 let agentFilter: AgentFilter = "all";
 let searchQuery = "";
@@ -20,6 +21,7 @@ let liveBindings: SessionLiveBinding[] = [];
 let activeTerminal: string | null = null;
 let pollTimer: number | null = null;
 let searchTimer: number | null = null;
+let fetching = false;
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -148,6 +150,8 @@ async function deleteItem(item: SessionItem) {
 }
 
 async function fetchList() {
+  if (fetching) return;
+  fetching = true;
   const agent: SessionAgent | null =
     agentFilter === "claude" ? "claude" : agentFilter === "antigravity" ? "antigravity" : null;
   const pinnedOnly = agentFilter === "pinned";
@@ -168,6 +172,8 @@ async function fetchList() {
     drawStatusBar();
   } catch (err) {
     showFailure("orca", String(err));
+  } finally {
+    fetching = false;
   }
 }
 
@@ -182,14 +188,13 @@ export async function refreshSessions(syncFirst = false) {
   await fetchList();
 }
 
-export function syncSessions(open: boolean) {
-  initSessions();
-  panelOpen = open;
-  if (open) {
-    void fetchList();
+function updatePolling(fetchNow: boolean) {
+  const active = panelOpen || devVisible;
+  if (active) {
+    if (fetchNow) void fetchList();
     if (pollTimer === null) {
       pollTimer = window.setInterval(() => {
-        if (!panelOpen || document.hidden) return;
+        if ((!panelOpen && !devVisible) || document.hidden) return;
         void fetchList();
       }, 5000);
     }
@@ -197,6 +202,20 @@ export function syncSessions(open: boolean) {
     window.clearInterval(pollTimer);
     pollTimer = null;
   }
+}
+
+export function syncSessions(open: boolean) {
+  initSessions();
+  const changed = panelOpen !== open;
+  panelOpen = open;
+  updatePolling(open && changed);
+}
+
+export function syncSessionPolling(visible: boolean) {
+  initSessions();
+  const becameVisible = visible && !devVisible;
+  devVisible = visible;
+  updatePolling(becameVisible);
 }
 
 export function setActiveSessionTerminal(terminal: string | null) {
