@@ -1490,12 +1490,11 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($("#ai-set-edge")).toHaveText("24%");
 
     // Keyboard adjustment on the left slider thumb updates dailyPercent (10 -> 11), edge (24 -> 18), and calls ai_usage_settings_set.
-    const saveMock = await mock("ai_usage_settings_set", (args: { settings: unknown }) => args.settings);
     const refreshMock = await mock("ai_usage_all", usageAll([account({ accountUuid: "u1", usedPercent: 72 })], null));
     await browser.execute(() => {
       document.getElementById("ai-alloc-thumb-left")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
-    await waitForCalls(saveMock, 1);
+    await waitForCalls("ai_usage_settings_set", 1);
     await waitForCalls(refreshMock, 1);
     await expect($("#ai-set-edge")).toHaveText("18%");
     expect(await browser.execute(() => (document.getElementById("ai-set-daily") as HTMLInputElement).value)).toBe("11");
@@ -1506,12 +1505,12 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       input.value = "70";
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await waitForCalls(saveMock, 2);
+    await waitForCalls("ai_usage_settings_set", 2);
     expect((await lines())[0].hot).toBe(true);
 
     // Reset restores defaults.
     await $("#ai-usage-reset-defaults").click();
-    await waitForCalls(saveMock, 3);
+    await waitForCalls("ai_usage_settings_set", 3);
     await expect($("#ai-set-edge")).toHaveText("24%");
     expect((await lines())[0].hot).toBe(false);
 

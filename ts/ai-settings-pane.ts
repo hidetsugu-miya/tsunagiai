@@ -54,10 +54,10 @@ export function selectAiSettingsTab(name: AiSettingsTab) {
     void loadAiUsageLaunchd("ai-usage");
   } else if (name === "claude") {
     showClaudeTab();
+    void loadPromptState();
     if (!claudeDataLoaded) {
       claudeDataLoaded = true;
       void loadModelSettings();
-      void loadPromptState();
     }
   } else if (name === "antigravity") {
     showAntigravityTab();
@@ -310,7 +310,7 @@ export function initAiSettingsPane() {
     if (
       aiSettingsPaneOpen() &&
       !$("ai-settings-pane").contains(target) &&
-      !target.closest("#ai-usage-settings-btn, #hint-popup")
+      !target.closest("#ai-usage-settings-btn, .pop")
     ) {
       closeAiSettingsPane();
     }

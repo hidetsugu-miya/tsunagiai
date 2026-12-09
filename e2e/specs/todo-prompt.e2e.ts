@@ -124,7 +124,7 @@ describe("todo prompt screen", () => {
     await body().setValue("Typed by hand");
     const reads = (await callsOf("claude_todo_prompt")).length;
     await $("#prompt-back").click();
-    await expect($("#settings")).toBeDisplayed();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
     await waitForCalls("claude_todo_prompt", reads + 1);
     await settled();
     await $("#claude-prompt .text-btn").click();
@@ -201,7 +201,7 @@ describe("todo prompt screen: Claude Code", () => {
     await $("#prompt-back").click();
     expect(await askScreen("read", "todo-prompt")).toEqual({ ok: false, error: expect.stringContaining("画面が開いていません") });
     expect((await askScreen("write", "todo-prompt", { body: "x" })).ok).toBe(false);
-    await expect($("#settings")).toBeDisplayed();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
   });
 
   it("writes the field as it is, saves nothing, shows 元に戻す before デフォルトに戻す, and puts the text back", async () => {
