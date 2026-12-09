@@ -159,6 +159,7 @@ const answers = {
       { screen: "todo", enabled: true },
       { screen: "slack", enabled: true },
       { screen: "database", enabled: true },
+      { screen: "jira", enabled: true },
     ],
   },
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },

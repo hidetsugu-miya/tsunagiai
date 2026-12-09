@@ -21,15 +21,17 @@ pub enum MenuScreen {
     Slack,
     Orca,
     Database,
+    Jira,
 }
 
-pub const SCREENS: [MenuScreen; 6] = [
+pub const SCREENS: [MenuScreen; 7] = [
     MenuScreen::Orca,
     MenuScreen::Mail,
     MenuScreen::Calendar,
     MenuScreen::Todo,
     MenuScreen::Slack,
     MenuScreen::Database,
+    MenuScreen::Jira,
 ];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]

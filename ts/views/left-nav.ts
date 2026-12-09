@@ -1,4 +1,4 @@
-import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, SLACK_SVG, TASK_SVG } from "../icons.js";
+import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "../icons.js";
 
 export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   <div class="feat-head">
@@ -37,4 +37,10 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
     <button id="nav-database" class="nav-item" type="button" aria-label="データベース">${DATABASE_SVG}<span class="nav-label">データベース</span></button>
   </div>
   <div class="feat-body"><div id="left-database-cards"></div></div>
+</section>
+<section class="feat-toggle feat-fixed" data-screen="jira">
+  <div class="feat-head">
+    <button id="nav-jira" class="nav-item" type="button" aria-label="Jira">${TICKET_SVG}<span class="nav-label">Jira</span></button>
+  </div>
+  <div class="feat-body"><div id="left-jira-cards"></div></div>
 </section>`;

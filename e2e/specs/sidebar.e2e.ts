@@ -246,11 +246,11 @@ describe("sidebar", () => {
     await waitForBadge({ count: 7, upcoming: [] });
   });
 
-  it("orders the sidebar as Orca, mail, calendar, Todo, Slack and the database", async () => {
+  it("orders the sidebar as Orca, mail, calendar, Todo, Slack, the database and Jira", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady });
     await waitForCalls("claude_status");
     const ids = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].filter((e) => e.offsetParent !== null).map((e) => e.id));
-    expect(ids).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database"]);
+    expect(ids).toEqual(["nav-orca", "nav-mail", "nav-calendar", "nav-todo", "nav-slack", "nav-database", "nav-jira"]);
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
@@ -358,7 +358,7 @@ describe("sidebar", () => {
 
   it("draws a 2px line under each feature, a 1px line under a head only when rows follow it, and compact 32px feature heads (A-5, A-23)", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await waitForCount(".feat-toggle", 6);
+    await waitForCount(".feat-toggle", 7);
     await waitForCount("#left-mail-cards .left-item-card", 2);
     const line = await browser.execute(() => {
       const border = (selector: string) => {
@@ -392,11 +392,11 @@ describe("sidebar", () => {
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).not.toExist();
     expect(await count("#left-nav .feat-fold")).toBe(1);
     await expect($('.feat-toggle[data-screen="orca"] .feat-fold')).toHaveAttribute("aria-expanded", "true");
-    for (const screen of ["mail", "calendar", "todo", "slack", "database"]) {
+    for (const screen of ["mail", "calendar", "todo", "slack", "database", "jira"]) {
       await expect($(`.feat-toggle[data-screen="${screen}"]`)).not.toHaveElementClass("folded");
       await expect($(`.feat-toggle[data-screen="${screen}"] .feat-fold`)).not.toExist();
     }
-    for (const screen of ["mail", "calendar", "database"]) await expect($(`.feat-toggle[data-screen="${screen}"] .feat-body`)).toHaveText("");
+    for (const screen of ["mail", "calendar", "database", "jira"]) await expect($(`.feat-toggle[data-screen="${screen}"] .feat-body`)).toHaveText("");
     expect(await count("#left-mail-cards .left-item-card")).toBe(0);
 
     await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady });
@@ -445,16 +445,17 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await browser.execute((i, once) => window.__e2e_once__(once) && document.getElementById(i)!.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })), id, onceId());
     return text;
   };
-  const reordered = menu(["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false]);
+  const reordered = menu(["slack", true], ["mail", true], ["database", true], ["calendar", false], ["todo", true], ["orca", false], ["jira", false]);
 
   it("draws the saved order, and leaves out the screens that are off", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, ...reordered });
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#left-nav .nav-item")].map((e) => e.id))).toEqual([
-      "nav-slack", "nav-mail", "nav-database", "nav-calendar", "nav-todo", "nav-orca",
+      "nav-slack", "nav-mail", "nav-database", "nav-calendar", "nav-todo", "nav-orca", "nav-jira",
     ]);
     await expect($("#nav-calendar")).not.toBeDisplayed();
     await expect($("#nav-orca")).not.toBeDisplayed();
+    await expect($("#nav-jira")).not.toBeDisplayed();
   });
 
   it("gives the tooltip of each shown icon its number, and the ones that are off none", async () => {
@@ -468,10 +469,11 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await expect($("#nav-slack")).toHaveAttribute("aria-label", "Slack");
   });
 
-  it("numbers the icons ⌘1 to ⌘6 in the first order, and the tooltip of settings has none", async () => {
+  it("numbers the icons ⌘1 to ⌘7 in the first order, and the tooltip of settings has none", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
-    await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-database")!.dataset.shortcut)) === "⌘6");
+    await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-jira")!.dataset.shortcut)) === "⌘7");
     expect(await tip("nav-orca")).toBe("開発 ⌘1");
+    expect(await tip("nav-jira")).toBe("Jira ⌘7");
     expect(await tip("nav-settings")).toBe("設定");
   });
 
@@ -493,6 +495,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
     await browser.waitUntil(async () => (await shownIds()).join() === "nav-slack,nav-mail,nav-database,nav-todo");
     await press("5");
     await press("6");
+    await press("7");
     await press("1", {});
     await press("1", { metaKey: true, shiftKey: true });
     await press("1", { metaKey: true, altKey: true });
@@ -505,7 +508,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
 
   it("does nothing for the calendar's number while the calendar is disabled for want of an account, and keeps the numbers of the others", async () => {
     await boot({ inbox: { ...inbox(), accounts: [] }, claude_status: claudeReady });
-    await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-database")!.dataset.shortcut)) === "⌘6");
+    await browser.waitUntil(async () => (await browser.execute(() => document.getElementById("nav-jira")!.dataset.shortcut)) === "⌘7");
     await expect($("#nav-calendar")).toBeDisabled();
     await press("3");
     await press("4");
@@ -515,7 +518,7 @@ describe("sidebar: the saved order and the number keys (A-5)", () => {
 
 // Rust's side (Slack's Socket Mode, the pushes of the development screen) is a unit test (`side_menu.rs`).
 describe("sidebar: the reads of a screen that is off (A-50)", () => {
-  const SCREENS = ["orca", "mail", "calendar", "todo", "slack", "database"];
+  const SCREENS = ["orca", "mail", "calendar", "todo", "slack", "database", "jira"];
   const list = (on: string[]) => ({ items: SCREENS.map((screen) => ({ screen, enabled: screen === "mail" || on.includes(screen) })) });
   const TICK = 300;
   const reads = { calendar: ["calendar_week", "calendar_notices"], todo: ["todoist_cached", "todoist_load"], slack: ["slack_load"], orca: ["orca_overview", "orca_stream_open"] };
@@ -536,7 +539,7 @@ describe("sidebar: the reads of a screen that is off (A-50)", () => {
   async function openMenu() {
     await $("#nav-settings").click();
     await $("#settings-tab-menu").click();
-    await waitForCount("#menu-items .menu-row", 6);
+    await waitForCount("#menu-items .menu-row", 7);
   }
   const press = async (screen: string, saved: unknown) => {
     await mock("side_menu_settings_set", saved);
@@ -667,6 +670,7 @@ describe("sidebar: the lines of the headers of the left pane meet those of each 
     ["Todo", "#nav-todo", ["#todo-nav-head", "#todo-body > header"]],
     ["Slack", "#nav-slack", ["#slack-header"]],
     ["database", "#nav-database", ["#database-side-head", "#database-header"]],
+    ["Jira", "#nav-jira", ["#jira-side-head", "#jira-main-head"]],
   ] as const;
 
   for (const [name, nav, seconds] of screens) {

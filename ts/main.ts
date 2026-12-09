@@ -15,6 +15,7 @@ import { initFontSettings } from "./font-settings.js";
 import { initHint } from "./hint.js";
 import { fillIcons } from "./icons.js";
 import { initInbox, load } from "./inbox.js";
+import { initJiraScreen } from "./jira.js";
 import { initLogSettings } from "./log-settings.js";
 import { initMailCompose } from "./mail-compose.js";
 import { initMachineStats } from "./machine-stats.js";
@@ -81,6 +82,7 @@ initAiSettingsPane();
 initMachineStats();
 initFileDrops();
 initDatabase();
+initJiraScreen();
 
 show("orca");
 refreshClaude();

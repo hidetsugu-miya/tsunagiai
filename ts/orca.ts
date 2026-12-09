@@ -18,6 +18,7 @@ import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
+import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import type { PopoutFiles } from "./bindings/PopoutFiles";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
@@ -152,6 +153,11 @@ const pickedProject = () => projectKey;
 export { worktreeLabel };
 
 export const listedProjectName = (environment: string | null, key: string) => mix.projects.find((p) => p.key === key && placeOf(p) === environment)?.name;
+
+export const listedProjects = (): OrcaProject[] => mix.projects;
+
+export const activeOrcaProject = (): { environment: string | null; project: string } | null =>
+  projectKey === null ? null : { environment: projectPlace(projectKey), project: projectKey };
 
 export function elapsed(ms: number, now: number, done: boolean) {
   if (!ms) return "";
@@ -1241,6 +1247,7 @@ const FEATURE_ROOT_ID: Record<FeatureTabKind, string> = {
   todo: "todo",
   slack: "slack-screen",
   database: "database",
+  jira: "jira",
 };
 
 let openFeatureTabs: FeatureTabKind[] = [];
@@ -2921,7 +2928,8 @@ function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneI
   if (tab.feature !== undefined) {
     const items: MenuItem[] = [];
     if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
-    if (isPopoutFeature(tab.feature)) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutFeatureTab(tab.feature!)));
+    const feature = tab.feature;
+    if (isPopoutFeature(feature)) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutFeatureTab(feature)));
     items.push(item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)));
     openMenu(anchor, items);
     return;
@@ -3517,7 +3525,7 @@ async function popOutGroupTab(gt: GroupTab, at: PopoutPosition | null = null) {
   draw();
 }
 
-function featurePopoutTab(kind: FeatureTabKind): PopoutTab {
+function featurePopoutTab(kind: PopoutFeatureKind): PopoutTab {
   return {
     tab: featureTabId(kind),
     project: "__feature__",
@@ -3530,7 +3538,7 @@ function featurePopoutTab(kind: FeatureTabKind): PopoutTab {
   };
 }
 
-async function popOutFeatureTab(kind: FeatureTabKind, at: PopoutPosition | null = null) {
+async function popOutFeatureTab(kind: PopoutFeatureKind, at: PopoutPosition | null = null) {
   const entry = featurePopoutTab(kind);
   if (focusPopout(entry.tab)) return;
   // The changes gathered in a records tab live in this window's database.ts and are lost when the window is made (D-10).

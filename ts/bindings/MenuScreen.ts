@@ -3,4 +3,4 @@
 /**
  * The names are those of `Screen` in `ts/nav.ts`.
  */
-export type MenuScreen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database";
+export type MenuScreen = "mail" | "calendar" | "todo" | "slack" | "orca" | "database" | "jira";
