@@ -17,7 +17,7 @@ export const GROUP_COLORS = [
 export type GroupColor = (typeof GROUP_COLORS)[number][0];
 
 // A file edited by hand may hold another color: it is drawn blue.
-const colorOf = (color: string): GroupColor => GROUP_COLORS.find(([name]) => name === color)?.[0] ?? GROUP_COLORS[0][0];
+export const groupColorOf = (color: string): GroupColor => GROUP_COLORS.find(([name]) => name === color)?.[0] ?? GROUP_COLORS[0][0];
 
 export interface GroupOf {
   name: string;
@@ -101,6 +101,8 @@ export function initProjectGroups() {
   void loadProjectGroups();
 }
 
+export const projectGroups = (): readonly ProjectGroup[] => groups.map((g) => ({ ...g, projects: g.projects.map((p) => ({ ...p })) }));
+
 export const projectGroupNames = () => groups.map((g) => g.name);
 
 export const groupKey = (environment: string | null, project: string) => `${environment ?? ""}\n${project}`;
@@ -116,7 +118,7 @@ export function groupMap(worktrees: readonly OrcaWorktree[]): Map<string, GroupO
 function findGroups(worktrees: readonly OrcaWorktree[]): Map<string, GroupOf> {
   const byPath = new Map<string, GroupOf>();
   for (const g of groups) {
-    const color = colorOf(g.color);
+    const color = groupColorOf(g.color);
     for (const p of g.projects) {
       const key = `${p.environment ?? ""}\n${p.path}`;
       if (!byPath.has(key)) byPath.set(key, { name: g.name, color, path: p.path });

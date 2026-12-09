@@ -40,11 +40,11 @@ export interface GroupTab {
 // What the edit reads of a tab: the window of a group (A-46) has no more than this of it.
 export type GroupEditTab = Pick<GroupTab, "id" | "name" | "color">;
 
-type GroupEdit = { id: string; pop: HTMLElement; anchor: HTMLElement; close: () => void };
+type GroupEdit = { id: string | null; inStrip: boolean; pop: HTMLElement; anchor: HTMLElement; close: () => void };
 let edit: GroupEdit | null = null;
 
-export function closeGroupEdit() {
-  edit?.close();
+export function closeGroupEdit(stripOnly = false) {
+  if (edit !== null && (!stripOnly || edit.inStrip)) edit.close();
 }
 
 function placeEdit(pop: HTMLElement, anchor: HTMLElement) {
@@ -55,23 +55,38 @@ function placeEdit(pop: HTMLElement, anchor: HTMLElement) {
 
 export function syncGroupEdit(root: ParentNode) {
   if (edit === null) return;
+  if (!edit.inStrip) {
+    if (!edit.anchor.isConnected) return edit.close();
+    placeEdit(edit.pop, edit.anchor);
+    return;
+  }
   const anchor = [...root.querySelectorAll<HTMLElement>(".orca-ptab")].find((el) => el.dataset.groupTab === edit!.id);
   if (anchor === undefined) return edit.close();
   edit.anchor = anchor;
   placeEdit(edit.pop, anchor);
 }
 
-export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElement, onSave: (tab: T, name: string, color: GroupColor) => Promise<void>) {
+interface GroupPopupOptions {
+  id: string | null;
+  ariaLabel: string;
+  submitLabel: string;
+  initialName: string;
+  initialColor: GroupColor;
+  anchor: HTMLElement;
+  onSave: (name: string, color: GroupColor) => Promise<void>;
+}
+
+function openGroupPopup(opts: GroupPopupOptions) {
   closeGroupEdit();
-  let color: GroupColor = tab.color ?? nextGroupColor();
+  let color: GroupColor = opts.initialColor;
   const pop = tag("div", "pop project-group-pop");
   pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "グループを編集");
+  pop.setAttribute("aria-label", opts.ariaLabel);
 
   const input = tag("input", "project-group-input");
   input.type = "text";
   input.maxLength = MAX_NAME;
-  input.value = tab.name;
+  input.value = opts.initialName;
   input.autocomplete = "off";
   input.spellcheck = false;
   input.setAttribute("aria-label", "グループ名");
@@ -92,7 +107,7 @@ export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElemen
   const colors = tag("div", "project-group-colors");
   colors.append(...swatches);
 
-  const save = tag("button", "text-btn primary", "保存");
+  const save = tag("button", "text-btn primary", opts.submitLabel);
   save.type = "button";
   const actions = tag("div", "project-group-actions");
   actions.append(save);
@@ -106,7 +121,7 @@ export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElemen
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || composing(e)) return;
     e.preventDefault();
-    const back = edit?.anchor.querySelector<HTMLElement>(".orca-ptab-btn");
+    const back = edit?.anchor.querySelector<HTMLElement>(".orca-ptab-btn") ?? (edit?.anchor.isConnected ? edit.anchor : null);
     close();
     back?.focus();
   };
@@ -124,7 +139,7 @@ export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElemen
     busy = true;
     save.disabled = true;
     try {
-      await onSave(tab, input.value, color);
+      await opts.onSave(input.value, color);
     } catch (e) {
       showFailure("orca", e);
       busy = false;
@@ -136,11 +151,36 @@ export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElemen
   onEnter(input, () => void submit());
   save.onclick = () => void submit();
 
-  edit = { id: tab.id, pop, anchor, close };
+  const inStrip = opts.id !== null && opts.anchor.closest(".orca-ptab") !== null;
+  edit = { id: opts.id, inStrip, pop, anchor: opts.anchor, close };
   document.body.append(pop);
-  placeEdit(pop, anchor);
+  placeEdit(pop, opts.anchor);
   document.addEventListener("pointerdown", onPress, true);
   document.addEventListener("keydown", onKey);
   input.focus();
   input.select();
+}
+
+export function openGroupCreate(anchor: HTMLElement, onSave: (name: string, color: GroupColor) => Promise<void>) {
+  openGroupPopup({
+    id: null,
+    ariaLabel: "グループを追加",
+    submitLabel: "追加",
+    initialName: "",
+    initialColor: nextGroupColor(),
+    anchor,
+    onSave,
+  });
+}
+
+export function openGroupEdit<T extends GroupEditTab>(tab: T, anchor: HTMLElement, onSave: (tab: T, name: string, color: GroupColor) => Promise<void>) {
+  openGroupPopup({
+    id: tab.id,
+    ariaLabel: "グループを編集",
+    submitLabel: "保存",
+    initialName: tab.name,
+    initialColor: tab.color ?? nextGroupColor(),
+    anchor,
+    onSave: (name, color) => onSave(tab, name, color),
+  });
 }

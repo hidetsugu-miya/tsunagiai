@@ -4079,6 +4079,98 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await waitForCalls(closed)).toEqual([{ handle: "term_example-api", environment: null }]);
   });
 
+  it("creates an empty group from the development header +, shows it in the sidebar, edits it, and deletes it via right-click (#2393)", async () => {
+    await openOrca(orcaOverview([orcaProject("example-app", "idle", 0)], [orcaWorktree("example-app", "main")]), { project_groups: [] });
+    await expect($("#orca-feed .feed-empty")).toBeDisplayed();
+    await expect($("#orca-group-add")).toBeDisplayed();
+
+    const created = [group("backlog", "green")];
+    const create = await mock("project_group_create", created);
+    await $("#orca-group-add").click();
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await expect($(".project-group-pop")).toHaveAttribute("aria-label", "グループを追加");
+    await expect($(".project-group-actions .primary")).toHaveText("追加");
+    await expect($(".project-group-input")).toHaveValue("");
+    await $('.project-group-swatch[data-group-color="green"]').click();
+    await $(".project-group-input").setValue("backlog");
+    await $(".project-group-actions .primary").click();
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(create)).toEqual([{ name: "backlog", color: "green", projects: [] }]);
+
+    await waitForCount('#orca-feed .orca-active-group[data-group="backlog"]', 1);
+    expect(await count("#orca-feed .feed-empty")).toBe(0);
+
+    // Edit the empty group via sidebar edit button.
+    const editBtn = '#orca-feed .orca-active-group[data-group="backlog"] .orca-active-group-edit';
+    expect(await styleOf(editBtn, "visibility")).toBe("hidden");
+    const updated = [group("ideas", "teal")];
+    const update = await mock("project_group_update", updated);
+    await browser.execute((sel) => document.querySelector<HTMLElement>(sel)!.click(), editBtn);
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await expect($(".project-group-pop")).toHaveAttribute("aria-label", "グループを編集");
+    await expect($(".project-group-input")).toHaveValue("backlog");
+    await $('.project-group-swatch[data-group-color="teal"]').click();
+    await $(".project-group-input").setValue("ideas");
+    await browser.keys("Enter");
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(update)).toEqual([{ name: "backlog", newName: "ideas", color: "teal" }]);
+    await waitForCount('#orca-feed .orca-active-group[data-group="ideas"][data-group-color="teal"]', 1);
+
+    // Right-click menu on empty group offers edit and delete; deleting removes the box.
+    const del = await mock("project_group_delete", []);
+    await browser.execute(() => {
+      document.querySelector('#orca-feed .orca-active-group[data-group="ideas"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["グループを編集", "グループを削除"]);
+    await pickItem("グループを削除");
+    expect(await waitForCalls(del)).toEqual([{ name: "ideas" }]);
+    await waitForCount("#orca-feed .orca-active-group", 0);
+    await expect($("#orca-feed .feed-empty")).toBeDisplayed();
+  });
+
+  it("edits both an open group tab and a popped-out group from the sidebar edit button (#2393)", async () => {
+    await openOrca(all(), { project_groups: GROUPS });
+    await open("example-app", "example-lib");
+
+    // 1. Edit a group with an open tab in the main window via sidebar edit button.
+    const updateMain = await mock("project_group_update", [group("feature-renamed", "orange", "example-app", "example-api"), GROUPS[1]]);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active-group-edit')!.click());
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await $('.project-group-swatch[data-group-color="orange"]').click();
+    await $(".project-group-input").setValue("feature-renamed");
+    await $(".project-group-actions .primary").click();
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(updateMain)).toEqual([{ name: "feature-dev", newName: "feature-renamed", color: "orange" }]);
+    await waitForCount('#orca-feed .orca-active-group[data-group="feature-renamed"][data-group-color="orange"]', 1);
+
+    // 2. Pop out bugfix, then edit it via sidebar edit button and confirm popout update.
+    const opened = await mock("orca_popout_open", "tab-1");
+    await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group="bugfix"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+    await pickItem("別ウィンドウで開く");
+    await waitForCalls(opened);
+    await browser.waitUntil(async () => !(await ptabNamesOf()).includes("bugfix"));
+
+    // Right-click menu on popped-out group offers edit only (not empty-group delete).
+    await browser.execute(() => {
+      document.querySelector('#orca-feed .orca-active-group[data-group="bugfix"] .orca-active-group-head')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    expect(await textsOf('.menu[role="menu"] button')).toEqual(["グループを編集"]);
+    await browser.keys("Escape");
+
+    const updatePop = await mock("project_group_update", [group("feature-renamed", "orange", "example-app", "example-api"), group("hotfix", "red", "example-lib")]);
+    const moved = await mock("orca_popout_update", null);
+    await browser.execute(() => document.querySelector<HTMLElement>('#orca-feed .orca-active-group[data-group="bugfix"] .orca-active-group-edit')!.click());
+    await expect($(".project-group-pop")).toBeDisplayed();
+    await $('.project-group-swatch[data-group-color="red"]').click();
+    await $(".project-group-input").setValue("hotfix");
+    await browser.keys("Enter");
+    await expect($(".project-group-pop")).not.toExist();
+    expect(await callsOf(updatePop)).toEqual([{ name: "bugfix", newName: "hotfix", color: "red" }]);
+    const [sent] = (await waitForCalls(moved)) as { was: string; tab: PopoutTab }[];
+    expect(sent.was).toBe("group:bugfix");
+    expect(sent.tab).toMatchObject({ tab: "group:hotfix", title: "hotfix", content: { kind: "group", groupName: "hotfix", color: "red" } });
+  });
+
   it("writes a failed read to the log and draws no group", async () => {
     await openOrca(all(), { project_groups: rejects("project-groups.json を読めません") });
     await open("example-app");
