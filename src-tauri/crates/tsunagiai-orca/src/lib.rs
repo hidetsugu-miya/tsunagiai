@@ -31,6 +31,7 @@ pub mod orca_stream;
 pub mod orca_titles;
 pub mod project_groups;
 pub mod screen_bridge;
+pub mod sessions;
 pub mod teammate;
 pub mod terminal_open;
 

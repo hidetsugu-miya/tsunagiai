@@ -14,7 +14,7 @@ pub use tsunagiai_notion::notion;
 pub use tsunagiai_orca::{
     ai_usage, formation, formation_remote, formation_server, lsp, lsp_plugin, machine_stats,
     mcp_auth, orca, orca_attach, orca_browse, orca_files, orca_popout, orca_preview, orca_stream,
-    orca_titles, project_groups, screen_bridge, teammate,
+    orca_titles, project_groups, screen_bridge, sessions, teammate,
 };
 pub use tsunagiai_orca_fs::{
     fonts, formation_assets, formation_image, mcp_skills, orca_diff, orca_e2ee, orca_handoff,
@@ -309,6 +309,9 @@ pub fn run() {
             // E2E has no Orca to list them (A-33, #983).
             #[cfg(not(feature = "e2e"))]
             formation_remote::start_pushes(app.handle().clone());
+            // Auto-save Claude Code and Antigravity sessions into sessions.db (A-61).
+            #[cfg(not(feature = "e2e"))]
+            sessions::start_sync_worker(app.handle().clone());
             // Off the main thread; E2E never touches the real $HOME (A-48, #1655, #1664).
             #[cfg(all(target_os = "macos", not(feature = "e2e")))]
             tauri::async_runtime::spawn_blocking(ai_usage::sync_fetch_script_if_installed);
@@ -498,6 +501,12 @@ pub fn run() {
             ai_usage::ai_usage_settings_set,
             ai_usage::ai_usage_launchd_list,
             ai_usage::ai_usage_launchd_set,
+            sessions::session_list,
+            sessions::session_detail,
+            sessions::session_pin,
+            sessions::session_delete,
+            sessions::session_live_bindings,
+            sessions::session_sync_now,
             orca_pairing::orca_pairing_status,
             orca_pairing::orca_pairing_save,
             orca_pairing::orca_pairing_revoke,

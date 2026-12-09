@@ -499,6 +499,25 @@ struct AiUsageLaunchdSetParams {
     interval_secs: Option<u32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionsManifestParams {
+    #[serde(default)]
+    since_mtime_ms: Option<i64>,
+    #[serde(default)]
+    after: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionsReadParams {
+    source_id: String,
+    #[serde(default)]
+    offset: Option<u64>,
+}
+
 struct Reply {
     body: Value,
     stop: bool,
@@ -571,6 +590,57 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
             match crate::ai_usage::set_launchd_with_interval(params.enabled, interval) {
                 Ok(enabled) => Reply::ok(json!({"enabled": enabled})),
                 Err(e) => Reply::error(&e),
+            }
+        }
+        "sessions.manifest" => {
+            let params = if request.params.is_null() {
+                SessionsManifestParams {
+                    since_mtime_ms: None,
+                    after: None,
+                    limit: None,
+                }
+            } else {
+                let Ok(p) = serde_json::from_value::<SessionsManifestParams>(request.params) else {
+                    return bad_params();
+                };
+                p
+            };
+            let roots = tsunagiai_sessions::ingest::SourceRoots::discover_default();
+            let page = tsunagiai_sessions::ingest::manifest_page(
+                &roots,
+                params.since_mtime_ms,
+                params.after.as_deref(),
+                params.limit.unwrap_or(200),
+            );
+            match serde_json::to_value(&page) {
+                Ok(val) => Reply::ok(val),
+                Err(e) => Reply::error(&e.to_string()),
+            }
+        }
+        "sessions.read" => {
+            let Ok(params) = serde_json::from_value::<SessionsReadParams>(request.params) else {
+                return bad_params();
+            };
+            let roots = tsunagiai_sessions::ingest::SourceRoots::discover_default();
+            match tsunagiai_sessions::ingest::read_from(
+                &roots,
+                &params.source_id,
+                params.offset.unwrap_or(0),
+                tsunagiai_sessions::ingest::CHUNK_BYTE_BUDGET,
+                Duration::from_millis(tsunagiai_sessions::ingest::CHUNK_TIME_BUDGET_MS),
+            ) {
+                Ok(chunk) => match serde_json::to_value(&chunk) {
+                    Ok(val) => Reply::ok(val),
+                    Err(e) => Reply::error(&e.to_string()),
+                },
+                Err(e) => Reply::error(&e),
+            }
+        }
+        "sessions.live" => {
+            let bindings = tsunagiai_sessions::live::discover_live_bindings(None);
+            match serde_json::to_value(&bindings) {
+                Ok(val) => Reply::ok(val),
+                Err(e) => Reply::error(&e.to_string()),
             }
         }
         "subscribe" => Reply {
@@ -1192,6 +1262,44 @@ impl Client {
         result["enabled"]
             .as_bool()
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    pub async fn sessions_manifest(
+        &mut self,
+        since_mtime_ms: Option<i64>,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<tsunagiai_sessions::model::ManifestPage, String> {
+        let params = json!({
+            "sinceMtimeMs": since_mtime_ms,
+            "after": after,
+            "limit": limit,
+        });
+        let result = self.call("sessions.manifest", params).await?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    pub async fn sessions_read(
+        &mut self,
+        source_id: &str,
+        offset: u64,
+    ) -> Result<tsunagiai_sessions::model::IngestChunk, String> {
+        let params = json!({
+            "sourceId": source_id,
+            "offset": offset,
+        });
+        let result = self.call("sessions.read", params).await?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    pub async fn sessions_live(
+        &mut self,
+    ) -> Result<Vec<tsunagiai_sessions::model::SessionLiveBinding>, String> {
+        let result = self.call("sessions.live", Value::Null).await?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
     #[cfg(test)]
