@@ -1,4 +1,4 @@
-// An icon is an https URL on Slack's image hosts; it is fetched by Rust's `fetch_images` (public hosts, no token) as a data: URI, so the CSP stays as it is.
+// An icon is an https URL on Slack's image hosts; it is fetched by Rust's `slack_fetch_icons` (public hosts, no token, kept on disk) as a data: URI, so the CSP stays as it is.
 import type { Reaction } from "./bindings/Reaction";
 import { tag } from "./dom.js";
 import { avatarColor, initials } from "./format.js";
@@ -32,7 +32,7 @@ function keepIcon(url: string, uri: string) {
   }
 }
 
-// `fetch_images` takes at most 50 URLs.
+// A call asks for at most 50 URLs, so one call stays small (`slack_fetch_icons` takes 200).
 const BATCH = 50;
 // The fetches run one after the other, so a URL asked for twice is fetched once.
 let chain: Promise<void> = Promise.resolve();
@@ -104,7 +104,7 @@ export function loadIcons(urls: (string | null)[]) {
     const missing = wanted.filter((u) => !icons.has(u));
     for (let i = 0; i < missing.length; i += BATCH) {
       try {
-        const got = await invoke("fetch_images", { urls: missing.slice(i, i + BATCH) });
+        const got = await invoke("slack_fetch_icons", { urls: missing.slice(i, i + BATCH) });
         for (const [url, uri] of Object.entries(got)) keepIcon(url, uri);
       } catch {
       }

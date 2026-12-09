@@ -28,6 +28,8 @@ use macos::Session;
 #[derive(Default)]
 struct Session {}
 
+pub mod disk;
+
 const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_FETCHES: usize = 50;
@@ -647,8 +649,13 @@ pub async fn fetch_images(
         .filter(|u| seen.insert(u.clone()))
         .take(MAX_FETCHES)
         .collect();
+    Ok(fetch_uris(&cache, urls).await)
+}
+
+/// `urls` are taken as they are: the caller has deduplicated and capped them. What is not in `cache` is fetched under the budget of one call.
+pub async fn fetch_uris(cache: &ImageCache, urls: Vec<String>) -> HashMap<String, Arc<str>> {
     let mut used = 0;
-    let (mut out, missing) = split_cached(&cache, urls, str::to_owned, &mut used);
+    let (mut out, missing) = split_cached(cache, urls, str::to_owned, &mut used);
     let budget = Arc::new(Budget(AtomicU64::new(MAX_TOTAL_BYTES - used)));
     let session = Arc::new(Session::default());
     let jobs = missing
@@ -659,7 +666,7 @@ pub async fn fetch_images(
         cache.put(IMAGE_CACHE_BYTES, url.clone(), Arc::clone(&uri));
         out.insert(url, uri);
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

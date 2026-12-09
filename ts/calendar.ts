@@ -3,12 +3,13 @@ import type { DirectoryPerson } from "./bindings/DirectoryPerson";
 import type { Info } from "./bindings/Info";
 import type { TimedItem } from "./bindings/TimedItem";
 import type { Week } from "./bindings/Week";
-import { addAccount, renderGoogleCard } from "./accounts.js";
+import { renderGoogleCard } from "./accounts.js";
 import { weekDrawn } from "./calendar-notice.js";
 import { closeCreate, forgetOwnedCalendars, initCalendarCreate, openCreate, redrawDraft } from "./calendar-create.js";
 import { bindAllDayDrag, bindTimedDrag } from "./calendar-drag.js";
 import { initCalendarClaude } from "./calendar-claude.js";
 import { drawSlots } from "./calendar-slots.js";
+import { reloginAccount } from "./calendar-login.js";
 import { bindEvent, closeDetail, endEvents, eventNode, startEvents } from "./calendar-detail.js";
 import { closeMonthPop, followCalendarWeek, initCalendarMonth, refreshCalendarDay, showCalendarMonth } from "./calendar-month.js";
 import { forgetGuestReads, drawGuestNotices, GUEST_LEFT, GUEST_SPAN, guestColor, guestWeek, loadGuestWeeks, OWN_SHARE, shownGuests } from "./calendar-guests.js";
@@ -341,7 +342,7 @@ function renderWeek(w: Week) {
   );
   drawNow();
   drawPast();
-  setRelogin("calendar", w.needsLogin, (a) => `${a} はカレンダーを読むため再ログインが必要です`, addAccount);
+  setRelogin("calendar", w.needsLogin, (a) => `${a} はカレンダーを読むため再ログインが必要です`, reloginAccount);
   endEvents();
   drawWeekNotices();
   redrawDraft(w.weekStart);
@@ -429,6 +430,14 @@ export async function loadCalendar(refresh = false, follow = false, ahead = true
   }
 }
 
+// The window of the calendar tab (A-57) draws the week with no screen to show and no Claude pane.
+export function showCalendarFeature() {
+  calScrolled = false;
+  closeMonthPop();
+  refreshCalendarDay();
+  loadCalendar();
+}
+
 export function showCalendar() {
   calScrolled = false;
   closeMonthPop();
@@ -470,13 +479,14 @@ const moveWeek = (date: string) => {
 };
 
 export function initCalendar() {
+  const inPopout = document.body.id === "popout";
   new MutationObserver(() => {
     drawWeekNotices();
     drawGuestNotices();
   }).observe($("calendar"), { attributes: true, attributeFilter: ["hidden"] });
   initCalendarSide(choiceChanged, guestsChanged);
   initCalendarMonth(moveWeek);
-  initCalendarClaude();
+  if (!inPopout) initCalendarClaude();
   onScreenChanged("calendar", eventChangedByClaude);
   onScreenChanged("calendar-shown", shownChangedByClaude);
   initCalendarCreate(() => loadCalendar());

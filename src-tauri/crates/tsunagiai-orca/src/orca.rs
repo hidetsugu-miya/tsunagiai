@@ -1529,12 +1529,13 @@ fn claude_command(
         ),
         None => ("", "", flags.clone(), String::new()),
     };
+    // A command that starts with `claude` is rewritten by Orca, which puts its own `--plugin-dir` after it, so the forms that start with it are written `command claude`: a builtin of sh, bash, zsh, dash and fish that runs `claude` of the PATH, and Orca leaves it as it is (A-6, #2412). The forms that start with `sh -c` or `exec sh -c` are not rewritten.
     match plugin {
         None => {
             let Some(file) = file else {
                 return Ok(match name {
-                    Some(name) => format!("claude{flags} -n {name}"),
-                    None => format!("claude{flags}"),
+                    Some(name) => format!("command claude{flags} -n {name}"),
+                    None => format!("command claude{flags}"),
                 });
             };
             let script = format!("f=\"$1\";{take2} {PROMPT_WORDS}; exec claude{option} \"$@\"");
@@ -1547,8 +1548,8 @@ fn claude_command(
             let dir = command_word(&dir.to_string_lossy())?;
             let Some(file) = file else {
                 return Ok(match name {
-                    Some(name) => format!("claude --plugin-dir {dir}{flags} -n {name}"),
-                    None => format!("claude --plugin-dir {dir}{flags}"),
+                    Some(name) => format!("command claude --plugin-dir {dir}{flags} -n {name}"),
+                    None => format!("command claude --plugin-dir {dir}{flags}"),
                 });
             };
             let script = format!(
@@ -6590,11 +6591,11 @@ mod tests {
     fn claude_command_without_plugin_omits_plugin_dir_and_reads_prompt_file() {
         assert_eq!(
             claude_command(None, None, None, None, None).unwrap(),
-            "claude"
+            "command claude"
         );
         assert_eq!(
             claude_command(None, None, Some("it's"), None, None).unwrap(),
-            r"claude -n 'it'\''s'"
+            r"command claude -n 'it'\''s'"
         );
         let with_file = claude_command(None, Some(FILE), None, None, None).unwrap();
         let script = script_of(
@@ -6622,7 +6623,7 @@ mod tests {
     ) {
         assert_eq!(
             claude_command(Some(PluginAt::Here(Path::new(DIR))), None, None, None, None).unwrap(),
-            "claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin'"
+            "command claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin'"
         );
         let command = claude_command(
             Some(PluginAt::Here(Path::new(DIR))),
@@ -6649,7 +6650,7 @@ mod tests {
                 None
             )
             .unwrap(),
-            r"claude --plugin-dir '/c/it'\''s/p'"
+            r"command claude --plugin-dir '/c/it'\''s/p'"
         );
     }
 
@@ -7051,7 +7052,7 @@ mod tests {
                 None
             )
             .unwrap(),
-            r"claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin' -n 'it'\''s'"
+            r"command claude --plugin-dir '/c/Application Support/jp.mysis.tsunagiai/lsp-plugin' -n 'it'\''s'"
         );
         let remote = claude_command(
             Some(PluginAt::OnServer(PluginKind::Lsp)),
@@ -8525,23 +8526,23 @@ mod tests {
         const DIR: &str = "/c/lsp-plugin";
         assert_eq!(
             claude_command(None, None, None, None, Some("high")).unwrap(),
-            "claude --effort high"
+            "command claude --effort high"
         );
         assert_eq!(
             claude_command(None, None, None, Some("opus"), None).unwrap(),
-            "claude --model opus"
+            "command claude --model opus"
         );
         assert_eq!(
             claude_command(None, None, None, Some("claude-opus-4-6"), Some("high")).unwrap(),
-            "claude --model claude-opus-4-6 --effort high"
+            "command claude --model claude-opus-4-6 --effort high"
         );
         assert_eq!(
             claude_command(None, None, Some("mate"), None, Some("max")).unwrap(),
-            "claude --effort max -n 'mate'"
+            "command claude --effort max -n 'mate'"
         );
         assert_eq!(
             claude_command(None, None, Some("mate"), Some("sonnet"), Some("max")).unwrap(),
-            "claude --model sonnet --effort max -n 'mate'"
+            "command claude --model sonnet --effort max -n 'mate'"
         );
         assert_eq!(
             claude_command(
@@ -8552,7 +8553,7 @@ mod tests {
                 Some("low")
             )
             .unwrap(),
-            format!("claude --plugin-dir '{DIR}' --model opus --effort low -n 'mate'")
+            format!("command claude --plugin-dir '{DIR}' --model opus --effort low -n 'mate'")
         );
         let script =
             claude_command(None, Some(FILE), Some("mate"), Some("opus"), Some("xhigh")).unwrap();
@@ -8589,7 +8590,7 @@ mod tests {
         );
         assert_eq!(
             claude_command(None, None, Some("mate"), None, None).unwrap(),
-            "claude -n 'mate'"
+            "command claude -n 'mate'"
         );
         assert!(claude_command(None, None, None, None, Some("high; id")).is_err());
         assert!(claude_command(None, None, None, Some("opus; id"), None).is_err());

@@ -1,5 +1,5 @@
 //! The app itself never executes `claude -p /usage` or `agy -p /usage`; it only reads the JSON file and manages the user's LaunchAgent plist.
-//! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries a CLI only while its process (`claude`, `agy`) is running.
+//! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries `claude` every time and `agy` only while its process is running.
 //! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` are tried in discovery order (`~/.claude` first, then profiles; `CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`) until one `claude -p /usage` run returns usage (#2371).
 
 use std::ffi::{OsStr, OsString};
@@ -1530,11 +1530,8 @@ fn merge_and_write_usage_in(
 }
 
 fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
-    let queries = if process_running("claude", path_env) {
-        account_queries_in(home)
-    } else {
-        Vec::new()
-    };
+    // Claude is queried at every run: `pgrep -x claude` sees only the CLI, so it skipped the runs while only Claude Desktop was in use and left a stale value (#2406).
+    let queries = account_queries_in(home);
     let run_agy = process_running("agy", path_env);
     let (fetched, antigravity) = std::thread::scope(|s| {
         let claude_handles: Vec<_> = queries
@@ -3042,19 +3039,12 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(usage_path_in(&home)).unwrap()).unwrap()
         };
 
+        // 1. With no claude or agy process running, each Claude account is still queried once:
+        // ~/.claude with no CLAUDE_CONFIG_DIR (even when this process has one) and "work" with
+        // its folder, while agy is left alone.
         write_exe("pgrep", "#!/bin/sh\nexit 1\n");
         write_exe("claude", &fake_claude("55"));
         write_exe("agy", "#!/bin/sh\nexit 1\n");
-
-        run_fetch_in(&home, &path_env, now).unwrap();
-        assert!(read_calls().is_empty());
-        let v = read_json();
-        assert_eq!(v["claude"]["usedPercent"], 1);
-        assert!(v.get("claudeAccounts").is_none());
-
-        // 2. When only claude is running, each account is queried once: ~/.claude with no
-        // CLAUDE_CONFIG_DIR (even when this process has one) and "work" with its folder.
-        write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
 
         run_fetch_in(&home, &path_env, now).unwrap();
         let mut expected_calls = vec![
@@ -3103,11 +3093,11 @@ printf '%s' '{"num_turns":0,"command":{"data":{"groups":[{"name":"Gemini Models"
         );
 
         run_fetch_in(&home, &path_env, now).unwrap();
-        assert!(read_calls().is_empty());
+        assert_eq!(read_calls().len(), 2);
         let v = read_json();
         assert_eq!(v["claudeAccounts"][0]["usedPercent"], 20);
         assert_eq!(v["claudeAccounts"][1]["usedPercent"], 55);
-        assert_eq!(v["claudeAccounts"][0]["updatedAt"], later.timestamp());
+        assert_eq!(v["claudeAccounts"][0]["updatedAt"], now.timestamp());
         assert_eq!(v["claudeAccounts"][1]["updatedAt"], now.timestamp());
         assert_eq!(v["antigravity"]["usedPercent"], 65);
         assert_eq!(v["antigravity"]["resetsAt"], 1_796_441_400);
@@ -4118,7 +4108,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         let calls = home.join("claude-calls.log");
-        write_exe("pgrep", "#!/bin/sh\n[ \"$2\" = \"claude\" ]\n");
+        write_exe("pgrep", "#!/bin/sh\nexit 1\n");
         write_exe(
             "claude",
             &format!(

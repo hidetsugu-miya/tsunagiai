@@ -778,6 +778,13 @@ export function showDatabase() {
   startWatch();
 }
 
+// The window of the database tab (A-57) draws the connections and the work pane with no screen to show.
+export function showDatabaseFeature() {
+  draw();
+  load();
+  startWatch();
+}
+
 export function initDatabase() {
   setCopy(copyText);
   setCsvReport({ saved: (text) => toast(text), failed: (e) => showFailure("database", e) });
@@ -793,7 +800,8 @@ export function initDatabase() {
   $("database-header").prepend(headerToggle);
   layoutSide();
   initSplit($("database"), $("database-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
-  initDatabaseTerminal();
+  // The window of the database tab has no terminal pane.
+  if (document.body.id !== "popout") initDatabaseTerminal();
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {
     const c = connections.get(payload.id);
     if (c === undefined || !c.loading) return;

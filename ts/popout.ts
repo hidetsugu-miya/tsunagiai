@@ -12,6 +12,7 @@ import { initHint } from "./hint.js";
 import { CLOSE_SVG, EDIT_SVG, fillIcons } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { initMenu, openMenu } from "./menu.js";
+import { confirmCloseDatabase } from "./nav.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { GROUP_COLORS } from "./project-groups.js";
 import { initSplit } from "./split.js";
@@ -29,6 +30,10 @@ import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
 import { askEndGroup, cleanupGroup, discardGroupFiles, groupActivePlace, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupJira, openGroupJiraNew, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { showCalendarFeature } from "./popout-calendar-feature.js";
+import { showDatabaseFeature } from "./popout-database-feature.js";
+import { showMailFeature } from "./popout-mail-feature.js";
+import { showSlackFeature } from "./popout-slack-feature.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -110,10 +115,13 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
     });
   },
   feature: (tab) => {
-    if (tab.content.feature === "todo") {
-      showBody("feature");
-      showTodoFeature({ fail });
-    }
+    const { feature } = tab.content;
+    showBody("feature");
+    if (feature === "todo") showTodoFeature({ fail });
+    else if (feature === "mail") showMailFeature({ fail });
+    else if (feature === "calendar") showCalendarFeature();
+    else if (feature === "slack") showSlackFeature();
+    else showDatabaseFeature();
   },
 };
 
@@ -269,6 +277,8 @@ async function drawLook() {
   if (fonts.app.size !== 14) root.setProperty("--fs-app", String(fonts.app.size / 14));
   if (fonts.mail.family) root.setProperty("--ff-mail", `${JSON.stringify(fonts.mail.family)}, var(--ff-base)`);
   if (fonts.mail.size !== 14) root.setProperty("--fs-mail", String(fonts.mail.size / 14));
+  if (fonts.slack.family) root.setProperty("--ff-slack", `${JSON.stringify(fonts.slack.family)}, var(--ff-base)`);
+  if (fonts.slack.size !== 14) root.setProperty("--fs-slack", String(fonts.slack.size / 14));
   if (fonts.todoWork.family) root.setProperty("--ff-todo-work", `${JSON.stringify(fonts.todoWork.family)}, var(--ff-base)`);
   if (fonts.todoWork.size !== 14) root.setProperty("--fs-todo-work", String(fonts.todoWork.size / 14));
   if (fonts.mono.family) root.setProperty("--ff-mono", `${JSON.stringify(fonts.mono.family)},`);
@@ -279,7 +289,11 @@ async function drawLook() {
   applyTerminalFont({ family: pick.family, size: pick.size });
 }
 
+// The records tab of the database gathers changes that are not sent (D-10), and only the window of the database tab holds any: the page asks before it goes, as the screen asks before it leaves them (A-46).
+const askDatabase = (anchor: string, go: () => void) => confirmCloseDatabase($(anchor), go);
+
 async function closeWindow() {
+  if (askDatabase("popout-title", () => void closeWindow())) return;
   if (current?.content.kind === "file" && !(await closeFile(current.tab))) return;
   if (current?.content.kind === "group") {
     const answer = await askEndGroup();
@@ -291,6 +305,7 @@ async function closeWindow() {
 }
 
 async function restore() {
+  if (askDatabase("popout-restore", () => void restore())) return;
   const tab = current;
   if (tab?.content.kind === "group") {
     if (!(await cleanupGroup())) return;

@@ -8,7 +8,7 @@
 //! The files are in `remote/` of the config folder: `server.key` (secret, 0600), `client.pub` (the app's key, pinned by `--client-key`), `version` (written by whoever puts the program there; `0.0.0` when missing) and `push.sock` (for this user only).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     net::IpAddr,
     path::{Path, PathBuf},
@@ -707,8 +707,9 @@ struct Waiting {
 }
 
 const BROKEN_PUSH: &str = "アプリとの接続が切れました";
+const NO_ANSWER: &str = "アプリが時間内に答えませんでした";
 
-/// The connection ends, and every push still waiting fails with the reason (the one whose time ran out, with its own).
+/// The connection ends, and every push still waiting fails with the reason.
 fn end_pushes(waiting: BTreeMap<u64, Waiting>, reason: &str) -> Option<()> {
     for waited in waiting.into_values() {
         let _ = waited.done.send(Err(reason.to_owned()));
@@ -728,11 +729,13 @@ where
     beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     beat.tick().await;
     let mut waiting: BTreeMap<u64, Waiting> = BTreeMap::new();
+    // The pushes that failed for want of an answer. The app may still be running them and may answer them late, so each keeps its place in flight until it does (#2146).
+    let mut expired: BTreeSet<u64> = BTreeSet::new();
     let mut last_id = 0u64;
     loop {
         let ack_by = waiting.values().map(|waited| waited.ack_by).min();
         tokio::select! {
-            delivery = deliveries.recv(), if waiting.len() < PUSH_IN_FLIGHT => {
+            delivery = deliveries.recv(), if waiting.len() + expired.len() < PUSH_IN_FLIGHT => {
                 let delivery = delivery?;
                 // The one who pushed gave up while this waited its turn (`Hub::push` ran out of time and failed): the app is not asked, or the request it was told had failed would be done later.
                 if delivery.done.is_closed() {
@@ -755,7 +758,10 @@ where
                 let Some(answer) = answer else {
                     return end_pushes(waiting, BROKEN_PUSH);
                 };
-                let id = answer["id"].as_u64().or_else(|| waiting.keys().next().copied());
+                let id = answer["id"].as_u64().or_else(|| waiting.keys().chain(expired.iter()).min().copied());
+                if id.is_some_and(|id| expired.remove(&id)) {
+                    continue;
+                }
                 let (Some(waited), Some(ack)) = (id.and_then(|id| waiting.remove(&id)), answer["ack"].as_bool()) else {
                     return end_pushes(waiting, BROKEN_PUSH);
                 };
@@ -771,15 +777,22 @@ where
                     None => std::future::pending().await,
                 }
             } => {
+                // Only the pushes whose time ran out fail: a long one (`project_group.start`) still inside its own time goes on waiting. The connection is cut when nothing is left waiting, or when the app has not answered too many (it may be gone, and a cut is how the app finds out and connects again).
                 let now = Instant::now();
-                for waited in std::mem::take(&mut waiting).into_values() {
-                    let _ = waited.done.send(Err(if waited.ack_by <= now {
-                        "アプリが時間内に答えませんでした"
-                    } else {
-                        BROKEN_PUSH
-                    }.to_owned()));
+                let overdue: Vec<u64> = waiting
+                    .iter()
+                    .filter(|(_, waited)| waited.ack_by <= now)
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in overdue {
+                    if let Some(waited) = waiting.remove(&id) {
+                        let _ = waited.done.send(Err(NO_ANSWER.to_owned()));
+                        expired.insert(id);
+                    }
                 }
-                return None;
+                if waiting.is_empty() || expired.len() >= PUSH_IN_FLIGHT {
+                    return end_pushes(waiting, BROKEN_PUSH);
+                }
             }
             _ = beat.tick() => {
                 let frame = channel.seal(&serde_json::to_vec(&json!({"heartbeat": true})).ok()?).ok()?;
@@ -2639,6 +2652,70 @@ mod tests {
             served.hub.push(request("preview.open")).await,
             Err(NOT_CONNECTED.to_owned())
         );
+        served.task.abort();
+        std::fs::remove_dir_all(&served.config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_push_that_runs_out_of_time_fails_alone_and_the_others_keep_waiting() {
+        let served = served("net-push-one-expires").await;
+        let (mut socket, mut channel) = raw(&served).await;
+        let subscribe = channel
+            .seal(&serde_json::to_vec(&json!({"method": "subscribe"})).unwrap())
+            .unwrap();
+        socket
+            .send(Message::Binary(subscribe.into()))
+            .await
+            .unwrap();
+        let reply = channel
+            .open(&next_binary(&mut socket).await.unwrap())
+            .unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["ok"], true);
+        let hub = served.hub.clone();
+        let group =
+            tokio::spawn(
+                async move { hub.push(request(crate::teammate::GROUP_PUSH_METHOD)).await },
+            );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let hub = served.hub.clone();
+        let short = tokio::spawn(async move { hub.push(request("preview.open")).await });
+        let (mut group_id, mut short_id) = (None, None);
+        while group_id.is_none() || short_id.is_none() {
+            let frame = next_binary(&mut socket).await.unwrap();
+            let message: Value = serde_json::from_slice(&channel.open(&frame).unwrap()).unwrap();
+            match message["push"]["method"].as_str() {
+                Some(crate::teammate::GROUP_PUSH_METHOD) => group_id = message["id"].as_u64(),
+                Some("preview.open") => short_id = message["id"].as_u64(),
+                _ => {}
+            }
+        }
+        let error = short.await.unwrap().unwrap_err();
+        assert!(error.contains("答えませんでした"), "{error}");
+        assert!(!group.is_finished());
+        // The app answers the short one late, which is dropped, and then the long one in its own time.
+        for answer in [
+            json!({"id": short_id, "ack": true}),
+            json!({"id": group_id, "ack": true, "result": 1}),
+        ] {
+            let sealed = channel.seal(&serde_json::to_vec(&answer).unwrap()).unwrap();
+            socket.send(Message::Binary(sealed.into())).await.unwrap();
+        }
+        assert_eq!(group.await.unwrap(), Ok(Some(json!(1))));
+        // The connection is still the app's: the next push is given to it.
+        let hub = served.hub.clone();
+        let next = tokio::spawn(async move { hub.push(request("lsp.settings")).await });
+        loop {
+            let frame = next_binary(&mut socket).await.unwrap();
+            let message: Value = serde_json::from_slice(&channel.open(&frame).unwrap()).unwrap();
+            if message["push"]["method"] != "lsp.settings" {
+                continue;
+            }
+            let answer = json!({"id": message["id"], "ack": true, "result": 2});
+            let sealed = channel.seal(&serde_json::to_vec(&answer).unwrap()).unwrap();
+            socket.send(Message::Binary(sealed.into())).await.unwrap();
+            break;
+        }
+        assert_eq!(next.await.unwrap(), Ok(Some(json!(2))));
         served.task.abort();
         std::fs::remove_dir_all(&served.config).unwrap();
     }

@@ -40,6 +40,7 @@ export interface ProjectRow {
   environment: string | null;
   group: GroupOf | null;
   label: HTMLElement | null;
+  open?: boolean;
 }
 
 export function shortProjectPath(path: string): string {
@@ -56,6 +57,7 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   name.append(...nameNodes(project.name, re));
   main.append(name);
   if (project.label !== null) main.append(project.label);
+  if (project.open === true) main.append(tag("span", "picker-open-mark", "開いている"));
   if (project.group !== null) {
     main.prepend(groupDot(project.group));
     main.append(groupChip(project.group));

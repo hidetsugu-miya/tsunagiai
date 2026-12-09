@@ -100,10 +100,10 @@ describe("slack thread", () => {
     await expect($("#st-open")).toHaveAttribute("aria-label", "Slack で開く");
   });
 
-  it("puts the sender icons on the avatars through fetch_images", async () => {
+  it("puts the sender icons on the avatars through slack_fetch_icons", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, slack_timeline: timeline([listMessage()]) });
     await mock("slack_thread", slackThread([threadMessage(root, "Alice Example", rootText, { iconUrl }), threadMessage(reply1, "Bob Example", "Looks fine to me.")]));
-    const fetch = await mock("fetch_images", { [iconUrl]: pngUri });
+    const fetch = await mock("slack_fetch_icons", { [iconUrl]: pngUri });
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 1);
     await $("#slack-feed .feed-open").click();
@@ -827,25 +827,25 @@ describe("slack thread: reactions (S-22)", () => {
     const withImage = () => slackThread([threadMessage(root, "Alice Example", rootText, { reactions: [reaction("partyparrot", ":partyparrot:", 12, emojiUrl), reaction("tada", "🎉", 3)] })]);
     const emojiNodes = () => browser.execute(() => [...document.querySelectorAll("#st-msgs .reaction-emoji")].map((e) => [e.textContent, e.querySelector("img")?.getAttribute("alt") ?? null]));
 
-    it("draws a custom emoji as the image fetch_images gave, with :name: as its alternative text, and fetches only its address", async () => {
-      await openDetail({ fetch_images: { [emojiUrl]: pngUri } }, withImage());
+    it("draws a custom emoji as the image slack_fetch_icons gave, with :name: as its alternative text, and fetches only its address", async () => {
+      await openDetail({ slack_fetch_icons: { [emojiUrl]: pngUri } }, withImage());
       await browser.waitUntil(async () => (await count("#st-msgs .reaction-emoji img.reaction-img")) === 1);
       expect(await emojiNodes()).toEqual([["", ":partyparrot:"], ["🎉", null]]);
       await expect($("#st-msgs .reaction-emoji img")).toHaveAttribute("src", pngUri);
       expect(await textsOf("#st-msgs .reaction-count")).toEqual(["12", "3"]);
-      expect((await callsOf("fetch_images")).flatMap((c) => (c as { urls: string[] }).urls)).toEqual([emojiUrl]);
+      expect((await callsOf("slack_fetch_icons")).flatMap((c) => (c as { urls: string[] }).urls)).toEqual([emojiUrl]);
     });
 
     it("keeps :name: when the image cannot be fetched", async () => {
       await openDetail({}, withImage());
-      await waitForCalls("fetch_images");
+      await waitForCalls("slack_fetch_icons");
       await browser.pause(300);
       expect(await emojiNodes()).toEqual([[":partyparrot:", null], ["🎉", null]]);
     });
 
-    it("keeps :name: when fetch_images fails", async () => {
-      await openDetail({ fetch_images: rejects("取得できません") }, withImage());
-      await waitForCalls("fetch_images");
+    it("keeps :name: when slack_fetch_icons fails", async () => {
+      await openDetail({ slack_fetch_icons: rejects("取得できません") }, withImage());
+      await waitForCalls("slack_fetch_icons");
       await browser.pause(300);
       expect(await emojiNodes()).toEqual([[":partyparrot:", null], ["🎉", null]]);
     });
@@ -853,7 +853,7 @@ describe("slack thread: reactions (S-22)", () => {
     it("asks for no image when no reaction has one", async () => {
       await openDetail({}, slackThread([threadMessage(root, "Alice Example", rootText, { reactions: [reaction("tada", "🎉", 3)] })]));
       await browser.pause(300);
-      expect(await callsOf("fetch_images")).toEqual([]);
+      expect(await callsOf("slack_fetch_icons")).toEqual([]);
     });
   });
 });
@@ -1072,7 +1072,7 @@ describe("slack thread: the emoji picker (S-25)", () => {
   // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a menu (as in todo.e2e.ts).
   const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
   const picker = async (fixtures: Record<string, unknown> = {}) => {
-    await openDetail({ fetch_images: { [partyUrl]: pngUri, [sutekiUrl]: pngUri }, ...fixtures }, thread());
+    await openDetail({ slack_fetch_icons: { [partyUrl]: pngUri, [sutekiUrl]: pngUri }, ...fixtures }, thread());
     const read = await mock("slack_emoji_catalog", catalog());
     await addButton(0);
     await expect($(".emoji-pop")).toBeDisplayed();
@@ -1178,7 +1178,7 @@ describe("slack thread: the emoji picker (S-25)", () => {
     await picker();
     await browser.waitUntil(async () => (await count(".emoji-pop .emoji-cell img.reaction-img")) === 2);
     expect(await browser.execute(() => [...document.querySelectorAll(".emoji-pop .emoji-cell img")].map((i) => i.getAttribute("src")))).toEqual([pngUri, pngUri]);
-    const asked = (await callsOf("fetch_images")).flatMap((c) => (c as { urls: string[] }).urls).sort();
+    const asked = (await callsOf("slack_fetch_icons")).flatMap((c) => (c as { urls: string[] }).urls).sort();
     expect(asked).toEqual([partyUrl, sutekiUrl].sort());
   });
 

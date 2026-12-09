@@ -385,6 +385,7 @@ export interface Commands {
   slack_emoji_frequent: { args: { teamId: string }; result: string[] };
   // The attached images (a thread file's `thumbUrl`) as data: URIs by URL; the token goes to files.slack.com only. What cannot be fetched is not in the map.
   slack_file_images: { args: { teamId: string; urls: string[] }; result: Record<string, string> };
+  slack_fetch_icons: { args: { urls: string[] }; result: Record<string, string> };
   // The user's own icon in each workspace.
   // Whether Claude can be used with the method in use (the subscription logged in, or an API key that is not refused).
   claude_status: { args: undefined; result: Claude };

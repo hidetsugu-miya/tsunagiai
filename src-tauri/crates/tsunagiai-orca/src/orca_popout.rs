@@ -587,9 +587,16 @@ fn check_definition(tab: &PopoutTab, query: &PopoutDefinition) -> Result<(), Str
     Ok(())
 }
 
-/// Whether the page of a window holds documents of its own (a file, or a group window with open editors/terminals), so the red button is left to the page.
+/// Whether the page of a window holds documents of its own (a file, a group window with open editors/terminals, or the database feature with changes gathered in a records tab), so the red button is left to the page.
 fn has_document(content: &PopoutContent) -> bool {
-    matches!(content, PopoutContent::File(_) | PopoutContent::Group(_))
+    matches!(
+        content,
+        PopoutContent::File(_)
+            | PopoutContent::Group(_)
+            | PopoutContent::Feature(PopoutFeature {
+                feature: PopoutFeatureKind::Database
+            })
+    )
 }
 
 impl Table {
@@ -2848,7 +2855,10 @@ mod tests {
         ] {
             let valid = feature_tab(kind);
             assert!(check(&valid).is_ok(), "{kind:?}");
-            assert!(!has_document(&valid.content));
+            assert_eq!(
+                has_document(&valid.content),
+                kind == PopoutFeatureKind::Database
+            );
             assert_eq!(reads_todo(&valid), kind == PopoutFeatureKind::Todo);
         }
 
