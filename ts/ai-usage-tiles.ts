@@ -8,7 +8,6 @@ import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, GAUGE_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { setScreen } from "./nav.js";
 
 const AI_USAGE_MS = 60_000;
 const SESSION_WINDOW_SECS = 5 * 3600;
@@ -18,6 +17,7 @@ let hotPercent = 80;
 let sessionStepPercent = 10;
 let settingsOpen = false;
 let onSettingsToggle: (() => void) | null = null;
+let onSettingsOpenTab: ((tab: "claude" | "antigravity") => void) | null = null;
 
 export function setAiUsageThresholds(hot: number, step: number) {
   if (hotPercent === hot && sessionStepPercent === step) return;
@@ -31,8 +31,9 @@ export function syncAiSettingsButton(open: boolean) {
   document.getElementById("ai-usage-settings-btn")?.setAttribute("aria-expanded", String(open));
 }
 
-export function setAiSettingsToggle(handler: () => void) {
-  onSettingsToggle = handler;
+export function setAiSettingsHandlers(toggle: () => void, openTab: (tab: "claude" | "antigravity") => void) {
+  onSettingsToggle = toggle;
+  onSettingsOpenTab = openTab;
 }
 
 let all: AiUsageAll | null = null;
@@ -318,7 +319,7 @@ function popupOf(s: Shown, nowMs: number) {
   const open = tag("button", "text-btn", "設定を開く");
   open.onclick = () => {
     closeUsagePopup();
-    setScreen("settings", s.kind);
+    onSettingsOpenTab?.(s.kind);
   };
   return [...head, rows, open];
 }

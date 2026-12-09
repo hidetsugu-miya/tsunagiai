@@ -4,9 +4,7 @@ import type { SlackLoad } from "./bindings/SlackLoad";
 import type { TodoConnectionState } from "./bindings/TodoConnectionState";
 import type { TodoProvider } from "./bindings/TodoProvider";
 import type { Workspace } from "./bindings/Workspace";
-import { showAntigravityTab } from "./antigravity.js";
 import { calendarFirstDay, setCalendarFirstDay } from "./calendar.js";
-import { loadModelSettings, showClaudeTab } from "./claude.js";
 import { $, tag } from "./dom.js";
 import { avatarColor, hostOf, initials, WEEKDAYS } from "./format.js";
 import { LINK_SVG } from "./icons.js";
@@ -18,7 +16,6 @@ import { forgetEmojiCatalogs } from "./slack-emoji-picker.js";
 import { workspaceColor } from "./slack-view.js";
 import { updateAddMode } from "./todo-add.js";
 import { clearTodoForSwitch, showTokenForm, verifyTodoistToken } from "./todo.js";
-import { loadPromptState } from "./todo-prompt.js";
 import { showConsentCard } from "./formation-consent-settings.js";
 import { showOrcaPairingCard } from "./orca-pairing-settings.js";
 import { showLogTab } from "./log-settings.js";
@@ -29,7 +26,7 @@ import { logError, showFailure } from "./error-card.js";
 
 let settingsSeq = 0;
 
-export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "claude", "antigravity", "orca", "menu", "font", "update", "log"] as const;
+export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "orca", "menu", "font", "update", "log"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 let tab: SettingsTab = "google";
@@ -45,9 +42,6 @@ export function selectSettingsTab(name: SettingsTab) {
   }
   closeHint();
   $("settings-main").scrollTop = 0;
-  // The connection is asked about only once the Claude tab is shown.
-  if (name === "claude") showClaudeTab();
-  if (name === "antigravity") showAntigravityTab();
   if (name === "orca") showConsentCard();
   if (name === "orca") showOrcaPairingCard();
   if (name === "notion") showNotionTab();
@@ -370,8 +364,6 @@ async function loadTodoistCard() {
 
 export async function loadSettings() {
   const seq = ++settingsSeq;
-  loadPromptState();
-  loadModelSettings();
   loadCalendarCard();
   loadTodoistCard();
   loadHiddenCard();

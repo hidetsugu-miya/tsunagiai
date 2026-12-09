@@ -1,10 +1,13 @@
 import type { AiUsageSettings } from "./bindings/AiUsageSettings";
 import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { closeUsagePopup, refreshAiUsage, setAiUsageThresholds, syncAiSettingsButton } from "./ai-usage-tiles.js";
+import { showAntigravityTab } from "./antigravity.js";
+import { loadModelSettings, showClaudeTab } from "./claude.js";
 import { $, span } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { closeHint } from "./hint.js";
 import { invoke } from "./ipc.js";
+import { loadPromptState } from "./todo-prompt.js";
 
 export const DEFAULT_AI_USAGE_SETTINGS: AiUsageSettings = {
   dailyPercent: 10,
@@ -16,15 +19,50 @@ export const DEFAULT_AI_USAGE_SETTINGS: AiUsageSettings = {
   fetchIntervalSecs: 180,
 };
 
-export type AiSettingsTab = "usage";
+export const AI_SETTINGS_TABS = ["usage", "claude", "antigravity"] as const;
+export type AiSettingsTab = (typeof AI_SETTINGS_TABS)[number];
 
+const PANEL_IDS: Record<AiSettingsTab, string> = {
+  usage: "ai-settings-panel-usage",
+  claude: "settings-panel-claude",
+  antigravity: "settings-panel-antigravity",
+};
+
+let activeTab: AiSettingsTab = "usage";
 let saved: AiUsageSettings = { ...DEFAULT_AI_USAGE_SETTINGS };
 let draft: AiUsageSettings = { ...DEFAULT_AI_USAGE_SETTINGS };
 let saving = false;
 let pendingSave: AiUsageSettings | null = null;
 let loadedOnce = false;
+let claudeDataLoaded = false;
 
 export const aiSettingsPaneOpen = () => !$("ai-settings-pane").hidden;
+
+export function selectAiSettingsTab(name: AiSettingsTab) {
+  activeTab = name;
+  for (const t of AI_SETTINGS_TABS) {
+    const btn = $(`ai-settings-tab-${t}`);
+    btn.setAttribute("aria-selected", String(t === name));
+    btn.tabIndex = t === name ? 0 : -1;
+    $(PANEL_IDS[t]).hidden = t !== name;
+  }
+  closeHint();
+  $("ai-settings-body").scrollTop = 0;
+  if (name === "usage") {
+    drawUsageForm(draft);
+    if (!loadedOnce) void loadAiUsageSettings();
+    void loadAiUsageLaunchd("ai-usage");
+  } else if (name === "claude") {
+    showClaudeTab();
+    if (!claudeDataLoaded) {
+      claudeDataLoaded = true;
+      void loadModelSettings();
+      void loadPromptState();
+    }
+  } else if (name === "antigravity") {
+    showAntigravityTab();
+  }
+}
 
 function clampInt(v: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(v)) return fallback;
@@ -128,14 +166,12 @@ export async function loadAiUsageSettings() {
   }
 }
 
-export function openAiSettingsPane(_tab: AiSettingsTab = "usage") {
+export function openAiSettingsPane(tab: AiSettingsTab = "usage") {
   closeUsagePopup();
   closeHint();
   $("ai-settings-pane").hidden = false;
   syncAiSettingsButton(true);
-  drawUsageForm(draft);
-  if (!loadedOnce) void loadAiUsageSettings();
-  void loadAiUsageLaunchd("ai-usage");
+  selectAiSettingsTab(tab);
 }
 
 export function closeAiSettingsPane() {
@@ -250,6 +286,22 @@ export function initAiSettingsPane() {
     applyThresholds(draft);
     drawUsageForm(draft);
     void flushSave(draft);
+  };
+
+  for (const t of AI_SETTINGS_TABS) {
+    $(`ai-settings-tab-${t}`).onclick = () => selectAiSettingsTab(t);
+  }
+  $("ai-settings-tabs").onkeydown = (e) => {
+    const idx = AI_SETTINGS_TABS.indexOf(activeTab);
+    let next: AiSettingsTab | null = null;
+    if (e.key === "ArrowRight") next = AI_SETTINGS_TABS[(idx + 1) % AI_SETTINGS_TABS.length];
+    else if (e.key === "ArrowLeft") next = AI_SETTINGS_TABS[(idx + AI_SETTINGS_TABS.length - 1) % AI_SETTINGS_TABS.length];
+    else if (e.key === "Home") next = AI_SETTINGS_TABS[0];
+    else if (e.key === "End") next = AI_SETTINGS_TABS[AI_SETTINGS_TABS.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    selectAiSettingsTab(next);
+    $(`ai-settings-tab-${next}`).focus();
   };
 
   $("ai-settings-pane-close").onclick = closeAiSettingsPane;

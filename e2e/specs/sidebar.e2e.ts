@@ -952,6 +952,8 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(popup.$(".status")).not.toExist();
     expect(await popupRows()).toEqual([["Week", "67%"], ["Limit", formatLocal(r4)], ["PC", "Studio"]]);
     await popup.$("button=設定を開く").click();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-settings-tab-antigravity")).toHaveAttribute("aria-selected", "true");
     await expect($("#settings-panel-antigravity")).toBeDisplayed();
     await expect(popup).not.toBeDisplayed();
   });

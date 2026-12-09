@@ -3,9 +3,20 @@ import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
-type Tab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "claude" | "antigravity" | "orca" | "menu" | "font" | "update" | "log";
+type GlobalTab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "orca" | "menu" | "font" | "update" | "log";
+type AiTab = "usage" | "claude" | "antigravity";
+type Tab = GlobalTab | AiTab;
 
-const openTab = (tab: Tab) => $(`#settings-tab-${tab}`).click();
+const isAiTab = (tab: Tab): tab is AiTab => tab === "usage" || tab === "claude" || tab === "antigravity";
+
+async function openTab(tab: Tab) {
+  if (isAiTab(tab)) {
+    if (!(await $("#ai-settings-pane").isDisplayed())) await $("#ai-usage-settings-btn").click();
+    await $(`#ai-settings-tab-${tab}`).click();
+    return;
+  }
+  await $(`#settings-tab-${tab}`).click();
+}
 
 // A-48 (#1763, #1810): the one Claude account that `claudeReady` names, so that its row in the Orca list dock can show the login dot (`loginDot`).
 const usageOfClaude: AiUsageAll = {
@@ -18,12 +29,16 @@ const loginDot = () => $(".ai-tile .ai-login");
 
 async function openSettings(missingScopes: string[], claude: unknown = claudeMissing, tab: Tab = "google", extra: Record<string, unknown> = {}) {
   await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked(missingScopes), claude_status: claude, ...extra });
+  if (isAiTab(tab)) {
+    await openTab(tab);
+    return;
+  }
   await $("#nav-settings").click();
   await expect($("#settings")).toBeDisplayed();
   if (tab !== "google") await openTab(tab);
 }
 
-const TABS: [Tab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todo"], ["slack", "Slack"], ["notion", "Notion"], ["claude", "Claude"], ["antigravity", "Antigravity"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
+const TABS: [GlobalTab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todo"], ["slack", "Slack"], ["notion", "Notion"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
 
 const unlinkButton = () => $('button[aria-label="Example Team の接続を解除"]');
 
@@ -780,19 +795,18 @@ describe("settings: Claude", () => {
     });
   }
 
-  it("keeps the 4 cards of the tab in one tab panel: connection, model and effort, prompt, AI usage", async () => {
+  it("keeps the 3 cards of the Claude tab in one tab panel: connection, model and effort, prompt", async () => {
     await openSettings([], claudeReady, "claude");
     await expect($("#settings-panel-claude")).toHaveAttribute("role", "tabpanel");
-    expect(await textsOf("#settings-panel-claude > .card .card-head h2")).toEqual(["Claude", "モデルと effort", "プロンプト", "AI 使用量"]);
+    expect(await textsOf("#settings-panel-claude > .card .card-head h2")).toEqual(["Claude", "モデルと effort", "プロンプト"]);
     await expect($("#settings-panel-claude > .card:nth-child(1) #claude-items")).toExist();
     await expect($("#settings-panel-claude > .card:nth-child(2) #claude-models")).toExist();
     await expect($("#settings-panel-claude > .card:nth-child(3) #claude-prompt")).toExist();
-    await expect($("#settings-panel-claude > .card:nth-child(4) #claude-ai-usage")).toExist();
     await expect($("#claude-recheck")).toBeDisplayed();
     await expect($("#claude-help")).toBeDisplayed();
   });
 
-  it("loads the per-PC AI usage launchd switches on tab show, toggles local and remote PCs with ai_usage_launchd_set and refreshes ai_usage_all, and reverts on failure", async () => {
+  it("loads the per-PC AI usage launchd switches on AI settings usage tab show, toggles local and remote PCs with ai_usage_launchd_set and refreshes ai_usage_all, and reverts on failure", async () => {
     await boot({
       inbox: inbox(),
       slack_load: slackLoad,
@@ -804,16 +818,15 @@ describe("settings: Claude", () => {
         { environment: "PC 2", name: "PC 2", enabled: false, error: "接続できません" },
       ],
     });
-    await $("#nav-settings").click();
     expect(await callsOf("ai_usage_launchd_list")).toEqual([]);
-    await openTab("claude");
+    await openTab("usage");
     await waitForCalls("ai_usage_launchd_list");
-    expect(await textsOf("#claude-ai-usage .item-name")).toEqual(["my-mac", "PC 1", "PC 2"]);
-    expect(await textsOf("#claude-ai-usage .item-meta.warn")).toEqual(["接続できません"]);
+    expect(await textsOf("#ai-usage-launchd-list .item-name")).toEqual(["my-mac", "PC 1", "PC 2"]);
+    expect(await textsOf("#ai-usage-launchd-list .item-meta.warn")).toEqual(["接続できません"]);
 
-    const localSw = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
-    const remoteSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
-    const errSw = $('#claude-ai-usage button.switch[data-ai-usage-env="remote:PC 2"]');
+    const localSw = $('#ai-usage-launchd-list button.switch[data-ai-usage-env="local"]');
+    const remoteSw = $('#ai-usage-launchd-list button.switch[data-ai-usage-env="remote:PC 1"]');
+    const errSw = $('#ai-usage-launchd-list button.switch[data-ai-usage-env="remote:PC 2"]');
     await expect(localSw).toHaveAttribute("role", "switch");
     await expect(localSw).toHaveAttribute("aria-checked", "true");
     await expect(localSw).toBeEnabled();
@@ -2202,7 +2215,7 @@ describe("settings: fonts (the Font tab, A-20)", () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing });
     await waitForCalls("font_settings");
     await $("#nav-settings").click();
-    await openTab("claude");
+    await openTab("slack");
     expect(await callsOf("font_families")).toEqual([]);
     expect(await count("#font-items select")).toBe(0);
     await openTab("font");
@@ -2927,13 +2940,13 @@ describe("settings: tabs", () => {
     expect(await focused()).toBe("settings-tab-log");
   });
 
-  it("opens the Claude tab from 設定を開く in the popup of a Claude tile", async () => {
+  it("opens the Claude tab in the AI settings pane from 設定を開く in the popup of a Claude tile", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...withUsage });
     await $("#nav-orca").click();
     await tile().click();
     await $("#account-popup").$("button=設定を開く").click();
-    await expect($("#settings")).toBeDisplayed();
-    expect(await selected()).toEqual(["settings-tab-claude"]);
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-settings-tab-claude")).toHaveAttribute("aria-selected", "true");
     await expect(panel("claude")).toBeDisplayed();
   });
 
@@ -2950,7 +2963,7 @@ describe("settings: tabs", () => {
   });
 
   it("opens on Google again when the settings are left and entered from the side menu", async () => {
-    await openSettings([], claudeReady, "claude");
+    await openSettings([], claudeReady, "slack");
     await $("#nav-mail").click();
     await $("#nav-settings").click();
     expect(await selected()).toEqual(["settings-tab-google"]);
@@ -2960,7 +2973,7 @@ describe("settings: tabs", () => {
     await openSettings([], claudeReady, "claude");
     await $("#claude-help").click();
     await expect($('[role="dialog"][aria-label="Claude の使い方"]')).toBeDisplayed();
-    await openTab("slack");
+    await openTab("usage");
     await expect($('[role="dialog"][aria-label="Claude の使い方"]')).not.toExist();
   });
 
@@ -3166,8 +3179,6 @@ describe("settings: log (the ログ tab, A-3, A-28)", () => {
 describe("settings: Antigravity (A-53)", () => {
   const openAntigravity = async (fixtures: Record<string, unknown> = {}) => {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeReady, ...fixtures });
-    await $("#nav-settings").click();
-    await expect($("#settings")).toBeDisplayed();
     expect(await callsOf("antigravity_status")).toEqual([]);
     await openTab("antigravity");
   };
@@ -3177,7 +3188,7 @@ describe("settings: Antigravity (A-53)", () => {
       antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
     });
     await waitForCalls("antigravity_status");
-    expect(await textsOf("#settings-panel-antigravity > .card .card-head h2")).toEqual(["Antigravity の接続", "AI 使用量"]);
+    expect(await textsOf("#settings-panel-antigravity > .card .card-head h2")).toEqual(["Antigravity の接続"]);
     await expect($("#antigravity-items .item-name")).toHaveText("Antigravity CLI");
     await expect($("#antigravity-items .status.ok")).toHaveText("利用可能");
     await expect($("#antigravity-items .item-meta")).toHaveText("agy 1.2.3 ・ /opt/homebrew/bin/agy");
@@ -3206,35 +3217,5 @@ describe("settings: Antigravity (A-53)", () => {
     await expect(pop).toBeDisplayed();
     await expect(pop).toHaveText(expect.stringContaining("Antigravity の設定方法"));
     await expect(pop).toHaveText(expect.stringContaining("agy"));
-  });
-
-  it("mounts the shared AI usage per-PC switches and keeps them in sync with the Claude tab", async () => {
-    await openAntigravity({
-      antigravity_status: { installed: true, path: "/opt/homebrew/bin/agy", version: "agy 1.2.3" },
-      ai_usage_launchd_list: [
-        { environment: null, name: "my-mac", enabled: false, error: null },
-        { environment: "PC 1", name: "PC 1", enabled: true, error: null },
-      ],
-    });
-    await waitForCalls("ai_usage_launchd_list");
-    expect(await textsOf("#antigravity-ai-usage .item-name")).toEqual(["my-mac", "PC 1"]);
-    const agyLocal = $('#antigravity-ai-usage button.switch[data-ai-usage-env="local"]');
-    const agyRemote = $('#antigravity-ai-usage button.switch[data-ai-usage-env="remote:PC 1"]');
-    await expect(agyLocal).toHaveAttribute("aria-checked", "false");
-    await expect(agyRemote).toHaveAttribute("aria-checked", "true");
-
-    const set = await mock("ai_usage_launchd_set", true);
-    await agyLocal.click();
-    expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: true }]);
-    await expect(agyLocal).toHaveAttribute("aria-checked", "true");
-
-    const holdList = await mock("ai_usage_launchd_list", holds);
-    await openTab("claude");
-    const claudeLocal = $('#claude-ai-usage button.switch[data-ai-usage-env="local"]');
-    await expect(claudeLocal).toHaveAttribute("aria-checked", "true");
-    await release(holdList, [
-      { environment: null, name: "my-mac", enabled: true, error: null },
-      { environment: "PC 1", name: "PC 1", enabled: true, error: null },
-    ]);
   });
 });

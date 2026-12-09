@@ -1,7 +1,7 @@
 // The order is the order the handlers were registered in when the app was one script, and the first Todo and inbox calls start before the Claude check.
 import { initAccounts } from "./accounts.js";
-import { initAiSettingsPane, toggleAiSettingsPane } from "./ai-settings-pane.js";
-import { initAiUsageTiles, setAiSettingsToggle, usagePopupOpen } from "./ai-usage-tiles.js";
+import { initAiSettingsPane, openAiSettingsPane, toggleAiSettingsPane } from "./ai-settings-pane.js";
+import { initAiUsageTiles, setAiSettingsHandlers, usagePopupOpen } from "./ai-usage-tiles.js";
 import { initAntigravity } from "./antigravity.js";
 import { initCalendar } from "./calendar.js";
 import { initCalendarDetail } from "./calendar-detail.js";
@@ -76,7 +76,7 @@ initSlackChannel();
 initSlackThread();
 initOrca();
 initAiUsageTiles();
-setAiSettingsToggle(toggleAiSettingsPane);
+setAiSettingsHandlers(toggleAiSettingsPane, openAiSettingsPane);
 initAiSettingsPane();
 initMachineStats();
 initFileDrops();

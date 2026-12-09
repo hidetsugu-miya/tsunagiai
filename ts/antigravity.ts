@@ -1,5 +1,4 @@
 import type { AntigravityStatus } from "./bindings/AntigravityStatus";
-import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
 import { $, tag } from "./dom.js";
 import { logError } from "./error-card.js";
 import { code, hintPopup, toggleHint } from "./hint.js";
@@ -59,12 +58,10 @@ async function loadStatus() {
 
 export function showAntigravityTab() {
   if (!asked) void loadStatus();
-  void loadAiUsageLaunchd("antigravity");
 }
 
 export function initAntigravity() {
   redraw();
-  mountAiUsageSettings($("antigravity-ai-usage"), "antigravity");
   $("antigravity-recheck").onclick = () => void loadStatus();
   $("antigravity-help").onclick = (e) =>
     toggleHint(
