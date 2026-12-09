@@ -1258,7 +1258,9 @@ describe("orca: the window of a tab (A-46)", () => {
     it("opens the form of a new event when an empty place of a day is pressed", async () => {
       await openWindow(feat, fixtures());
       await waitForTextOf("#cal-body .cal-name", "Team sync");
-      await $("#cal-allday .cal-cell").click();
+      // The day after today, or the day before on a Saturday: the week has its "Holiday" chip on today.
+      const emptyDay = new Date().getDay() === 6 ? 5 : new Date().getDay() + 1;
+      await browser.action("pointer").move({ origin: $(`#cal-allday > :nth-child(${emptyDay + 2})`), x: 0, y: 8 }).down().up().perform();
       await expect($(".cal-pop.cal-create")).toBeDisplayed();
     });
 
