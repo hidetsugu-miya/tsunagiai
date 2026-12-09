@@ -23,7 +23,7 @@ Orca に保存した接続先の PC の Claude Code でも、`tsunagiai-mcp` は
 - つなぎAIアプリで、使いたいアカウントにログイン済みであること。
   - `tsunagiai-mcp` は、アプリと同じ設定フォルダの `client_secret.json` と `accounts.json` を読みます。
     macOS では `~/Library/Application Support/jp.mysis.tsunagiai/`、Windows では `%APPDATA%\jp.mysis.tsunagiai\` です。
-  - リフレッシュトークンもアプリと同じ OS の資格情報の保管場所の項目（サービス名 `jp.mysis.tsunagiai`。macOS ではキーチェーン、Windows では資格情報マネージャー）から読みます。
+  - リフレッシュトークンもアプリと同じ OS の資格情報の保管場所の項目（サービス名 `jp.mysis.tsunagiai.secrets`。つなぎAIの秘密をすべてまとめた 1 つの項目で、macOS ではキーチェーン、Windows では資格情報マネージャー）から読みます。
 - iCloud のアカウントを使うときは、アプリの設定の「iCloud」タブで追加済みであること。`tsunagiai-mcp` は、App 用パスワードを、アプリと同じ資格情報の保管場所の項目（サービス名 `jp.mysis.tsunagiai.icloud`、ユーザー名はアドレス）から読みます。
 - `tsunagiai-mcp` はログインを行いません。アカウントの追加と再ログインは、アプリで行います。
 - データベースの接続のツールは、アプリと同じ設定フォルダの `database-profiles.json` を読み書きし、パスワードはアプリと同じ資格情報の保管場所の項目（サービス名 `jp.mysis.tsunagiai.database`）から読みます（接続先やユーザーを変える保存では、その項目を消します）。パスワードを登録するのは、アプリの接続の編集ペインだけです。
