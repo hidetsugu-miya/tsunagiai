@@ -1,4 +1,5 @@
 pub mod emoji_usage;
+pub mod icons;
 pub mod socket;
 
 use std::{
