@@ -2571,11 +2571,12 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .orca-session-act.pinned { border-color: var(--agent-working); color: var(--warn); background: var(--warn-bg); }
 .orca-session-act.danger:hover { border-color: var(--danger); color: var(--danger); background: var(--del-bg); }
 
-#orca-session-bar { flex: none; height: 32px; background: var(--bar); border-top: 1px solid var(--line); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: calc(11.5px * var(--fs)); }
-#orca-session-bar-metrics { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-.orca-sbar-agent { padding: 1px 7px; border-radius: 999px; font-weight: 600; font-size: calc(11px * var(--fs)); }
-#orca-session-bar-actions { display: flex; align-items: center; gap: 5px; flex: none; }
-.orca-sbar-btn { border: 1px solid var(--chip-line); background: var(--surface); color: var(--ink-soft); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: calc(11.5px * var(--fs)); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.orca-pane-sbar { flex: none; height: 30px; background: var(--bar); border-top: 1px solid var(--line); padding: 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: calc(11.5px * var(--fs)); min-width: 0; }
+.orca-pane[data-focused="true"] .orca-pane-sbar { background: var(--soft); border-top-color: var(--chip-line); }
+.orca-sbar-metrics { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.orca-sbar-agent { padding: 1px 7px; border-radius: 999px; font-weight: 600; font-size: calc(11px * var(--fs)); flex: none; }
+.orca-sbar-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.orca-sbar-btn { border: 1px solid var(--chip-line); background: var(--surface); color: var(--ink-soft); border-radius: 6px; padding: 2px 7px; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .orca-sbar-btn svg { width: 13px; height: 13px; }
 .orca-sbar-btn:hover { background: var(--soft); color: var(--accent-text); }
 .orca-sbar-btn.pinned { border-color: var(--agent-working); color: var(--warn); background: var(--warn-bg); }

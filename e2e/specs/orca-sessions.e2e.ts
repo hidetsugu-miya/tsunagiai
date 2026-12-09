@@ -37,7 +37,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
 
   const sampleDetail = {
     session: sampleSession,
-    files: [{ path: "src/main.rs", reads: 2, edits: 1 }],
+    files: [{ path: "/tmp/example-app/src/main.rs", reads: 2, edits: 1 }],
     commands: [{ command: "git status", runs: 3, failures: 1 }],
     domains: [{ domain: "github.com", count: 1 }],
     denials: [{ target: "Bash", reason: "フックがブロック", count: 1 }],
@@ -52,7 +52,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     ],
   };
 
-  it("opens Sessions rail panel, toggles pin, and shows stats and links modals", async () => {
+  it("opens Sessions rail panel, shows per-pane bar, toggles pin, and switches modal category tabs", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), {
       orca_terminal_read: ["$"],
       orca_files_list: { entries: [], total: 0 },
@@ -65,33 +65,55 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     });
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
-    await filesToggle().click();
-    await $('#orca-rail [aria-label="セッション"]').click();
-    await expect($("#orca-sessions")).toBeDisplayed();
     await waitForCalls("session_list", 1);
 
-    await expect($(".orca-session-card-title")).toHaveText("Harness test research");
+    // Per-pane session bar is shown under the bound pane
+    await expect($(".orca-pane-sbar")).toBeDisplayed();
+    await expect($(".orca-pane-sbar .orca-sbar-agent")).toHaveText("Claude");
 
-    // Open stats modal and switch to timeline
-    await $(".orca-session-card .orca-session-act-stats").click();
-    await expect($("#orca-session-modal")).toBeDisplayed();
-    await expect($("#orca-session-modal-title")).toHaveText("セッションの統計");
-    await expect($(".orca-ssum-grid")).toBeDisplayed();
-    await $('.orca-smodal-tab=タイムライン').click();
-    await expect($(".orca-stl-row.blocked")).toBeDisplayed();
-
-    // Toggle pin inside modal
-    await $("#orca-session-modal-pin").click();
+    // Toggle pin from per-pane session bar
+    await $(".orca-pane-sbar .orca-sbar-pin").click();
     await waitForCalls("session_pin", 1);
     const pinCalls = await callsOf("session_pin");
     expect(pinCalls[0]).toEqual({ sessionId: "local:claude:sess-1", pinned: true });
 
-    // Close modal and open links modal from bottom bar
+    // Open Sessions rail panel and launch stats modal
+    await filesToggle().click();
+    await $('#orca-rail [aria-label="セッション"]').click();
+    await expect($("#orca-sessions")).toBeDisplayed();
+    await expect($(".orca-session-card-title")).toHaveText("Harness test research");
+
+    await $(".orca-session-card .orca-session-act-stats").click();
+    await expect($("#orca-session-modal")).toBeDisplayed();
+    // Files tab is selected by default with relative path
+    await expect($('.orca-smodal-tab[data-tab="files"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".orca-ssum-path")).toHaveText("src/main.rs");
+
+    // Switch to timeline tab
+    await $('.orca-smodal-tab[data-tab="timeline"]').click();
+    await expect($(".orca-stl-row.blocked")).toBeDisplayed();
+
+    // Close modal and open links tab from per-pane session bar
     await $("#orca-session-modal-close").click();
     await expect($("#orca-session-modal")).not.toBeDisplayed();
-    await $("#orca-session-bar-links").click();
+    await $(".orca-pane-sbar .orca-sbar-links").click();
     await expect($("#orca-session-modal")).toBeDisplayed();
-    await expect($("#orca-session-modal-title")).toHaveText("このセッションのリンク");
+    await expect($('.orca-smodal-tab[data-tab="links"]')).toHaveAttribute("aria-selected", "true");
     await expect($(".orca-slinks-title")).toHaveText("example-org/example-app #42");
+  });
+
+  it("hides the per-pane session bar when the tab has no matching session instead of falling back", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()), {
+      orca_terminal_read: ["$"],
+      orca_files_list: { entries: [], total: 0 },
+      orca_files_ignored: [],
+      editor_settings: { autosaveMs: 100 },
+      session_list: [{ ...sampleSession, terminal: "term_other" }],
+      session_live_bindings: [],
+    });
+    await selectProject("example-app");
+    await expect(selectedTab()).toBeDisplayed();
+    await waitForCalls("session_list", 1);
+    await expect($(".orca-pane-sbar")).not.toBeDisplayed();
   });
 });

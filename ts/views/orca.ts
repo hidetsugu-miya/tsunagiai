@@ -103,14 +103,6 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
         <div id="orca-gpanes-row">
           <div id="orca-gpanes"></div>
         </div>
-        <div id="orca-session-bar" hidden>
-          <div id="orca-session-bar-metrics"></div>
-          <div id="orca-session-bar-actions">
-            <button id="orca-session-bar-links" class="orca-sbar-btn" type="button" aria-label="このセッションのリンク"></button>
-            <button id="orca-session-bar-stats" class="orca-sbar-btn" type="button" aria-label="セッションの統計"></button>
-            <button id="orca-session-bar-pin" class="orca-sbar-btn" type="button" aria-label="ピン留め"></button>
-          </div>
-        </div>
         <div id="orca-stash" hidden></div>
         <div id="orca-session-modal" class="orca-session-scrim" role="dialog" aria-modal="true" hidden>
           <div id="orca-session-modal-box" class="orca-session-modal-box">
