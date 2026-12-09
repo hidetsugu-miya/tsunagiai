@@ -73,7 +73,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     await expect($(".orca-session-card-title")).toHaveText("Harness test research");
 
     // Open stats modal and switch to timeline
-    await $(".orca-session-card .orca-session-act").click();
+    await $(".orca-session-card .orca-session-act-stats").click();
     await expect($("#orca-session-modal")).toBeDisplayed();
     await expect($("#orca-session-modal-title")).toHaveText("セッションの統計");
     await expect($(".orca-ssum-grid")).toBeDisplayed();

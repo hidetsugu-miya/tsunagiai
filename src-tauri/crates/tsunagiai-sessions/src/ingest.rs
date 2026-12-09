@@ -298,12 +298,40 @@ pub fn read_file_chunk(
             break;
         }
         buf.clear();
-        let n = reader
+        let n = (&mut reader)
+            .take((MAX_LINE_BYTES + 1) as u64)
             .read_until(b'\n', &mut buf)
             .map_err(|e| e.to_string())?;
         if n == 0 {
             eof = true;
             break;
+        }
+        if n > MAX_LINE_BYTES && !buf.ends_with(b"\n") {
+            let mut drained = n as u64;
+            let mut found_nl = false;
+            loop {
+                let avail = reader.fill_buf().map_err(|e| e.to_string())?;
+                if avail.is_empty() {
+                    break;
+                }
+                if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+                    let take = pos + 1;
+                    reader.consume(take);
+                    drained += take as u64;
+                    found_nl = true;
+                    break;
+                }
+                let len = avail.len();
+                reader.consume(len);
+                drained += len as u64;
+            }
+            if !found_nl {
+                eof = true;
+                break;
+            }
+            cur_offset += drained;
+            skipped_oversize += 1;
+            continue;
         }
         // Only consume complete newline-terminated lines so partial writes are retried next poll.
         if !buf.ends_with(b"\n") {
@@ -363,7 +391,7 @@ pub fn read_file_chunk(
                 let summaries = agy_log::read_summaries_db(&db_path);
                 if let Some(row) = summaries.get(&entry.native_id) {
                     if !row.title.is_empty() {
-                        meta.title = Some(row.title.clone());
+                        meta.explicit_title = Some(row.title.clone());
                     }
                     if !row.cwd.is_empty() {
                         meta.cwd = Some(row.cwd.clone());

@@ -59,7 +59,7 @@ import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { drawNotices as drawJiraNotices, initOrcaJira, refreshOrcaJira, syncOrcaJira } from "./orca-jira.js";
-import { initSessions } from "./orca-sessions.js";
+import { initSessions, setActiveSessionTerminal } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
@@ -1697,6 +1697,8 @@ function drawFiles(tabs: Tab[]) {
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
   const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
   syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
+  const curTab = tabOfId(tabs, selectedTab() ?? "");
+  setActiveSessionTerminal(curTab !== undefined && "handle" in curTab ? (curTab.handle ?? null) : null);
 }
 
 function openFile(relative: string, here?: FilesContext) {

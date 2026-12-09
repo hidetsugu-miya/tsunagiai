@@ -80,6 +80,9 @@ pub fn sync_local_once(config: &Path) -> Result<usize, String> {
         if updated >= MAX_FILES_PER_ROUND {
             break;
         }
+        if store.is_deleted(LOCAL_MACHINE_ID, &entry.source_id)? {
+            continue;
+        }
         let cursor = store.get_cursor(LOCAL_MACHINE_ID, &entry.source_id)?;
         if let Some(c) = &cursor {
             if c.size == entry.size
@@ -147,10 +150,39 @@ async fn sync_remotes_once(config: &Path) -> Result<(), String> {
 
         let machine_id = format!("env:{env}");
         let live_bindings = client.sessions_live().await.unwrap_or_default();
-        let page = match client.sessions_manifest(None, None, 200).await {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
+
+        // Read last_synced_at to filter manifest incrementally, then paginate until next_after is None.
+        let cfg_since = config.to_path_buf();
+        let m_id_since = machine_id.clone();
+        let since_mtime_ms: Option<i64> = tokio::task::spawn_blocking(move || {
+            let path = db_path(&cfg_since);
+            if !path.is_file() {
+                return None;
+            }
+            SessionStore::open_read(&path)
+                .ok()
+                .and_then(|s| s.machine_last_synced_at(&m_id_since).ok().flatten())
+                .map(|t| t.saturating_sub(300_000))
+        })
+        .await
+        .unwrap_or(None);
+
+        let mut all_entries = Vec::new();
+        let mut cursor_after: Option<String> = None;
+        for _ in 0..50 {
+            let Ok(page) = client
+                .sessions_manifest(since_mtime_ms, cursor_after.as_deref(), 200)
+                .await
+            else {
+                break;
+            };
+            all_entries.extend(page.entries);
+            match page.next_after {
+                Some(next) => cursor_after = Some(next),
+                None => break,
+            }
+        }
+        all_entries.sort_by_key(|a| std::cmp::Reverse(a.mtime_ms));
 
         let cfg_clone = config.to_path_buf();
         let m_id = machine_id.clone();
@@ -165,9 +197,12 @@ async fn sync_remotes_once(config: &Path) -> Result<(), String> {
             let _ = store.upsert_live_bindings(&m_id, &live_bindings);
 
             let mut list = Vec::new();
-            for entry in page.entries {
+            for entry in all_entries {
                 if list.len() >= 20 {
                     break;
+                }
+                if store.is_deleted(&m_id, &entry.source_id).unwrap_or(false) {
+                    continue;
                 }
                 let cursor = store.get_cursor(&m_id, &entry.source_id).ok().flatten();
                 if let Some(c) = &cursor {
@@ -294,6 +329,15 @@ pub async fn session_live_bindings(app: AppHandle) -> Result<Vec<SessionLiveBind
         let _guard = write_lock().lock().unwrap();
         if let Ok(mut store) = SessionStore::open_write(&db_path(&config)) {
             let _ = store.upsert_live_bindings(LOCAL_MACHINE_ID, &bindings);
+            // Include fresh remote bindings seen within the last 2 minutes.
+            let cutoff = Utc::now().timestamp_millis() - 120_000;
+            if let Ok(recent) = store.list_recent_live_bindings(cutoff) {
+                for rb in recent {
+                    if rb.environment.is_some() {
+                        bindings.push(rb);
+                    }
+                }
+            }
         }
         Ok(bindings)
     })

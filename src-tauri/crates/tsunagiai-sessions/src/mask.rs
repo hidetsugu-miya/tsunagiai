@@ -31,26 +31,9 @@ pub fn clip_text(input: &str, max_chars: usize) -> String {
     out
 }
 
-/// Mask known secret token patterns and sensitive key/value assignments.
+/// Mask known secret token patterns, PEM private keys, sensitive assignments, and URL userinfo/query values.
 pub fn mask_secrets(input: &str) -> String {
-    let mut text = input.to_string();
-
-    // PEM private key blocks
-    if let Some(start) = text.find("-----BEGIN ") {
-        if let Some(end_marker) = text[start..].find("PRIVATE KEY-----") {
-            let after_begin = start + end_marker + "PRIVATE KEY-----".len();
-            if let Some(end_pos) = text[after_begin..].find("-----END ") {
-                let tail_start = after_begin + end_pos;
-                let tail_end = text[tail_start..]
-                    .find("-----")
-                    .map(|i| tail_start + i + 5)
-                    .unwrap_or(text.len());
-                text.replace_range(start..tail_end, REDACTED);
-            } else {
-                text.replace_range(start.., REDACTED);
-            }
-        }
-    }
+    let mut text = mask_pem_blocks(input);
 
     // Known token prefixes
     const PREFIXES: &[&str] = &[
@@ -80,6 +63,35 @@ pub fn mask_secrets(input: &str) -> String {
     // KEY=value / TOKEN: value style assignments
     text = mask_env_assignments(&text);
 
+    // Sanitize all inline HTTP(S) URLs (drop userinfo, redact query values)
+    text = sanitize_urls_in_text(&text);
+
+    text
+}
+
+fn mask_pem_blocks(input: &str) -> String {
+    let mut text = input.to_string();
+    let mut search_from = 0usize;
+    while let Some(rel_start) = text[search_from..].find("-----BEGIN ") {
+        let start = search_from + rel_start;
+        let Some(rel_pk) = text[start..].find("PRIVATE KEY-----") else {
+            search_from = start + "-----BEGIN ".len();
+            continue;
+        };
+        let after_begin = start + rel_pk + "PRIVATE KEY-----".len();
+        let end = if let Some(rel_end) = text[after_begin..].find("-----END ") {
+            let tail_start = after_begin + rel_end;
+            let after_end_prefix = tail_start + "-----END ".len();
+            text[after_end_prefix..]
+                .find("-----")
+                .map(|i| after_end_prefix + i + 5)
+                .unwrap_or(text.len())
+        } else {
+            text.len()
+        };
+        text.replace_range(start..end, REDACTED);
+        search_from = start + REDACTED.len();
+    }
     text
 }
 
@@ -211,6 +223,38 @@ fn mask_env_assignments(input: &str) -> String {
     out
 }
 
+fn next_url_pos(s: &str) -> Option<usize> {
+    match (s.find("http://"), s.find("https://")) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn sanitize_urls_in_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = next_url_pos(rest) {
+        out.push_str(&rest[..pos]);
+        let slice = &rest[pos..];
+        let end = slice
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']')
+            })
+            .unwrap_or(slice.len());
+        let candidate = &slice[..end];
+        if let Some(clean) = sanitize_url(candidate) {
+            out.push_str(&clean);
+        } else {
+            out.push_str(candidate);
+        }
+        rest = &slice[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Sanitize a URL: drop userinfo and mask all query parameter values.
 pub fn sanitize_url(raw: &str) -> Option<String> {
     let trimmed = raw
@@ -235,11 +279,11 @@ pub fn sanitize_url(raw: &str) -> Option<String> {
     Some(parsed.to_string())
 }
 
-/// Extract sanitized HTTP(S) URLs from arbitrary text.
+/// Extract sanitized HTTP(S) URLs from arbitrary text in order of appearance.
 pub fn extract_urls(text: &str) -> Vec<String> {
     let mut results = Vec::new();
     let mut rest = text;
-    while let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) {
+    while let Some(pos) = next_url_pos(rest) {
         let slice = &rest[pos..];
         let end = slice
             .find(|c: char| {
@@ -262,24 +306,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn masks_known_tokens_and_env() {
-        let s = "export API_KEY=secret123 && curl -H 'Authorization: Bearer abcdef123456' https://example.com sk-ant-api03-1234567890";
+    fn masks_known_tokens_env_inline_urls_and_multiple_pems() {
+        let s = "export API_KEY=secret123 && curl -H 'Authorization: Bearer abcdef123456' https://user:pw@example.com/a?sig=xyz sk-ant-api03-1234567890";
         let m = mask_secrets(s);
         assert!(!m.contains("secret123"));
         assert!(!m.contains("abcdef123456"));
         assert!(!m.contains("sk-ant-api03"));
-        assert!(m.contains("[REDACTED]"));
+        assert!(!m.contains("user:pw"));
+        assert!(!m.contains("xyz"));
+        assert!(m.contains("sig=REDACTED"));
+
+        let pems = "-----BEGIN RSA PRIVATE KEY-----\nAAA\n-----END RSA PRIVATE KEY-----\nmid\n-----BEGIN EC PRIVATE KEY-----\nBBB\n-----END EC PRIVATE KEY-----";
+        let mp = mask_secrets(pems);
+        assert!(!mp.contains("AAA"));
+        assert!(!mp.contains("BBB"));
+        assert!(mp.contains("mid"));
     }
 
     #[test]
-    fn sanitizes_url_userinfo_and_query() {
-        let u = sanitize_url("https://user:pass@example.com/path?token=xyz&code=123#frag").unwrap();
-        assert!(!u.contains("user"));
-        assert!(!u.contains("pass"));
-        assert!(!u.contains("xyz"));
-        assert!(!u.contains("123"));
-        assert!(u.contains("token=REDACTED"));
-        assert!(u.contains("code=REDACTED"));
+    fn extracts_https_before_http_in_order() {
+        let urls = extract_urls("see https://example.com/one and http://example.com/two");
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0], "https://example.com/one");
+        assert_eq!(urls[1], "http://example.com/two");
     }
 
     #[test]

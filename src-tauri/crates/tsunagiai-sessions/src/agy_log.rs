@@ -161,8 +161,8 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut AgyParseState) {
                 let masked = mask_secrets(&txt);
                 let clipped = clip_text(&masked, PROMPT_MAX_CHARS);
                 if !clipped.is_empty() {
-                    if state.meta.title.is_none() {
-                        state.meta.title = Some(clip_text(&clipped, 80));
+                    if state.meta.fallback_title.is_none() {
+                        state.meta.fallback_title = Some(clip_text(&clipped, 80));
                     }
                     for u in extract_urls(&txt) {
                         push_link(&mut state.links, u, SessionLinkOrigin::Mentioned);

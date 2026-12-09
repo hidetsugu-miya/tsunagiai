@@ -40,12 +40,19 @@ impl SessionStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let conn = Connection::open(path).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            if !path.exists() {
+                let _ = std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(path);
+            }
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| e.to_string())?;
         conn.pragma_update(None, "synchronous", "NORMAL")
@@ -170,6 +177,12 @@ impl SessionStore {
                     last_seen INTEGER NOT NULL,
                     PRIMARY KEY(machine, terminal, agent, native_id)
                 );
+                CREATE TABLE IF NOT EXISTS deleted_sources (
+                    machine TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    deleted_at INTEGER NOT NULL,
+                    PRIMARY KEY(machine, source_id)
+                ) WITHOUT ROWID;
                 ",
             )
             .map_err(|e| e.to_string())?;
@@ -197,6 +210,67 @@ impl SessionStore {
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn is_deleted(&self, machine: &str, source_id: &str) -> Result<bool, String> {
+        let hit: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM deleted_sources WHERE machine=?1 AND source_id=?2",
+                params![machine, source_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(hit.is_some())
+    }
+
+    pub fn machine_last_synced_at(&self, machine: &str) -> Result<Option<i64>, String> {
+        self.conn
+            .query_row(
+                "SELECT last_synced_at FROM machines WHERE id=?1",
+                [machine],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+            .map(|o| o.flatten())
+    }
+
+    pub fn list_recent_live_bindings(
+        &self,
+        cutoff_ms: i64,
+    ) -> Result<Vec<SessionLiveBinding>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT b.machine, m.environment, b.terminal, b.pane_key, b.agent, b.native_id
+                 FROM bindings b
+                 LEFT JOIN machines m ON m.id = b.machine
+                 WHERE b.last_seen >= ?1
+                 ORDER BY b.last_seen DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([cutoff_ms], |r| {
+                let machine: String = r.get(0)?;
+                let environment: Option<String> = r.get(1)?;
+                let terminal: String = r.get(2)?;
+                let pane_key: Option<String> = r.get(3)?;
+                let agent_s: String = r.get(4)?;
+                let native_id: String = r.get(5)?;
+                let agent = SessionAgent::parse(&agent_s).unwrap_or(SessionAgent::Claude);
+                Ok(SessionLiveBinding {
+                    environment,
+                    terminal,
+                    pane_key,
+                    agent,
+                    session_id: Some(Self::session_id_of(&machine, agent, &native_id)),
+                    native_id,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.flatten().collect())
     }
 
     pub fn get_cursor(
@@ -244,6 +318,15 @@ impl SessionStore {
 
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
 
+        let initial_title = chunk
+            .meta
+            .explicit_title
+            .as_deref()
+            .or(chunk.meta.fallback_title.as_deref())
+            .unwrap_or("");
+        let explicit_title = chunk.meta.explicit_title.as_deref().unwrap_or("");
+        let fallback_title = chunk.meta.fallback_title.as_deref().unwrap_or("");
+
         tx.execute(
             "INSERT INTO sessions(id, machine, environment, agent, native_id, parent_id, profile, cwd, branch, title, started_at, ended_at, truncated, active_ms)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
@@ -252,7 +335,10 @@ impl SessionStore {
                profile = COALESCE(excluded.profile, sessions.profile),
                cwd = CASE WHEN excluded.cwd != '' THEN excluded.cwd ELSE sessions.cwd END,
                branch = COALESCE(excluded.branch, sessions.branch),
-               title = CASE WHEN excluded.title != '' THEN excluded.title ELSE sessions.title END,
+               title = CASE
+                 WHEN ?16 != '' THEN ?16
+                 WHEN sessions.title = '' AND ?17 != '' THEN ?17
+                 ELSE sessions.title END,
                started_at = CASE
                  WHEN sessions.started_at = 0 THEN excluded.started_at
                  WHEN excluded.started_at > 0 AND excluded.started_at < sessions.started_at THEN excluded.started_at
@@ -270,12 +356,14 @@ impl SessionStore {
                 chunk.profile,
                 chunk.meta.cwd.as_deref().unwrap_or(""),
                 chunk.meta.branch.as_deref(),
-                chunk.meta.title.as_deref().unwrap_or(""),
+                initial_title,
                 chunk.meta.started_at.unwrap_or(0),
                 chunk.meta.ended_at.unwrap_or(chunk.mtime_ms),
                 i64::from(chunk.meta.truncated),
                 chunk.meta.active_ms_delta as i64,
                 i64::from(reset),
+                explicit_title,
+                fallback_title,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -462,8 +550,15 @@ impl SessionStore {
                 .collect();
             ids.extend(children);
         }
+        let now = Utc::now().timestamp_millis();
         let mut deleted = 0usize;
         for id in &ids {
+            tx.execute(
+                "INSERT OR REPLACE INTO deleted_sources(machine, source_id, deleted_at)
+                 SELECT machine, source_id, ?2 FROM sources WHERE session_id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM events WHERE session_id=?1", [id])
                 .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM links WHERE session_id=?1", [id])
@@ -804,7 +899,8 @@ mod tests {
             meta: ParsedSessionMeta {
                 cwd: Some("/tmp/example".to_string()),
                 branch: Some("main".to_string()),
-                title: Some("テストセッション".to_string()),
+                explicit_title: Some("テストセッション".to_string()),
+                fallback_title: None,
                 started_at: Some(1_000),
                 ended_at: Some(2_000),
                 active_ms_delta: 500,

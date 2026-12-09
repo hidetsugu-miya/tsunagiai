@@ -198,7 +198,7 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut ClaudeParseState) {
                 .or(raw.title)
                 .filter(|s| !s.trim().is_empty())
             {
-                state.meta.title = Some(clip_text(&mask_secrets(&t), 120));
+                state.meta.explicit_title = Some(clip_text(&mask_secrets(&t), 120));
             }
         }
         "pr-link" => {
@@ -231,14 +231,15 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut ClaudeParseState) {
                         .tool_name
                         .or(att.command)
                         .unwrap_or_else(|| "hook".to_string());
+                    let masked = mask_secrets(&target);
                     state.events.push(SessionEvent {
                         seq: base_seq,
                         ts,
                         kind: SessionEventKind::Reject,
-                        name: clip_text(&target, 64),
+                        name: clip_text(&masked, 64),
                         dur_ms: att.duration_ms,
                         status: "hook_reject".to_string(),
-                        summary: clip_text(&mask_secrets(&target), SUMMARY_MAX_CHARS),
+                        summary: clip_text(&masked, SUMMARY_MAX_CHARS),
                     });
                 }
             }
@@ -255,14 +256,15 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut ClaudeParseState) {
                         .tool_name
                         .or(pd.reason_code)
                         .unwrap_or_else(|| "tool".to_string());
+                    let masked = mask_secrets(&target);
                     state.events.push(SessionEvent {
                         seq: base_seq,
                         ts,
                         kind: SessionEventKind::Reject,
-                        name: clip_text(&target, 64),
+                        name: clip_text(&masked, 64),
                         dur_ms: None,
                         status: status.to_string(),
-                        summary: clip_text(&mask_secrets(&target), SUMMARY_MAX_CHARS),
+                        summary: clip_text(&masked, SUMMARY_MAX_CHARS),
                     });
                 }
             }
@@ -275,8 +277,8 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut ClaudeParseState) {
                             let masked = mask_secrets(&txt);
                             let clipped = clip_text(&masked, PROMPT_MAX_CHARS);
                             if !clipped.is_empty() {
-                                if state.meta.title.is_none() {
-                                    state.meta.title = Some(clip_text(&clipped, 80));
+                                if state.meta.fallback_title.is_none() {
+                                    state.meta.fallback_title = Some(clip_text(&clipped, 80));
                                 }
                                 for u in extract_urls(&txt) {
                                     let lkind = classify_url_kind(&u);
@@ -309,8 +311,8 @@ pub fn parse_line(line: &str, byte_offset: u64, state: &mut ClaudeParseState) {
                                             let masked = mask_secrets(&txt);
                                             let clipped = clip_text(&masked, PROMPT_MAX_CHARS);
                                             if !clipped.is_empty() {
-                                                if state.meta.title.is_none() {
-                                                    state.meta.title =
+                                                if state.meta.fallback_title.is_none() {
+                                                    state.meta.fallback_title =
                                                         Some(clip_text(&clipped, 80));
                                                 }
                                                 for u in extract_urls(&txt) {

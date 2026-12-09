@@ -48,6 +48,7 @@ function elapsedOf(s: SessionItem): number {
 
 export function initSessions() {
   if (initialized) return;
+  if (!document.getElementById("orca-sessions")) return;
   initialized = true;
 
   const reloadBtn = $("orca-sessions-reload");
@@ -93,15 +94,18 @@ export function initSessions() {
     });
   }
 
-  $("orca-session-bar-links").addEventListener("click", () => {
+  const barLinks = document.getElementById("orca-session-bar-links");
+  const barStats = document.getElementById("orca-session-bar-stats");
+  const barPin = document.getElementById("orca-session-bar-pin");
+  barLinks?.addEventListener("click", () => {
     const s = currentBarSession();
     if (s) void openSessionModal(s.id, "links", handlePinChanged);
   });
-  $("orca-session-bar-stats").addEventListener("click", () => {
+  barStats?.addEventListener("click", () => {
     const s = currentBarSession();
     if (s) void openSessionModal(s.id, "stats", handlePinChanged);
   });
-  $("orca-session-bar-pin").addEventListener("click", () => {
+  barPin?.addEventListener("click", () => {
     const s = currentBarSession();
     if (!s) return;
     void togglePin(s);
@@ -227,7 +231,8 @@ function currentBarSession(): SessionItem | null {
 }
 
 function drawStatusBar() {
-  const bar = $("orca-session-bar");
+  const bar = document.getElementById("orca-session-bar");
+  if (!bar) return;
   const s = currentBarSession();
   if (!s) {
     bar.hidden = true;
@@ -246,7 +251,9 @@ function drawStatusBar() {
       : `${formatTokens(mainTok)} セッション`;
   const durSpan = tag("span", "orca-sbar-dur");
   durSpan.textContent = formatDuration(elapsedOf(s));
-  metrics.append(agent, tokSpan, durSpan);
+  const syncSpan = tag("span", "orca-sbar-sync");
+  syncSpan.textContent = "自動保存済";
+  metrics.append(agent, tokSpan, durSpan, syncSpan);
 
   const linkBtn = $("orca-session-bar-links");
   linkBtn.innerHTML = `${LINK_SVG}<span>${s.nLinks}</span>`;
@@ -258,13 +265,11 @@ function drawStatusBar() {
 }
 
 function drawList() {
-  const listEl = $("orca-sessions-list");
+  const listEl = document.getElementById("orca-sessions-list");
+  if (!listEl) return;
   listEl.innerHTML = "";
   const liveIds = liveSessionIds();
-  const visible =
-    panelTab === "live"
-      ? items.filter((s) => liveIds.has(s.id) || s.terminal !== null)
-      : items;
+  const visible = panelTab === "live" ? items.filter((s) => liveIds.has(s.id)) : items;
 
   if (visible.length === 0) {
     const empty = tag("div", "orca-sessions-empty");
@@ -289,7 +294,7 @@ function drawList() {
     meta.textContent = [folder, envName, tok].filter(Boolean).join(" · ");
 
     const acts = tag("div", "orca-session-card-acts");
-    const statsBtn = tag("button", "orca-session-act");
+    const statsBtn = tag("button", "orca-session-act orca-session-act-stats");
     statsBtn.type = "button";
     statsBtn.innerHTML = `${SESSION_SVG}<span>統計</span>`;
     statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats", handlePinChanged));
