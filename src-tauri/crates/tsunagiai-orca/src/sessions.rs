@@ -151,27 +151,13 @@ async fn sync_remotes_once(config: &Path) -> Result<(), String> {
         let machine_id = format!("env:{env}");
         let live_bindings = client.sessions_live().await.unwrap_or_default();
 
-        // Read last_synced_at to filter manifest incrementally, then paginate until next_after is None.
-        let cfg_since = config.to_path_buf();
-        let m_id_since = machine_id.clone();
-        let since_mtime_ms: Option<i64> = tokio::task::spawn_blocking(move || {
-            let path = db_path(&cfg_since);
-            if !path.is_file() {
-                return None;
-            }
-            SessionStore::open_read(&path)
-                .ok()
-                .and_then(|s| s.machine_last_synced_at(&m_id_since).ok().flatten())
-                .map(|t| t.saturating_sub(300_000))
-        })
-        .await
-        .unwrap_or(None);
-
+        // Paginate the full manifest and rely on per-source cursor comparison so
+        // older unsynced sessions are never skipped when a round caps at 20 files.
         let mut all_entries = Vec::new();
         let mut cursor_after: Option<String> = None;
         for _ in 0..50 {
             let Ok(page) = client
-                .sessions_manifest(since_mtime_ms, cursor_after.as_deref(), 200)
+                .sessions_manifest(None, cursor_after.as_deref(), 200)
                 .await
             else {
                 break;

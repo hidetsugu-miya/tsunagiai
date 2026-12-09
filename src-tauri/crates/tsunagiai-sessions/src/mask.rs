@@ -35,6 +35,10 @@ pub fn clip_text(input: &str, max_chars: usize) -> String {
 pub fn mask_secrets(input: &str) -> String {
     let mut text = mask_pem_blocks(input);
 
+    // Sanitize all inline HTTP(S) URLs first so earlier `[REDACTED]` replacements
+    // (which contain `]`) cannot terminate URL scanning before trailing query params.
+    text = sanitize_urls_in_text(&text);
+
     // Known token prefixes
     const PREFIXES: &[&str] = &[
         "sk-ant-",
@@ -62,9 +66,6 @@ pub fn mask_secrets(input: &str) -> String {
 
     // KEY=value / TOKEN: value style assignments
     text = mask_env_assignments(&text);
-
-    // Sanitize all inline HTTP(S) URLs (drop userinfo, redact query values)
-    text = sanitize_urls_in_text(&text);
 
     text
 }
@@ -307,14 +308,15 @@ mod tests {
 
     #[test]
     fn masks_known_tokens_env_inline_urls_and_multiple_pems() {
-        let s = "export API_KEY=secret123 && curl -H 'Authorization: Bearer abcdef123456' https://user:pw@example.com/a?sig=xyz sk-ant-api03-1234567890";
+        let s = "export API_KEY=secret123 && curl -H 'Authorization: Bearer abcdef123456' https://user:pw@example.com/a?X-Amz-Credential=AKIAIOSFODNN7EXAMPLE&X-Amz-Signature=deadbeef sk-ant-api03-1234567890";
         let m = mask_secrets(s);
         assert!(!m.contains("secret123"));
         assert!(!m.contains("abcdef123456"));
         assert!(!m.contains("sk-ant-api03"));
         assert!(!m.contains("user:pw"));
-        assert!(!m.contains("xyz"));
-        assert!(m.contains("sig=REDACTED"));
+        assert!(!m.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!m.contains("deadbeef"));
+        assert!(m.contains("X-Amz-Signature=REDACTED"));
 
         let pems = "-----BEGIN RSA PRIVATE KEY-----\nAAA\n-----END RSA PRIVATE KEY-----\nmid\n-----BEGIN EC PRIVATE KEY-----\nBBB\n-----END EC PRIVATE KEY-----";
         let mp = mask_secrets(pems);

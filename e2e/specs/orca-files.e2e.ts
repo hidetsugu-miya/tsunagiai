@@ -1007,7 +1007,7 @@ describe("orca: files and editor (A-18)", () => {
     expect(after.filter((b) => b.zone === "bottom").map((b) => b.label)).toEqual(["履歴"]);
     const calls = (await waitForCalls(saved, 2)) as { selection: { railTop: string[]; railBottom: string[] } | null }[];
     expect(calls[calls.length - 1].selection?.railBottom).toEqual(["history"]);
-    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "jira"]);
+    expect(calls[calls.length - 1].selection?.railTop).toEqual(["files", "server", "jira", "sessions"]);
 
     // A layout saved while the rail still had the database and Todo buttons loses them and keeps the rest.
     await openOrca(orcaOverview(sample(), worktrees()), {
