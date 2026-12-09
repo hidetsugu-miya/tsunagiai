@@ -203,7 +203,7 @@ describe("slack list", () => {
       timelineMessage(slackTs(5, 3), "Frank Example", "dev", "No repliers named.", { unread: true, replyCount: 2 }),
     ];
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, slack_timeline: timeline(messages) });
-    const fetch = await mock("fetch_images", { [bobIcon]: pngUri });
+    const fetch = await mock("slack_fetch_icons", { [bobIcon]: pngUri });
     await $("#nav-slack").click();
     await waitForCount("#slack-feed .feed-row", 3);
     expect(await count("#slack-feed .feed-thread-line")).toBe(2);
@@ -294,9 +294,9 @@ describe("slack list", () => {
     expect(initial).toBe("AE");
   });
 
-  it("fetches the sender icons through fetch_images and puts them on the avatars, and keeps the initial when they cannot be fetched", async () => {
+  it("fetches the sender icons through slack_fetch_icons and puts them on the avatars, and keeps the initial when they cannot be fetched", async () => {
     await boot({ inbox: inbox(), slack_load: slackLoad, claude_status: claudeReady, slack_timeline: timeline([timelineMessage(slackTs(1), "Alice Example", "dev", "Hi", { iconUrl }), timelineMessage(slackTs(2, 1), "Bob Example", "dev", "Hello", { iconUrl: "https://avatars.slack-edge.com/T1-U2/a_72.png" })]) });
-    const fetch = await mock("fetch_images", { [iconUrl]: pngUri });
+    const fetch = await mock("slack_fetch_icons", { [iconUrl]: pngUri });
     await $("#nav-slack").click();
     expect(await waitForCalls(fetch)).toEqual([{ urls: [iconUrl, "https://avatars.slack-edge.com/T1-U2/a_72.png"] }]);
     await browser.waitUntil(async () => (await count("#slack-feed .feed-avatar img.av-img")) === 1);
@@ -2304,18 +2304,18 @@ describe("slack list: the history of a channel (S-20)", () => {
     expect(await textsOf("#sc-feed .reaction-count")).toEqual(["4", "1"]);
   });
 
-  it("draws the custom emoji of a reaction as the image fetch_images gave, and keeps :name: until it is here and when it cannot be fetched (S-26)", async () => {
+  it("draws the custom emoji of a reaction as the image slack_fetch_icons gave, and keeps :name: until it is here and when it cannot be fetched (S-26)", async () => {
     const emojiUrl = "https://emoji.slack-edge.com/T1/partyparrot/abc.gif";
     const parrot = reaction("partyparrot", ":partyparrot:", 12, emojiUrl);
     const emojiNodes = () => browser.execute(() => [...document.querySelectorAll("#sc-feed .reaction-emoji")].map((e) => [e.textContent, e.querySelector("img")?.getAttribute("alt") ?? null]));
     const history = await openHistory([timelineMessage(firstTs, "Alice Example", "dev", "first", { reactions: [parrot, reaction("tada", "🎉", 3)] })]);
-    const fetch = await mock("fetch_images", {});
+    const fetch = await mock("slack_fetch_icons", {});
     await pressChannel();
     await waitForCalls(history);
     expect((await waitForCalls(fetch)).flatMap((c) => (c as { urls: string[] }).urls)).toEqual([emojiUrl]);
     await waitForCount("#sc-feed .reaction", 2);
     expect(await emojiNodes()).toEqual([[":partyparrot:", null], ["🎉", null]]);
-    await mock("fetch_images", { [emojiUrl]: pngUri });
+    await mock("slack_fetch_icons", { [emojiUrl]: pngUri });
     await mock("slack_channel_history", [timelineMessage(firstTs, "Alice Example", "dev", "first", { reactions: [parrot, reaction("tada", "🎉", 4)] })]);
     await pressChannel();
     await browser.waitUntil(async () => (await count("#sc-feed .reaction-emoji img.reaction-img")) === 1);
