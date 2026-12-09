@@ -101,11 +101,11 @@ export function initSessions() {
   const barPin = document.getElementById("orca-session-bar-pin");
   barLinks?.addEventListener("click", () => {
     const s = currentBarSession();
-    if (s) void openSessionModal(s.id, "links", handlePinChanged);
+    if (s) void openSessionModal(s.id, "links");
   });
   barStats?.addEventListener("click", () => {
     const s = currentBarSession();
-    if (s) void openSessionModal(s.id, "stats", handlePinChanged);
+    if (s) void openSessionModal(s.id, "stats");
   });
   barPin?.addEventListener("click", () => {
     const s = currentBarSession();
@@ -316,12 +316,12 @@ function drawList() {
     const statsBtn = tag("button", "orca-session-act orca-session-act-stats");
     statsBtn.type = "button";
     statsBtn.innerHTML = `${SESSION_SVG}<span>統計</span>`;
-    statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats", handlePinChanged));
+    statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats"));
 
     const linksBtn = tag("button", "orca-session-act");
     linksBtn.type = "button";
     linksBtn.innerHTML = `${LINK_SVG}<span>${s.nLinks}</span>`;
-    linksBtn.addEventListener("click", () => void openSessionModal(s.id, "links", handlePinChanged));
+    linksBtn.addEventListener("click", () => void openSessionModal(s.id, "links"));
 
     const pinBtn = tag("button", `orca-session-act${s.pinned ? " pinned" : ""}`);
     pinBtn.type = "button";
