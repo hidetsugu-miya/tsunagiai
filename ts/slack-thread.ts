@@ -16,12 +16,12 @@ import { sentryNode } from "./slack-sentry.js";
 import { createRichEditor } from "./rich-editor.js";
 import { richNodes } from "./slack-rich.js";
 import { revealSlackList, seeThread } from "./slack-list.js";
+import { showSlack } from "./slack-show.js";
 import { applyReactionChange, decorateAvatar, loadIcons, onReactionChange, reactionImages, reactionsNode, slackMs } from "./slack-view.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { toast } from "./toast.js";
 import { setNotice, showFailure } from "./error-card.js";
-import { show } from "./view.js";
 
 interface Open {
   key: string;
@@ -342,7 +342,7 @@ export function openSlackThread(m: TimelineMessage) {
   if (href) link.setAttribute("href", href);
   else link.removeAttribute("href");
   if (!drafts.has(key)) drafts.set(key, { text: "", undos: [] });
-  show("slack-thread");
+  showSlack("slack-thread");
   syncThreadClaude();
   editor.ensure().then(refreshSlackThread, (e) => showFailure("slack-thread", `エディターを読み込めませんでした: ${e}`));
   refreshSlackThread();
@@ -393,7 +393,11 @@ function firstPrompt() {
   ].join("\n");
 }
 
+// The window of the Slack tab (A-57) has no Claude pane, so it is made without the button and the pane.
+const hasClaude = () => document.getElementById("st-claude") !== null;
+
 function drawThreadClaude() {
+  if (!hasClaude()) return;
   $("reply-chat").hidden = !claudeOpen;
   $("reply-split").hidden = !claudeOpen;
   $("slack-thread").classList.toggle("claude-open", claudeOpen);
@@ -441,13 +445,16 @@ const PANE_START = 0.3;
 const DIVIDER = 1;
 
 export function initSlackThread() {
+  const claude = hasClaude();
   // Pressed again, the pane only closes: the process goes on hidden, and the button brings back the same talk.
-  $("st-claude").onclick = () => {
-    claudeOpen = !claudeOpen;
-    drawThreadClaude();
-    if (claudeOpen) syncThreadClaude();
-    else hideThreadClaude();
-  };
+  if (claude) {
+    $("st-claude").onclick = () => {
+      claudeOpen = !claudeOpen;
+      drawThreadClaude();
+      if (claudeOpen) syncThreadClaude();
+      else hideThreadClaude();
+    };
+  }
   $("st-back").onclick = () => {
     closeMenu();
     hideThreadClaude();
@@ -460,13 +467,15 @@ export function initSlackThread() {
     if (thread?.teamId === target.teamId && thread.channel === target.channel) applyReactionChange(thread.messages, ts, change, done);
   });
   // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  const restart = $<HTMLButtonElement>("reply-restart");
-  restart.onclick = () => {
-    restart.disabled = true;
-    closeClaudeCode(ID, OWNER);
-    syncThreadClaude();
-    void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
+  if (claude) {
+    const restart = $<HTMLButtonElement>("reply-restart");
+    restart.onclick = () => {
+      restart.disabled = true;
+      closeClaudeCode(ID, OWNER);
+      syncThreadClaude();
+      void claudeCodeStarted(ID).then(() => (restart.disabled = false));
+    };
+  }
   document.addEventListener("visibilitychange", syncThreadClaude);
   $("st-undo").onclick = () => {
     const d = draft();
@@ -498,7 +507,7 @@ export function initSlackThread() {
   }, true);
   // The rich field is read later than the thread, so the box's own height changes then: a box that follows the end stays at it.
   new ResizeObserver(follow).observe(box);
-  const replySplit = initSplit($("slack-thread"), $("reply-split"), { lying: { min: 1 / 3, max: 1 / 2 } });
+  const replySplit = claude ? initSplit($("slack-thread"), $("reply-split"), { lying: { min: 1 / 3, max: 1 / 2 } }) : null;
   // The place follows the width of the screen and of the list of channels only, never the pane's own width, so that the two places cannot flip each other.
   let below = false;
   const layout = () => {
@@ -509,6 +518,7 @@ export function initSlackThread() {
     if (next === below) return;
     below = next;
     $("slack-screen").classList.toggle("below", below);
+    if (replySplit === null) return;
     replySplit.lie(below);
     $("reply-split").setAttribute("aria-label", below ? "Claude の高さ" : "Claude の幅");
   };

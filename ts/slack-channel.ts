@@ -9,10 +9,10 @@ import { setNotice, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { createRichEditor } from "./rich-editor.js";
 import { historyItem, watchedKeys } from "./slack-list.js";
+import { showSlack } from "./slack-show.js";
 import { openSlackThread } from "./slack-thread.js";
 import { applyReactionChange, decorateAvatar, loadIcons, onReactionChange, reactionImages, reactionsNode, slackMs } from "./slack-view.js";
 import { toast } from "./toast.js";
-import { show } from "./view.js";
 
 interface Chosen {
   teamId: string;
@@ -231,7 +231,7 @@ export function openSlackChannel(teamId: string, team: string, c: Pick<SideChann
     memberCount: c.memberCount,
     selfDm: c.selfDm,
   };
-  show("slack-channel");
+  showSlack("slack-channel");
   drawn = "";
   draw();
   drawReply();
@@ -241,7 +241,7 @@ export function openSlackChannel(teamId: string, team: string, c: Pick<SideChann
 }
 
 export function revealSlackChannel() {
-  show("slack-channel");
+  showSlack("slack-channel");
   drawn = "";
   draw();
   drawReply();

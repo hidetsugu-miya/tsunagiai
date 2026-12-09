@@ -7,7 +7,7 @@ import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, textsOf, threadDetail, threadLoaded, timers, todoData, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, jiraBoard, jiraIssue, jiraIssues, jiraSprint, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1265,6 +1265,123 @@ describe("orca: the window of a tab (A-46)", () => {
     it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
       await openWindow(feat, fixtures());
       await expect($("#cal-body .cal-name")).toHaveText("Team sync");
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+  });
+
+  describe("a Slack feature tab (#2304)", () => {
+    const feat = popoutTab("feat:slack", "", "Slack", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "slack" } });
+    const root = slackTs(60, 1);
+    const reply = slackTs(50, 2);
+    const messages = () => [timelineMessage(root, "Alice Example", "dev", "Please review the deploy notes.", { replyCount: 1 }), timelineMessage(slackTs(30, 2), "Bob Example", "general", "Lunch at noon.", { channel: "C2" })];
+    const fixtures = () => ({
+      slack_load: slackLoad,
+      slack_timeline: timeline(messages(), { side: [sideWorkspace([sideChannel("C0123ABCD", "dev"), sideChannel("C2", "general")])] }),
+      slack_thread: slackThread([threadMessage(root, "Alice Example", "Please review the deploy notes."), threadMessage(reply, "Bob Example", "Looks fine to me.")]),
+    });
+
+    it("draws the list with the side menu of the screen, and no left sidebar, no right tool rail, no button to the settings and no Claude pane", async () => {
+      await openWindow(feat, fixtures());
+      await expect($("#popout-name")).toHaveText("Slack");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#popout-feature")).toBeDisplayed();
+      await expect($("#slack-list")).toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      expect(await count("#left-nav")).toBe(0);
+      expect(await count("#slack-hidden-open")).toBe(0);
+      expect(await count("#st-claude")).toBe(0);
+      expect(await count("#reply-chat")).toBe(0);
+      await waitForCount("#slack-feed .feed-row", 2);
+      await waitForCount('#slack-side [data-key^="T1/"]', 2);
+    });
+
+    it("opens the thread of a pressed row in place of the list, and shows the list again with the back button", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#slack-feed .feed-row", 2);
+      await $$("#slack-feed .feed-open")[0].click();
+      await expect($("#slack-thread")).toBeDisplayed();
+      await expect($("#slack-list")).not.toBeDisplayed();
+      await waitForCount("#st-msgs .st-msg", 2);
+      await $("#st-back").click();
+      await expect($("#slack-list")).toBeDisplayed();
+      await expect($("#slack-thread")).not.toBeDisplayed();
+    });
+
+    it("shows the history of a channel that is pressed in the side menu", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount('#slack-side [data-key^="T1/"]', 2);
+      const history = await mock("slack_channel_history", []);
+      await $('#slack-side [data-key="T1/C0123ABCD"]').click();
+      expect(await waitForCalls(history)).toHaveLength(1);
+      await expect($("#slack-channel")).toBeDisplayed();
+      await expect($("#slack-list")).not.toBeDisplayed();
+    });
+
+    it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#slack-feed .feed-row", 2);
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+  });
+
+  describe("a database feature tab (#2304)", () => {
+    const feat = popoutTab("feat:database", "", "データベース", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "database" } });
+    const profiles = [databaseProfile("p1", "Example direct"), databaseProfile("p2", "Example tunnel")];
+    const users = databaseRecords(["id", "name"], [[databaseCell("1"), databaseCell("Alice")]], { key: ["id"], edits: [{ canChange: true, cells: [true, true] }] });
+    const row = (key: string) => $(`#database-side-feed [data-key="${key}"]`);
+    async function openUsers() {
+      await openWindow(feat, { database_profiles: profiles, ...timers({ databaseProfiles: 600000 }) });
+      await waitForCount("#database-side-feed .database-item", 2);
+      await mock("database_connect", ["shop"]);
+      await mock("database_tables", [databaseTable("users")]);
+      await row("p1").click();
+      await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
+      await row("p1/d/shop").click();
+      await waitForCount('#database-side-feed [data-key^="p1/d/shop/t/"]', 1);
+      const records = await mock("database_records", users);
+      await row("p1/d/shop/t/users").click();
+      await waitForCalls(records);
+      await expect($("#database-work .database-range")).toHaveText(users.summary);
+    }
+
+    it("draws the connections with no left sidebar, no right tool rail and no terminal pane, and opens one on a press", async () => {
+      await openWindow(feat, { database_profiles: profiles, ...timers({ databaseProfiles: 600000 }) });
+      await expect($("#popout-name")).toHaveText("データベース");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#database")).toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      expect(await count("#left-nav")).toBe(0);
+      expect(await count("#database-terminal-toggle")).toBe(0);
+      expect(await count("#database-terminal")).toBe(0);
+      await waitForCount("#database-side-feed .database-item", 2);
+      const connect = await mock("database_connect", ["shop"]);
+      await row("p1").click();
+      expect(await waitForCalls(connect)).toEqual([{ id: "p1" }]);
+      await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
+    });
+
+    it("reads the records of a table that is pressed in the tree and draws them in the work pane", async () => {
+      await openUsers();
+      await expect($("#database-work .database-grid")).toBeDisplayed();
+    });
+
+    it("asks before the tab is put back while a change of the records is gathered, and asks the screen only after it is agreed to be dropped", async () => {
+      await openUsers();
+      const restore = await mock("orca_popout_restore", null);
+      await $('#database-work [data-key="add"]').click();
+      await $("#popout-restore").click();
+      await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
+      expect(await callsOf(restore)).toHaveLength(0);
+      await $('.pop[role="alertdialog"] .text-btn.danger').click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+
+    it("asks the screen to put the tab back at once when nothing is gathered", async () => {
+      await openUsers();
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);

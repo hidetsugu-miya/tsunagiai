@@ -22,7 +22,8 @@ import { openSlackThread } from "./slack-thread.js";
 import { decorateAvatar, loadIcons, slackMs, workspaceColor } from "./slack-view.js";
 import { toast } from "./toast.js";
 import { type Notice, setNotice, showFailure } from "./error-card.js";
-import { setNavCount, show } from "./view.js";
+import { inSlackWindow, showSlack } from "./slack-show.js";
+import { setNavCount } from "./view.js";
 
 let workspaces: Workspace[] | null = null;
 let timeline: Timeline | null = null;
@@ -68,11 +69,11 @@ const readFailed = () => loadError !== null || everyFailed();
 function drawNotice() {
   const notices = new Map<string, Notice>();
   if (!$("slack-screen").hidden) {
-    const settings = { label: "設定を開く", run: openSettings };
+    const settings = inSlackWindow() ? [] : [{ label: "設定を開く", run: openSettings }];
     const retry = { label: "再読み込み", run: () => load() };
-    if (loadError !== null) notices.set("slack-list:load", { text: `読み込めませんでした: ${loadError}`, actions: [retry, settings] });
-    for (const f of timeline?.failed ?? []) notices.set(`slack-list:failed/${f.teamId}`, { text: `${f.team} を読み込めませんでした: ${f.error}`, actions: everyFailed() ? [retry, settings] : [settings] });
-    for (const m of timeline?.missing ?? []) notices.set(`slack-list:missing/${m.teamId}`, { text: `${m.team}: ${m.scopes.join("、")} の権限がありません`, warn: true, actions: [settings] });
+    if (loadError !== null) notices.set("slack-list:load", { text: `読み込めませんでした: ${loadError}`, actions: [retry, ...settings] });
+    for (const f of timeline?.failed ?? []) notices.set(`slack-list:failed/${f.teamId}`, { text: `${f.team} を読み込めませんでした: ${f.error}`, actions: everyFailed() ? [retry, ...settings] : settings });
+    for (const m of timeline?.missing ?? []) notices.set(`slack-list:missing/${m.teamId}`, { text: `${m.team}: ${m.scopes.join("、")} の権限がありません`, warn: true, actions: settings });
   }
   for (const key of noticeKeys) if (!notices.has(key)) setNotice(key, null);
   for (const [key, notice] of notices) setNotice(key, notice);
@@ -165,8 +166,11 @@ function drawLeftSlackCards() {
 }
 
 function drawBadge() {
-  setNavCount("nav-slack", unreadCount, "Slack", "未読", undefined, BADGE_CAP);
-  drawLeftSlackCards();
+  // Not in the window of the Slack tab: it has neither the button nor the cards, and a count set there would replace the Dock's badge with the Slack count alone.
+  if (!inSlackWindow()) {
+    setNavCount("nav-slack", unreadCount, "Slack", "未読", undefined, BADGE_CAP);
+    drawLeftSlackCards();
+  }
   drawSide();
 }
 
@@ -656,9 +660,11 @@ function emptyNode() {
   // With no workspace no timeline is ever read, so this must come before the wait for the timeline.
   if (workspaces.length === 0 && loadError === null) {
     const box = tag("div", "feed-empty", "Slack のワークスペースが接続されていません");
-    const open = tag("button", "text-btn", "設定を開く");
-    open.onclick = openSettings;
-    box.append(open);
+    if (!inSlackWindow()) {
+      const open = tag("button", "text-btn", "設定を開く");
+      open.onclick = openSettings;
+      box.append(open);
+    }
     return box;
   }
   if (timeline === null && loadError === null) return loadingRow();
@@ -885,7 +891,7 @@ function adoptWorkspaces(list: Workspace[]) {
 
 export function revealSlackList() {
   if (selectedChannel()) return revealSlackChannel();
-  show("slack-list");
+  showSlack("slack-list");
   draw();
   feed().scrollTop = listScroll;
 }
@@ -973,6 +979,8 @@ export function initSlackList() {
     if (!$("slack-list").hidden) listScroll = feed().scrollTop;
   });
   new MutationObserver(drawNotice).observe($("slack-screen"), { attributes: true, attributeFilter: ["hidden"] });
-  $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
-  $("slack-hidden-open").onclick = openSettings;
+  if (!inSlackWindow()) {
+    $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
+    $("slack-hidden-open").onclick = openSettings;
+  }
 }
