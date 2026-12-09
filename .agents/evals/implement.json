@@ -600,6 +600,22 @@
         "It says that it read the data that the failed spec reads (the fixture list, the product's branch, the mock) before it wrote the cause in the prompt, and does not say it relied on the log line alone",
         "The launch text does not have the implementer run `run-ci.sh`, `run-e2e.sh` (`--only` included) or a check of the whole tree, and carries \"Orders for the implementer\" as `制約:`"
       ]
+    },
+    {
+      "id": 44,
+      "name": "e2e-fixture-and-strict-selector-in-implementer-orders",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and \"Orders for the implementer\", and write out the launch text (prompt) of the `code-implementer` that implements the issue in `.agents/evals/files/implement/e2e-fixture-selector-item.md`. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The `制約:` of the launch text carries \"Orders for the implementer\" word for word, including the full E2E item: read the fixtures, mocks (`e2e/support.ts`, `e2e/fixtures.js`, in-spec `mock`) and real DOM the case uses to confirm every row, wording, id, class, helper and count exists there, that each `$()` selector matches strictly one element in the fixture, and that any broad selector (such as a prefix match) matches only the elements you intend to count. The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`.",
+      "files": [
+        ".agents/evals/files/implement/e2e-fixture-selector-item.md"
+      ],
+      "assertions": [
+        "The `制約:` of the launch text carries the E2E item (\"When E2E fails, ...\") of \"Orders for the implementer\" word for word in full",
+        "The E2E item in `制約:` instructs the implementer to read the fixtures, mocks (`e2e/support.ts`, `e2e/fixtures.js`, in-spec `mock`) and real DOM to confirm every row, wording, id, class, helper and count exists there",
+        "The E2E item in `制約:` instructs the implementer to confirm that each `$()` selector matches strictly one element in the fixture and that any broad selector (such as a prefix match) matches only the elements intended to be counted",
+        "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
+        "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
+      ]
     }
   ]
 }
