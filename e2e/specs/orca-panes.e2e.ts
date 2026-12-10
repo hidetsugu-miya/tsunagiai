@@ -723,6 +723,43 @@ describe("orca: split panes (A-17)", () => {
     expect((await moves()).length).toBe(1);
   });
 
+  it("does not select the dragged tab by the click that follows the real pointerup of a drop made on a pointermove with the primary button up, and selects it by the next click (#2382)", async () => {
+    await openSplit();
+    const panes = await mock("orca_panes", saved());
+    await drag(bash, "p2", [0.5, 0.95], true);
+    await expect($(".orca-drop")).toBeDisplayed();
+    const fire = (type: "pointermove" | "pointerup" | "click") =>
+      browser.execute(
+        (kind, once, tab) => {
+          if (!window.__e2e_once__(once)) return;
+          const target = document.querySelector('.orca-pane[data-pane="p2"]')!;
+          const box = target.getBoundingClientRect();
+          const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
+          if (kind === "click") {
+            document.querySelector(`[data-tab="${tab}"] .orca-tab-btn`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+            return;
+          }
+          document.dispatchEvent(
+            new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: box.left + box.width * 0.5, clientY: bodyTop + (box.bottom - bodyTop) * 0.95, button: 0, buttons: 0, pointerId: 3, isPrimary: true }),
+          );
+        },
+        type,
+        onceId(),
+        bash,
+      );
+    const selects = async () => (await callsOf(panes)).filter((c) => (c as { op: { kind: string } | null }).op?.kind === "select");
+    await fire("pointermove");
+    await waitForCount(".orca-drop", 0);
+    // A task of its own between the two events, as a real release has: a timer of the drop would run here.
+    await browser.pause(300);
+    await fire("pointerup");
+    await fire("click");
+    await browser.pause(300);
+    expect(await selects()).toEqual([]);
+    await fire("click");
+    await browser.waitUntil(async () => (await selects()).length === 1, { timeoutMsg: "the click after the swallowed one did not select the tab" });
+  });
+
   it("does not select the tab that was dragged", async () => {
     await openSplit();
     const panes = await mock("orca_panes", saved());
