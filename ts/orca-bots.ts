@@ -1,0 +1,236 @@
+// A-64: the Orca bots that the app made, in the left list of the development screen, and the modal that makes one.
+import type { OrcaBot } from "./bindings/OrcaBot";
+import { $, composing, tag } from "./dom.js";
+import { logError, showFailure } from "./error-card.js";
+import { CLOSE_SVG } from "./icons.js";
+import { invoke } from "./ipc.js";
+import { whileOn } from "./menu-state.js";
+
+const DATA_URL = "data:image/png;base64,";
+const NAME_MAX = 40;
+const PURPOSE_MAX = 500;
+const PROMPT_MAX = 300;
+
+let loadSeq = 0;
+// `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
+let creating = false;
+let closeOpenModal: (() => void) | null = null;
+
+function botRow(bot: OrcaBot) {
+  const row = tag("div", "orca-bot");
+  row.dataset.botId = bot.id;
+  row.title = bot.name;
+  if (bot.avatar !== null) {
+    const icon = tag("img", "orca-bot-icon");
+    icon.src = bot.avatar;
+    icon.alt = "";
+    row.append(icon);
+  } else {
+    const initial = tag("span", "orca-bot-icon orca-bot-initial", [...bot.name][0] ?? "");
+    initial.setAttribute("aria-hidden", "true");
+    row.append(initial);
+  }
+  row.append(tag("span", "orca-bot-name", bot.name));
+  return row;
+}
+
+function drawBots(bots: OrcaBot[]) {
+  $("orca-bot-list").replaceChildren(...bots.map(botRow));
+}
+
+// A read of the background: a failure is in the log only (A-28).
+async function loadBots() {
+  const seq = ++loadSeq;
+  try {
+    const bots = await invoke("orca_bots_list");
+    if (seq === loadSeq) drawBots(bots);
+  } catch (e) {
+    if (seq === loadSeq) logError("orca-bots", e);
+  }
+}
+
+function field(label: string, input: HTMLInputElement | HTMLTextAreaElement) {
+  const wrap = tag("label", "orca-bot-field");
+  wrap.append(tag("span", "", label), input);
+  return wrap;
+}
+
+function textInput(id: string, max: number) {
+  const input = tag("input", "orca-bot-input");
+  input.id = id;
+  input.type = "text";
+  input.maxLength = max;
+  input.autocomplete = "off";
+  return input;
+}
+
+function openBotModal(opener: HTMLElement) {
+  if (closeOpenModal !== null) return;
+  let alive = true;
+  let working = false;
+  let image: string | null = null;
+
+  const scrim = tag("div", "orca-bot-scrim");
+  scrim.id = "orca-bot-modal";
+  scrim.setAttribute("role", "dialog");
+  scrim.setAttribute("aria-modal", "true");
+  scrim.setAttribute("aria-label", "ボットを作る");
+  const box = tag("div", "orca-bot-box");
+  const head = tag("header", "orca-bot-head");
+  const close = tag("button", "icon-btn");
+  close.id = "orca-bot-close";
+  close.type = "button";
+  close.setAttribute("aria-label", "閉じる");
+  close.innerHTML = CLOSE_SVG;
+  head.append(tag("h3", "", "ボットを作る"), close);
+
+  const name = textInput("orca-bot-name", NAME_MAX);
+  const purpose = textInput("orca-bot-purpose", PURPOSE_MAX);
+  const preview = tag("div", "orca-bot-preview");
+  preview.id = "orca-bot-preview";
+  const prompt = tag("textarea", "orca-bot-input");
+  prompt.id = "orca-bot-prompt";
+  prompt.maxLength = PROMPT_MAX;
+  prompt.rows = 2;
+  const make = tag("button", "text-btn");
+  make.id = "orca-bot-make";
+  make.type = "button";
+  const create = tag("button", "text-btn primary", "作成");
+  create.id = "orca-bot-create";
+  create.type = "button";
+  const actions = tag("div", "orca-bot-actions");
+  actions.append(make, create);
+  const form = tag("div", "orca-bot-form");
+  form.append(field("名前", name), field("役割", purpose), preview, field("画像", prompt), actions);
+  box.append(head, form);
+  scrim.append(box);
+
+  function sync() {
+    make.replaceChildren();
+    if (working) make.append(tag("span", "spin"));
+    make.append(working ? "画像を作っています" : "画像を作る");
+    make.setAttribute("aria-busy", String(working));
+    make.disabled = working || prompt.value.trim() === "";
+    create.disabled = working || creating || name.value.trim() === "";
+  }
+  function drawPreview() {
+    if (image === null) {
+      preview.replaceChildren();
+      return;
+    }
+    const shown = tag("img", "orca-bot-preview-img");
+    shown.src = DATA_URL + image;
+    shown.alt = "";
+    preview.replaceChildren(shown);
+  }
+
+  function end() {
+    if (!alive) return;
+    alive = false;
+    document.removeEventListener("keydown", onKey, true);
+    scrim.remove();
+    closeOpenModal = null;
+    if (opener.isConnected) opener.focus({ preventScroll: true });
+  }
+  function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && !composing(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      end();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const stops = [...scrim.querySelectorAll<HTMLElement>("input, textarea, button")].filter((n) => !(n as HTMLButtonElement).disabled);
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const at = document.activeElement;
+    if (!scrim.contains(at) || (e.shiftKey && at === first) || (!e.shiftKey && at === last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
+  }
+
+  make.onclick = async () => {
+    const text = prompt.value.trim();
+    if (working || text === "") return;
+    working = true;
+    sync();
+    try {
+      const png = await invoke("orca_bot_image", { prompt: text });
+      // An image that arrives after the modal was closed is dropped.
+      if (!alive) return;
+      image = png;
+      drawPreview();
+    } catch (e) {
+      if (alive) showFailure("orca-bots", e);
+      else logError("orca-bots", e);
+    } finally {
+      if (alive) {
+        working = false;
+        sync();
+      }
+    }
+  };
+
+  create.onclick = async () => {
+    const botName = name.value.trim();
+    if (working || creating || botName === "") return;
+    const png = image;
+    creating = true;
+    working = true;
+    sync();
+    let bot: OrcaBot;
+    try {
+      bot = await invoke("orca_bot_create", { name: botName, purpose: purpose.value.trim() });
+    } catch (e) {
+      showFailure("orca-bots", e);
+      creating = false;
+      if (alive) {
+        working = false;
+        sync();
+      }
+      return;
+    }
+    // The bot exists now, so a failure of its image never makes the bot again.
+    try {
+      if (png !== null) await invoke("orca_bot_avatar_upload", { botId: bot.id, png });
+    } catch (e) {
+      showFailure("orca-bots", e);
+    }
+    creating = false;
+    await loadBots();
+    end();
+  };
+
+  close.onclick = end;
+  // A press that starts inside the box and ends on the backdrop (a selection of text) does not close it.
+  let pressedOnScrim = false;
+  scrim.addEventListener("mousedown", (e) => {
+    pressedOnScrim = e.target === scrim;
+  });
+  scrim.addEventListener("click", (e) => {
+    if (e.target === scrim && pressedOnScrim) end();
+  });
+  name.oninput = sync;
+  prompt.oninput = sync;
+  document.addEventListener("keydown", onKey, true);
+  closeOpenModal = end;
+  sync();
+  document.body.append(scrim);
+  name.focus();
+}
+
+export function initOrcaBots() {
+  const add = $("orca-bot-add");
+  add.onclick = () => openBotModal(add);
+  // The list is read when the development screen is turned on, and again after a bot is made; a screen turned off clears it.
+  whileOn(
+    "orca",
+    () => void loadBots(),
+    () => {
+      loadSeq++;
+      closeOpenModal?.();
+      drawBots([]);
+    },
+  );
+}

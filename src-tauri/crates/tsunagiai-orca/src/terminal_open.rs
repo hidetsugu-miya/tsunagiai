@@ -9,10 +9,11 @@ pub const OPEN_TARGET: &str = "terminal-open";
 pub const OPEN_ENVIRONMENT: &str = "environment";
 
 const NOT_WORKTREE: &str = "worktree のパスは、制御文字のない / から始まる絶対パスにしてください";
-const BAD_COMMAND: &str = "実行できるコマンドは aws login --profile <プロファイル名> --remote だけです（プロファイル名は半角英数字・_・- のみ）";
+const BAD_COMMAND: &str = "実行できるコマンドは aws login --profile <プロファイル名> --remote（プロファイル名は半角英数字・_・- のみ）と orca account add --agent claude だけです";
 const UNREADABLE_REQUEST: &str = "依頼を読めませんでした";
 const AWS_LOGIN_PREFIX: &str = "aws login --profile ";
 const AWS_LOGIN_SUFFIX: &str = " --remote";
+const ORCA_ACCOUNT_ADD: &str = "orca account add --agent claude";
 
 /// What a request to open a terminal names: the worktree and the command to run in it. The environment is not in it: the app knows it from the connection a push came through (a saved environment), and a request of this PC's own is this machine's.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -23,13 +24,16 @@ pub struct TerminalParams {
 }
 
 /// Validates the worktree path and the command before anything is sent or accepted.
-/// Only `aws login --profile {profile} --remote` is allowed, where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`, and does not start with `-`.
+/// Only `aws login --profile {profile} --remote` (where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`, and does not start with `-`) and `orca account add --agent claude` (A-63, whole, with nothing appended) are allowed.
 pub fn check_terminal_open(path: &str, command: &str) -> Result<(), String> {
     if !path.starts_with('/')
         || path.len() > crate::orca_files::MAX_PATH
         || path.chars().any(char::is_control)
     {
         return Err(NOT_WORKTREE.into());
+    }
+    if command == ORCA_ACCOUNT_ADD {
+        return Ok(());
     }
     let Some(profile) = command
         .strip_prefix(AWS_LOGIN_PREFIX)
@@ -101,9 +105,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn check_terminal_open_accepts_only_aws_login_remote_with_valid_path_and_profile() {
+    fn check_terminal_open_accepts_only_the_two_allowed_commands_with_valid_path_and_profile() {
         let good_path = "/Users/a/ws/app";
         for command in [
+            "orca account add --agent claude",
             "aws login --profile dev --remote",
             "aws login --profile prod_1-a --remote",
             "aws login --profile A0 --remote",
@@ -116,6 +121,19 @@ mod tests {
 
         for bad_command in [
             "",
+            "orca account add",
+            "orca account add --agent",
+            "orca account add --agent codex",
+            "orca account add --agent claude --label main",
+            "orca account add --agent claude ",
+            " orca account add --agent claude",
+            "orca account add --agent  claude",
+            "orca account add --agent Claude",
+            "orca account add --agent claude\n",
+            "orca account add --agent claude;id",
+            "orca account add --agent claude && id",
+            "orca account list --agent claude",
+            "orca account select --agent claude --account system",
             "aws login --remote",
             "aws login --profile -dev --remote",
             "aws login --profile --remote",

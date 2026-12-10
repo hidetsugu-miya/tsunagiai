@@ -1,4 +1,5 @@
-import { waitForCalls } from "../support";
+import type { OrcaBot } from "../../ts/bindings/OrcaBot";
+import { CARD, callsOf, holds, mock, mocks, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -115,5 +116,156 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     await expect(selectedTab()).toBeDisplayed();
     await waitForCalls("session_list", 1);
     await expect($(".orca-pane-sbar")).not.toBeDisplayed();
+  });
+});
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const bot = (id: string, name: string, avatar: string | null = null): OrcaBot => ({ id, name, avatar });
+const ROWS = "#orca-bot-list .orca-bot";
+
+const fillName = async (name: string) => $("#orca-bot-name").setValue(name);
+
+async function openModal() {
+  await $("#orca-bot-add").click();
+  await expect($("#orca-bot-modal")).toBeDisplayed();
+}
+
+describe("orca: bots in the left list (A-64)", () => {
+  it("reads the bots when the development screen is shown, and draws a row with the icon and the name for each", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter", `data:image/png;base64,${PNG}`), bot("b2", "reviewer")] });
+    await waitForCount(ROWS, 2);
+    expect(await callsOf("orca_bots_list")).toHaveLength(1);
+    expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["mail-sorter", "reviewer"]);
+    await expect($('#orca-bot-list [data-bot-id="b1"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
+    await expect($('#orca-bot-list [data-bot-id="b2"] .orca-bot-initial')).toHaveText("r");
+    await expect($(".orca-bots-title")).toHaveText("ボット");
+  });
+
+  it("opens the modal from the plus, and closes it with the close button and with Escape", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await expect($("#orca-bot-modal")).not.toExist();
+    await openModal();
+    await expect($("#orca-bot-name")).toBeDisplayed();
+    await expect($("#orca-bot-purpose")).toBeDisplayed();
+    await expect($("#orca-bot-prompt")).toBeDisplayed();
+    await $("#orca-bot-close").click();
+    await expect($("#orca-bot-modal")).not.toExist();
+    await openModal();
+    await browser.keys("Escape");
+    await expect($("#orca-bot-modal")).not.toExist();
+  });
+
+  it("keeps 作成 off until the name is filled, and 画像を作る off until the image prompt is", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    await expect($("#orca-bot-create")).toBeDisabled();
+    await expect($("#orca-bot-make")).toBeDisabled();
+    await fillName("helper");
+    await expect($("#orca-bot-create")).toBeEnabled();
+    await expect($("#orca-bot-make")).toBeDisabled();
+    await $("#orca-bot-prompt").setValue("封筒を抱えている。背景は黄色");
+    await expect($("#orca-bot-make")).toBeEnabled();
+  });
+
+  it("makes the image from the prompt, shows it in the preview and keeps both buttons off while it is made", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const image = await mock("orca_bot_image", holds);
+    await fillName("helper");
+    await $("#orca-bot-prompt").setValue("封筒を抱えている。背景は黄色");
+    await $("#orca-bot-make").click();
+    expect(await waitForCalls(image)).toEqual([{ prompt: "封筒を抱えている。背景は黄色" }]);
+    await expect($("#orca-bot-make")).toBeDisabled();
+    await expect($("#orca-bot-make")).toHaveAttribute("aria-busy", "true");
+    await expect($("#orca-bot-create")).toBeDisabled();
+    await expect($("#orca-bot-preview img")).not.toExist();
+    await release(image, PNG);
+    await expect($("#orca-bot-preview img")).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
+    await expect($("#orca-bot-make")).toBeEnabled();
+    await expect($("#orca-bot-create")).toBeEnabled();
+    expect(await callsOf(image)).toHaveLength(1);
+  });
+
+  it("drops an image that arrives after the modal was closed", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const image = await mock("orca_bot_image", holds);
+    await $("#orca-bot-prompt").setValue("帽子");
+    await $("#orca-bot-make").click();
+    await waitForCalls(image);
+    await $("#orca-bot-close").click();
+    await expect($("#orca-bot-modal")).not.toExist();
+    await release(image, PNG);
+    await openModal();
+    await expect($("#orca-bot-preview img")).not.toExist();
+    await expect($("#orca-bot-make")).toBeDisabled();
+  });
+
+  it("makes the bot and then gives it the image, reads the list again and closes the modal", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const [image, create, upload, list] = await mocks({ orca_bot_image: PNG, orca_bot_create: holds, orca_bot_avatar_upload: bot("b9", "helper", `data:image/png;base64,${PNG}`), orca_bots_list: [] });
+    await fillName("helper");
+    await $("#orca-bot-purpose").setValue("届いたメールを分けて要約する");
+    await $("#orca-bot-prompt").setValue("封筒を抱えている。背景は黄色");
+    await $("#orca-bot-make").click();
+    await waitForCalls(image);
+    await expect($("#orca-bot-preview img")).toExist();
+    await $("#orca-bot-create").click();
+    expect(await waitForCalls(create)).toEqual([{ name: "helper", purpose: "届いたメールを分けて要約する" }]);
+    await expect($("#orca-bot-create")).toBeDisabled();
+    expect(await callsOf(upload)).toEqual([]);
+    await mock(list, [bot("b9", "helper", `data:image/png;base64,${PNG}`)]);
+    await release(create, bot("b9", "helper"));
+    expect(await waitForCalls(upload)).toEqual([{ botId: "b9", png: PNG }]);
+    await waitForCount(ROWS, 1);
+    await expect($("#orca-bot-modal")).not.toExist();
+    expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["helper"]);
+    expect(await callsOf(create)).toHaveLength(1);
+  });
+
+  it("makes the bot without an image call when no image was made", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const [create, upload] = await mocks({ orca_bot_create: bot("b3", "plain"), orca_bot_avatar_upload: bot("b3", "plain"), orca_bots_list: [bot("b3", "plain")] });
+    await fillName("plain");
+    await $("#orca-bot-create").click();
+    expect(await waitForCalls(create)).toEqual([{ name: "plain", purpose: "" }]);
+    await waitForCount(ROWS, 1);
+    expect(await callsOf(upload)).toEqual([]);
+    await expect($("#orca-bot-modal")).not.toExist();
+  });
+
+  it("keeps the modal and its image when the bot cannot be made, and gives no image to a bot that was not made", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const [, create, upload] = await mocks({ orca_bot_image: PNG, orca_bot_create: rejects("Orca に接続できません"), orca_bot_avatar_upload: bot("b4", "x") });
+    await fillName("helper");
+    await $("#orca-bot-prompt").setValue("帽子");
+    await $("#orca-bot-make").click();
+    await expect($("#orca-bot-preview img")).toExist();
+    await $("#orca-bot-create").click();
+    await waitForCalls(create);
+    await waitForText(CARD, "Orca に接続できません");
+    await expect($("#orca-bot-modal")).toBeDisplayed();
+    await expect($("#orca-bot-preview img")).toExist();
+    await expect($("#orca-bot-create")).toBeEnabled();
+    expect(await callsOf(upload)).toEqual([]);
+  });
+
+  it("shows a card when the image cannot be given to the made bot, and does not make the bot again", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await openModal();
+    const [, create, upload] = await mocks({ orca_bot_image: PNG, orca_bot_create: bot("b5", "helper"), orca_bot_avatar_upload: rejects("画像が大きすぎます"), orca_bots_list: [bot("b5", "helper")] });
+    await fillName("helper");
+    await $("#orca-bot-prompt").setValue("帽子");
+    await $("#orca-bot-make").click();
+    await expect($("#orca-bot-preview img")).toExist();
+    await $("#orca-bot-create").click();
+    await waitForCalls(upload);
+    await waitForText(CARD, "画像が大きすぎます");
+    await waitForCount(ROWS, 1);
+    await expect($("#orca-bot-modal")).not.toExist();
+    expect(await callsOf(create)).toHaveLength(1);
   });
 });

@@ -107,6 +107,8 @@ import type { OrcaRemoteBranch } from "./bindings/OrcaRemoteBranch";
 import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
+import type { OrcaAccounts } from "./bindings/OrcaAccounts";
+import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -431,6 +433,18 @@ export interface Commands {
   orca_agent_launch: { args: { path: string; agent: string; environment: string | null }; result: OrcaStarted };
   // A-57: makes a worktree for the new branch `branch` (from `base`, or Orca's default when null) of the project whose worktree is at `project`, and answers the path of the worktree made. `environment` null is this machine, else a saved environment's name. Never run twice.
   orca_worktree_create: { args: { project: string; branch: string; base: string | null; environment: string | null }; result: string };
+  // A-63: the Claude accounts of the Orca of `environment` (null: this Mac). `reachable` is false when the PC could not be reached. `activeAccountId` null is the system's default.
+  orca_account_list: { args: { environment: string | null }; result: OrcaAccounts };
+  // A-63: chooses the account (an `id` of a list just read, or `system`) and answers the list read again. A PC that cannot be reached is an error with the message. Never run twice.
+  orca_account_select: { args: { environment: string | null; account: string }; result: OrcaAccounts };
+  // A-64: the Orca bots of this Mac that the app made or gave an image to, with their images when Orca answers them. Only reads.
+  orca_bots_list: { args: undefined; result: OrcaBot[] };
+  // A-64: makes a bot in this Mac's Orca (`purpose` may be empty). Never run twice. A failure carries the message.
+  orca_bot_create: { args: { name: string; purpose: string }; result: OrcaBot };
+  // A-64: makes a 512x512 PNG (the base64) with Antigravity from the base bot and the image prompt `prompt` (1 to 300 characters). It takes about a minute and a half and waits up to 3 minutes. A failure carries the message.
+  orca_bot_image: { args: { prompt: string }; result: string };
+  // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
+  orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

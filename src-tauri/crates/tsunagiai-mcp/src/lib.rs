@@ -546,7 +546,7 @@ const PREVIEW_ASKED: &str = "つなぎAIにプレビュータブを開くよう�
 struct TerminalOpenArgs {
     /// The absolute path of the worktree where the terminal opens, as the checkout of the project is on this PC (for a Claude Code that was started in a worktree of Orca, the folder it works in).
     worktree: String,
-    /// The command to run in the opened terminal. Only `aws login --profile {profile} --remote` is accepted, where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`.
+    /// The command to run in the opened terminal. Only `aws login --profile {profile} --remote` (where `{profile}` is non-empty ASCII alphanumeric, `_`, or `-`) and `orca account add --agent claude` are accepted.
     command: String,
 }
 
@@ -1482,7 +1482,7 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Open a new terminal in a pop-out window of the app (つなぎAI) for a worktree and run an allowed command in it, so the owner can complete an interactive remote login such as AWS login. Give the absolute path of the worktree (the folder you are working in) and the command. Only `aws login --profile {profile} --remote` (where `{profile}` consists of ASCII letters, digits, `_`, or `-`) is accepted; any other command or extra arguments are refused. The worktree must be one that Orca lists for the project; any other is refused by the app. The terminal window is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the window. It fails, in Japanese, when the path or command breaks a rule above, or when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
+        description = "Open a new terminal in a pop-out window of the app (つなぎAI) for a worktree and run an allowed command in it, so the owner can complete an interactive login such as AWS login or the login of an Orca Claude account. Give the absolute path of the worktree (the folder you are working in) and the command. Only `aws login --profile {profile} --remote` (where `{profile}` consists of ASCII letters, digits, `_`, or `-`) and `orca account add --agent claude` are accepted; any other command or extra arguments are refused. The worktree must be one that Orca lists for the project; any other is refused by the app. The terminal window is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the window. It fails, in Japanese, when the path or command breaks a rule above, or when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
     )]
     async fn terminal_open(
         &self,
@@ -2827,6 +2827,7 @@ mod tests {
         for must in [
             "absolute path of the worktree",
             "aws login --profile {profile} --remote",
+            "orca account add --agent claude",
             "pop-out window",
             "another PC",
             "in Japanese",

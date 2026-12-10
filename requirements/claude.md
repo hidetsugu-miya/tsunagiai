@@ -91,3 +91,30 @@ Unit tests (`cargo test`, `claude_code.rs`): `parse_agy_version` (single line, b
 - On a saved environment PC (`formation_server::is_remote_pc`): `tsunagiai-mcp` pushes `mcp.auth_browser` (`{ url }`) over `push.sock` to the Mac app (never falling back to a local socket; daemon waits 310s ack / 315s whole). The Mac app re-validates the URL, temporarily binds `127.0.0.1:<port>` (and `[::1]:<port>` when available), opens the default browser, waits up to 300 seconds (`AUTH_TIMEOUT`) for a matching `GET <path>?code=...` or `error=...` request with a valid loopback `Host` header and matching OAuth `state` (ignoring `/favicon.ico` and unrelated paths with `404`), responds with a completion page, and returns `{ callbackUrl }` in the push response. The remote `tsunagiai-mcp` re-validates the callback URL, writes it into the PTY prompt, and waits for `claude` to finish the token exchange. The pushes of one saved environment run side by side (up to 4 at a time, #1957), so the others of that environment are not held while `mcp_auth` waits for the owner's browser approval.
 
 Unit tests (`cargo test`, `mcp_auth.rs`, `screen_bridge.rs`, `formation_server.rs`, `tsunagiai-mcp.rs`): server name validation, authorization URL and `redirect_uri` validation, ANSI stripping and URL extraction, HTTP callback line parsing, real loopback `CallbackListener` skipping `/favicon.ico` and capturing the redirect, `screen_bridge::Request::OpenAuthUrl` check and JSON round-trip, `formation_server::waits` for `mcp.auth_browser`, and `mcp_auth` router membership.
+
+## A-63 Orca Claude accounts
+
+The Claude tab of the AI settings has a fourth card, 「Orca のアカウント」, where the owner sees and chooses the Claude account that Orca uses, machine by machine (#2521, #2524; `ts/orca-accounts.ts`).
+
+- The rows are this Mac, then the PC of each saved environment that holds the server (the ones with the consent of A-33, `formation_consents`).
+  Each row shows a state: green 「選択中」 (an account is registered), orange 「未登録」 (no account at all), grey 「未接続」 (it could not be read; the reason is shown on the row in orange text), and grey 「確認中」 while it is read.
+- A saved environment's PC is read and chosen through the daemon of `tsunagiai-mcp --serve` (`orca_account.list`, `orca_account.select`, #2523), because `orca account` does not retarget an environment.
+  A PC that cannot be reached shows 「未接続」, and a daemon that is too old to know the requests answers with the message that asks to update `tsunagiai-mcp`.
+- A 「選択中」 row has a select.
+  Its options are the registered accounts, each shown by its address (by its id when it has none), and 「システムの既定」 (the value `system`, which is also the choice when none is chosen; the chosen account is `activeAccountIdsByRuntime.host`, else `activeAccountId`, as `orca account list` reads it).
+  Choosing one calls `orca_account_select(environment, account)` and draws the row again from the list that it answers.
+  While the call runs, the select is disabled.
+  When it fails, a failure card is shown and the row goes back to the list before the choice.
+- The accounts are read each time the Claude tab is shown, and by ↻.
+  They are not read when the app starts.
+- The screen shows no text that explains the card.
+- Each 「選択中」 and 「未登録」 row has a text button 「追加」 (#2525).
+  It opens a terminal in a pop-out window (A-46) in the first project of the Orca list of that row's machine, and sends `orca account add --agent claude` to it (A-60: `orca_terminal_create`, `orca_popout_open`, `orca_terminal_input`, in this order).
+  The login goes on by hand: the browser of that machine opens, or, when it cannot be opened, the owner opens the URL that the terminal shows and pastes the code.
+  When it is done, ↻ reads the machine again; the card does not read it by itself.
+  A 「確認中」 or 「未接続」 row has no button.
+  When the Orca list of the machine holds no project, a failure card says 「Orca の一覧にプロジェクトがありません」 and no terminal is made.
+  A saved environment's list is held only while it is the target of the development screen, so the button of another PC shows that card.
+
+E2E (`settings.e2e.ts`, "settings: Claude accounts of Orca (A-63)"): the tab reads each machine when it is opened, the state and the options of a row, the arguments of the select command, a failure, ↻, which rows have 「追加」, and that 「追加」 calls `orca_terminal_create`, `orca_popout_open` and `orca_terminal_input` (`orca account add --agent claude` with `\r`) in this order, and the card of an empty list.
+Unit tests (`cargo test`, `orca_account.rs`, `formation_server.rs`): reading the list, the check of the id and the arguments of `orca account select`, a PC that cannot be reached, and the refusal of requests that the daemon must not run.
