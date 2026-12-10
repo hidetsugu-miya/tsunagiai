@@ -101,7 +101,7 @@ The Claude tab of the AI settings has a fourth card, 「Orca のアカウント�
 - A saved environment's PC is read and chosen through the daemon of `tsunagiai-mcp --serve` (`orca_account.list`, `orca_account.select`, #2523), because `orca account` does not retarget an environment.
   A PC that cannot be reached shows 「未接続」, and a daemon that is too old to know the requests answers with the message that asks to update `tsunagiai-mcp`.
 - A 「選択中」 row has a select.
-  Its options are the registered accounts, each shown by its address (by its id when it has none), and 「システムの既定」 (the value `system`, which is also the choice when `activeAccountId` is null).
+  Its options are the registered accounts, each shown by its address (by its id when it has none), and 「システムの既定」 (the value `system`, which is also the choice when none is chosen; the chosen account is `activeAccountIdsByRuntime.host`, else `activeAccountId`, as `orca account list` reads it).
   Choosing one calls `orca_account_select(environment, account)` and draws the row again from the list that it answers.
   While the call runs, the select is disabled.
   When it fails, a failure card is shown and the row goes back to the list before the choice.

@@ -53,10 +53,14 @@ fn parse_accounts(result: &Value) -> OrcaAccounts {
                 .collect()
         })
         .unwrap_or_default();
+    // The order of Orca's own `account list` output: the host runtime's choice, then the global one.
+    let active = claude["activeAccountIdsByRuntime"]["host"]
+        .as_str()
+        .or_else(|| claude["activeAccountId"].as_str());
     OrcaAccounts {
         reachable: true,
         accounts,
-        active_account_id: claude["activeAccountId"].as_str().map(str::to_owned),
+        active_account_id: active.map(str::to_owned),
     }
 }
 
@@ -219,6 +223,28 @@ mod tests {
         assert_eq!(ids, ["a1", "a2"]);
         assert_eq!(parsed.accounts[1].email, "");
         assert_eq!(parsed.active_account_id.as_deref(), Some("a2"));
+    }
+
+    #[test]
+    fn the_account_of_the_host_runtime_wins_over_the_global_one_and_the_global_one_is_the_fallback()
+    {
+        let both = parse_accounts(&json!({"claude": {
+            "accounts": [{"id": "a1"}, {"id": "a2"}],
+            "activeAccountId": "a1",
+            "activeAccountIdsByRuntime": {"host": "a2"}
+        }}));
+        assert_eq!(both.active_account_id.as_deref(), Some("a2"));
+        let global = parse_accounts(&json!({"claude": {
+            "accounts": [{"id": "a1"}],
+            "activeAccountId": "a1",
+            "activeAccountIdsByRuntime": {"host": null, "other": "a9"}
+        }}));
+        assert_eq!(global.active_account_id.as_deref(), Some("a1"));
+        let host_only = parse_accounts(&json!({"claude": {
+            "accounts": [{"id": "a1"}],
+            "activeAccountIdsByRuntime": {"host": "a1"}
+        }}));
+        assert_eq!(host_only.active_account_id.as_deref(), Some("a1"));
     }
 
     #[test]
