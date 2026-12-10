@@ -527,6 +527,7 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 .left-todo-proj { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--ink-subtle); overflow: hidden; white-space: nowrap; }
 .proj { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 10px; border: 0; border-radius: 0; background: transparent; font: inherit; font-size: calc(13px * var(--fs)); color: var(--ink-soft); cursor: pointer; text-align: left; }
 #todo-projects .proj { border-bottom: 1px solid var(--line); }
+#todo-projects .proj:not(.proj-renaming) { padding-block: 9px; }
 .proj:hover { background: var(--row-hover); }
 .proj[aria-current="true"] { background: var(--row-active); color: var(--ink); font-weight: 700; }
 .proj .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
