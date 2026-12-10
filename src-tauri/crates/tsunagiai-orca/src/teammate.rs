@@ -1,5 +1,5 @@
 //! `ListAgents` does not list a teammate of another AI than Claude (Antigravity #2002, Codex #2354), so the app records its terminal (`Started`) for the talk that reaches it through that terminal (`teammate_send`, which reaches a Claude teammate and the leader of a teammate too, #2029).
-//! The session is started with `claude -n`, so that it shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
+//! The session is started with `claude -n`, so that it shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents`; the talk with it, as with every teammate, is `teammate_send` and `teammate_check` (A-59).
 //! The app starts the session in the environment of the connection the push came through, never in one the request names (#1940).
 //! `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 
