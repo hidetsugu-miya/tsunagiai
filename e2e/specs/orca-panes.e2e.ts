@@ -3939,6 +3939,71 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
   });
 
+  describe("worktrees of one project in two groups (A-58, #2461)", () => {
+    const FEAT = "/work/example-app-feat";
+    const FIX = "/work/example-app-fix";
+    const FEAT_TAB = "claude:tab_example-app-feat:leaf_1";
+    const FIX_TAB = "claude:tab_example-app-fix:leaf_1";
+    const worktreeRow = (branch: string, line: string, path: string, name: string) => orcaRow("example-app", branch, line, { path, handle: `term_${name}`, paneKey: `tab_${name}:leaf_1` });
+    const app = { environment: null, projectKey: "proj_example-app" };
+    const apart = () =>
+      orcaOverview(
+        [orcaRow("example-app", "main", "Main work"), worktreeRow("feat", "Feature work", FEAT, "example-app-feat")],
+        [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "feat", { path: FEAT })],
+      );
+    const GROUPS_APART = [group("main-dev", "blue", "example-app"), { name: "feat-dev", color: "purple", projects: [{ environment: null, path: FEAT }] }];
+    const SELECTION = { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [app, { ...app, worktree: FEAT }] };
+    const strips = async () => (await strip()).map((t) => [t.group, t.selected]);
+    const sessionsOf = (box: string) => browser.execute((b) => [...document.querySelectorAll<HTMLElement>(`#orca-feed .orca-active-group[data-group="${b}"] .orca-active`)].map((n) => n.dataset.session), box);
+    const shownSessions = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs [data-tab]")].map((n) => n.dataset.tab));
+
+    it("draws a group tab for each worktree's group, and puts each session in the box and the tab of its worktree's group", async () => {
+      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      expect(await strips()).toEqual([
+        ["main-dev", "true"],
+        ["feat-dev", "false"],
+      ]);
+      expect(await sessionsOf("main-dev")).toEqual([claudeTab("example-app")]);
+      expect(await sessionsOf("feat-dev")).toEqual([FEAT_TAB]);
+      expect(await shownSessions()).toEqual([claudeTab("example-app")]);
+    });
+
+    it("selects the group tab of a worktree and shows only its sessions, and keeps both tabs in the saved selection", async () => {
+      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      const saved = await mock("orca_selection_set");
+      await $('.orca-ptab[data-group="feat-dev"] .orca-ptab-btn').click();
+      await waitForCalls(saved, 1);
+      expect(await strips()).toEqual([
+        ["main-dev", "false"],
+        ["feat-dev", "true"],
+      ]);
+      expect(await shownSessions()).toEqual([FEAT_TAB]);
+      expect(((await callsOf(saved)) as { selection: { openProjects: unknown[] } }[]).at(-1)!.selection.openProjects).toEqual([app, { ...app, worktree: FEAT }]);
+    });
+
+    it("selects the group tab of a worktree when its card in the list is pressed", async () => {
+      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      await $(`#orca-feed .orca-active-group[data-group="feat-dev"] .orca-active[data-session="${FEAT_TAB}"]`).click();
+      await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feat-dev");
+      expect(await shownSessions()).toEqual([FEAT_TAB]);
+    });
+
+    it("puts a worktree that no group names in the group of its project's main worktree, with no tab of its own", async () => {
+      const read = orcaOverview(
+        [orcaRow("example-app", "main", "Main work"), worktreeRow("fix", "Fix work", FIX, "example-app-fix")],
+        [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "fix", { path: FIX })],
+      );
+      await openOrca(read, { project_groups: [group("main-dev", "blue", "example-app")], orca_selection_get: { ...SELECTION, openProjects: [app] } });
+      await waitForCount("#orca-feed .orca-active", 2);
+      expect(await strips()).toEqual([["main-dev", "true"]]);
+      expect((await sessionsOf("main-dev")).sort()).toEqual([claudeTab("example-app"), FIX_TAB].sort());
+      expect((await shownSessions()).sort()).toEqual([claudeTab("example-app"), FIX_TAB].sort());
+    });
+  });
+
   it("folds a box of the work by its head, counts what it holds, and marks the folded box that holds the selected card", async () => {
     await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api"), group("bugfix", "purple", "example-lib")] });
     await waitForCount("#orca-feed .orca-active", 3);

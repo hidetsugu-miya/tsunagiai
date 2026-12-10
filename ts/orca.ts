@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupMap, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, removeProjectFromGroup, updateProjectGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -325,12 +325,11 @@ function layoutKeyOfGroupTab(gt: GroupTab): { environment: string | null; projec
 
 function projectsOfGroupTab(gt: GroupTab): { key: string; environment: string | null }[] {
   if (gt.groupName === null) return gt.projects.map((p) => ({ key: p.key, environment: p.environment }));
-  const map = groupMap(mix.worktrees);
   const found: { key: string; environment: string | null }[] = [];
   const seenKey = new Set<string>();
   for (const p of mix.projects) {
     const env = placeOf(p);
-    if (map.get(groupKey(env, p.key))?.name !== gt.groupName) continue;
+    if (!inGroupNamed(env, p.key, gt.groupName)) continue;
     const gk = groupKey(env, p.key);
     if (seenKey.has(gk)) continue;
     seenKey.add(gk);
@@ -353,14 +352,16 @@ function awayOfGroupTab(gt: GroupTab, ids: string[]): string[] {
 }
 
 function tabsOfGroupTab(gt: GroupTab): Tab[] {
-  const members = projectsOfGroupTab(gt);
-  if (members.length === 0) return [];
-  if (members.length === 1) return tabsOf(members[0].key, members[0].environment);
+  return tabsOfMembers(projectsOfGroupTab(gt), gt.id);
+}
+
+// A project that two group tabs share through two of its worktrees shows in each tab the sessions of the worktrees that are in that tab's group (A-58).
+function tabsOfMembers(members: { key: string; environment: string | null }[], groupTabId: string): Tab[] {
   const byId = new Set<string>();
   const tabs: Tab[] = [];
   for (const m of members) {
     for (const t of tabsOf(m.key, m.environment)) {
-      if (byId.has(t.id)) continue;
+      if (byId.has(t.id) || tabGroupId(t) !== groupTabId) continue;
       byId.add(t.id);
       tabs.push(t);
     }
@@ -373,15 +374,26 @@ function tabOfIdIn(lk: { environment: string | null; project: string }, tabs: Ta
   return findTab(lk.environment, lk.project, tabs, id);
 }
 
+// The tab the selected project is shown in: the selected tab of the focused pane when it is one of the project's, else the tab of its main worktree.
 function activeGroupTabId(): string | null {
   if (projectKey === null) return null;
-  const place = projectPlace(projectKey);
-  const group = groupOfProject(place, projectKey);
-  return groupTabIdOf(group?.name ?? null, place, projectKey);
+  const own = groupTabIdsOfProject(projectPlace(projectKey), projectKey);
+  const selected = focusedGroupPane === "p2" && rightTabIds.length > 0 ? [rightSelectedId, leftSelectedId] : [leftSelectedId, rightSelectedId];
+  return selected.find((id): id is string => id !== null && own.includes(id)) ?? own[0];
+}
+
+function groupTabIdsOfProject(environment: string | null, key: string): string[] {
+  const ids = [groupTabIdOf(groupOfProject(environment, key)?.name ?? null, environment, key)];
+  for (const g of groupsOfProject(mix.worktrees, environment, key)) if (!ids.includes(groupTabIdOf(g.name, environment, key))) ids.push(groupTabIdOf(g.name, environment, key));
+  return ids;
 }
 
 function activeGroup(): GroupOf | null {
-  return projectKey === null ? null : groupOfProject(projectPlace(projectKey), projectKey);
+  if (projectKey === null) return null;
+  const key = projectKey;
+  const place = projectPlace(key);
+  const id = activeGroupTabId();
+  return groupsOfProject(mix.worktrees, place, key).find((g) => groupTabIdOf(g.name, place, key) === id) ?? null;
 }
 
 // An ungrouped single project is `(environment, projectKey)`, preserving saved layouts; a persisted group is `(null, "group:" + groupName)`.
@@ -394,14 +406,13 @@ function activeLayoutKey(): { environment: string | null; project: string } | nu
 function activeGroupProjects(): { key: string; environment: string | null }[] {
   if (projectKey === null) return [];
   const place = projectPlace(projectKey);
-  const group = groupOfProject(place, projectKey);
+  const group = activeGroup();
   if (group === null) return [{ key: projectKey, environment: place }];
-  const map = groupMap(mix.worktrees);
   const found: { key: string; environment: string | null }[] = [];
   const seenKey = new Set<string>();
   for (const p of mix.projects) {
     const env = placeOf(p);
-    if (map.get(groupKey(env, p.key))?.name !== group.name) continue;
+    if (!inGroupNamed(env, p.key, group.name)) continue;
     const gk = groupKey(env, p.key);
     if (seenKey.has(gk)) continue;
     seenKey.add(gk);
@@ -425,19 +436,8 @@ function activeAway(ids: string[]): string[] {
 }
 
 function activeTabs(): Tab[] {
-  const members = activeGroupProjects();
-  if (members.length === 0) return [];
-  if (members.length === 1) return tabsOf(members[0].key, members[0].environment);
-  const byId = new Set<string>();
-  const tabs: Tab[] = [];
-  for (const m of members) {
-    for (const t of tabsOf(m.key, m.environment)) {
-      if (byId.has(t.id)) continue;
-      byId.add(t.id);
-      tabs.push(t);
-    }
-  }
-  return tabs.sort((a, b) => seen.get(keyOfTab(a))! - seen.get(keyOfTab(b))!);
+  const id = activeGroupTabId();
+  return id === null ? [] : tabsOfMembers(activeGroupProjects(), id);
 }
 
 function activeProject(tabs: Tab[]): { key: string; environment: string | null } | null {
@@ -718,7 +718,7 @@ function activeNode(item: Active, now: number, foldable = false) {
     row.append(foot);
   }
   row.onpointerdown = (down) => startCardDrag(down, item);
-  row.onclick = () => selectSession(key, t.id);
+  row.onclick = () => selectSession(key, t.id, worktreeOfTab(t));
   row.oncontextmenu = (e) => {
     e.preventDefault();
     openActiveCardMenu(item, row, { x: e.clientX, y: e.clientY });
@@ -729,7 +729,7 @@ function activeNode(item: Active, now: number, foldable = false) {
 const CARD_DRAG_PX = 5;
 
 function cardSource({ tab: t }: Active) {
-  const group = groupOfProject(t.environment, t.projectKey);
+  const group = groupOfTab(t);
   const path = group?.path ?? projectPathOf(t.environment, t.projectKey) ?? (t.path !== "" ? t.path : null);
   return { group, path, boxId: groupTabIdOf(group?.name ?? null, t.environment, t.projectKey) };
 }
@@ -877,8 +877,8 @@ function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; 
   if (t.titleKey !== undefined) {
     items.push({ label: "タイトルを編集", color: "var(--accent)", icon: EDIT_SVG, current: false, pick: () => startTitleEdit(t) });
   }
-  const grp = groupOfProject(t.environment, key);
-  const groupMembers = grp === null ? [] : mix.projects.filter((p) => groupOfProject(placeOf(p), p.key)?.name === grp.name);
+  const grp = groupOfTab(t);
+  const groupMembers = grp === null ? [] : mix.projects.filter((p) => inGroupNamed(placeOf(p), p.key, grp.name));
   const srcPath = grp?.path ?? projectPathOf(t.environment, key);
   const canDetach = grp !== null && groupMembers.length >= 2 && srcPath !== null;
   if (canDetach) {
@@ -909,7 +909,7 @@ function openAddToGroupPicker(anchor: HTMLElement, group: GroupOf | null, tab: G
   const already = new Set<string>();
   if (group !== null) {
     for (const p of mix.projects) {
-      if (groupOfProject(placeOf(p), p.key)?.name === group.name) already.add(groupKey(placeOf(p), p.key));
+      if (inGroupNamed(placeOf(p), p.key, group.name)) already.add(groupKey(placeOf(p), p.key));
     }
   } else if (tab !== undefined) {
     for (const p of tab.projects) already.add(groupKey(p.environment, p.key));
@@ -976,7 +976,7 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
   const solo: Active[] = [];
   for (const item of sorted) {
     const { environment, projectKey } = item.tab;
-    const group = groupOfProject(environment, projectKey);
+    const group = groupOfTab(item.tab);
     const id = groupTabIdOf(group?.name ?? null, environment, projectKey);
     if (group === null && !order.has(id)) {
       solo.push(item);
@@ -1187,7 +1187,7 @@ function drawFeed() {
   const now = Date.now();
   const sessions = activeSessions();
   if (listShown()) ensureGroups(sessions);
-  const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfProject(t.environment, t.projectKey), r === null];
+  const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfTab(t), r === null];
   const emptyGroups = projectGroups()
     .filter((g) => g.projects.length === 0)
     .map((g) => [g.name, g.color]);
@@ -1305,7 +1305,7 @@ function workHandlersFor(gpaneId: string) {
       if (gt !== null && gt.feature === undefined) {
         focusedGroupPane = gpaneId as GroupPaneId;
         const nextKey = pickProjectOfGroupTab(gt);
-        if (projectKey !== nextKey) setProject(nextKey);
+        if (projectKey !== nextKey) setProject(nextKey, true, pickWorktreeOfGroupTab(gt));
       }
       focusPane(pane);
     },
@@ -1348,7 +1348,7 @@ function workHandlersFor(gpaneId: string) {
       if (gt !== null && gt.feature === undefined) {
         focusedGroupPane = gpaneId as GroupPaneId;
         const nextKey = pickProjectOfGroupTab(gt);
-        if (projectKey !== nextKey) setProject(nextKey);
+        if (projectKey !== nextKey) setProject(nextKey, true, pickWorktreeOfGroupTab(gt));
       }
       openTabMenu(anchor, tab, pane);
     },
@@ -2425,7 +2425,7 @@ export function openInOrca(paneKey: string | null, environment: string | null, f
   const apply = () => {
     if (row) {
       selectionSeq++;
-      setProject(row.projectKey);
+      setProject(row.projectKey, true, scopeWorktree(placeOf(row), row.projectKey, row.path !== "" ? row.path : null));
       chooseTab(rowTabId(row) ?? claudeTabId(row.paneKey!));
     } else {
       syncWorkspaceScreen("orca");
@@ -2587,7 +2587,7 @@ async function maybeRestoreSelection() {
   if (found) {
     selectionApplied = true;
     openProjects = saved.openProjects ?? [];
-    setProject(saved.projectKey, false);
+    setProject(saved.projectKey, false, openProjects.find((o) => sameProject(o, saved.projectKey!, saved.environment))?.worktree ?? null);
     draw();
     return;
   }
@@ -2597,17 +2597,19 @@ async function maybeRestoreSelection() {
   }
 }
 
-function setProject(key: string | null, persist = true) {
+function setProject(key: string | null, persist = true, worktree: string | null = null) {
   projectKey = key;
   if (key !== null) {
     selectionApplied = true;
     const place = projectPlace(key);
-    if (!openProjects.some((p) => sameProject(p, key, place))) openProjects = [...openProjects, { environment: place, projectKey: key }];
-    const group = groupOfProject(place, key);
-    if (group === null) ensureGroup(place, key);
+    const scoped = scopeWorktree(place, key, worktree);
+    const ref: OrcaProjectRef = scoped === null ? { environment: place, projectKey: key } : { environment: place, projectKey: key, worktree: scoped };
+    const group = groupOfProject(place, key, scoped);
     const gtId = groupTabIdOf(group?.name ?? null, place, key);
+    if (!openProjects.some((p) => sameProject(p, key, place) && tabIdOfRef(p) === gtId)) openProjects = [...openProjects, ref];
+    if (group === null) ensureGroup(place, key);
     closedGroupTabs.delete(gtId);
-    if (group !== null) lastProjectInGroup.set(gtId, { environment: place, projectKey: key });
+    if (group !== null) lastProjectInGroup.set(gtId, ref);
     if (currentScreen() === "orca") {
       if (rightTabIds.includes(gtId)) {
         rightSelectedId = gtId;
@@ -2621,7 +2623,24 @@ function setProject(key: string | null, persist = true) {
   }
 }
 
-const groupOfProject = (environment: string | null, key: string): GroupOf | null => groupMap(mix.worktrees).get(groupKey(environment, key)) ?? null;
+// `worktree` null is the project's main worktree.
+const groupOfProject = (environment: string | null, key: string, worktree: string | null = null): GroupOf | null => worktreeGroup(mix.worktrees, environment, key, worktree);
+
+const inGroupNamed = (environment: string | null, key: string, name: string) => groupsOfProject(mix.worktrees, environment, key).some((g) => g.name === name);
+
+const groupOfTab = (t: Tab) => groupOfProject(t.environment, t.projectKey, t.path !== "" ? t.path : null);
+
+const tabGroupId = (t: Tab) => groupTabIdOf(groupOfTab(t)?.name ?? null, t.environment, t.projectKey);
+
+const tabIdOfRef = (ref: OrcaProjectRef) => groupTabIdOf(groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null)?.name ?? null, ref.environment, ref.projectKey);
+
+// A worktree is kept apart from its project only when it is in another group tab than the project's main worktree: every other tab is the project's.
+function scopeWorktree(environment: string | null, key: string, worktree: string | null): string | null {
+  if (worktree === null) return null;
+  return groupTabIdOf(groupOfProject(environment, key, worktree)?.name ?? null, environment, key) === groupTabIdOf(groupOfProject(environment, key)?.name ?? null, environment, key) ? null : worktree;
+}
+
+const worktreeOfTab = (t: Tab) => scopeWorktree(t.environment, t.projectKey, t.path !== "" ? t.path : null);
 
 const STATUS_PRIORITY: readonly OrcaStatus[] = ["question", "failed", "working", "monitoring", "interrupted", "done", "idle"];
 function aggregateStatus(statuses: readonly OrcaStatus[]): OrcaStatus {
@@ -2647,29 +2666,30 @@ function groupTabs(): GroupTab[] {
   const selected = projectKey === null ? null : projectPlace(projectKey);
   const tabs: GroupTab[] = [];
   const byId = new Map<string, GroupTab>();
-  const map = groupMap(mix.worktrees);
+  const activeId = activeGroupTabId();
   for (const ref of openProjects) {
     const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
-    const on = projectKey !== null && sameProject(ref, projectKey, selected);
-    if (project === undefined && !on) continue;
-    const group = map.get(groupKey(ref.environment, ref.projectKey)) ?? null;
+    const group = groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null);
     const id = groupTabIdOf(group?.name ?? null, ref.environment, ref.projectKey);
+    const on = projectKey !== null && sameProject(ref, projectKey, selected) && id === activeId;
+    if (project === undefined && !on) continue;
     const member: GroupTabProject = {
       key: ref.projectKey,
       environment: ref.environment,
       path: group?.path ?? projectPathOf(ref.environment, ref.projectKey),
+      worktree: ref.worktree ?? null,
       name: project?.name ?? ref.projectKey,
       status: project?.status ?? "idle",
     };
     const existing = byId.get(id);
     if (existing !== undefined) {
-      existing.projects.push(member);
+      if (!existing.projects.some((m) => m.key === member.key && m.environment === member.environment)) existing.projects.push(member);
       if (on) existing.selected = true;
       continue;
     }
     const status =
       group !== null
-        ? aggregateStatus([member.status, ...mix.projects.filter((p) => map.get(groupKey(placeOf(p), p.key))?.name === group.name).map((p) => p.status)])
+        ? aggregateStatus([member.status, ...mix.projects.filter((p) => inGroupNamed(placeOf(p), p.key, group.name)).map((p) => p.status)])
         : member.status;
     const tab: GroupTab = {
       id,
@@ -2689,7 +2709,7 @@ function groupTabs(): GroupTab[] {
 function forgetProjectTabs() {
   const selected = projectKey === null ? null : projectPlace(projectKey);
   const isSelected = (ref: OrcaProjectRef) => projectKey !== null && sameProject(ref, projectKey, selected);
-  const inClosedGroup = (ref: OrcaProjectRef) => closedGroupTabs.has(groupTabIdOf(groupOfProject(ref.environment, ref.projectKey)?.name ?? null, ref.environment, ref.projectKey));
+  const inClosedGroup = (ref: OrcaProjectRef) => closedGroupTabs.has(tabIdOfRef(ref));
   const kept = openProjects.filter((ref) => isSelected(ref) || (!inClosedGroup(ref) && (!listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment))));
   if (kept.length === openProjects.length) return;
   openProjects = kept;
@@ -2702,13 +2722,16 @@ function pickProjectOfGroupTab(tab: GroupTab): string {
     if (
       last !== undefined &&
       (tab.projects.some((p) => p.key === last.projectKey && p.environment === last.environment) ||
-        mix.projects.some((p) => p.key === last.projectKey && placeOf(p) === last.environment && groupOfProject(placeOf(p), p.key)?.name === tab.groupName))
+        mix.projects.some((p) => p.key === last.projectKey && placeOf(p) === last.environment && inGroupNamed(placeOf(p), p.key, tab.groupName!)))
     ) {
       return last.projectKey;
     }
   }
   return tab.projects[0].key;
 }
+
+// The worktree a tab selects its project with: the one the tab's own reference names.
+const pickWorktreeOfGroupTab = (tab: GroupTab): string | null => tab.projects.find((p) => p.key === pickProjectOfGroupTab(tab))?.worktree ?? null;
 
 function visibleFeatureSnapshot(): Set<FeatureTabKind> {
   const out = new Set<FeatureTabKind>();
@@ -2765,7 +2788,7 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     focusedGroupPane = paneId;
     if (paneId === "p2") rightSelectedId = tab.id;
     else leftSelectedId = tab.id;
-    selectProject(pickProjectOfGroupTab(tab));
+    selectProject(pickProjectOfGroupTab(tab), pickWorktreeOfGroupTab(tab));
   };
   if (currentScreen() !== "orca") {
     setScreen("orca", undefined, apply);
@@ -2812,7 +2835,7 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
   } else {
     // Not only the references the tab drew: a reference whose list is not read yet draws no tab, and would come back with the tab when the list is read.
-    openProjects = openProjects.filter((p) => groupTabIdOf(groupOfProject(p.environment, p.projectKey)?.name ?? null, p.environment, p.projectKey) !== tab.id);
+    openProjects = openProjects.filter((p) => tabIdOfRef(p) !== tab.id);
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
     lastProjectInGroup.delete(tab.id);
     if (tab.groupName !== null) closedGroupTabs.add(tab.id);
@@ -2845,7 +2868,7 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
       const nextDev = remainingAll.find((t) => t.id === resolvedNext && t.feature === undefined) ?? remainingAll.find((t) => !rightTabIds.includes(t.id) && t.feature === undefined);
       if (nextDev !== undefined) {
         leftSelectedId = nextDev.id;
-        setProject(pickProjectOfGroupTab(nextDev));
+        setProject(pickProjectOfGroupTab(nextDev), true, pickWorktreeOfGroupTab(nextDev));
       } else {
         leftSelectedId = null;
         projectKey = remainingDev[0] ? pickProjectOfGroupTab(remainingDev[0]) : null;
@@ -2870,7 +2893,7 @@ function endGroupWindow(entry: PopoutTab) {
   if (entry.content.kind !== "group") return;
   const { groupName, projects } = entry.content;
   const id = entry.tab;
-  openProjects = openProjects.filter((p) => groupTabIdOf(groupOfProject(p.environment, p.projectKey)?.name ?? null, p.environment, p.projectKey) !== id);
+  openProjects = openProjects.filter((p) => tabIdOfRef(p) !== id);
   unifiedTabOrder = unifiedTabOrder.filter((x) => x !== id);
   lastProjectInGroup.delete(id);
   if (groupName !== null) closedGroupTabs.add(id);
@@ -2930,7 +2953,7 @@ async function editPopoutGroup(entry: PopoutTab, name: string, color: string) {
   const { groupName, projects } = entry.content;
   const members: GroupTabProject[] = projects.map((ref) => {
     const found = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
-    return { key: ref.projectKey, environment: ref.environment, path: projectPathOf(ref.environment, ref.projectKey), name: found?.name ?? ref.projectKey, status: found?.status ?? "idle" };
+    return { key: ref.projectKey, environment: ref.environment, path: projectPathOf(ref.environment, ref.projectKey), worktree: ref.worktree ?? null, name: found?.name ?? ref.projectKey, status: found?.status ?? "idle" };
   });
   try {
     await saveGroupEdit({ groupName, projects: members }, name, color);
@@ -2982,23 +3005,18 @@ function reorderGroupTab(fromGroupId: string, targetPaneId: GroupPaneId, before:
     const targetIdx = before === null ? nextOrder.length : nextOrder.findIndex((t) => t.id === before);
     nextOrder.splice(targetIdx < 0 ? nextOrder.length : targetIdx, 0, moved);
     unifiedTabOrder = nextOrder.map((t) => t.id);
-    const placed = new Set<string>();
+    const placed = new Set<OrcaProjectRef>();
     const reordered: OrcaProjectRef[] = [];
     for (const g of nextOrder) {
       if (g.feature !== undefined) continue;
-      const memberKeys = new Set(g.projects.map((p) => groupKey(p.environment, p.key)));
       for (const ref of openProjects) {
-        const k = groupKey(ref.environment, ref.projectKey);
-        if (memberKeys.has(k) && !placed.has(k)) {
-          placed.add(k);
+        if (!placed.has(ref) && tabIdOfRef(ref) === g.id) {
+          placed.add(ref);
           reordered.push(ref);
         }
       }
     }
-    for (const ref of openProjects) {
-      const k = groupKey(ref.environment, ref.projectKey);
-      if (!placed.has(k)) reordered.push(ref);
-    }
+    for (const ref of openProjects) if (!placed.has(ref)) reordered.push(ref);
     openProjects = reordered;
     persistSelection();
   }
@@ -3105,7 +3123,7 @@ function dropTabToGroupBar(gpaneId: string, tabId: string, x: number, y: number)
   if (dragged === undefined) return null;
   const srcKey = dragged.projectKey;
   const srcEnv = dragged.environment;
-  const srcGroup = groupOfProject(srcEnv, srcKey);
+  const srcGroup = groupOfTab(dragged);
   const srcPath = srcGroup?.path ?? projectPathOf(srcEnv, srcKey) ?? (dragged.path !== "" ? dragged.path : null);
   if (srcPath === null) return null;
   const srcTabId = groupTabIdOf(srcGroup?.name ?? null, srcEnv, srcKey);
@@ -3165,9 +3183,9 @@ function freeGroupName(name: string) {
 }
 
 // A project that shows on the screen is in a group at once, so that no list draws a project as "グループなし" (A-58). While the answer is awaited, and after a failure, the project is drawn as before.
-function ensureGroup(environment: string | null, key: string) {
+function ensureGroup(environment: string | null, key: string, worktree: string | null = null) {
   const id = groupKey(environment, key);
-  if (groupOfProject(environment, key) !== null) {
+  if (groupOfProject(environment, key, worktree) !== null) {
     askedGroups.delete(id);
     return;
   }
@@ -3186,7 +3204,7 @@ function ensureGroup(environment: string | null, key: string) {
 // A session whose tab is gone (closed, or in a window of its own) is in a group too, because a closed tab dissolves its group while the session goes on.
 function ensureGroups(sessions: Active[]) {
   for (const [id, ref] of askedGroups) if (groupOfProject(ref.environment, ref.projectKey) !== null) askedGroups.delete(id);
-  for (const { tab } of sessions) if (tab.projectKey !== "") ensureGroup(tab.environment, tab.projectKey);
+  for (const { tab } of sessions) if (tab.projectKey !== "") ensureGroup(tab.environment, tab.projectKey, tab.path !== "" ? tab.path : null);
 }
 
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element, popout: boolean) {
@@ -3194,7 +3212,7 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
   if (guardDbForProject(picked[0].key, () => void openPickedProjects(picked, groupName, anchor, popout))) return;
   if (picked.length === 1) {
     recordRecentProject(picked[0].environment, picked[0].key);
-    selectProject(picked[0].key);
+    selectProject(picked[0].key, picked[0].worktree);
     await launchPicked(picked, anchor);
     if (popout) await popOutPicked(picked[0]);
     return;
@@ -3216,7 +3234,7 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
   }
   for (const p of picked) recordRecentProject(p.environment, p.key);
   openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
-  selectProject(picked[0].key);
+  selectProject(picked[0].key, picked[0].worktree);
   await launchPicked(picked, anchor);
   if (popout) await popOutPicked(picked[0]);
 }
@@ -3285,13 +3303,13 @@ function guardDbForProject(key: string, run: () => void): boolean {
   return confirmCloseDatabase($("nav-orca"), run);
 }
 
-function selectProject(key: string) {
+function selectProject(key: string, worktree: string | null = null) {
   if (focusAwayGroup(key)) return;
-  if (guardDbForProject(key, () => selectProject(key))) return;
+  if (guardDbForProject(key, () => selectProject(key, worktree))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
-    setProject(key);
+    setProject(key, true, worktree);
     draw();
   };
   if (currentScreen() !== "orca") {
@@ -3301,13 +3319,13 @@ function selectProject(key: string) {
   apply();
 }
 
-function selectSession(key: string, id: string) {
+function selectSession(key: string, id: string, worktree: string | null = null) {
   if (focusAwayGroup(key)) return;
-  if (guardDbForProject(key, () => selectSession(key, id))) return;
+  if (guardDbForProject(key, () => selectSession(key, id, worktree))) return;
   const apply = () => {
     selectionSeq++;
     started = null;
-    setProject(key);
+    setProject(key, true, worktree);
     chooseTab(id);
     draw();
   };
@@ -3323,7 +3341,7 @@ function selectTab(id: string) {
   started = null;
   chooseTab(id);
   const tab = activeTabs().find((t) => t.id === id);
-  if (tab !== undefined && tab.projectKey !== projectKey) setProject(tab.projectKey);
+  if (tab !== undefined && tab.projectKey !== projectKey) setProject(tab.projectKey, true, worktreeOfTab(tab));
   draw();
 }
 
@@ -3387,17 +3405,17 @@ function focusPane(pane: string) {
   runPaneOp(op);
   const tabId = selectedTab();
   const tab = tabId === null ? undefined : activeTabs().find((t) => t.id === tabId);
-  if (tab !== undefined && tab.projectKey !== projectKey) setProject(tab.projectKey);
+  if (tab !== undefined && tab.projectKey !== projectKey) setProject(tab.projectKey, true, worktreeOfTab(tab));
   draw();
 }
 
 function pickRow(r: OrcaRow) {
-  setProject(r.projectKey);
+  setProject(r.projectKey, true, scopeWorktree(placeOf(r), r.projectKey, r.path !== "" ? r.path : null));
   chooseTab(rowTabId(r) ?? claudeTabId(r.paneKey!));
 }
 
 function pickTerminal(t: OrcaTerminal) {
-  setProject(t.projectKey);
+  setProject(t.projectKey, true, scopeWorktree(placeOf(t), t.projectKey, t.path !== "" ? t.path : null));
   chooseTab(plainTabId(t.handle));
 }
 
@@ -3492,11 +3510,10 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
     const { groupId, groupName, projects, color: wasColor } = entry.content;
     const envs = new Set(projects.map((p) => p.environment));
     if ([...envs].some((env) => !listRead(env))) return undefined;
-    const map = groupMap(mix.worktrees);
     let nextProjects = projects;
     let status: OrcaStatus = entry.status;
     if (groupName !== null) {
-      const members = mix.projects.filter((p) => map.get(groupKey(placeOf(p), p.key))?.name === groupName);
+      const members = mix.projects.filter((p) => inGroupNamed(placeOf(p), p.key, groupName));
       if (members.length > 0) {
         nextProjects = members.map((p) => ({ environment: placeOf(p), projectKey: p.key }));
         status = aggregateStatus(members.map((p) => p.status));
@@ -3512,7 +3529,7 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
       if (found === undefined) return null;
       // The project of a single project's window joined a group (a start of another project in the window, A-46, #2069): the window becomes the window of that group, and it stays away from the main window's strip.
       // When a window holds that group's tab already, this one stays a single project's window until that one is closed: two windows never share a tab id.
-      const joined = map.get(groupKey(ref.environment, ref.projectKey));
+      const joined = groupOfProject(ref.environment, ref.projectKey) ?? undefined;
       const id = joined === undefined ? null : groupTabIdOf(joined.name, ref.environment, ref.projectKey);
       if (joined !== undefined && id !== null && !isGroupAway(id)) {
         const group = lookPopout({ ...entry, tab: id, project: id, title: joined.name, environment: null, content: { kind: "group", groupId: id, groupName: joined.name, color: null, projects, streamed: entry.content.streamed } });
@@ -3538,7 +3555,7 @@ function lookPopout(entry: PopoutTab): PopoutTab | null | undefined {
     const firstPath = first ? projectPathOf(first.environment, first.projectKey) : null;
     const files = firstPath ? popoutFilesOf(first.environment, firstPath, entry.title) : entry.files;
     // A list that misses the group for a moment keeps the color the window had.
-    const color = groupName === null ? null : (nextProjects.map((ref) => map.get(groupKey(ref.environment, ref.projectKey))).find((g) => g?.name === groupName)?.color ?? wasColor);
+    const color = groupName === null ? null : (nextProjects.flatMap((ref) => groupsOfProject(mix.worktrees, ref.environment, ref.projectKey)).find((g) => g.name === groupName)?.color ?? wasColor);
     return {
       ...entry,
       status,
@@ -4193,7 +4210,7 @@ export function initOrca() {
   onProjectGroupsChange(() => {
     // A closed tab ends with its group. While a list of an open project is not read, the groups of its projects cannot be told, so none ends.
     if (openProjects.every((ref) => listRead(ref.environment))) {
-      const names = new Set([...groupMap(mix.worktrees).values()].map((g) => `group:${g.name}`));
+      const names = new Set(mix.projects.flatMap((p) => groupsOfProject(mix.worktrees, placeOf(p), p.key).map((g) => `group:${g.name}`)));
       for (const id of closedGroupTabs) if (!names.has(id)) closedGroupTabs.delete(id);
     }
     if (!listShown() && !listOpen) return;

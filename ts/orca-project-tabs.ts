@@ -11,6 +11,8 @@ export interface GroupTabProject {
   key: string;
   environment: string | null;
   path: string | null;
+  // Set when the tab is the group of one worktree of the project, not of its main worktree (A-58).
+  worktree: string | null;
   name: string;
   status: OrcaStatus;
 }
