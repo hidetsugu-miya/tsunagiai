@@ -5,6 +5,7 @@ import { code, hintPopup, toggleHint } from "./hint.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
 import { itemRow } from "./settings.js";
+import { switchButton } from "./settings-ui.js";
 import { logError, showFailure } from "./error-card.js";
 
 // A revocation takes a while, as it stops the server on the PC.
@@ -37,14 +38,13 @@ async function toggleMail(c: FormationConsent) {
 }
 
 function row(c: FormationConsent) {
-  const mail = tag("button", "switch");
-  mail.type = "button";
-  mail.setAttribute("role", "switch");
-  mail.setAttribute("aria-checked", String(c.mail));
-  mail.setAttribute("aria-label", `${c.environment} にメールを読ませる`);
+  const mail = switchButton({
+    checked: c.mail,
+    label: `${c.environment} にメールを読ませる`,
+    disabled: mailSaving.has(c.environment),
+    onClick: () => void toggleMail(c),
+  });
   mail.dataset.formationMail = c.environment;
-  mail.disabled = mailSaving.has(c.environment);
-  mail.onclick = () => void toggleMail(c);
   const revoke = tag("button", "text-btn", "取り消す");
   revoke.type = "button";
   revoke.setAttribute("aria-label", `${c.environment} の同意を取り消す`);

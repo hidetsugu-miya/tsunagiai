@@ -7,6 +7,7 @@ import { hintPopup, toggleHint } from "./hint.js";
 import { CALENDAR_SVG, DATABASE_SVG, DEVELOP_SVG, GRIP_SVG, INBOX_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawMenu } from "./nav.js";
+import { switchButton } from "./settings-ui.js";
 
 const SCREENS: Record<MenuScreen, { name: string; icon: string }> = {
   mail: { name: "受信トレイ", icon: INBOX_SVG },
@@ -42,14 +43,14 @@ function row(entry: MenuEntry, key: string) {
   if (entry.screen === "mail") {
     item.append(tag("span", "item-meta menu-always", "常に表示"));
   } else {
-    const toggle = tag("button", "switch");
-    toggle.type = "button";
-    toggle.setAttribute("role", "switch");
-    toggle.setAttribute("aria-checked", String(entry.enabled));
-    toggle.setAttribute("aria-label", `${name}をサイドメニューに表示`);
-    toggle.disabled = saving;
-    toggle.onclick = () => save(settings!.items.map((x) => (x.screen === entry.screen ? { ...x, enabled: !x.enabled } : x)), entry.screen);
-    item.append(toggle);
+    item.append(
+      switchButton({
+        checked: entry.enabled,
+        label: `${name}をサイドメニューに表示`,
+        disabled: saving,
+        onClick: () => save(settings!.items.map((x) => (x.screen === entry.screen ? { ...x, enabled: !x.enabled } : x)), entry.screen),
+      }),
+    );
   }
   return item;
 }

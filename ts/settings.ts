@@ -8,7 +8,7 @@ import { calendarFirstDay, setCalendarFirstDay } from "./calendar.js";
 import { $, tag } from "./dom.js";
 import { avatarColor, hostOf, initials, WEEKDAYS } from "./format.js";
 import { LINK_SVG } from "./icons.js";
-import { closeHint, code, confirmUnlink, hintPopup, toggleHint } from "./hint.js";
+import { code, confirmUnlink, hintPopup, toggleHint } from "./hint.js";
 import { invoke } from "./ipc.js";
 import { appsLink, OPTIONAL_KINDS, openPermissionPane, scopesBlock, SLACK_SCOPES } from "./permission-pane.js";
 import { bumpSlackList, setSlackWorkspaces } from "./slack-workspaces.js";
@@ -23,33 +23,34 @@ import { initIcloudTab, showIcloudTab } from "./icloud-settings.js";
 import { initNotionTab, showNotionTab } from "./notion-settings.js";
 import { initSentryCard, loadSentryCard } from "./sentry-settings.js";
 import { logError, showFailure } from "./error-card.js";
+import { createTabController } from "./settings-ui.js";
 
 let settingsSeq = 0;
 
 export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "orca", "menu", "font", "update", "log"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
-let tab: SettingsTab = "google";
-export const settingsTab = () => tab;
+const settingsTabs = createTabController({
+  tabs: SETTINGS_TABS,
+  initial: "google",
+  tablistId: "settings-tabs",
+  scrollId: "settings-main",
+  orientation: "vertical",
+  tabId: (t) => `settings-tab-${t}`,
+  panelId: (t) => `settings-panel-${t}`,
+  onSelect: (name) => {
+    if (name === "orca") showConsentCard();
+    if (name === "orca") showOrcaPairingCard();
+    if (name === "notion") showNotionTab();
+    if (name === "icloud") showIcloudTab();
+    if (name === "log") showLogTab();
+    // The tokens are asked about only once the Slack tab is shown.
+    if (name === "slack" && workspaces.some((w) => !wsChecks.has(w.teamId))) drawWorkspaces(workspaces, settingsSeq);
+  },
+});
 
-export function selectSettingsTab(name: SettingsTab) {
-  tab = name;
-  for (const t of SETTINGS_TABS) {
-    const button = $(`settings-tab-${t}`);
-    button.setAttribute("aria-selected", String(t === name));
-    button.tabIndex = t === name ? 0 : -1;
-    $(`settings-panel-${t}`).hidden = t !== name;
-  }
-  closeHint();
-  $("settings-main").scrollTop = 0;
-  if (name === "orca") showConsentCard();
-  if (name === "orca") showOrcaPairingCard();
-  if (name === "notion") showNotionTab();
-  if (name === "icloud") showIcloudTab();
-  if (name === "log") showLogTab();
-  // The tokens are asked about only once the Slack tab is shown.
-  if (name === "slack" && workspaces.some((w) => !wsChecks.has(w.teamId))) drawWorkspaces(workspaces, settingsSeq);
-}
+export const settingsTab = settingsTabs.current;
+export const selectSettingsTab = settingsTabs.select;
 
 export function itemRow({ avatar, name, meta, warn = false, status, actions = [], onHelp }: {
   avatar?: HTMLElement;
@@ -153,7 +154,7 @@ function drawWorkspaces(list: Workspace[], seq: number) {
     ...(list.length
       ? list.map((w) => {
           const row = workspaceRow(w, null);
-          if (tab === "slack")
+          if (settingsTab() === "slack")
             checkWorkspace(w).done.then((r) => {
               if (seq === settingsSeq) row.replaceWith(workspaceRow(w, r));
             });
@@ -383,23 +384,7 @@ export function initSettings() {
   initNotionTab();
   initIcloudTab();
   initSentryCard();
-  for (const t of SETTINGS_TABS) $(`settings-tab-${t}`).onclick = () => selectSettingsTab(t);
-  $("settings-tabs").onkeydown = (e) => {
-    let next: SettingsTab;
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      next = SETTINGS_TABS[(SETTINGS_TABS.indexOf(tab) + step + SETTINGS_TABS.length) % SETTINGS_TABS.length]!;
-    } else if (e.key === "Home") {
-      next = SETTINGS_TABS[0];
-    } else if (e.key === "End") {
-      next = SETTINGS_TABS[SETTINGS_TABS.length - 1]!;
-    } else {
-      return;
-    }
-    e.preventDefault();
-    selectSettingsTab(next);
-    $(`settings-tab-${next}`).focus();
-  };
+  settingsTabs.bind();
   $("todo-provider-todoist").onclick = () => switchTodoProvider("todoist");
   $("todo-provider-custom").onclick = () => switchTodoProvider("custom");
   $("todoist-add").onsubmit = async (e) => {
