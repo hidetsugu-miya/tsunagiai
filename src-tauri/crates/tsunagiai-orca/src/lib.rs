@@ -22,6 +22,7 @@ pub mod lsp_plugin;
 pub mod machine_stats;
 pub mod mcp_auth;
 pub mod orca;
+pub mod orca_account;
 pub mod orca_attach;
 pub mod orca_browse;
 pub mod orca_files;
