@@ -67,7 +67,7 @@ describe("todo", () => {
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, today: true });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: today });
   });
 
   async function openSummaryCard() {
@@ -1012,6 +1012,17 @@ describe("todo: the rows of the list in three lines", () => {
     expect(plain.desc).toBe("plain first line");
     expect(plain.underlined).toBe("none");
     await expect(rowOf("Write report").$(".desc a")).not.toExist();
+  });
+
+  it("draws the description line as inline Markdown: emphasis and code stay, the marks and a link's address do not", async () => {
+    const base = rowsData();
+    const scope = { ...task("k7", "Scope check", "p4", "today"), description: "**対応範囲**: [example](https://example.com/a) `code`" };
+    await openRows({ ...base, tasks: [...base.tasks, scope] });
+    const desc = rowOf("Scope check").$(".desc");
+    await expect(desc).toHaveText("対応範囲: example code");
+    await expect(desc.$("strong")).toHaveText("対応範囲");
+    await expect(desc.$("code")).toHaveText("code");
+    await expect(desc.$("a")).not.toExist();
   });
 
   it("opens the task when the description line is pressed, as the rest of the row does", async () => {
@@ -3659,6 +3670,19 @@ describe("todo: search (T-9)", () => {
     expect((await textsOf("#todo-list li.task .desc"))[0]).toBe("Send the report to Sam");
     expect(await textsOf("#todo-list li.task .desc mark")).toEqual(["report"]);
     expect(await textsOf("#todo-list li.task .label mark")).toEqual(["Urg"]);
+  });
+
+  it("marks a hit inside bold text of the description line, with the marks of the bold not drawn", async () => {
+    const data = todoData();
+    data.tasks[0] = { ...data.tasks[0], description: "**対応範囲**: report" };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await waitForCount("#todo-list li.task", 1);
+    await searchFor("範囲", [taskHit(data.tasks[0], "Work", { description: [{ start: 4, end: 6 }] })]);
+    await waitForCount("#todo-list li.task", 1);
+    await expect($("#todo-list li.task .desc")).toHaveText("対応範囲: report");
+    expect(await textsOf("#todo-list li.task .desc strong")).toEqual(["対応範囲"]);
+    expect(await textsOf("#todo-list li.task .desc mark")).toEqual(["範囲"]);
   });
 
   it("shows the first line of the description when no hit is in it, and a count of 0 with no row", async () => {

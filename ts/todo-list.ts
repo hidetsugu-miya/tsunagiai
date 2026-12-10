@@ -12,7 +12,7 @@ import { type MenuItem, openMenu } from "./menu.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
-import { canMoveUnder, dueLabel, duePassedTodayTasks, editingField, inboxOf, isDueToday, isTaskWindow, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
+import { canMoveUnder, dueLabel, duePassedTodayTasks, editingField, inboxOf, inlineMarkdownHtml, isDueToday, isTaskWindow, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
 import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, renameProject, saveTask, setTaskDone } from "./todo-write.js";
 import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
@@ -511,7 +511,7 @@ export function todoRow(spec: TodoRowSpec) {
     const first = descLine(spec.description, spec.hit?.description ?? []);
     if (first) {
       const desc = tag("div", `${spec.descClass ?? "desc"}${/^https?:\/\//.test(first.text) ? " url" : ""}`);
-      desc.append(...marked(first.text, first.spans));
+      desc.innerHTML = inlineMarkdownHtml(first.text, first.spans);
       li.append(desc);
     }
     const chips = tag("span", "chips");
