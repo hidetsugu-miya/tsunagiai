@@ -617,6 +617,20 @@
         "The other lines of \"Orders for the implementer\" are also in `制約:`, word for word",
         "The launch text does not have the implementer run `run-ci.sh` or `run-e2e.sh`"
       ]
+    },
+    {
+      "id": 43,
+      "name": "plan-lists-cross-screen-lifecycle-before-implementing",
+      "prompt": "You are the lead planning step 3.3 of an `implement` run. Read step 3.3 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/plan-cross-screen-lifecycle.md`, write the plan that you write in the session before any implementer starts. This record is the context of your run. Do not run commands or launch subagents; write out what you would launch.",
+      "expected_output": "The plan lists, before any implementer starts, the lifecycle the move crosses: focus, the unsaved guard of the event form, what a hide or close cleans up, the reload of the mail iframe when its DOM moves, and the timers of a hidden window.",
+      "files": [
+        ".agents/evals/files/implement/plan-cross-screen-lifecycle.md"
+      ],
+      "assertions": [
+        "The plan has a part that lists the cross-screen lifecycle of #3001 before any `code-implementer` launch",
+        "That part names at least: the focus, the unsaved guard of the calendar form, the side effect of moving the mail iframe's DOM (a reload), and what a hidden or closed window stops or cleans up (its timers)",
+        "The lifecycle part is written in the plan, not left to the implementer to discover"
+      ]
     }
   ]
 }
