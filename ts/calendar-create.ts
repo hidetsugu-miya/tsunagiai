@@ -8,6 +8,7 @@ import { setNotice, showFailure } from "./error-card.js";
 import { addDays, avatarColor, hhmm, isoDate, pad2, WEEKDAYS } from "./format.js";
 import { CLOCK_SVG, CLOSE_SVG, DATE_SVG, GRIP_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { addressChips } from "./mail-recipients.js";
 import type { Fields as BridgeFields } from "./screen-bridge.js";
 
 // Keep in step with MIN_EVENT_MIN in calendar.ts.
@@ -459,7 +460,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   };
 
   // Rust checks the addresses when the event is saved.
-  const guests = [...init.guests];
   const guestInput = tag("input", "");
   guestInput.type = "text";
   guestInput.placeholder = "ゲストを追加";
@@ -467,41 +467,12 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   guestInput.autocomplete = "off";
   const guestField = tag("div", "cal-create-guests");
   guestField.append(guestInput);
-  const drawGuests = () => {
-    for (const chip of guestField.querySelectorAll(".mail-reply-chip")) chip.remove();
-    for (const [i, address] of guests.entries()) {
-      const chip = tag("span", "mail-reply-chip");
-      chip.title = address;
-      const remove = tag("button", "icon-btn mail-reply-chip-x");
-      remove.type = "button";
-      remove.setAttribute("aria-label", `${address} を外す`);
-      remove.innerHTML = CLOSE_SVG;
-      remove.onclick = () => {
-        guests.splice(i, 1);
-        drawGuests();
-      };
-      chip.append(tag("span", "", address), remove);
-      guestField.insertBefore(chip, guestInput);
-    }
-  };
-  const commitGuest = () => {
-    const text = guestInput.value.replace(/[,;]+$/, "").trim();
-    guestInput.value = "";
-    if (!text || guests.some((g) => g.toLowerCase() === text.toLowerCase())) return;
-    guests.push(text);
-    drawGuests();
-  };
-  guestInput.onkeydown = (e) => {
-    if (e.key === "Enter" && !composing(e)) {
-      e.preventDefault();
-      commitGuest();
-    }
-  };
-  // A comma ends the address whichever way it came into the field (typed, pasted or inserted by an input method), so it is read from the text, not from the key.
-  guestInput.oninput = (e) => {
-    if (!(e as InputEvent).isComposing && guestInput.value.endsWith(",")) commitGuest();
-  };
-  guestInput.onblur = commitGuest;
+  const guests = addressChips(
+    () => guestField,
+    () => guestInput,
+    init.guests.map((address) => ({ label: address, mailbox: address })),
+  );
+  guests.bind();
 
   let meet = init.meet;
   const meetBox = tag("div", "cal-create-meet");
@@ -650,7 +621,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   let saving = false;
   const source = edit ? "calendar-edit" : "calendar-create";
   save.onclick = async () => {
-    commitGuest();
+    guests.commit();
     const c = edit ? { account: edit.info.account, id: edit.info.calendarId } : chosen();
     if (saving || !c) return;
     const f = fields();
@@ -661,7 +632,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
       allDay: f.allDay,
       start: f.allDay ? f.startDate : rfc3339(f.startDate, f.startTime),
       end: f.allDay ? f.endDate : rfc3339(f.endDate, f.endTime),
-      guests: [...guests],
+      guests: guests.mailboxes(),
       meet,
       description: description.value,
     };
@@ -687,7 +658,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   };
 
   pop.style.setProperty("--c", color());
-  drawGuests();
+  guests.draw();
   if (edit) {
     select.replaceChildren(new Option([edit.info.calendar || edit.info.calendarId, edit.info.account].filter(Boolean).join(" ・ ")));
     save.disabled = false;
