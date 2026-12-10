@@ -235,7 +235,6 @@ pub async fn session_list(
     app: AppHandle,
     query: Option<String>,
     agent: Option<SessionAgent>,
-    pinned_only: Option<bool>,
     environment: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<SessionItem>, String> {
@@ -249,7 +248,6 @@ pub async fn session_list(
         store.list_sessions(&ListFilter {
             query,
             agent,
-            pinned_only: pinned_only.unwrap_or(false),
             environment,
             limit: limit.unwrap_or(100),
         })
@@ -271,18 +269,6 @@ pub async fn session_detail(
         }
         let store = SessionStore::open_read(&path)?;
         store.get_detail(&session_id)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn session_pin(app: AppHandle, session_id: String, pinned: bool) -> Result<bool, String> {
-    let config = crate::auth::config_dir(&app)?;
-    tokio::task::spawn_blocking(move || {
-        let _guard = write_lock().lock().unwrap();
-        let store = SessionStore::open_write(&db_path(&config))?;
-        store.set_pinned(&session_id, pinned)
     })
     .await
     .map_err(|e| e.to_string())?

@@ -140,7 +140,6 @@ pub struct SessionItem {
     pub started_at: i64,
     #[cfg_attr(test, ts(type = "number"))]
     pub ended_at: i64,
-    pub pinned: bool,
     pub truncated: bool,
     pub n_prompt: u32,
     pub n_read: u32,

@@ -699,11 +699,10 @@ export interface Commands {
   project_group_delete: { args: { name: string }; result: ProjectGroup[] };
   // A-61 (#2421–#2424): Claude Code and Antigravity session viewer and auto-save.
   session_list: {
-    args: { query?: string | null; agent?: SessionAgent | null; pinnedOnly?: boolean | null; environment?: string | null; limit?: number | null };
+    args: { query?: string | null; agent?: SessionAgent | null; environment?: string | null; limit?: number | null };
     result: SessionItem[];
   };
   session_detail: { args: { sessionId: string }; result: SessionDetail | null };
-  session_pin: { args: { sessionId: string; pinned: boolean }; result: boolean };
   session_delete: { args: { sessionId: string }; result: boolean };
   session_live_bindings: { args: undefined; result: SessionLiveBinding[] };
   session_sync_now: { args: undefined; result: null };

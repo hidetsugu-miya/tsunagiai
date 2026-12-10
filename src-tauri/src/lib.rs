@@ -503,7 +503,6 @@ pub fn run() {
             ai_usage::ai_usage_launchd_set,
             sessions::session_list,
             sessions::session_detail,
-            sessions::session_pin,
             sessions::session_delete,
             sessions::session_live_bindings,
             sessions::session_sync_now,

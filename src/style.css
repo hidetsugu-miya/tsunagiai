@@ -2582,27 +2582,22 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .orca-session-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .orca-session-card-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: calc(12.5px * var(--fs)); }
 .orca-session-badge { flex: none; padding: 1px 7px; border-radius: 999px; font-size: calc(10.5px * var(--fs)); font-weight: 600; }
-.orca-session-badge.claude, .orca-sbar-agent.claude { background: var(--smodal-claude-bg); color: var(--claude); }
-.orca-session-badge.antigravity, .orca-sbar-agent.antigravity { background: var(--smodal-agy-bg); color: var(--antigravity); }
+.orca-session-badge.claude { background: var(--smodal-claude-bg); color: var(--claude); }
+.orca-session-badge.antigravity { background: var(--smodal-agy-bg); color: var(--antigravity); }
 .orca-session-card-meta { font-size: calc(11px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-session-card-acts { display: flex; align-items: center; gap: 4px; }
 .orca-session-act { border: 1px solid var(--chip-line); background: var(--surface); color: var(--ink-soft); border-radius: 5px; padding: 2px 6px; font: inherit; font-size: calc(11px * var(--fs)); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .orca-session-act svg { width: 13px; height: 13px; }
 .orca-session-act:hover { background: var(--bar); color: var(--ink); }
-.orca-session-act.pinned { border-color: var(--agent-working); color: var(--warn); background: var(--warn-bg); }
 .orca-session-act.danger:hover { border-color: var(--danger); color: var(--danger); background: var(--del-bg); }
 
-.orca-pane-sbar { flex: none; height: 30px; background: var(--bar); border-top: 1px solid var(--line); padding: 0 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: calc(11.5px * var(--fs)); min-width: 0; }
+.orca-pane-sbar { flex: none; height: 30px; background: var(--bar); border-top: 1px solid var(--line); padding: 0 8px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: calc(11.5px * var(--fs)); min-width: 0; }
 .orca-pane[data-focused="true"] .orca-pane-sbar { background: var(--soft); border-top-color: var(--chip-line); }
-.orca-sbar-metrics { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-.orca-sbar-agent { padding: 1px 7px; border-radius: 999px; font-weight: 600; font-size: calc(11px * var(--fs)); flex: none; }
 .orca-sbar-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .orca-sbar-btn { border: 1px solid var(--chip-line); background: var(--surface); color: var(--ink-soft); border-radius: 6px; padding: 2px 7px; font: inherit; font-size: calc(11px * var(--fs)); font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .orca-sbar-btn svg { width: 13px; height: 13px; }
 .orca-sbar-btn:hover { background: var(--soft); color: var(--accent-text); }
-.orca-sbar-btn.pinned { border-color: var(--agent-working); color: var(--warn); background: var(--warn-bg); }
 
-.orca-sbar-sync { color: var(--accent-text); font-size: calc(11px * var(--fs)); }
 .orca-session-scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .orca-session-modal-box { width: min(1280px, 92vw); height: min(84vh, 760px); background: var(--surface); color: var(--ink); border: 1px solid var(--chip-line); border-radius: 12px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 40px var(--shadow-strong); }
 #orca-session-modal-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 42px; padding: 0 10px 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); }

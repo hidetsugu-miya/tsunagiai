@@ -26,7 +26,6 @@ pub struct SourceCursor {
 pub struct ListFilter {
     pub query: Option<String>,
     pub agent: Option<SessionAgent>,
-    pub pinned_only: bool,
     pub environment: Option<String>,
     pub limit: usize,
 }
@@ -524,17 +523,6 @@ impl SessionStore {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    pub fn set_pinned(&self, session_id: &str, pinned: bool) -> Result<bool, String> {
-        let n = self
-            .conn
-            .execute(
-                "UPDATE sessions SET pinned=?1 WHERE id=?2",
-                params![i64::from(pinned), session_id],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(n > 0)
-    }
-
     /// Delete one session (including its subagents, events, links, and token rows).
     pub fn delete_session(&mut self, session_id: &str) -> Result<bool, String> {
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
@@ -575,20 +563,20 @@ impl SessionStore {
         Ok(deleted > 0)
     }
 
-    /// Prune events and links of unpinned sessions older than `RETENTION_DAYS`.
-    /// Aggregate rows in `sessions` and pinned sessions are kept.
+    /// Prune events and links of every session older than `RETENTION_DAYS`.
+    /// Aggregate rows in `sessions` are kept.
     pub fn prune_expired(&mut self, now_ms: i64) -> Result<usize, String> {
         let cutoff = now_ms - RETENTION_DAYS * 86_400 * 1000;
         let tx = self.conn.transaction().map_err(|e| e.to_string())?;
         let pruned_ev = tx
             .execute(
-                "DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE pinned=0 AND ended_at > 0 AND ended_at < ?1)",
+                "DELETE FROM events WHERE session_id IN (SELECT id FROM sessions WHERE ended_at > 0 AND ended_at < ?1)",
                 [cutoff],
             )
             .map_err(|e| e.to_string())?;
         let _ = tx
             .execute(
-                "DELETE FROM links WHERE session_id IN (SELECT id FROM sessions WHERE pinned=0 AND ended_at > 0 AND ended_at < ?1)",
+                "DELETE FROM links WHERE session_id IN (SELECT id FROM sessions WHERE ended_at > 0 AND ended_at < ?1)",
                 [cutoff],
             )
             .map_err(|e| e.to_string())?;
@@ -605,7 +593,7 @@ impl SessionStore {
         };
         let mut sql = String::from(
             "SELECT s.id, s.machine, s.environment, s.agent, s.native_id, s.profile, s.cwd, s.branch, s.title,
-                    s.started_at, s.ended_at, s.pinned, s.truncated,
+                    s.started_at, s.ended_at, s.truncated,
                     s.n_prompt, s.n_read, s.n_edit, s.n_cmd, s.n_cmd_fail, s.n_external,
                     s.n_hook_reject, s.n_user_reject, s.n_links,
                     s.tok_in, s.tok_out, s.tok_cache_read, s.tok_cache_write, s.active_ms,
@@ -619,9 +607,6 @@ impl SessionStore {
         if let Some(agent) = filter.agent {
             sql.push_str(" AND s.agent = ?");
             bind_vals.push(rusqlite::types::Value::Text(agent.as_str().to_string()));
-        }
-        if filter.pinned_only {
-            sql.push_str(" AND s.pinned = 1");
         }
         if let Some(env) = &filter.environment {
             sql.push_str(" AND s.environment = ?");
@@ -641,7 +626,7 @@ impl SessionStore {
             bind_vals.push(rusqlite::types::Value::Text(pat.clone()));
             bind_vals.push(rusqlite::types::Value::Text(pat));
         }
-        sql.push_str(" ORDER BY s.pinned DESC, s.ended_at DESC LIMIT ?");
+        sql.push_str(" ORDER BY s.ended_at DESC LIMIT ?");
         bind_vals.push(rusqlite::types::Value::Integer(limit as i64));
 
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -656,7 +641,7 @@ impl SessionStore {
             .conn
             .query_row(
                 "SELECT s.id, s.machine, s.environment, s.agent, s.native_id, s.profile, s.cwd, s.branch, s.title,
-                        s.started_at, s.ended_at, s.pinned, s.truncated,
+                        s.started_at, s.ended_at, s.truncated,
                         s.n_prompt, s.n_read, s.n_edit, s.n_cmd, s.n_cmd_fail, s.n_external,
                         s.n_hook_reject, s.n_user_reject, s.n_links,
                         s.tok_in, s.tok_out, s.tok_cache_read, s.tok_cache_write, s.active_ms,
@@ -751,25 +736,24 @@ fn map_session_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionItem> {
         title: r.get(8)?,
         started_at: r.get(9)?,
         ended_at: r.get(10)?,
-        pinned: r.get::<_, i64>(11)? != 0,
-        truncated: r.get::<_, i64>(12)? != 0,
-        n_prompt: r.get::<_, i64>(13)?.max(0) as u32,
-        n_read: r.get::<_, i64>(14)?.max(0) as u32,
-        n_edit: r.get::<_, i64>(15)?.max(0) as u32,
-        n_cmd: r.get::<_, i64>(16)?.max(0) as u32,
-        n_cmd_fail: r.get::<_, i64>(17)?.max(0) as u32,
-        n_external: r.get::<_, i64>(18)?.max(0) as u32,
-        n_hook_reject: r.get::<_, i64>(19)?.max(0) as u32,
-        n_user_reject: r.get::<_, i64>(20)?.max(0) as u32,
-        n_links: r.get::<_, i64>(21)?.max(0) as u32,
-        tok_in: r.get::<_, i64>(22)?.max(0) as u64,
-        tok_out: r.get::<_, i64>(23)?.max(0) as u64,
-        tok_cache_read: r.get::<_, i64>(24)?.max(0) as u64,
-        tok_cache_write: r.get::<_, i64>(25)?.max(0) as u64,
-        active_ms: r.get::<_, i64>(26)?.max(0) as u64,
-        sub_tok_total: r.get::<_, i64>(27)?.max(0) as u64,
-        terminal: r.get(28)?,
-        last_synced_at: r.get(29)?,
+        truncated: r.get::<_, i64>(11)? != 0,
+        n_prompt: r.get::<_, i64>(12)?.max(0) as u32,
+        n_read: r.get::<_, i64>(13)?.max(0) as u32,
+        n_edit: r.get::<_, i64>(14)?.max(0) as u32,
+        n_cmd: r.get::<_, i64>(15)?.max(0) as u32,
+        n_cmd_fail: r.get::<_, i64>(16)?.max(0) as u32,
+        n_external: r.get::<_, i64>(17)?.max(0) as u32,
+        n_hook_reject: r.get::<_, i64>(18)?.max(0) as u32,
+        n_user_reject: r.get::<_, i64>(19)?.max(0) as u32,
+        n_links: r.get::<_, i64>(20)?.max(0) as u32,
+        tok_in: r.get::<_, i64>(21)?.max(0) as u64,
+        tok_out: r.get::<_, i64>(22)?.max(0) as u64,
+        tok_cache_read: r.get::<_, i64>(23)?.max(0) as u64,
+        tok_cache_write: r.get::<_, i64>(24)?.max(0) as u64,
+        active_ms: r.get::<_, i64>(25)?.max(0) as u64,
+        sub_tok_total: r.get::<_, i64>(26)?.max(0) as u64,
+        terminal: r.get(27)?,
+        last_synced_at: r.get(28)?,
     })
 }
 
@@ -882,7 +866,7 @@ mod tests {
     use crate::model::{ParsedSessionMeta, ParsedTokenDelta};
 
     #[test]
-    fn stores_dedup_tokens_pins_prunes_and_deletes() {
+    fn stores_dedup_tokens_prunes_and_deletes() {
         let db_path = std::env::temp_dir().join(format!(
             "tsunagiai-sessions-store-{}.db",
             std::process::id()
@@ -949,17 +933,19 @@ mod tests {
         assert_eq!(items[0].n_links, 1);
 
         let sid = items[0].id.clone();
-        assert!(store.set_pinned(&sid, true).unwrap());
-        // Pinned session survives retention prune.
+        // Within the retention period the events and links stay.
         store
-            .prune_expired(2_000 + (RETENTION_DAYS + 10) * 86_400 * 1000)
+            .prune_expired(2_000 + (RETENTION_DAYS - 1) * 86_400 * 1000)
             .unwrap();
         let detail = store.get_detail(&sid).unwrap().unwrap();
         assert_eq!(detail.timeline.len(), 1);
         assert_eq!(detail.commands[0].command, "git status");
 
-        // Unpin then prune clears events/links while keeping session row.
-        assert!(store.set_pinned(&sid, false).unwrap());
+        // A row of an older version of the app that still has `pinned = 1` is pruned like every other.
+        store
+            .conn
+            .execute("UPDATE sessions SET pinned=1 WHERE id=?1", [&sid])
+            .unwrap();
         store
             .prune_expired(2_000 + (RETENTION_DAYS + 10) * 86_400 * 1000)
             .unwrap();

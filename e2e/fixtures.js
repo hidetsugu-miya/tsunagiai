@@ -167,7 +167,6 @@ const answers = {
   ai_usage_all: { claudeAccounts: [], antigravity: null },
   session_list: [],
   session_detail: null,
-  session_pin: true,
   session_delete: true,
   session_live_bindings: [],
   session_sync_now: null,
