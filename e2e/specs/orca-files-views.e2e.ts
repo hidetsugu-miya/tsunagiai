@@ -513,7 +513,7 @@ describe("orca: file pane views, git and drop (A-22, A-24, A-25, A-27, A-31, A-4
     await expect(diffButton("1 列で表示")).toBeDisabled();
     await expect(diffButton("次の変更")).toBeDisabled();
     await mock("orca_file_diff", diffOfA());
-    await diffButton("読み直す").click();
+    await diffButton("再読み込み").click();
     await waitForCount(".orca-diff-rows .odf-row", 7);
     await waitForCount(CARDS, 0);
   });
@@ -521,7 +521,7 @@ describe("orca: file pane views, git and drop (A-22, A-24, A-25, A-27, A-31, A-4
   it("reads the diff again with the reload button, and selects the tab instead of opening a second one for the same file (A-24)", async () => {
     const diff = await openDiffOf();
     await waitForCount(".orca-diff-rows .odf-row", 7);
-    await diffButton("読み直す").click();
+    await diffButton("再読み込み").click();
     expect(await waitForCalls(diff, 2)).toHaveLength(2);
     await tabOf(claudeTab("example-app")).$(".orca-tab-btn").click();
     await expect($(".orca-diff")).not.toExist();
@@ -1285,7 +1285,7 @@ describe("orca: file pane views, git and drop (A-22, A-24, A-25, A-27, A-31, A-4
     await waitForCount("#orca-history-files .orca-hfile", 2);
     await pressTwice('#orca-history-files .orca-hfile[data-path="b.md"]');
     await waitForCount(".orca-diff-rows .odf-row", 7);
-    await diffButton("読み直す").click();
+    await diffButton("再読み込み").click();
     await waitForCalls("orca_commit_file_diff", 2);
     const calls = await callsOf("orca_commit_file_diff");
     expect(calls[1]).toEqual({ path: "/work/example-app", commitId: commitId(3), parentId: commitId(2), relative: "b.md", oldRelative: null, environment: null });

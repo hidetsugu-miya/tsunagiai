@@ -1,6 +1,6 @@
 // `jira_set_description` gets the Markdown and the Markdown the editor started from, and puts it back into the ADF that Jira holds, so that what Markdown cannot say stays.
 // The description and the comments are drawn through `markdownHtml`, which keeps only what a Todoist comment may keep.
-// A ticket is read when its tab is opened and by 「読み直す」, never by the clock.
+// A ticket is read when its tab is opened and by 「再読み込み」, never by the clock.
 import type { JiraCreated } from "./bindings/JiraCreated";
 import type { JiraIssue } from "./bindings/JiraIssue";
 import type { JiraIssueDetail } from "./bindings/JiraIssueDetail";
@@ -9,9 +9,10 @@ import type { JiraProject } from "./bindings/JiraProject";
 import type { JiraSprint } from "./bindings/JiraSprint";
 import { span, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
-import { EDIT_SVG, RELOAD_SVG } from "./icons.js";
+import { EDIT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
+import { orcaDocHead } from "./orca-doc-head.js";
 import { createRichEditor, type RichEditor } from "./rich-editor.js";
 import { markdownHtml } from "./todo-data.js";
 
@@ -55,6 +56,7 @@ export interface JiraTab {
   scroll: number;
   el: HTMLElement;
   head: HTMLElement;
+  path: HTMLElement;
   body: HTMLElement;
   reload: HTMLButtonElement;
 }
@@ -418,7 +420,7 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
   function draw(t: JiraTab) {
     if (t.fresh !== null) return drawNew(t, t.fresh);
     setNotice(`${noticeKey(t)}:sprints`, null);
-    t.head.replaceChildren(span("orca-edit-path", t.key), t.reload);
+    t.path.textContent = t.key;
     t.reload.disabled = t.phase === "loading" || t.writing || t.editing;
     drawFailure(t);
     if (t.phase === "failed" && t.error !== null) return t.body.replaceChildren();
@@ -453,14 +455,14 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
     const id = `jira:${++lastId}`;
     const el = tag("div", "orca-jira-tab");
     el.dataset.jiraTab = id;
-    const head = tag("div", "orca-edit-head orca-jira-tab-head");
+    const { head, path, reload } = orcaDocHead({
+      className: "orca-jira-tab-head",
+      path: "",
+      appendReload: true,
+    });
     const body = tag("div", "orca-jira-tab-body");
-    const reload = tag("button", "icon-btn");
-    reload.type = "button";
-    reload.setAttribute("aria-label", "読み直す");
-    reload.innerHTML = RELOAD_SVG;
     el.append(head, body);
-    const t: JiraTab = { id, target, project, key, fresh: null, boardId, phase: "loading", issue: null, error: null, writing: false, editing: false, base: "", describe: null, commenting: false, comment: null, commentSubmit: null, seq: 0, scroll: 0, el, head, body, reload };
+    const t: JiraTab = { id, target, project, key, fresh: null, boardId, phase: "loading", issue: null, error: null, writing: false, editing: false, base: "", describe: null, commenting: false, comment: null, commentSubmit: null, seq: 0, scroll: 0, el, head, path, body, reload };
     body.onscroll = () => {
       t.scroll = body.scrollTop;
     };
@@ -527,7 +529,7 @@ export function createJiraTabStore(options: JiraTabStoreOptions = {}) {
   }
 
   function drawNew(t: JiraTab, f: NewTicket) {
-    t.head.replaceChildren(span("orca-edit-path", jiraTitleOf(t)), t.reload);
+    t.path.textContent = jiraTitleOf(t);
     t.reload.disabled = t.phase === "loading" || t.writing;
     drawFailure(t);
     setNotice(`${noticeKey(t)}:sprints`, f.sprintNote === null ? null : { text: f.sprintNote, warn: true });

@@ -1,8 +1,9 @@
 import { tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
-import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG, RELOAD_SVG } from "./icons.js";
+import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import type { DefinitionQuery } from "./orca-definition.js";
+import { orcaDocHead } from "./orca-doc-head.js";
 import { loadCodeMirror, loadMilkdown, loadPele } from "./vendor-load.js";
 
 type Save = "idle" | "pending" | "saving" | "saved" | "changed" | "missing" | "not-utf8" | "error";
@@ -605,7 +606,6 @@ async function reread(f: EditorFile, again = false) {
 function create(id: string, target: string | null, project: string, path: string, relative: string, outside: boolean, server: string | null): EditorFile {
   const el = tag("div", "orca-edit");
   el.dataset.file = id;
-  const head = tag("div", "orca-edit-head");
   const state = tag("span", "orca-edit-state");
   state.setAttribute("role", "status");
   const sourceButton = tag("button", "icon-btn orca-edit-mode");
@@ -620,24 +620,25 @@ function create(id: string, target: string | null, project: string, path: string
   previewButton.type = "button";
   previewButton.setAttribute("aria-label", "プレビュー");
   previewButton.innerHTML = EYE_SVG;
-  const reloadButton = tag("button", "icon-btn orca-edit-mode");
-  reloadButton.type = "button";
-  reloadButton.setAttribute("aria-label", "再読み込み");
-  reloadButton.innerHTML = RELOAD_SVG;
-  reloadButton.hidden = true;
   const modes = tag("span", "orca-edit-modes");
   modes.hidden = true;
-  modes.append(sourceButton, richButton, previewButton, reloadButton);
-  const where = tag("span", "orca-edit-path", relative);
+  const before: HTMLElement[] = [];
   if (outside) {
     const lock = tag("span", "orca-edit-lock");
     lock.setAttribute("role", "img");
     lock.setAttribute("aria-label", "読み取り専用");
     lock.innerHTML = LOCK_SVG;
-    head.append(lock);
+    before.push(lock);
     state.dataset.state = "outside";
   }
-  head.append(where, state, modes);
+  const { head, path: where, reload: reloadButton } = orcaDocHead({
+    path: relative,
+    reloadClass: "orca-edit-mode",
+    before,
+    after: [state, modes],
+  });
+  reloadButton.hidden = true;
+  modes.append(sourceButton, richButton, previewButton, reloadButton);
   const link = tag("div", "orca-edit-link");
   link.hidden = true;
   const body = tag("div", "orca-edit-body");

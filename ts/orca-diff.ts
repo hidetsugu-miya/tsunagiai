@@ -3,8 +3,9 @@ import type { OrcaDiffRow } from "./bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "./bindings/OrcaFileDiff";
 import { tag } from "./dom.js";
 import { setNotice } from "./error-card.js";
-import { COLUMNS_SVG, DOWN_SVG, LINES_SVG, RELOAD_SVG, UP_SVG } from "./icons.js";
+import { COLUMNS_SVG, DOWN_SVG, LINES_SVG, UP_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { orcaDocHead } from "./orca-doc-head.js";
 import { highlightReady, loadHighlight } from "./vendor-load.js";
 
 export interface DiffCommit {
@@ -249,7 +250,6 @@ async function load(d: DiffTab) {
 function create(id: string, target: string | null, project: string, path: string, relative: string, commit: DiffCommit | null): DiffTab {
   const el = tag("div", "orca-diff");
   el.dataset.diff = id;
-  const head = tag("div", "orca-edit-head orca-diff-head");
   const count = tag("span", "orca-diff-count");
   count.setAttribute("role", "status");
   const button = (label: string, svg: string) => {
@@ -262,10 +262,16 @@ function create(id: string, target: string | null, project: string, path: string
   const previous = button("前の変更", UP_SVG);
   const next = button("次の変更", DOWN_SVG);
   const view = button("1 列で表示", LINES_SVG);
-  const reload = button("読み直す", RELOAD_SVG);
-  head.append(tag("span", "orca-edit-path", relative));
-  if (commit !== null) head.append(tag("span", "orca-diff-commit", commit.shortId));
-  head.append(count, previous, next, view, reload);
+  const after: HTMLElement[] = [];
+  if (commit !== null) after.push(tag("span", "orca-diff-commit", commit.shortId));
+  after.push(count, previous, next, view);
+  const { head, reload } = orcaDocHead({
+    className: "orca-diff-head",
+    path: relative,
+    reloadClass: "orca-diff-btn",
+    after,
+    appendReload: true,
+  });
   const rows = tag("div", "orca-diff-rows");
   rows.hidden = true;
   el.append(head, rows);
