@@ -4231,6 +4231,21 @@ describe("todo: a task in a window of its own (T-11)", () => {
     expect(await waitForCalls(loaded)).toHaveLength(1);
     expect(await callsOf(notice)).toEqual([]);
   });
+
+  it("does not tell the windows when only windows that show no Todo are open: one of the development screen and one of an event", async () => {
+    const base = { project: "orca", status: "done", label: "", environment: null, files: null } as const;
+    const terminal = { ...base, tab: "orca:term_a", title: "zsh", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } };
+    const event = { ...base, tab: "cal:a/work/ev1", project: "calendar", title: "Team sync", content: { kind: "calendarEvent", account: "a", calendarId: "work", eventId: "ev1", date: today } };
+    await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady, orca_popout_main: [terminal, event] });
+    await $("#nav-todo").click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
+    await waitForCount(ROWS, 2);
+    const notice = await mock("orca_popout_todo_read", null);
+    const loaded = await mock("todoist_load", todoData());
+    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
+    expect(await waitForCalls(loaded)).toHaveLength(1);
+    expect(await callsOf(notice)).toEqual([]);
+  });
 });
 
 describe("todo detail: the subtasks in three lines (T-1)", () => {

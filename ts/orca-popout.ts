@@ -285,9 +285,10 @@ export function movePopoutFiles(environment: string | null, project: string, pat
   }
 }
 
-// One call that sends no tab, made only when a window that can show Todo exists: a page that shows Todo reads `todoist_cached` and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
+// One call that sends no tab, made only when a window that shows Todo exists (`hasTodoPopouts`, as Rust's `reads_todo`): a page that shows Todo reads `todoist_cached` and asks Todoist nothing, so the calls to Todoist stay one a period whatever the number of windows.
+// Not "any window but a mail one": a window of the development screen or of an event shows no Todo, so the call would reach no page.
 export function noticeTodoPopouts() {
-  if ([...windows.values()].every((entry) => entry.content.kind === "mail")) return;
+  if (!hasTodoPopouts()) return;
   invoke("orca_popout_todo_read").catch(todoHost.failed);
 }
 
