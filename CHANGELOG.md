@@ -3,6 +3,12 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.0
+
+A-63: AI 設定の「Claude」タブに「Orca のアカウント」カードを足し、この Mac と保存した環境の各 PC の Orca の Claude アカウントを見て、選び、「追加」でログインの端末を開けるようにした。`tsunagiai-mcp` の `terminal_open` も `orca account add --agent claude` を受け付ける（#2522, #2523, #2524, #2525）。
+
+A-64: 開発の画面の左の一覧に「ボット」を足し、名前、役割、画像のプロンプトから、Antigravity で作ったアイコン付きの Orca のボットを作れるようにした（#2527, #2528, #2529）。
+
 ## v0.118.4
 
 U-1, U-2, A-3: 設定の「アップデート」タブを無くし、右下のバージョンを押して開くポップアップで更新できるようにした。新しい版があるときは、バージョンが「v{いまの版} → v{新しい版}」になり、赤い点が付く（#2517）。
