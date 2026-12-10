@@ -1105,7 +1105,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await $("#todo-add-open").click();
       await $("#todo-add-input").setValue("Buy milk");
       await $("#todo-add-button").click();
-      expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: null, due: isoDate(new Date()) }]);
+      expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: "p0", due: isoDate(new Date()) }]);
 
       // todoRead refreshes from todoist_cached without calling todoist_load again
       const beforeLoads = (await callsOf("todoist_load")).length;
@@ -1871,7 +1871,7 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await count('#popout-calendar-event [aria-label="編集"], #popout-calendar-event [aria-label="削除"], #popout-calendar-event [aria-label="閉じる"]')).toBe(0);
     });
 
-    it("reads the week that holds the event with no refresh, and has no button that puts the tab back", async () => {
+    it("reads the week that holds the event with no refresh when no kept week has its day, and has no button that puts the tab back", async () => {
       await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 1 });
       await later("Team sync");
       expect(await waitForCalls("calendar_week")).toEqual([{ date: isoDate(new Date()), firstDay: 1, refresh: false }]);
@@ -1894,6 +1894,21 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-name")).toHaveText("Team sync (moved)");
       await expect($("#popout-calendar-event")).toHaveText(expect.stringContaining("Room C"));
       expect(await count('#popout-calendar-event .cal-pop[data-kept="yes"]')).toBe(0);
+    });
+
+    it("reads the weeks the screen kept and never asks for the week while one holds the day of the event", async () => {
+      await openWindow(eventTab(), { calendar_cached: [weekWith()], calendar_week: rejects("must not be read"), calendar_first_day: 0 });
+      await later("Team sync");
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector<HTMLElement>("#popout-calendar-event .cal-pop")!.setAttribute("data-kept", "yes"), onceId());
+      const kept = await mock("calendar_cached", [weekWith()]);
+      await sendRead();
+      expect(await waitForCalls(kept)).toHaveLength(1);
+      await settle();
+      expect(await count('#popout-calendar-event .cal-pop[data-kept="yes"]')).toBe(1);
+      await mock("calendar_cached", [weekWith({ summary: "Team sync (moved)" })]);
+      await sendRead();
+      await later("Team sync (moved)");
+      expect(await callsOf("calendar_week")).toEqual([]);
     });
 
     it("asks for the close of its window when the week no longer has the event", async () => {
