@@ -1,7 +1,7 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
-import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
+import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, orcaTerminal, orcaWorktree, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
 type GlobalTab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "orca" | "menu" | "font" | "log";
 type AiTab = "usage" | "claude" | "antigravity";
@@ -1037,6 +1037,57 @@ describe("settings: Claude accounts of Orca (A-63)", () => {
     expect(await waitForCalls(list, 2)).toEqual([{ environment: null }, { environment: "box" }]);
     await waitForText(`${rows} .status`, "選択中");
     expect(await textsOf(`${rows} .status`)).toEqual(["選択中", "選択中"]);
+  });
+
+  it("puts 追加 on the rows of a registered or an unregistered machine, and not on 確認中 or 未接続", async () => {
+    await openWith({ formation_consents: [formationConsent("box"), formationConsent("mac-studio")] });
+    const list = await mock("orca_account_list", holds);
+    await $("#ai-usage-settings-btn").click();
+    await $("#ai-settings-tab-claude").click();
+    await waitForCalls(list, 3);
+    expect(await count(`${rows} .text-btn`)).toBe(0);
+    await release(list, view(["a1"], "a1"));
+    await release(list, view([], null, false));
+    await release(list, view([]));
+    await waitForText(`${rows} .status`, "未登録");
+    expect(await textsOf(`${rows} .text-btn`)).toEqual(["追加", "追加"]);
+    await expect($("#orca-account-add-0")).toExist();
+    await expect($("#orca-account-add-1")).not.toExist();
+    await expect($("#orca-account-add-2")).toExist();
+  });
+
+  it("opens a pop-out terminal in the first project of this Mac's Orca and sends the login command, in this order", async () => {
+    const handle = "term_login";
+    const overview = orcaOverview([], [orcaWorktree("example-app", "main")], { terminals: [orcaTerminal("example-app", "zsh", { handle })] });
+    await openWith({ orca_account_list: view([]), orca_overview: overview });
+    await $("#ai-usage-settings-btn").click();
+    await $("#ai-settings-tab-claude").click();
+    await waitForCalls("orca_account_list");
+    const [create, popout, input] = await mocks({ orca_terminal_create: holds, orca_popout_open: holds, orca_terminal_input: holds });
+    await $("#orca-account-add-0").click();
+    expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", environment: null }]);
+    expect(await callsOf(popout)).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
+    await release(create, { paneKey: null, handle });
+    expect(await waitForCalls(popout)).toMatchObject([{ tab: { tab: `orca:${handle}`, project: "proj_example-app", environment: null, content: { kind: "terminal", handle, path: "/work/example-app" } } }]);
+    expect(await callsOf(input)).toEqual([]);
+    await release(popout, "tab-1");
+    expect(await waitForCalls(input)).toEqual([{ handle, text: "orca account add --agent claude\r" }]);
+    await release(input, null);
+    expect(await count(CARD)).toBe(0);
+  });
+
+  it("shows a card and opens no terminal when the Orca of the machine lists no project", async () => {
+    await openWith({ orca_account_list: view([]) });
+    await $("#ai-usage-settings-btn").click();
+    await $("#ai-settings-tab-claude").click();
+    await waitForCalls("orca_account_list");
+    const [create, popout, input] = await mocks({ orca_terminal_create: { paneKey: null, handle: "term_login" }, orca_popout_open: "tab-1", orca_terminal_input: null });
+    await $("#orca-account-add-0").click();
+    await waitForText(CARD, "Orca の一覧にプロジェクトがありません");
+    expect(await callsOf(create)).toEqual([]);
+    expect(await callsOf(popout)).toEqual([]);
+    expect(await callsOf(input)).toEqual([]);
   });
 });
 

@@ -1883,7 +1883,8 @@ const terminalOpenHandlers = {
   openPreview: (path: string, relative: string, environment: string | null) => openCheckedPreview(path, relative, environment, true),
 };
 
-const TERMINAL_COMMAND = /^aws login --profile [A-Za-z0-9_][A-Za-z0-9_-]* --remote$/;
+const ACCOUNT_ADD_COMMAND = "orca account add --agent claude";
+const TERMINAL_COMMAND = new RegExp(`^(?:aws login --profile [A-Za-z0-9_][A-Za-z0-9_-]* --remote|${ACCOUNT_ADD_COMMAND})$`);
 const TERMINAL_PATH_MAX = 4096;
 const TERMINAL_WAIT_MS = 10_000;
 const TERMINAL_POLL_MS = 200;
@@ -1918,6 +1919,16 @@ function openTerminal(fields: Fields) {
 async function refreshPlace(environment: string | null) {
   if (streaming() && environment === null) await loadHere(true);
   else await refreshOrca(true);
+}
+
+// The login of a Claude account runs on the machine whose Orca takes it, in a terminal of the first project of that machine's list (A-63).
+export async function openAccountAddTerminal(environment: string | null) {
+  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
+  if (!listRead(environment)) await refreshPlace(environment);
+  const project = mix.projects.find((p) => placeOf(p) === environment);
+  const path = project === undefined ? null : projectPathOf(environment, project.key);
+  if (path === null) throw new Error("Orca の一覧にプロジェクトがありません");
+  await openCheckedTerminal(path, ACCOUNT_ADD_COMMAND, environment);
 }
 
 async function openCheckedTerminal(path: string, command: string, environment: string | null) {

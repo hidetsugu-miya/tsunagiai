@@ -2,6 +2,7 @@ import type { OrcaAccounts } from "./bindings/OrcaAccounts";
 import { $, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
+import { openAccountAddTerminal } from "./orca.js";
 import { itemRow } from "./settings.js";
 
 const SOURCE = "orca-accounts";
@@ -13,16 +14,25 @@ interface Target {
   view: OrcaAccounts | null;
   error: string | null;
   busy: boolean;
+  adding: boolean;
   // Only the answer of the latest read or select of this PC is used.
   ops: number;
 }
 
-const newTarget = (environment: string | null, name: string): Target => ({ environment, name, view: null, error: null, busy: false, ops: 0 });
+const newTarget = (environment: string | null, name: string): Target => ({ environment, name, view: null, error: null, busy: false, adding: false, ops: 0 });
 
 let targets: Target[] = [newTarget(null, "この Mac")];
 let readSeq = 0;
 
 const selectId = (index: number) => `orca-account-select-${index}`;
+
+function addButton(t: Target, index: number) {
+  const button = tag("button", "text-btn", "追加");
+  button.id = `orca-account-add-${index}`;
+  button.setAttribute("aria-label", `${t.name} に Claude アカウントを追加`);
+  button.onclick = () => void addAccount(t);
+  return button;
+}
 
 function accountSelect(t: Target, index: number, view: OrcaAccounts) {
   const select = tag("select", "ai-sel-in");
@@ -41,14 +51,26 @@ function row(t: Target, index: number) {
   if (t.error !== null) return itemRow({ name, meta: t.error, warn: true, status: ["off", "未接続"] });
   if (view === null) return itemRow({ name, meta: "", status: ["off", "確認中"] });
   if (!view.reachable) return itemRow({ name, meta: "", status: ["off", "未接続"] });
-  if (view.accounts.length === 0) return itemRow({ name, meta: "", status: ["warn", "未登録"] });
-  const item = itemRow({ name, meta: "", status: ["ok", "選択中"] });
+  if (view.accounts.length === 0) return itemRow({ name, meta: "", status: ["warn", "未登録"], actions: [addButton(t, index)] });
+  const item = itemRow({ name, meta: "", status: ["ok", "選択中"], actions: [addButton(t, index)] });
   item.insertBefore(accountSelect(t, index, view), item.querySelector(".status"));
   return item;
 }
 
 function draw() {
   $("orca-accounts-items").replaceChildren(...targets.map(row));
+}
+
+// The login goes on by hand in the terminal; ↻ reads the machine again afterwards.
+async function addAccount(t: Target) {
+  if (t.adding) return;
+  t.adding = true;
+  try {
+    await openAccountAddTerminal(t.environment);
+  } catch (e) {
+    showFailure(SOURCE, e);
+  }
+  t.adding = false;
 }
 
 async function chooseAccount(t: Target, account: string) {
