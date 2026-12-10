@@ -2,13 +2,13 @@
 # PreToolUse(Bash): commit/tag は公開禁止語の検査、push はさらに CI・E2E・レビューの合格記録を確かめる（CI と E2E の検査そのものは走らせない。CI は run-ci.sh、E2E は run-e2e.sh が回す。CI と E2E の記録が要るかは check-records.sh が決める）。
 # push の範囲が、各 hook・tool の自己テストの対象（guard-e2e.sh、pre-git.sh、hook-log.sh、check-guard-e2e.sh、check-pre-git.sh、check-ci.sh、check-e2e.sh、check-records.sh、release-only-diff.sh、range-check.sh、check-range-check.sh、review-pass.py、check-review-pass.py、record-review.sh、plan-release*.py、use-worktree.sh、ensure-deps.sh、post-gh.sh）に触れるときだけ、その自己テストをこの checkout の写しで走らせる。
 # 検査する checkout は hook 入力の cwd（先頭の cd DIR（区切りは && か ; か改行。その前に set -e などの set 文だけがあってもよい）と、git の -C があればその場所）の checkout で、CLAUDE_PROJECT_DIR ではない（#310）。記録の置き場所だけは --git-common-dir の main の checkout。
+# その checkout が tsunagiai 以外のリポジトリ（--git-common-dir が hook 自身と違う）なら、検査もログもせずに通す（#2536）。
 set -uo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/hook-log.sh"
 input=$(cat)
 cmd=$(jq -r '.tool_input.command // empty' <<< "$input")
 g='git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+'
 grep -q -E "${g}(commit|tag|push)|git-commit-run[[:space:]]+commit" <<< "$cmd" || exit 0
-hook_log_begin
 cwd=$(jq -r '.cwd // empty' <<< "$input")
 
 guard="$(cd "$(dirname "$0")" && pwd)/guard-public.sh"
@@ -31,6 +31,9 @@ if [[ $cmd =~ git[[:space:]]+-C[[:space:]]+([^[:space:]]+)[[:space:]]+(commit|ta
 fi
 top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
   || top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# Not gated: the public words and the records are this repository's, and another private repository holds the words by design (guard-public.sh `file` compares the same way).
+[ "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] || exit 0
+hook_log_begin
 cd "$top" || exit 0
 
 # gate <名前> <コマンド...>: 失敗したら名前と出力末尾 40 行を出して exit 2。名前と所要時間はログに残す（hook-log.sh）。
