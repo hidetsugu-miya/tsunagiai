@@ -915,26 +915,39 @@ describe("orca: the window of a tab (A-46)", () => {
   describe("a Todo feature tab (#2302)", () => {
     const feat = popoutTab("feat:todo", "", "Todo", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "todo" } });
 
-    it("draws the Todo work area without a left sidebar or right tool rail, keeps a single #todo-detail, and opens task details in the modal", async () => {
+    it("draws the Todo screen with the left project sidebar and splitter, switches views by project, keeps a single #todo-detail, and shows the modal with its more menu (#2472)", async () => {
       await openWindow(feat, { todoist_load: todoData(), todoist_comments: [] });
       await expect($("#popout-name")).toHaveText("Todo");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
       await expect($("#popout-feature")).toBeDisplayed();
       await expect($("#popout-todo")).not.toBeDisplayed();
       await expect($("#orca-rail")).not.toBeDisplayed();
-      expect(await count("#todo-nav, #todo-nav-split, #todo-side, #todo-tabs, #todo-split")).toBe(0);
+      await expect($("#todo-nav")).toBeDisplayed();
+      await expect($("#todo-nav-split")).toBeDisplayed();
+      expect(await count("#todo-side, #todo-tabs, #todo-split")).toBe(0);
       expect(await count("#todo-detail")).toBe(1);
       await expect($("#todo-search")).toBeDisplayed();
       await expect($("#todo-add")).toBeDisplayed();
       await waitForCount("#todo-list li.task", 1);
       expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
 
-      // Clicking a task row opens the task detail modal without a popout menu item.
-      await $("#todo-list li.task").click();
+      // Clicking a project in the left sidebar switches the view as on the main screen.
+      await $('#todo-projects .proj[data-view="p1"]').click();
+      await expect($("#todo-title")).toHaveText("Work");
+      await expect($('#todo-projects .proj[data-view="p1"]')).toHaveAttribute("aria-current", "true");
+      await waitForCount("#todo-list li.task", 2);
+      expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report", "Plan trip"]);
+
+      // Clicking a task row opens the task detail modal with the same ••• menu as the main screen.
+      await $('#todo-list li.task[data-id="k1"]').click();
       await expect($(".detail-modal-scrim")).toBeDisplayed();
       await expect($(".detail-modal-context")).toHaveText("Work");
       await expect($("#todo-detail")).toBeDisplayed();
-      expect(await count(".detail-modal-more")).toBe(0);
+      await expect($(".detail-modal-more")).toBeDisplayed();
+      await $(".detail-modal-more").click();
+      await expect($('.menu[role="menu"]')).toBeDisplayed();
+      expect(await menuItems()).toEqual(["別ウィンドウで開く"]);
+      await browser.keys("Escape");
       const detailName = await browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
       expect(detailName).toBe("Write report");
     });
@@ -1301,7 +1314,7 @@ describe("orca: the window of a tab (A-46)", () => {
     const feat = popoutTab("feat:calendar", "", "カレンダー", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "calendar" } });
     const fixtures = () => ({ calendar_week: weekOfToday(), calendar_choices: calendarChoices(), calendar_first_day: 0 });
 
-    it("draws the week with no left sidebar, no right tool rail and no Claude pane", async () => {
+    it("draws the week with the Claude button and no left sidebar or right tool rail", async () => {
       await openWindow(feat, fixtures());
       await expect($("#popout-name")).toHaveText("カレンダー");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
@@ -1309,10 +1322,29 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#calendar")).toBeDisplayed();
       await expect($("#orca-rail")).not.toBeDisplayed();
       expect(await count("#left-nav")).toBe(0);
-      expect(await count("#cal-bar-claude")).toBe(0);
-      expect(await count("#cal-claude")).toBe(0);
+      await expect($("#cal-bar-claude")).toBeDisplayed();
+      await expect($("#cal-bar-claude")).toHaveAttribute("aria-pressed", "false");
+      await expect($("#cal-claude")).not.toBeDisplayed();
+      await expect($("#cal-split")).not.toBeDisplayed();
       await waitForTextOf("#cal-body .cal-name", "Team sync");
       await expect($("#cal-allday .cal-chip")).toHaveText("Holiday");
+    });
+
+    it("opens and closes the Claude pane when the Claude button is pressed (#2474)", async () => {
+      await openWindow(feat, fixtures());
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
+      const close = await mock("claude_code_close", null);
+      await $("#cal-bar-claude").click();
+      const [start] = await waitForCalls("claude_code_start");
+      expect(start).toMatchObject({ id: "calendar-claude", builtinTools: false, permissionMode: "auto" });
+      await expect($("#cal-bar-claude")).toHaveAttribute("aria-pressed", "true");
+      await expect($("#cal-claude")).toBeDisplayed();
+      await expect($("#cal-split")).toBeDisplayed();
+      await $("#cal-bar-claude").click();
+      await waitForCalls(close);
+      await expect($("#cal-bar-claude")).toHaveAttribute("aria-pressed", "false");
+      await expect($("#cal-claude")).not.toBeDisplayed();
+      await expect($("#cal-split")).not.toBeDisplayed();
     });
 
     it("lists the calendars at the left of the week, and reads the next week when the arrow is pressed", async () => {
@@ -1361,7 +1393,7 @@ describe("orca: the window of a tab (A-46)", () => {
       slack_thread: slackThread([threadMessage(root, "Alice Example", "Please review the deploy notes."), threadMessage(reply, "Bob Example", "Looks fine to me.")]),
     });
 
-    it("draws the list with the side menu of the screen, and no left sidebar, no right tool rail, no button to the settings and no Claude pane", async () => {
+    it("draws the list with the side menu, hidden-channels button and Claude pane of the screen, and no left sidebar or right tool rail (#2475)", async () => {
       await openWindow(feat, fixtures());
       await expect($("#popout-name")).toHaveText("Slack");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
@@ -1369,19 +1401,20 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#slack-list")).toBeDisplayed();
       await expect($("#orca-rail")).not.toBeDisplayed();
       expect(await count("#left-nav")).toBe(0);
-      expect(await count("#slack-hidden-open")).toBe(0);
-      expect(await count("#st-claude")).toBe(0);
-      expect(await count("#reply-chat")).toBe(0);
+      await expect($("#slack-hidden-open")).toBeDisplayed();
+      expect(await count("#st-claude")).toBe(1);
+      expect(await count("#reply-chat")).toBe(1);
       await waitForCount("#slack-feed .feed-row", 2);
       await waitForCount('#slack-side .slack-side-btn[data-key^="T1/"]', 2);
     });
 
-    it("opens the thread of a pressed row in place of the list, and shows the list again with the back button", async () => {
+    it("opens the thread of a pressed row in place of the list with the Claude button, and shows the list again with the back button", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#slack-feed .feed-row", 2);
       await $$("#slack-feed .feed-open")[0].click();
       await expect($("#slack-thread")).toBeDisplayed();
       await expect($("#slack-list")).not.toBeDisplayed();
+      await expect($("#st-claude")).toBeDisplayed();
       await waitForCount("#st-msgs .st-msg", 2);
       await $("#st-back").click();
       await expect($("#slack-list")).toBeDisplayed();

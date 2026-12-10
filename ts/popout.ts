@@ -6,6 +6,7 @@
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
+import { closeCalendarClaude } from "./calendar-claude.js";
 import { closeAllDatabaseTerminals } from "./database-terminal.js";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -16,6 +17,7 @@ import { initMenu, openMenu } from "./menu.js";
 import { confirmCloseDatabase } from "./nav.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { GROUP_COLORS } from "./project-groups.js";
+import { closeThreadClaude } from "./slack-thread.js";
 import { initSplit } from "./split.js";
 import { initToast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
@@ -307,6 +309,8 @@ async function closeWindow() {
     if (!(await cleanupGroup())) return;
   }
   if (current?.content.kind === "feature" && current.content.feature === "database") closeAllDatabaseTerminals();
+  if (current?.content.kind === "feature" && current.content.feature === "calendar") closeCalendarClaude();
+  if (current?.content.kind === "feature" && current.content.feature === "slack") closeThreadClaude();
   invoke("orca_popout_close").catch(fail);
 }
 
@@ -322,6 +326,8 @@ async function restore() {
     // The terminal stops here first, so the keys not sent yet go before the screen shows it again.
     hideTerminals(OWNER);
     if (tab?.content.kind === "feature" && tab.content.feature === "database") closeAllDatabaseTerminals();
+    if (tab?.content.kind === "feature" && tab.content.feature === "calendar") closeCalendarClaude();
+    if (tab?.content.kind === "feature" && tab.content.feature === "slack") closeThreadClaude();
     invoke("orca_popout_restore").catch(fail);
     return;
   }
