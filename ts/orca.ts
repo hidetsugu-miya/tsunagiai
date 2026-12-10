@@ -14,7 +14,6 @@ import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { OrcaStreamEvent } from "./bindings/OrcaStreamEvent";
 import type { OrcaTerminal } from "./bindings/OrcaTerminal";
-import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
@@ -26,7 +25,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, COPY_PATH_SVG, DELETE_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, ROWS_SVG, TERMINAL_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, DELETE_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -35,7 +34,7 @@ import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, resto
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
-import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
+import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, projectGroupsLoaded, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
@@ -48,15 +47,14 @@ import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGr
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
-import { openTermImage } from "./orca-image.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
-import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon } from "./orca-status.js";
+import { STATUS_LABELS, statusIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
-import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { hideTerminals, initOrcaTerminal, type Placement, pruneTerminals, showTerminals, type TermSource } from "./orca-terminal.js";
+import { isWorkDocument, launchWorktree, loadRecentProjects, openTerminalLink, openTerminalPath, openWorkTabMenu, recentPickerRows, recordRecentProject, startWorkSession, workTabNode, workTabTitleBelow } from "./orca-work-tab.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
-import { closableTab } from "./tab.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { initSessions, syncSessionPolling } from "./orca-sessions.js";
@@ -241,7 +239,7 @@ interface Tab {
   gem?: boolean;
 }
 
-const isDocument = (t: Tab) => t.kind === "file" || t.kind === "diff" || t.kind === "definition";
+const isDocument = isWorkDocument;
 
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 
@@ -1216,55 +1214,16 @@ function drawFeed() {
   syncGroupEdit();
 }
 
-const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
-
-const ORCA_TAB_CLASSES = {
-  wrap: "orca-tab",
-  button: "orca-tab-btn",
-  close: "orca-tab-close",
-};
+const titleBelow = (t: Tab) => workTabTitleBelow(t);
 
 function tabNode(t: Tab, selected: boolean) {
-  const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : statusIcon(t.status, t.label);
-  const content: Node[] = [icon];
-  if (titleBelow(t)) {
-    if (t.name === undefined) content.push(tag("span", "orca-tab-proj", t.projectName));
-    else {
-      const stack = tag("span", "orca-tab-stack");
-      stack.append(tag("span", "orca-tab-name", t.name), tag("span", "orca-tab-sub", t.projectName));
-      content.push(stack);
-    }
-  } else content.push(tag("span", "orca-tab-title", t.title));
-  if (t.kind === "file") {
-    if (t.outside && t.gem) content.push(tag("span", "orca-tab-gem", "gem"));
-    if (dirtyIds().has(t.id)) {
-      const unsaved = tag("span", "orca-tab-dirty");
-      unsaved.setAttribute("role", "img");
-      unsaved.setAttribute("aria-label", "未保存");
-      content.push(unsaved);
-    }
-  }
-  const { wrap, select } = closableTab({
-    classes: ORCA_TAB_CLASSES,
-    title: t.title,
+  return workTabNode(t, {
     selected,
-    content,
+    dirty: dirtyIds().has(t.id),
+    closing: closing.has(t.id),
     onSelect: () => selectTab(t.id),
     onClose: () => void closeTab(t),
-    closeDisabled: (t.kind === "claude" && t.handle === null) || closing.has(t.id),
   });
-  wrap.dataset.tab = t.id;
-  if (titleBelow(t)) {
-    // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
-    select.title = t.title;
-    if (t.name !== undefined) wrap.dataset.named = "true";
-  }
-  if (t.kind === "definition") wrap.dataset.definition = "true";
-  if (t.kind === "file") {
-    wrap.dataset.file = "true";
-    if (t.outside) wrap.dataset.outside = "true";
-  }
-  return wrap;
 }
 
 function emptyText(tabs: Tab[], tab: Tab | undefined, hasProject = projectKey !== null) {
@@ -1905,43 +1864,10 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   draw();
 }
 
-// Outside the worktree, this machine opens via `orca_link_open`, and a saved environment opens only HTML links via `orca_remote_html_open` (local-first, then remote) and refuses the others (#1304, #1350, #1796).
-async function openTerminalLink(source: TermSource, uri: string) {
-  const { path, environment } = source;
-  let relative: string;
-  try {
-    relative = await invoke("orca_link_relative", { uri, path });
-  } catch (e) {
-    if (environment !== null) {
-      const htmlPath = fileUriToHtmlPath(uri);
-      if (htmlPath === null) throw e;
-      await invoke("orca_remote_html_open", { path: htmlPath, environment });
-      return;
-    }
-    await invoke("orca_link_open", { uri });
-    return;
-  }
-  if (/\.html?$/i.test(relative)) await invoke("orca_file_open_in_browser", { path, relative, environment });
-  else await openCheckedPreview(path, relative, environment);
-}
-
-// Outside the worktree: `orca_remote_html_open` (HTML) or `orca_link_open` (non-HTML, this machine only) (#1759, #1796).
-async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
-  if (action === "image") {
-    await openTermImage(source, target);
-    return;
-  }
-  if (target.kind === "outside") {
-    if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
-    else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
-    return;
-  }
-  if (action === "browser") {
-    await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
-    return;
-  }
-  await openCheckedPreview(source.path, target.path, source.environment, action === "preview");
-}
+const terminalOpenHandlers = {
+  openFile: (path: string, relative: string, environment: string | null) => openCheckedPreview(path, relative, environment, false),
+  openPreview: (path: string, relative: string, environment: string | null) => openCheckedPreview(path, relative, environment, true),
+};
 
 registerDraftTarget("preview-open", {
   names: ["path", "relative", "terminal", "environment"],
@@ -2553,40 +2479,8 @@ function persistSelection() {
 
 const sameProject = (a: OrcaProjectRef, key: string, environment: string | null) => a.projectKey === key && a.environment === environment;
 
-let recentProjects: OrcaProjectRef[] = [];
-let recentLoaded = false;
-
-function loadRecentProjects() {
-  if (recentLoaded) return;
-  recentLoaded = true;
-  invoke("orca_project_recent_get")
-    .then((refs) => {
-      recentProjects = refs;
-    })
-    .catch((e) => logError("orca", e));
-}
-
-function recordRecentProject(environment: string | null, projectKey: string) {
-  invoke("orca_project_recent_record", { environment, projectKey })
-    .then((refs) => {
-      recentProjects = refs;
-    })
-    .catch((e) => logError("orca", e));
-}
-
-function recentPickerRows(candidates: ProjectRow[]) {
-  const byId = new Map(candidates.map((p) => [groupKey(p.environment, p.key), p]));
-  const picked: typeof candidates = [];
-  for (const ref of recentProjects) {
-    const hit = byId.get(groupKey(ref.environment, ref.projectKey));
-    if (hit !== undefined) picked.push(hit);
-    if (picked.length >= 5) break;
-  }
-  return picked;
-}
-
 function readSavedSelection(): Promise<OrcaSelection | null> {
-  loadRecentProjects();
+  loadRecentProjects("orca");
   if (savedSelection === null) {
     savedSelection = invoke("orca_selection_get").catch((e) => {
       logError("orca", e);
@@ -3376,7 +3270,7 @@ async function launchPicked(picked: PickedProject[], anchor: Element) {
       const startKind: StartKind = kind === "claude" ? "claude" : kind === "terminal" ? "terminal" : "agent";
       const target = placeOf(worktree);
       try {
-        last = { launched: await launchIn(startKind, worktree, kind.startsWith(AGENT_KIND) ? kind.slice(AGENT_KIND.length) : undefined), kind: startKind, target };
+        last = { launched: await launchWorktree(startKind, worktree, kind.startsWith(AGENT_KIND) ? kind.slice(AGENT_KIND.length) : undefined), kind: startKind, target };
         reread(target);
       } catch (e) {
         showFailure("orca", e);
@@ -3569,18 +3463,18 @@ async function closeTab(tab: Tab): Promise<boolean> {
 }
 
 function openTabMenu(anchor: Element, tab: string, pane: string) {
-  const item = (label: string, icon: string, pick: () => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick });
-  const split = (panesOf(currentLayout()?.root ?? null).find((p) => p.id === pane)?.tabs.length ?? 0) >= 2;
   const found = activeTabs().find((t) => t.id === tab);
   const file = found === undefined ? undefined : filesOf(found.environment, found.projectKey).find((f) => f.id === tab);
-  const items: MenuItem[] = split ? [item("右に分割", COLUMNS_SVG, () => runPaneOp({ kind: "move", tab, pane, edge: "right" })), item("下に分割", ROWS_SVG, () => runPaneOp({ kind: "move", tab, pane, edge: "bottom" }))] : [];
   const entry = found === undefined ? null : popoutTab(found, found.projectKey);
-  if (entry !== null && found !== undefined) items.push(item("別ウィンドウで開く", POPOUT_SVG, () => void popOutTab(entry)));
-  if (file !== undefined && !file.outside) {
-    const [path, from] = [`${file.path.replace(/\/+$/, "")}/${file.relative}`, file.relative];
-    items.push({ ...item("パスのコピー", COPY_PATH_SVG, () => void copyText(path, "パスをコピーしました")), divider: items.length > 0 }, item("相対パスをコピー", COPY_PATH_SVG, () => void copyText(from, "相対パスをコピーしました")));
-  }
-  if (items.length > 0) openMenu(anchor, items);
+  openWorkTabMenu(anchor, {
+    root: currentLayout()?.root ?? null,
+    tab,
+    pane,
+    onSplit: runPaneOp,
+    onPopout: entry !== null && found !== undefined ? () => void popOutTab(entry) : undefined,
+    file,
+    onCopyPath: (text, done) => void copyText(text, done),
+  });
 }
 
 function popoutFilesOf(target: string | null, path: string, fallbackLabel: string): PopoutFiles | null {
@@ -4010,43 +3904,37 @@ function askScratchpad(anchor: Element, path: string, environment: string | null
   });
 }
 
-function launchIn(kind: StartKind, worktree: OrcaWorktree, agent?: string): Promise<OrcaStarted> {
-  const { path } = worktree;
-  const environment = placeOf(worktree);
-  return kind === "agent" ? invoke("orca_agent_launch", { path, agent: agent!, environment }) : invoke(kind === "claude" ? "orca_start" : "orca_terminal_create", { path, environment });
-}
-
 // Claude starts with no first prompt: the user types it in the terminal.
-async function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
-  if (busy || startWaits() || view === null) return;
-  const { path } = worktree;
-  const target = placeOf(worktree);
-  const seq = selectionSeq;
-  busy = true;
-  started = null;
-  draw();
-  try {
-    const launched = await launchIn(kind, worktree, agent);
-    if (selectionSeq === seq) {
-      try {
-        await ensureInCurrentGroup(worktree.projectKey, target, path);
-      } catch (e) {
-        showFailure("orca", e);
+function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
+  return startWorkSession(kind, worktree, agent, {
+    canStart: () => !busy && !startWaits() && view !== null,
+    seq: () => selectionSeq,
+    setBusy: (v) => {
+      busy = v;
+    },
+    clearFollow: () => {
+      started = null;
+    },
+    draw,
+    afterLaunch: async (launched, k, wt, stillSelected) => {
+      const target = placeOf(wt);
+      if (stillSelected()) {
+        try {
+          await ensureInCurrentGroup(wt.projectKey, target, wt.path);
+        } catch (e) {
+          showFailure("orca", e);
+        }
       }
-    }
-    // A selection made while the start was on its way is not left for the new tab.
-    if (selectionSeq === seq) {
-      started = { kind, paneKey: launched.paneKey, handle: launched.handle, target, until: Date.now() + START_WAIT_MS };
-      // A streamed list that held the new tab before this reply came is matched now; no event is to come for it.
-      claimStarted();
-    }
-    reread(target);
-  } catch (e) {
-    showFailure("orca", e);
-  } finally {
-    busy = false;
-    draw();
-  }
+      // A selection made while the start was on its way is not left for the new tab.
+      if (stillSelected()) {
+        started = { kind: k, paneKey: launched.paneKey, handle: launched.handle, target, until: Date.now() + START_WAIT_MS };
+        // A streamed list that held the new tab before this reply came is matched now; no event is to come for it.
+        claimStarted();
+      }
+      reread(target);
+    },
+    onError: (e) => showFailure("orca", e),
+  });
 }
 
 // A-34: the Claude tab that the language server part started in the worktree of `target` (or found again, which Rust answers when the tab of that worktree and language is still listed). The list is read at once, so a new tab appears and an old one is selected again.
@@ -4126,8 +4014,8 @@ export function initOrca() {
   });
   initOrcaTerminal(
     (e) => showFailure("orca", e),
-    (source, uri) => void openTerminalLink(source, uri).catch((e) => showFailure("orca", e)),
-    (source, target, action) => void openTerminalPath(source, target, action).catch((e) => showFailure("orca", e)),
+    (source, uri) => void openTerminalLink(source, uri, terminalOpenHandlers).catch((e) => showFailure("orca", e)),
+    (source, target, action) => void openTerminalPath(source, target, action, terminalOpenHandlers).catch((e) => showFailure("orca", e)),
   );
   initPeek(statusIcon, selectSession);
   initPopout({

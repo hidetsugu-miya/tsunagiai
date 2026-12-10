@@ -3,28 +3,24 @@ import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
 import type { OrcaRow } from "./bindings/OrcaRow";
-import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { OrcaTerminal } from "./bindings/OrcaTerminal";
 import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import type { PaneNode } from "./bindings/PaneNode";
 import type { PaneOp } from "./bindings/PaneOp";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { $, tag } from "./dom.js";
-import { logError } from "./error-card.js";
-import { CLOSE_SVG, COLUMNS_SVG, ROWS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { type MenuItem, openMenu } from "./menu.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, reloadPreview, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
-import type { ProjectRow } from "./orca-project-picker.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
-import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon } from "./orca-status.js";
+import { STATUS_LABELS } from "./orca-status.js";
 import { hideTerminals, type Placement, showTerminals } from "./orca-terminal.js";
+import { isWorkDocument, loadRecentProjects, openWorkTabMenu, recentPickerRows, recordRecentProject, startWorkSession, type WorkTabItem, workTabNode, workTabTitleBelow } from "./orca-work-tab.js";
 import { openConfirmModal } from "./pane.js";
 
 const OWNER = "orca-popout";
@@ -34,60 +30,17 @@ export interface GroupWindowHost {
   syncRightPane: () => void;
 }
 
-interface WorkTab {
-  id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition";
-  status: OrcaStatus;
-  label: string;
-  title: string;
-  handle: string | null;
+interface WorkTab extends WorkTabItem {
   ended?: boolean;
   path: string;
   where: string;
   environment: string | null;
   projectKey: string;
-  projectName: string;
-  name?: string;
-  outside?: boolean;
 }
 
-const isDocument = (t: WorkTab) => t.kind !== "claude" && t.kind !== "plain";
+const isDocument = isWorkDocument;
 const placeOf = (item: { environment?: string | null }) => item.environment ?? null;
 const worktreeLabel = (w: { repo: string; branch: string }) => `${w.repo} ・ ${w.branch}`;
-const recentKey = (environment: string | null, projectKey: string) => `${environment ?? ""}\n${projectKey}`;
-
-let recentProjects: OrcaProjectRef[] = [];
-
-function loadRecentProjects() {
-  invoke("orca_project_recent_get")
-    .then((refs) => {
-      recentProjects = refs;
-    })
-    .catch((e) => logError("orca-popout", e));
-}
-
-function recordRecentProject(environment: string | null, projectKey: string) {
-  invoke("orca_project_recent_record", { environment, projectKey })
-    .then((refs) => {
-      recentProjects = refs;
-    })
-    .catch((e) => logError("orca-popout", e));
-}
-
-function recentPickerRows(candidates: ProjectRow[]): ProjectRow[] {
-  const byId = new Map(candidates.map((p) => [recentKey(p.environment, p.key), p]));
-  const picked: ProjectRow[] = [];
-  for (const ref of recentProjects) {
-    const id = recentKey(ref.environment, ref.projectKey);
-    const hit = byId.get(id);
-    if (hit !== undefined) {
-      picked.push(hit);
-      byId.delete(id);
-    }
-    if (picked.length >= 5) break;
-  }
-  return picked;
-}
 
 let groupTab: (PopoutTab & { content: { kind: "group" } }) | null = null;
 let host: GroupWindowHost = { fail: () => {}, syncRightPane: () => {} };
@@ -239,6 +192,7 @@ function workTabs(): WorkTab[] {
         projectKey: ref.projectKey,
         projectName: pName,
         outside: f.outside,
+        gem: f.outside && f.language === "ruby",
       });
     }
 
@@ -362,13 +316,12 @@ async function closeWorkTab(t: WorkTab) {
 function openTabMenu(anchor: Element, tabId: string, pane: string) {
   if (groupTab === null) return;
   const layout = layoutOf(groupTab.environment, groupTab.project);
-  const p = panesOf(layout?.root ?? null).find((x) => x.id === pane);
-  if (p === undefined || p.tabs.length < 2) return;
-  const item = (label: string, icon: string, pick: () => unknown): MenuItem => ({ label, color: "var(--accent)", icon, current: false, pick });
-  openMenu(anchor, [
-    item("右に分割", COLUMNS_SVG, () => runPaneOp({ kind: "move", tab: tabId, pane, edge: "right" })),
-    item("下に分割", ROWS_SVG, () => runPaneOp({ kind: "move", tab: tabId, pane, edge: "bottom" })),
-  ]);
+  openWorkTabMenu(anchor, {
+    root: layout?.root ?? null,
+    tab: tabId,
+    pane,
+    onSplit: runPaneOp,
+  });
 }
 
 const waiting = () => follow?.locks === true;
@@ -441,27 +394,26 @@ function startMatch(kind: StartKind, started: { paneKey: string | null; handle: 
   };
 }
 
-async function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
-  if (groupTab === null || busy || waiting()) return;
-  const seq = selectSeq;
-  const { path } = worktree;
-  const environment = placeOf(worktree);
-  busy = true;
-  follow = null;
-  draw();
-  try {
-    const started = await (kind === "agent" ? invoke("orca_agent_launch", { path, agent: agent!, environment }) : invoke(kind === "claude" ? "orca_start" : "orca_terminal_create", { path, environment }));
-    const shown = await joinGroup(worktree);
-    if (shown && seq === selectSeq && (started.paneKey !== null || started.handle !== null)) {
-      setFollow({ until: Date.now() + START_WAIT_MS, locks: true, matches: startMatch(kind, started, worktree.projectKey, environment) });
-    }
-    await loadGroup();
-  } catch (e) {
-    host.fail(e);
-  } finally {
-    busy = false;
-    draw();
-  }
+function start(kind: StartKind, worktree: OrcaWorktree, agent?: string) {
+  return startWorkSession(kind, worktree, agent, {
+    canStart: () => groupTab !== null && !busy && !waiting(),
+    seq: () => selectSeq,
+    setBusy: (v) => {
+      busy = v;
+    },
+    clearFollow: () => {
+      follow = null;
+    },
+    draw,
+    afterLaunch: async (launched, k, wt, stillSelected) => {
+      const shown = await joinGroup(wt);
+      if (shown && stillSelected() && (launched.paneKey !== null || launched.handle !== null)) {
+        setFollow({ until: Date.now() + START_WAIT_MS, locks: true, matches: startMatch(k, launched, wt.projectKey, placeOf(wt)) });
+      }
+      await loadGroup();
+    },
+    onError: (e) => host.fail(e),
+  });
 }
 
 // A file of a project that the window cannot show is made and not opened.
@@ -488,7 +440,7 @@ const startMenuHost: StartMenuHost = {
   projectName: (key, environment) => projectNameOf({ projectKey: key, environment }),
   projects: () => [...projects].sort((a, b) => b.atMs - a.atMs).map((p) => ({ key: p.key, name: p.name, path: mainWorktreeOf({ projectKey: p.key, environment: placeOf(p) })?.path ?? null, environment: placeOf(p), group: null, label: null })),
   recent: recentPickerRows,
-  recordRecent: recordRecentProject,
+  recordRecent: (env, key) => recordRecentProject(env, key, "orca-popout"),
   worktrees: (key, environment) => (loaded ? worktrees.filter((w) => w.projectKey === key && placeOf(w) === environment) : null),
   start: (kind, worktree, agent) => void start(kind, worktree, agent),
   scratchpad: (anchor, worktree, targetKey) => askScratchpad(anchor, worktree, targetKey),
@@ -504,53 +456,17 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden || groupTab === null) return;
   failedPlaces.clear();
   readAgents(true);
-  loadRecentProjects();
+  loadRecentProjects("orca-popout", true);
 });
 
-function tabIcon(t: WorkTab) {
-  if (t.kind === "file") return t.outside ? lockIcon() : fileIcon();
-  if (t.kind === "diff") return diffIcon();
-  if (t.kind === "definition") return definitionIcon();
-  return statusIcon(t.status, t.label);
-}
-
-const titleBelow = (t: WorkTab, showProject: boolean) => showProject && !isDocument(t);
-
 function tabElement(t: WorkTab, selected: boolean, showProject: boolean, dirty: Set<string>): HTMLElement {
-  const wrap = tag("div", "orca-tab");
-  wrap.dataset.tab = t.id;
-  const btn = tag("button", "orca-tab-btn");
-  btn.type = "button";
-  btn.setAttribute("role", "tab");
-  btn.setAttribute("aria-selected", String(selected));
-  const parts: (HTMLElement | string)[] = [tabIcon(t)];
-  if (titleBelow(t, showProject)) {
-    btn.title = t.title;
-    if (t.name === undefined) parts.push(tag("span", "orca-tab-proj", t.projectName));
-    else {
-      wrap.dataset.named = "true";
-      const stack = tag("span", "orca-tab-stack");
-      stack.append(tag("span", "orca-tab-name", t.name), tag("span", "orca-tab-sub", t.projectName));
-      parts.push(stack);
-    }
-  } else parts.push(tag("span", "orca-tab-title", t.title));
-  if (dirty.has(t.id)) {
-    const dot = tag("span", "orca-tab-dirty");
-    dot.setAttribute("aria-label", "未保存");
-    parts.push(dot);
-  }
-  btn.append(...parts);
-  btn.onclick = () => selectTab(t.id);
-  wrap.append(btn);
-  if (isDocument(t) || t.handle !== null) {
-    const close = tag("button", "icon-btn orca-tab-close");
-    close.type = "button";
-    close.setAttribute("aria-label", `${t.title}を閉じる`);
-    close.innerHTML = CLOSE_SVG;
-    close.onclick = () => void closeWorkTab(t);
-    wrap.append(close);
-  }
-  return wrap;
+  return workTabNode(t, {
+    selected,
+    showProject,
+    dirty: dirty.has(t.id),
+    onSelect: () => selectTab(t.id),
+    onClose: () => void closeWorkTab(t),
+  });
 }
 
 function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): TreeModel {
@@ -570,13 +486,13 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): Tre
   const key = JSON.stringify([
     sel?.id ?? null,
     showProject,
-    mine.map((t) => [t.id, t.title, t.status, t.label, t.projectName, t.name ?? null, dirty.has(t.id)]),
+    mine.map((t) => [t.id, t.title, t.status, t.label, t.projectName, t.name ?? null, t.handle !== null, t.outside ?? false, t.gem ?? false, dirty.has(t.id)]),
   ]);
   const pane: PaneModel = {
     id: node.id,
     key,
     tabs: () => mine.map((t) => tabElement(t, t.id === sel?.id, showProject, dirty)),
-    title: sel !== undefined && titleBelow(sel, showProject) ? sel.title : "",
+    title: sel !== undefined && workTabTitleBelow(sel, showProject) ? sel.title : "",
     focused,
     empty: sel === undefined ? (loading ? "読み込み中" : "セッションがありません") : null,
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
@@ -600,9 +516,9 @@ function draw() {
         kind: "pane",
         pane: {
           id: "p1",
-          key: JSON.stringify([tabs[0]?.id ?? null, tabs.map((t) => [t.id, t.title, t.status, t.name ?? null])]),
+          key: JSON.stringify([tabs[0]?.id ?? null, groupTab.content.groupName !== null, tabs.map((t) => [t.id, t.title, t.status, t.name ?? null, t.handle !== null, t.outside ?? false, t.gem ?? false])]),
           tabs: () => tabs.map((t, i) => tabElement(t, i === 0, groupTab!.content.groupName !== null, dirtyIds())),
-          title: tabs[0] !== undefined && titleBelow(tabs[0], groupTab!.content.groupName !== null) ? tabs[0].title : "",
+          title: tabs[0] !== undefined && workTabTitleBelow(tabs[0], groupTab!.content.groupName !== null) ? tabs[0].title : "",
           focused: true,
           empty: tabs.length === 0 ? (loading ? "読み込み中" : "セッションがありません") : null,
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
@@ -710,7 +626,7 @@ export function showGroup(tab: PopoutTab & { content: { kind: "group" } }, callb
   if (changed) {
     failedPlaces.clear();
     readAgents(true);
-    loadRecentProjects();
+    loadRecentProjects("orca-popout", true);
     void loadGroup();
   }
 }
