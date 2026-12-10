@@ -40,6 +40,11 @@ fi
 
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 
+# このチェックアウトはリリースのときにしか更新しないので、node_modules が package-lock.json とずれていることがある。
+# npm ci の install script に署名の値を見せないため、値を読む前に、値を外した環境で揃える。
+env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_SIGNING_IDENTITY -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+  .agents/tools/ensure-deps.sh "$root"
+
 # 保管庫は指定しない。開発機のサービスアカウント（--vault が要る）が読めない保管庫に置いてあり、その名前をここに書かないため (#2539)。
 for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
   if [ -z "${!var:-}" ]; then
@@ -52,9 +57,6 @@ for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY T
   fi
 done
 unset value
-
-# このチェックアウトはリリースのときにしか更新しないので、node_modules が package-lock.json とずれていることがある。
-.agents/tools/ensure-deps.sh "$root"
 
 tmp=$(mktemp -d)
 keychain="$tmp/sign.keychain-db"

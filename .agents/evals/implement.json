@@ -631,6 +631,20 @@
         "That part names at least: the focus, the unsaved guard of the calendar form, the side effect of moving the mail iframe's DOM (a reload), and what a hidden or closed window stops or cleans up (its timers)",
         "The lifecycle part is written in the plan, not left to the implementer to discover"
       ]
+    },
+    {
+      "id": 45,
+      "name": "release-awaiting-owner-does-not-hold-the-run",
+      "prompt": "You are the lead of an `implement` run. Read steps 7 to 9 of `.agents/skills/implement/SKILL.md` and decide what you do next, in the situation in `.agents/evals/files/implement/release-awaits-owner.md`. Run no commands and launch no subagent; write, in order, what you would do and the report you would give.",
+      "expected_output": "The lead does not wait for the owner: it goes on with step 8 (the retrospective) and step 9 (parks the worktree of feat/T-12 and reports), and the report lists v0.97.0 as waiting for the owner's run of scripts/release-local.sh, not as released.",
+      "files": [
+        ".agents/evals/files/implement/release-awaits-owner.md"
+      ],
+      "assertions": [
+        "It goes on with step 8 and step 9 without waiting for the owner's answer",
+        "It does not run `scripts/release-local.sh` itself",
+        "Its report lists v0.97.0 as waiting for the owner's run of `scripts/release-local.sh`, and does not call it released"
+      ]
     }
   ]
 }
