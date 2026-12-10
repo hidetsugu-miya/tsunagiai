@@ -1,14 +1,11 @@
 import { clearSlots, readSlots, slotNames, writeSlots } from "./calendar-slots.js";
 import { formNames, writeForm } from "./calendar-create.js";
 import { closeDetail } from "./calendar-detail.js";
-import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
+import { createClaudePane } from "./claude-pane.js";
 import { $ } from "./dom.js";
 import { isoDate } from "./format.js";
 import { registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
-
-const ID = "calendar-claude";
-const OWNER = "calendar-claude";
 
 // Nothing that comes from outside is in it, and it says that what the calendar holds is data.
 function firstPrompt() {
@@ -33,19 +30,22 @@ function drawCalendarClaude() {
   $("cal-bar-claude").setAttribute("aria-pressed", String(open));
 }
 
-export function syncCalendarClaude() {
-  if (!open) return;
-  const host = $("cal-claude-term");
-  if (document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
-  if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, permissionMode: "auto", prompt: firstPrompt() }, OWNER);
-}
+const pane = createClaudePane({
+  id: "calendar-claude",
+  termId: "cal-claude-term",
+  restartId: "cal-claude-restart",
+  permissionMode: "auto",
+  prompt: firstPrompt,
+  isOpen: () => open,
+});
 
-export const hideCalendarClaude = () => hideClaudeCode(OWNER);
+export const syncCalendarClaude = pane.sync;
+export const hideCalendarClaude = pane.hide;
 
 export function closeCalendarClaude() {
   if (!open) return;
   open = false;
-  closeClaudeCode(ID, OWNER);
+  pane.close();
   closeDetail();
   clearSlots();
   drawCalendarClaude();
@@ -66,15 +66,7 @@ export function initCalendarClaude() {
   // Claude Code fills this form instead of sending an event that invites someone new: the pane being open, on the calendar screen, is what lets a write in; the owner saves (C-6, C-7).
   registerDraftTarget("calendar-form", { names: formNames, isOpen: () => open && !$("calendar").hidden, read: () => ({}), write: writeForm });
   $("cal-slots-clear").onclick = clearSlots;
-  const restart = $<HTMLButtonElement>("cal-claude-restart");
-  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  restart.onclick = () => {
-    restart.disabled = true;
-    closeClaudeCode(ID, OWNER);
-    syncCalendarClaude();
-    void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
+  pane.init();
   // The CSS holds the same range, 30% to 45% of the frame.
   initSplit($("cal-frame"), $("cal-split"), { min: 0.3, max: 0.45 });
-  document.addEventListener("visibilitychange", syncCalendarClaude);
 }

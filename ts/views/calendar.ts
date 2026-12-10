@@ -1,4 +1,5 @@
 import { CHEVRON_LEFT_SVG, CHEVRON_SVG, CLAUDE_SVG } from "../icons.js";
+import { claudePaneHtml } from "./claude-pane.js";
 
 const calendarSection = (attrs: string) => `    <section id="calendar"${attrs}>
       <div id="cal-bar" data-tauri-drag-region="deep">
@@ -30,14 +31,13 @@ const calendarSection = (attrs: string) => `    <section id="calendar"${attrs}>
             <div id="cal-body"></div>
           </div>
         </div>
-        <div id="cal-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="Claude の幅" aria-valuemin="30" aria-valuemax="45" aria-valuenow="30" tabindex="0" hidden><span></span></div>
-        <aside id="cal-claude" class="chat-pane" aria-label="Claude" hidden>
-          <div class="chat-head">
-            ${CLAUDE_SVG}Claude
-            <button id="cal-claude-restart" type="button" class="text-btn chat-clear">やり直す</button>
-          </div>
-          <div id="cal-claude-term"></div>
-        </aside>
+        ${claudePaneHtml({
+          id: "cal-claude",
+          restart: { id: "cal-claude-restart" },
+          term: { id: "cal-claude-term" },
+          split: { id: "cal-split", min: 30, max: 45, now: 30 },
+          hidden: true,
+        })}
       </div>
     </section>`;
 

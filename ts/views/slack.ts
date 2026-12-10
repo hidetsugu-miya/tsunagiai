@@ -1,4 +1,5 @@
 import { BACK_SVG, CLAUDE_SVG, OPEN_SVG } from "../icons.js";
+import { claudePaneHtml } from "./claude-pane.js";
 
 const slackSection = (hidden: boolean) => `    <section id="slack-screen" class="split-main"${hidden ? " hidden" : ""}>
       <aside id="slack-side" aria-label="チャンネル">
@@ -46,14 +47,14 @@ const slackSection = (hidden: boolean) => `    <section id="slack-screen" class=
               </div>
             </div>
           </div>
-          <div id="reply-split" class="split-bar" role="separator" aria-orientation="vertical" aria-label="Claude の幅" aria-valuemin="33" aria-valuemax="50" aria-valuenow="33" tabindex="0" hidden><span></span></div>
-          <aside id="reply-chat" class="chat-pane split-chat" aria-label="Claude" hidden>
-            <div class="chat-head">
-              ${CLAUDE_SVG}Claude
-              <button id="reply-restart" type="button" class="text-btn chat-clear">やり直す</button>
-            </div>
-            <div id="reply-term"></div>
-          </aside>
+          ${claudePaneHtml({
+            id: "reply-chat",
+            restart: { id: "reply-restart" },
+            term: { id: "reply-term" },
+            className: "split-chat",
+            split: { id: "reply-split", min: 33, max: 50, now: 33 },
+            hidden: true,
+          })}
         </section>
       </div>
     </section>`;

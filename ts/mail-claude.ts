@@ -1,10 +1,6 @@
 // Claude Code here has the tools of tsunagiai-mcp only, no built-in tools (M-11, A-36). It never sends: only the owner's 「送信」 does. Open, the process goes on while the pane is hidden; closing the pane or a new mail of another key ends it.
-import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
+import { createClaudePane } from "./claude-pane.js";
 import { $ } from "./dom.js";
-
-// Rust names the process by this id.
-const ID = "mail-claude";
-const OWNER = "mail-claude";
 
 // Nothing that comes from outside is in it (the fields are read through the tools), and it says that they are data.
 function firstPrompt() {
@@ -35,19 +31,25 @@ function drawMailClaude() {
   $("mail-tool-claude").setAttribute("aria-pressed", String(open));
 }
 
+const pane = createClaudePane({
+  id: "mail-claude",
+  termId: "mail-claude-term",
+  restartId: "mail-claude-restart",
+  prompt: firstPrompt,
+  isOpen: () => open,
+  shouldHide: () => key() === null,
+});
+
 // A process that ended by itself is started anew by the next show.
 export function syncMailClaude() {
-  const host = $("mail-claude-term");
   const now = key();
   if (now !== null && held !== null && held !== now) closeMailClaude();
   if (now !== null) held = now;
   drawMailClaude();
-  if (!open) return;
-  if (now === null || document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
-  if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
+  pane.sync();
 }
 
-export const hideMailClaude = () => hideClaudeCode(OWNER);
+export const hideMailClaude = pane.hide;
 
 function openMailClaude() {
   open = true;
@@ -57,7 +59,7 @@ function openMailClaude() {
 export function closeMailClaude() {
   if (!open) return;
   open = false;
-  closeClaudeCode(ID, OWNER);
+  pane.close();
   drawMailClaude();
 }
 
@@ -67,15 +69,7 @@ function toggleMailClaude() {
 }
 
 export function initMailClaude() {
-  const restart = $<HTMLButtonElement>("mail-claude-restart");
-  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  restart.onclick = () => {
-    restart.disabled = true;
-    closeClaudeCode(ID, OWNER);
-    syncMailClaude();
-    void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
+  pane.init(syncMailClaude);
   $("mail-claude-open").onclick = openMailClaude;
   $("mail-tool-claude").onclick = toggleMailClaude;
-  document.addEventListener("visibilitychange", syncMailClaude);
 }

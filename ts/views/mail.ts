@@ -1,4 +1,5 @@
 import { ARCHIVE_FLAT_SVG, BACK_SVG, CLAUDE_SVG, CLIP_SVG, DOT_SVG, EDIT_SVG, EYE_SVG, SUMMARY_SVG, TRASH_SVG } from "../icons.js";
+import { claudePaneHtml } from "./claude-pane.js";
 
 const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split-main side-off"${hidden ? " hidden" : ""}>
     <div id="mail-col">
@@ -109,17 +110,17 @@ const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split
           ${CLAUDE_SVG}
         </button>
       </div>
-      <aside id="mail-claude" class="chat-pane" aria-label="Claude" hidden>
-        <div id="mail-claude-ask">
+      ${claudePaneHtml({
+        id: "mail-claude",
+        restart: { id: "mail-claude-restart" },
+        term: { id: "mail-claude-term" },
+        hidden: true,
+        bodyHidden: true,
+        before: `<div id="mail-claude-ask">
           <p>Claude に相談しますか？</p>
           <button id="mail-claude-open" type="button" class="text-btn">相談する</button>
-        </div>
-        <div class="chat-head" hidden>
-          ${CLAUDE_SVG}Claude
-          <button id="mail-claude-restart" type="button" class="text-btn chat-clear">やり直す</button>
-        </div>
-        <div id="mail-claude-term" hidden></div>
-      </aside>
+        </div>`,
+      })}
     </div>
     </div>`;
 

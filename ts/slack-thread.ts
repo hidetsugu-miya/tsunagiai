@@ -5,7 +5,7 @@ import type { SlackThread } from "./bindings/SlackThread";
 import type { ThreadFile } from "./bindings/ThreadFile";
 import type { ThreadMessage } from "./bindings/ThreadMessage";
 import type { TimelineMessage } from "./bindings/TimelineMessage";
-import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
+import { createClaudePane } from "./claude-pane.js";
 import { $, tag } from "./dom.js";
 import { formatDetailDate } from "./format.js";
 import { FILE_SVG } from "./icons.js";
@@ -330,7 +330,7 @@ export function openSlackThread(m: TimelineMessage) {
     blockImages.clear();
     closeMenu();
     endPending = false;
-    closeClaudeCode(ID, OWNER);
+    closeThreadClaude();
     claudeOpen = false;
     drawThreadClaude();
   }
@@ -378,10 +378,6 @@ async function reply() {
   refreshSlackThread();
 }
 
-// Rust names the process by it.
-const ID = "slack-thread";
-const OWNER = "slack-thread";
-
 // The first instruction of Claude Code: that this is the work of replying in a Slack thread, and the tools it has. Nothing that comes from outside is in it (the thread and the reply are read through the tools), and it says that the thread is data.
 function firstPrompt() {
   return [
@@ -400,16 +396,17 @@ function drawThreadClaude() {
   $("st-claude").setAttribute("aria-pressed", String(claudeOpen));
 }
 
-export function syncThreadClaude() {
-  if (!claudeOpen) return;
-  const host = $("reply-term");
-  if (document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
-  if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
-}
+const claudePane = createClaudePane({
+  id: "slack-thread",
+  termId: "reply-term",
+  restartId: "reply-restart",
+  prompt: firstPrompt,
+  isOpen: () => claudeOpen,
+});
 
-export const hideThreadClaude = () => hideClaudeCode(OWNER);
-
-export const closeThreadClaude = () => closeClaudeCode(ID, OWNER);
+export const syncThreadClaude = claudePane.sync;
+export const hideThreadClaude = claudePane.hide;
+export const closeThreadClaude = claudePane.close;
 
 const refusal = (e: string): never => {
   throw new Error(e);
@@ -461,15 +458,7 @@ export function initSlackThread() {
   onReactionChange((target, ts, change, done) => {
     if (thread?.teamId === target.teamId && thread.channel === target.channel) applyReactionChange(thread.messages, ts, change, done);
   });
-  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  const restart = $<HTMLButtonElement>("reply-restart");
-  restart.onclick = () => {
-    restart.disabled = true;
-    closeClaudeCode(ID, OWNER);
-    syncThreadClaude();
-    void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
-  document.addEventListener("visibilitychange", syncThreadClaude);
+  claudePane.init();
   $("st-undo").onclick = () => {
     const d = draft();
     const last = d?.undos.pop();
