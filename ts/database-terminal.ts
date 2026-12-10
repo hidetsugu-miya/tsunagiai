@@ -5,12 +5,13 @@ import { closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } 
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { showFailure } from "./error-card.js";
-import { CLOSE_SVG, PLUS_SVG, TERMINAL_SVG } from "./icons.js";
+import { PLUS_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { heldOrca, noticeOf, readDestination, refreshOrca, streamsEnvironment, worktreeLabel } from "./orca.js";
 import { openWorktreeDialog } from "./orca-start-menu.js";
 import { hideTerminals, isShowing, type Placement, releaseTerminal, showTerminals } from "./orca-terminal.js";
 import { initSplit } from "./split.js";
+import { closableTab } from "./tab.js";
 
 const OWNER = "database-terminal";
 // Rust names the process of Claude Code by this id (A-36).
@@ -46,25 +47,15 @@ const body = () => $("database-terminal-body");
 const plus = () => $("database-terminal-plus") as HTMLButtonElement;
 const selectedTerminal = () => terminals.find((t) => t.handle === selected) ?? null;
 
-// The close button is beside the tab, not in it, so that pressing it never selects the tab.
-function makeTab(title: string, key: string, onSelect: () => void, onClose: () => void, closeOff: boolean) {
-  const wrap = tag("div", "database-terminal-tab");
-  wrap.setAttribute("role", "presentation");
-  const select = tag("button", "database-terminal-tab-btn");
-  select.type = "button";
-  select.setAttribute("role", "tab");
-  select.setAttribute("aria-selected", String(key === selected));
-  select.append(tag("span", "database-terminal-tab-title", title));
-  select.onclick = onSelect;
-  const close = tag("button", "icon-btn database-terminal-tab-close");
-  close.type = "button";
-  close.setAttribute("aria-label", "閉じる");
-  close.innerHTML = CLOSE_SVG;
-  close.disabled = closeOff;
-  close.onclick = onClose;
-  wrap.append(select, close);
-  return { wrap, select };
-}
+const TAB_CLASSES = {
+  wrap: "database-terminal-tab",
+  button: "database-terminal-tab-btn",
+  title: "database-terminal-tab-title",
+  close: "database-terminal-tab-close",
+};
+
+const makeTab = (title: string, key: string, onSelect: () => void, onClose: () => void, closeOff: boolean) =>
+  closableTab({ classes: TAB_CLASSES, title, selected: key === selected, onSelect, onClose, closeDisabled: closeOff });
 
 const tabOf = (terminal: Held) => makeTab(terminal.title, terminal.handle, () => choose(terminal.handle), () => void closeTab(terminal), closing.has(terminal.handle)).wrap;
 

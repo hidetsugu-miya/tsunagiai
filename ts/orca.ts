@@ -56,6 +56,7 @@ import { openScratchpad } from "./orca-scratchpad.js";
 import { fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, type Placement, pruneTerminals, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
+import { closableTab } from "./tab.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { initSessions, syncSessionPolling } from "./orca-sessions.js";
@@ -1217,50 +1218,52 @@ function drawFeed() {
 
 const titleBelow = (t: Tab) => !isDocument(t) && t.projectName !== "";
 
+const ORCA_TAB_CLASSES = {
+  wrap: "orca-tab",
+  button: "orca-tab-btn",
+  close: "orca-tab-close",
+};
+
 function tabNode(t: Tab, selected: boolean) {
-  const wrap = tag("div", "orca-tab");
-  wrap.dataset.tab = t.id;
-  wrap.setAttribute("role", "presentation");
-  const select = tag("button", "orca-tab-btn");
-  select.type = "button";
-  select.setAttribute("role", "tab");
-  select.setAttribute("aria-selected", String(selected));
   const icon = t.outside ? lockIcon() : t.kind === "file" ? fileIcon() : t.kind === "diff" ? diffIcon() : t.kind === "definition" ? definitionIcon() : statusIcon(t.status, t.label);
-  select.append(icon);
+  const content: Node[] = [icon];
   if (titleBelow(t)) {
-    // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
-    select.title = t.title;
-    if (t.name === undefined) select.append(tag("span", "orca-tab-proj", t.projectName));
+    if (t.name === undefined) content.push(tag("span", "orca-tab-proj", t.projectName));
     else {
-      wrap.dataset.named = "true";
       const stack = tag("span", "orca-tab-stack");
       stack.append(tag("span", "orca-tab-name", t.name), tag("span", "orca-tab-sub", t.projectName));
-      select.append(stack);
+      content.push(stack);
     }
-  } else select.append(tag("span", "orca-tab-title", t.title));
-  if (t.kind === "definition") wrap.dataset.definition = "true";
+  } else content.push(tag("span", "orca-tab-title", t.title));
   if (t.kind === "file") {
-    wrap.dataset.file = "true";
-    if (t.outside) {
-      wrap.dataset.outside = "true";
-      if (t.gem) select.append(tag("span", "orca-tab-gem", "gem"));
-    }
+    if (t.outside && t.gem) content.push(tag("span", "orca-tab-gem", "gem"));
     if (dirtyIds().has(t.id)) {
       const unsaved = tag("span", "orca-tab-dirty");
       unsaved.setAttribute("role", "img");
       unsaved.setAttribute("aria-label", "未保存");
-      select.append(unsaved);
+      content.push(unsaved);
     }
   }
-  select.onclick = () => selectTab(t.id);
-  // The close button is beside the tab, not in it, so that pressing it never selects the tab.
-  const close = tag("button", "icon-btn orca-tab-close");
-  close.type = "button";
-  close.setAttribute("aria-label", "閉じる");
-  close.innerHTML = CLOSE_SVG;
-  close.disabled = (t.kind === "claude" && t.handle === null) || closing.has(t.id);
-  close.onclick = () => void closeTab(t);
-  wrap.append(select, close);
+  const { wrap, select } = closableTab({
+    classes: ORCA_TAB_CLASSES,
+    title: t.title,
+    selected,
+    content,
+    onSelect: () => selectTab(t.id),
+    onClose: () => void closeTab(t),
+    closeDisabled: (t.kind === "claude" && t.handle === null) || closing.has(t.id),
+  });
+  wrap.dataset.tab = t.id;
+  if (titleBelow(t)) {
+    // The tab names the project only: the session's message is its tooltip and shows in the row under the strip (A-57, #2005).
+    select.title = t.title;
+    if (t.name !== undefined) wrap.dataset.named = "true";
+  }
+  if (t.kind === "definition") wrap.dataset.definition = "true";
+  if (t.kind === "file") {
+    wrap.dataset.file = "true";
+    if (t.outside) wrap.dataset.outside = "true";
+  }
   return wrap;
 }
 

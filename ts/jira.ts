@@ -2,13 +2,14 @@ import type { OrcaProject } from "./bindings/OrcaProject";
 import { $, tag } from "./dom.js";
 import { logError } from "./error-card.js";
 import { confirmCloseDraft } from "./hint.js";
-import { CLOSE_SVG, TICKET_SVG } from "./icons.js";
+import { TICKET_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { activeOrcaProject, listedProjectName, listedProjects } from "./orca.js";
 import { createJiraListController, type JiraPlace } from "./orca-jira.js";
 import { createJiraTabStore, jiraTitleOf } from "./orca-jira-tab.js";
 import { initSplit } from "./split.js";
+import { closableTab } from "./tab.js";
 import { show } from "./view.js";
 
 const THIS_MACHINE = "このマシン";
@@ -70,6 +71,13 @@ function closeTabById(id: string) {
   drawTabs();
 }
 
+const JIRA_TAB_CLASSES = {
+  wrap: "jira-tab",
+  button: "jira-tab-btn",
+  title: "jira-tab-title",
+  close: "jira-tab-close",
+};
+
 function drawTabs() {
   const strip = $("jira-tabs");
   const nodes: HTMLElement[] = [];
@@ -77,29 +85,23 @@ function drawTabs() {
     const t = store.getTab(id);
     if (!t) continue;
     const title = jiraTitleOf(t);
-    const wrap = tag("div", "jira-tab");
-    wrap.setAttribute("role", "presentation");
-    wrap.dataset.jiraTabId = id;
-    const btn = tag("button", "jira-tab-btn");
-    btn.type = "button";
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", String(id === activeTabId));
     const ic = tag("span", "jira-tab-ic");
     ic.innerHTML = TICKET_SVG;
-    btn.append(ic, tag("span", "jira-tab-title", title));
-    btn.onclick = () => {
-      activeTabId = id;
-      drawTabs();
-    };
-    const close = tag("button", "icon-btn jira-tab-close");
-    close.type = "button";
-    close.setAttribute("aria-label", `${title}を閉じる`);
-    close.innerHTML = CLOSE_SVG;
-    close.onclick = () => {
-      if (store.hasDraft(id)) confirmCloseDraft(close, () => closeTabById(id));
-      else closeTabById(id);
-    };
-    wrap.append(btn, close);
+    const { wrap } = closableTab({
+      classes: JIRA_TAB_CLASSES,
+      title,
+      selected: id === activeTabId,
+      icon: ic,
+      onSelect: () => {
+        activeTabId = id;
+        drawTabs();
+      },
+      onClose: (close) => {
+        if (store.hasDraft(id)) confirmCloseDraft(close, () => closeTabById(id));
+        else closeTabById(id);
+      },
+    });
+    wrap.dataset.jiraTabId = id;
     nodes.push(wrap);
   }
   strip.replaceChildren(...nodes);

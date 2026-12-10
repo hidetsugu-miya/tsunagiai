@@ -1,5 +1,5 @@
 import { $, tag } from "./dom.js";
-import { CALENDAR_SVG, CLOSE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "./icons.js";
+import { CALENDAR_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, POPOUT_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
@@ -7,6 +7,7 @@ import { closeGroupEdit, type FeatureTabKind, type GroupTab, isPopoutFeature, sy
 import type { FilesMode } from "./orca-files.js";
 import { onRailLayoutChange, type RailZone, railLayoutKey, renderAuxRail } from "./orca-rail.js";
 import { statusIcon } from "./orca-status.js";
+import { closableTab } from "./tab.js";
 
 const DRAG_PX = 5;
 const SPLIT_EDGE_SHARE = 0.5;
@@ -172,16 +173,20 @@ function updateTabNode(wrap: HTMLElement, t: GroupTab, paneId: GroupPaneId) {
   close.onclick = () => handlers.close(t, paneId);
 }
 
+const GROUP_TAB_CLASSES = {
+  wrap: "orca-ptab",
+  button: "orca-ptab-btn",
+  close: "orca-ptab-close",
+};
+
 function tabNode(t: GroupTab, paneId: GroupPaneId): HTMLElement {
-  const wrap = tag("div", "orca-ptab");
-  wrap.setAttribute("role", "presentation");
-  const select = tag("button", "orca-ptab-btn");
-  select.type = "button";
-  select.setAttribute("role", "tab");
-  const close = tag("button", "icon-btn orca-ptab-close");
-  close.type = "button";
-  close.innerHTML = CLOSE_SVG;
-  wrap.append(select, close);
+  const { wrap } = closableTab({
+    classes: GROUP_TAB_CLASSES,
+    title: t.name,
+    selected: t.selected,
+    onSelect: () => handlers.select(t, paneId),
+    onClose: () => handlers.close(t, paneId),
+  });
   updateTabNode(wrap, t, paneId);
   return wrap;
 }

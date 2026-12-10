@@ -10,6 +10,7 @@ import { $, onEnter, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { CHECK_SVG, CHEVRON_LEFT_SVG, CHEVRON_SVG, CLOSE_SVG, COPY_SVG, DOWNLOAD_SVG, FORMAT_SVG, MINUS_SVG, PAGE_FIRST_SVG, PAGE_LAST_SVG, PLAY_SVG, PLUS_SVG, RELOAD_SVG } from "./icons.js";
+import { closableTab } from "./tab.js";
 import { codeMirrorReady, loadCodeMirror } from "./vendor-load.js";
 
 export interface RecordsState {
@@ -204,30 +205,26 @@ function tabsNode(tabs: { id: string; label: string }[], active: string, pick: (
   return bar;
 }
 
-// The close button is beside the tab, not in it, so that pressing it never selects the tab.
+const OPEN_TAB_CLASSES = {
+  wrap: "database-open-item",
+  button: "database-open-tab",
+  title: "database-open-title",
+  close: "database-open-close",
+};
+
 function openTabsNode(state: WorkState, actions: WorkActions) {
   const item = (key: string, label: string, title: string, selected: boolean, pick: () => void, close: (() => void) | null) => {
-    const wrap = tag("div", "database-open-item");
-    wrap.setAttribute("role", "presentation");
+    const { wrap, select, close: x } = closableTab({
+      classes: OPEN_TAB_CLASSES,
+      title: label,
+      selected,
+      onSelect: pick,
+      onClose: close,
+    });
     wrap.dataset.selected = String(selected);
-    const button = tag("button", "database-open-tab");
-    button.type = "button";
-    button.dataset.key = `open-${key}`;
-    button.title = title;
-    button.setAttribute("role", "tab");
-    button.setAttribute("aria-selected", String(selected));
-    button.append(tag("span", "database-open-title", label));
-    button.onclick = pick;
-    wrap.append(button);
-    if (close !== null) {
-      const x = tag("button", "icon-btn database-open-close");
-      x.type = "button";
-      x.dataset.key = `close-${key}`;
-      x.setAttribute("aria-label", `${label} を閉じる`);
-      x.innerHTML = CLOSE_SVG;
-      x.onclick = close;
-      wrap.append(x);
-    }
+    select.dataset.key = `open-${key}`;
+    select.title = title;
+    if (x !== null) x.dataset.key = `close-${key}`;
     return wrap;
   };
   const add = tag("button", "icon-btn database-open-add");
