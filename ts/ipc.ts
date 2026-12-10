@@ -212,7 +212,7 @@ export interface Commands {
   todo_disconnect_provider: { args: { provider: TodoProvider }; result: TodoConnectionState };
   // T-9: the open tasks whose name, description or labels hold every word of `query`, in the order of the last load, with where the words hit; asks Todoist nothing. Empty for a query with no word.
   todoist_search: { args: { query: string }; result: TaskHit[] };
-  todoist_add: { args: { text: string; projectId?: string | null; today: boolean }; result: boolean | null };
+  todoist_add: { args: { text: string; projectId?: string | null; due?: string | null }; result: boolean | null };
   todoist_add_subtask: { args: { parentId: string; content: string }; result: boolean | null };
   todoist_summarize_slack: { args: { url: string }; result: Summary | null };
   todoist_add_from_slack: {

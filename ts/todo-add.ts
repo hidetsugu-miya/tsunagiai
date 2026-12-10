@@ -1,13 +1,13 @@
 import { getClaude } from "./claude.js";
 import type { Summary } from "./bindings/Summary";
 import { $, composing, isMac, tag } from "./dom.js";
-import { hostOf } from "./format.js";
+import { hostOf, isoDate } from "./format.js";
 import { CLAUDE_SVG, DATE_SVG, FOLDER_SVG, SLACK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 import { getSlackWorkspaces, loadSlackWorkspaces } from "./slack-workspaces.js";
 import { toast } from "./toast.js";
-import { inboxOf, projectName, projectOf, todoState, viewProjectId } from "./todo-data.js";
+import { dueLabel, inboxOf, projectName, projectOf, todoState, viewProjectId } from "./todo-data.js";
 import { openDueEditor, openProjectPicker } from "./todo-detail.js";
 import { type DraftHooks, openDraft } from "./todo-draft.js";
 import { todoCall } from "./todo-write.js";
@@ -43,6 +43,53 @@ function addMode() {
 }
 
 let adding = false;
+
+// The form under the list (a Todo is added there, and Slack's link is summarized there).
+let formOpen = false;
+// The chips: null is the inbox, and "" is no due date.
+let addProject: string | null = null;
+let addDue = "";
+
+export const addFormOpen = () => formOpen;
+
+// `available` is false where no add is made: the token form, a search, and the empty inbox's own button.
+export function placeAdd(available: boolean) {
+  $("todo-add").hidden = !(available && formOpen);
+  $("todo-add-open").hidden = !available || formOpen;
+  if (available && formOpen) drawAddChips();
+}
+
+function drawAddChips() {
+  // The project may have been deleted since it was picked.
+  if (addProject !== null && !projectOf(addProject)) addProject = null;
+  const project = $("todo-add-project");
+  project.replaceChildren();
+  project.insertAdjacentHTML("beforeend", FOLDER_SVG);
+  project.append(projectName(projectOf(addProject ?? inboxOf()?.id ?? "")));
+  const picked = CARD_DUE.exec(addDue);
+  drawDueChip($<HTMLButtonElement>("todo-add-due"), picked ? dueLabel({ date: picked[1], time: picked[2] ?? null }) : "日付", addDue, (text) => {
+    // Only a plain date and time is sent, so typed words are left out.
+    const due = text.trim();
+    if (due !== "" && !CARD_DUE.test(due)) return;
+    addDue = due;
+    drawAddChips();
+  });
+}
+
+export function openAddForm() {
+  formOpen = true;
+  addProject = todoState.view === "today" || todoState.view === "inbox" ? null : todoState.view;
+  addDue = todoState.view === "today" ? isoDate(new Date()) : "";
+  placeAdd(true);
+  $("todo-add-input").focus();
+}
+
+export function closeAddForm() {
+  formOpen = false;
+  $<HTMLInputElement>("todo-add-input").value = "";
+  updateAddMode();
+  placeAdd(true);
+}
 
 // The list's redraw calls updateAddMode every 10 seconds.
 let shownAddMode: { summarize: boolean; hint: string; adding: boolean } | null = null;
@@ -270,6 +317,20 @@ function addFromSlack(url: string) {
 
 export function initTodoAdd() {
   $("todo-add-input").oninput = updateAddMode;
+  $("todo-add-open").onclick = openAddForm;
+  $("todo-add-cancel").onclick = closeAddForm;
+  $("todo-add-project").onclick = () =>
+    todoState.todo &&
+    openProjectPicker($("todo-add-project"), addProject ?? inboxOf()?.id, (id) => {
+      addProject = id === inboxOf()?.id ? null : id;
+      drawAddChips();
+    });
+  $("todo-add").onkeydown = (e) => {
+    if (e.key !== "Escape" || composing(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeAddForm();
+  };
   $("todo-add").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-add-input");
@@ -278,21 +339,24 @@ export function initTodoAdd() {
     // Until Claude's state and the workspaces are known, a Slack link would go to Quick Add as plain text: wait for the next Enter.
     if (slackMessageHost(text) !== null && (getClaude() === null || getSlackWorkspaces() === null)) return;
     if (addMode().summarize) return addFromSlack(text);
-    const inToday = todoState.view === "today";
-    const projectId = inToday ? null : viewProjectId(todoState.view);
+    const projectId = addProject;
+    const due = CARD_DUE.test(addDue) ? addDue : null;
     adding = true;
     updateAddMode();
-    const added = await todoCall("todoist_add", { text, projectId, today: inToday }, input);
+    // A task Quick Add gave no date gets the chip's.
+    const added = await todoCall("todoist_add", { text, projectId, due }, input);
     adding = false;
     if (added !== null) {
       input.value = "";
-      // false: created, but the move into the project failed (it is in the inbox) or, in "今日", the due date could not be set.
+      // false: created, but the move into the project failed (it is in the inbox) or the due date could not be set.
       toast(
         added
           ? "タスクを追加しました"
-          : inToday
-            ? "タスクを追加しましたが、期限を今日にできませんでした"
-            : "タスクを追加しましたが、プロジェクトへ移せませんでした。インボックスにあります",
+          : due === null
+            ? "タスクを追加しましたが、プロジェクトへ移せませんでした。インボックスにあります"
+            : projectId === null
+              ? "タスクを追加しましたが、期限を設定できませんでした"
+              : "タスクを追加しましたが、プロジェクトへの移動か期限の設定ができませんでした",
       );
     }
     updateAddMode();

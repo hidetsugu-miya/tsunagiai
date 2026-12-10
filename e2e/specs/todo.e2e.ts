@@ -21,6 +21,13 @@ const subtaskOf = (t: Pick<Subtask, "id" | "content" | "due">, more: Partial<Sub
 
 const closeSelectedTab = () => $(".detail-modal-close").click();
 
+// The add form is under the list and starts closed; the field is typed in only after the row 「タスクを追加」 has opened it.
+async function openAdd() {
+  await browser.waitUntil(async () => (await $("#todo-add-open").isDisplayed()) || (await $("#todo-add").isDisplayed()));
+  if (await $("#todo-add-open").isDisplayed()) await $("#todo-add-open").click();
+  await expect($("#todo-add")).toBeDisplayed();
+}
+
 // Runs `run` in a window of `width`px and puts the window back. The E2E window is 1200px, where the side (50% of the screen) leaves the detail under 556px, so its side pane is under its body (T-10); a spec that needs the detail wide takes a wider window, and one that needs a narrow detail a narrower one.
 async function inWindow(width: number, run: () => Promise<void>) {
   const before = await browser.getWindowSize();
@@ -55,25 +62,113 @@ describe("todo", () => {
     await expect($("#todo-body > header")).toHaveAttribute("data-tauri-drag-region", "deep");
   });
 
-  it("has no placeholder in the add field", async () => {
+  it("draws the add as a row under the list, and opens it as a form with the name field and the chips", async () => {
     await openTodo();
-    await expect($("#todo-add-input")).not.toHaveAttribute("placeholder");
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-add-open")).toBeDisplayed();
+    await expect($("#todo-add-open")).toHaveText("タスクを追加");
+    const order = await browser.execute(() => {
+      const list = document.getElementById("todo-list")!;
+      const row = document.getElementById("todo-add-open")!;
+      return !!(list.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(order).toBe(true);
+    await $("#todo-add-open").click();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
+    await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-add-input")).toHaveAttribute("placeholder", "タスク名");
     await expect($("#todo-add-input")).toHaveAttribute("aria-label", "タスクを追加");
+    await expect($("#todo-add-project")).toHaveText("インボックス");
+    await expect($("#todo-add-due")).toHaveText("今日");
+    await expect($("#todo-add-cancel")).toHaveAttribute("aria-label", "キャンセル");
+  });
+
+  it("closes the form with × and empties the field, and opens it again with the chips of the view", async () => {
+    await openTodo();
+    await openAdd();
+    await $("#todo-add-input").setValue("Buy milk");
+    await $("#todo-add-cancel").click();
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-add-open")).toBeDisplayed();
+    await $("#todo-add-open").click();
+    await expect($("#todo-add-input")).toHaveValue("");
+  });
+
+  it("closes the form with Escape", async () => {
+    await openTodo();
+    await openAdd();
+    await $("#todo-add-input").setValue("Buy milk");
+    await browser.keys("Escape");
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-add-open")).toBeDisplayed();
+  });
+
+  it("starts the chips from the open project and sends the project and the due date of the chips", async () => {
+    await openTodo();
+    await $('#todo-projects .proj[data-view="p1"]').click();
+    await waitForCount("#todo-list li.task", 2);
+    const add = await mock("todoist_add", true);
+    await openAdd();
+    await expect($("#todo-add-project")).toHaveText("Work");
+    await expect($("#todo-add-due")).toHaveText("日付");
+    await $("#todo-add-input").setValue("Buy milk");
+    await $("#todo-add-button").click();
+    await waitForCalls(add);
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p1", due: null });
+  });
+
+  it("sends the project picked from the chip", async () => {
+    await openTodo();
+    const add = await mock("todoist_add", true);
+    await openAdd();
+    await $("#todo-add-project").click();
+    await $('//div[contains(@class,"menu")]//button[@role="menuitem"][contains(., "Home")]').click();
+    await expect($("#todo-add-project")).toHaveText("Home");
+    await $("#todo-add-input").setValue("Buy milk");
+    await $("#todo-add-button").click();
+    await waitForCalls(add);
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p4", due: today });
+  });
+
+  it("sends the date typed in the date chip", async () => {
+    await openTodo();
+    const add = await mock("todoist_add", true);
+    await openAdd();
+    await $("#todo-add-due").click();
+    await $(".due-pop .chip-input").setValue("2031-05-06 09:30");
+    await browser.keys("Enter");
+    await expect($("#todo-add-due")).toHaveText(expect.stringContaining("09:30"));
+    await $("#todo-add-input").setValue("Buy milk");
+    await $("#todo-add-button").click();
+    await waitForCalls(add);
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: "2031-05-06 09:30" });
+  });
+
+  it("keeps the form open with the field emptied after an add", async () => {
+    await openTodo();
+    await mock("todoist_add", true);
+    await openAdd();
+    await $("#todo-add-input").setValue("Buy milk");
+    await $("#todo-add-button").click();
+    await expect($("#todo-add-input")).toHaveValue("");
+    await expect($("#todo-add")).toBeDisplayed();
   });
 
   it("adds the typed text through todoist_add", async () => {
     await openTodo();
     const add = await mock("todoist_add", true);
+    await openAdd();
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, today: true });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: today });
   });
 
   async function openSummaryCard() {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", slackSummary);
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await waitForCalls(summarize);
@@ -93,6 +188,7 @@ describe("todo", () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", { ...slackSummary, projectId });
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await waitForCalls(summarize);
@@ -104,6 +200,7 @@ describe("todo", () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", slackSummary);
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await expect($("#todo-add-button")).toHaveText("要約する");
     await expect($("#todo-add-hint")).toHaveText("Slack のメッセージ（Example Team）");
@@ -165,6 +262,7 @@ describe("todo", () => {
     await openTodo();
     const long = `<b>bold</b> ${"very long ".repeat(60)}`.trim();
     await mock("todoist_summarize_slack", { ...slackSummary, targetText: long });
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -189,6 +287,7 @@ describe("todo", () => {
   it("shows only the workspace when the linked message has no text", async () => {
     await openTodo();
     await mock("todoist_summarize_slack", { ...slackSummary, targetText: "" });
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -260,6 +359,7 @@ describe("todo", () => {
   it("replaces an open task modal when a draft arrives, and closing the draft closes the modal", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", holds);
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await waitForCalls(summarize);
@@ -281,6 +381,7 @@ describe("todo", () => {
     const summarize = await mock("todoist_summarize_slack", holds);
     await mock("todoist_add_from_slack", "Reply to the vendor");
     for (const url of [slackMessageUrl, `${slackMessageUrl.slice(0, -1)}7`]) {
+      await openAdd();
       await $("#todo-add-input").setValue(url);
       await $("#todo-add-button").click();
     }
@@ -299,6 +400,7 @@ describe("todo", () => {
   it("summarizes a Slack link while an API key is in use", async () => {
     await openTodo(claudeKeyReady);
     const summarize = await mock("todoist_summarize_slack", slackSummary);
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await expect($("#todo-add-button")).toHaveText("要約する");
     await $("#todo-add-button").click();
@@ -335,6 +437,7 @@ describe("todo", () => {
     await openTodo();
     await mock("todoist_summarize_slack", { ...slackSummary, due: "2026-11-06 15:00" });
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -474,6 +577,7 @@ describe("todo", () => {
     await openTodo();
     await $('#todo-projects .proj[data-view="p1"]').click();
     await mock("todoist_summarize_slack", { ...slackSummary, due: null });
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -484,6 +588,7 @@ describe("todo", () => {
     await openTodo();
     await mock("todoist_summarize_slack", { ...slackSummary, omitted: 12 });
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -503,6 +608,7 @@ describe("todo", () => {
     await openTodo();
     await mock("todoist_summarize_slack", { ...slackSummary, targetCut: true });
     const addFromSlack = await mock("todoist_add_from_slack", "Reply to the vendor");
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -608,6 +714,7 @@ describe("todo", () => {
   it("shows a failed summary as a card, with no row above the list", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", rejects("Claude が時間内に終わりませんでした"));
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await waitForCalls(summarize);
@@ -621,6 +728,7 @@ describe("todo", () => {
   it("shows a spinner and 追加中 on the add button, with the field and the button disabled, until the add is answered", async () => {
     await openTodo();
     const add = await mock("todoist_add", holds);
+    await openAdd();
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
@@ -634,11 +742,13 @@ describe("todo", () => {
     await expect($("#todo-add-button")).toBeEnabled();
     await expect($("#todo-add-input")).toBeEnabled();
     await expect($("#todo-add-input")).toHaveValue("");
+    await expect($("#todo-add")).toBeDisplayed();
   });
 
   it("puts the add button back to 追加 and keeps the text when the add fails", async () => {
     await openTodo();
     const add = await mock("todoist_add", rejects("Todoist に接続できません"));
+    await openAdd();
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
@@ -666,6 +776,7 @@ describe("todo", () => {
 
   it("keeps the button as 追加 and hints at the Claude login while Claude is missing", async () => {
     await openTodo(claudeMissing);
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await expect($("#todo-add-hint")).toHaveText("Claude に接続していません");
     await expect($("#todo-add-button")).toHaveText("追加");
@@ -942,10 +1053,14 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await $('#todo-projects .proj[data-view="inbox"]').click();
     await expect($("#todo-title")).toHaveText("インボックス");
     await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
     await expect($("#todo-inbox-add-btn")).toBeDisplayed();
     await $("#todo-inbox-add-btn").click();
     await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-add-project")).toHaveText("インボックス");
     await expect($("#todo-inbox-add-btn")).not.toExist();
+    await $("#todo-add-cancel").click();
+    await expect($("#todo-inbox-add-btn")).toBeDisplayed();
   });
 
   it("keeps the projects and their counts when the list is drawn again", async () => {
@@ -1012,6 +1127,17 @@ describe("todo: the rows of the list in three lines", () => {
     expect(plain.desc).toBe("plain first line");
     expect(plain.underlined).toBe("none");
     await expect(rowOf("Write report").$(".desc a")).not.toExist();
+  });
+
+  it("draws the description line as inline Markdown: emphasis and code stay, the marks and a link's address do not", async () => {
+    const base = rowsData();
+    const scope = { ...task("k7", "Scope check", "p4", "today"), description: "**対応範囲**: [example](https://example.com/a) `code`" };
+    await openRows({ ...base, tasks: [...base.tasks, scope] });
+    const desc = rowOf("Scope check").$(".desc");
+    await expect(desc).toHaveText("対応範囲: example code");
+    await expect(desc.$("strong")).toHaveText("対応範囲");
+    await expect(desc.$("code")).toHaveText("code");
+    await expect(desc.$("a")).not.toExist();
   });
 
   it("opens the task when the description line is pressed, as the rest of the row does", async () => {
@@ -1737,6 +1863,7 @@ describe("todo prompt icon", () => {
   it("has no way to the prompt screen on the page of a draft", async () => {
     await openTodo();
     await mock("todoist_summarize_slack", slackSummary);
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await $("#todo-draft").waitForExist();
@@ -1750,6 +1877,7 @@ describe("todo summary failure: the way to the Slack settings", () => {
   it("opens the settings on the Slack tab from 設定を開く when the token cannot read the message", async () => {
     await openTodo();
     await mock("todoist_summarize_slack", rejects("このメッセージを読む権限がありません"));
+    await openAdd();
     await $("#todo-add-input").setValue(slackMessageUrl);
     await $("#todo-add-button").click();
     await waitForCard("このメッセージを読む権限がありません");
@@ -3661,6 +3789,19 @@ describe("todo: search (T-9)", () => {
     expect(await textsOf("#todo-list li.task .label mark")).toEqual(["Urg"]);
   });
 
+  it("marks a hit inside bold text of the description line, with the marks of the bold not drawn", async () => {
+    const data = todoData();
+    data.tasks[0] = { ...data.tasks[0], description: "**対応範囲**: report" };
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await waitForCount("#todo-list li.task", 1);
+    await searchFor("範囲", [taskHit(data.tasks[0], "Work", { description: [{ start: 4, end: 6 }] })]);
+    await waitForCount("#todo-list li.task", 1);
+    await expect($("#todo-list li.task .desc")).toHaveText("対応範囲: report");
+    expect(await textsOf("#todo-list li.task .desc strong")).toEqual(["対応範囲"]);
+    expect(await textsOf("#todo-list li.task .desc mark")).toEqual(["範囲"]);
+  });
+
   it("shows the first line of the description when no hit is in it, and a count of 0 with no row", async () => {
     const hits = await openSearch();
     const search = await searchFor("report", [{ ...hits[0], name: [], description: [], labels: [[]] }]);
@@ -3682,7 +3823,7 @@ describe("todo: search (T-9)", () => {
     await waitForCount("#todo-list li.task", 1);
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Write report"));
     await expect($("#todo-list .group")).toHaveText("今日");
-    await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-add-open")).toBeDisplayed();
     await expect($(clear)).not.toBeDisplayed();
     const calls = (await callsOf(search)).length;
     await $(input).setValue("  ");
@@ -3731,7 +3872,7 @@ describe("todo: search (T-9)", () => {
     await expect($(input)).toHaveValue("");
     await waitForCount("#todo-list li.task", 1);
     await expect($("#todo-list")).toHaveText(expect.stringContaining("Pay report fee"));
-    await expect($("#todo-add")).toBeDisplayed();
+    await expect($("#todo-add-open")).toBeDisplayed();
   });
 
   it("shows a card for a failed search and keeps the results of the last answer", async () => {
@@ -3824,7 +3965,7 @@ describe("todo: task detail modal (T-10)", () => {
           const r = document.getElementById(id)!.getBoundingClientRect();
           return { width: r.width, start: r.left - left, end: left + width - r.right };
         };
-        return { width, add: lay("todo-add"), list: lay("todo-list") };
+        return { width, add: lay("todo-add-open"), list: lay("todo-list") };
       });
     const before = await place();
     for (const part of [before.add, before.list]) {

@@ -205,6 +205,22 @@ const MARKDOWN_SANITIZE = {
 // The HTML of a description or a comment, which Todoist keeps as Markdown. breaks: a single newline is a line break, as they are written line by line.
 export const markdownHtml = (markdown: string) => DOMPurify.sanitize(marked.parse(markdown, { breaks: true }), MARKDOWN_SANITIZE);
 
+// One line of a description in a list row (T-1, T-9): inline Markdown, with the marks of a search hit. Only emphasis and code stay; a link is unwrapped to its text, because the row opens the task when it is pressed, and an image is dropped.
+// The hit ranges are UTF-16 positions in the raw line, so they go in as private-use characters before the parse, and become <mark> after the sanitizer: written as <mark> first, a hit next to `**` would stop the emphasis from closing.
+const INLINE_SANITIZE = { ALLOWED_TAGS: ["strong", "em", "del", "code"], ALLOWED_ATTR: [] };
+const HIT_OPEN = String.fromCodePoint(0xe000);
+const HIT_CLOSE = String.fromCodePoint(0xe001);
+export function inlineMarkdownHtml(line: string, hits: { start: number; end: number }[] = []) {
+  let src = "";
+  let at = 0;
+  for (const { start, end } of hits) {
+    src += line.slice(at, start) + HIT_OPEN + line.slice(start, end) + HIT_CLOSE;
+    at = end;
+  }
+  src += line.slice(at);
+  return DOMPurify.sanitize(marked.parseInline(src), INLINE_SANITIZE).replaceAll(HIT_OPEN, "<mark>").replaceAll(HIT_CLOSE, "</mark>");
+}
+
 export function addLabelLocal(id: string, name: string) {
   const t = todoState.taskById.get(id);
   if (t && !t.labels.includes(name)) t.labels = [...t.labels, name];
