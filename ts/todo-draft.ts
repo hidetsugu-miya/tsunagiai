@@ -1,5 +1,6 @@
 // Escape does not discard a draft, so it is never lost by accident.
 import type { Summary } from "./bindings/Summary";
+import { setDetailModalCloseDisabled } from "./detail-modal.js";
 import { composing, isMac, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { hostOf } from "./format.js";
@@ -7,7 +8,7 @@ import { SLACK_SVG } from "./icons.js";
 import { currentScreen } from "./nav.js";
 import { getSlackWorkspaces } from "./slack-workspaces.js";
 import { addSlackTodo, drawDueChip, type ReviewJob } from "./todo-add.js";
-import { closeTab, DRAFT_TAB_PREFIX, inboxOf, openTab, projectName, projectOf, todoState } from "./todo-data.js";
+import { closeTab, DRAFT_TAB_PREFIX, inboxOf, isDraftTab, openTab, projectName, projectOf, todoState } from "./todo-data.js";
 import { field, nameField, openProjectPicker } from "./todo-detail.js";
 import { renderTodo } from "./todo.js";
 
@@ -27,26 +28,29 @@ interface DraftEntry {
 let draftSeq = 0;
 const drafts = new Map<string, DraftEntry>();
 
-export const draftTitle = (id: string) => {
-  const entry = drafts.get(id);
-  return entry ? `案: ${entry.name.value}` : "";
-};
-
 export const draftSaving = (id: string) => drafts.get(id)?.saving() ?? false;
 
 export const discardDraft = (id: string) => drafts.get(id)?.discard();
 
-// The page leaves `#todo-pane` but keeps its DOM and typed state in memory.
+// Removes a draft silently without triggering a redraw (used when replacing it with another task or draft).
+export function dropDraft(id: string) {
+  const entry = drafts.get(id);
+  if (!entry) return;
+  drafts.delete(id);
+  entry.page.remove();
+  closeTab(id);
+}
+
 export function unmountDraft() {
   for (const d of drafts.values()) if (d.page.isConnected) d.page.remove();
 }
 
-export function mountDraft(pane: HTMLElement, id: string) {
+export function draftElement(id: string): HTMLElement | null {
   const entry = drafts.get(id);
-  if (!entry) return unmountDraft();
+  if (!entry) return null;
   for (const d of drafts.values()) if (d !== entry && d.page.isConnected) d.page.remove();
-  if (entry.page.parentElement !== pane) pane.append(entry.page);
   entry.syncProject();
+  return entry.page;
 }
 
 export function clearDrafts() {
@@ -55,13 +59,17 @@ export function clearDrafts() {
 }
 
 export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
+  // Close any open draft or task before showing the new draft.
+  for (const old of [...todoState.tabs]) {
+    if (isDraftTab(old)) {
+      if (!draftSaving(old)) dropDraft(old);
+    } else {
+      closeTab(old);
+    }
+  }
   const id = `${DRAFT_TAB_PREFIX}${++draftSeq}`;
   const name = nameField(summary.content);
   name.classList.add("draft-name");
-  name.oninput = () => {
-    const title = document.querySelector(`#todo-tabs [data-tab="${CSS.escape(id)}"] .orca-tab-title`);
-    if (title) title.textContent = `案: ${name.value}`;
-  };
   const description = tag("textarea", "draft-desc");
   description.value = [summary.description.trim(), job.url].filter(Boolean).join("\n\n");
   description.setAttribute("aria-label", "説明");
@@ -148,11 +156,6 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
   page.tabIndex = -1;
   page.append(todo);
 
-  const setTabCloseDisabled = (disabled: boolean) => {
-    const btn = document.querySelector<HTMLButtonElement>(`#todo-tabs [data-tab="${CSS.escape(id)}"] .orca-tab-close`);
-    if (btn) btn.disabled = disabled;
-  };
-
   const closeSelf = () => {
     drafts.delete(id);
     page.remove();
@@ -166,7 +169,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
     if (!name.value.trim()) return name.focus();
     saving = true;
     drop.disabled = add.disabled = true;
-    setTabCloseDisabled(true);
+    setDetailModalCloseDisabled(true);
     add.replaceChildren(tag("span", "spin"), "追加中");
     add.setAttribute("aria-label", "追加中");
     try {
@@ -177,7 +180,7 @@ export function openDraft(job: ReviewJob, summary: Summary, hooks: DraftHooks) {
       showFailure("todo-draft", `追加できませんでした: ${e}`);
       saving = false;
       drop.disabled = add.disabled = false;
-      setTabCloseDisabled(false);
+      setDetailModalCloseDisabled(false);
       add.textContent = "追加";
       showProject();
     }

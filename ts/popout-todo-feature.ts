@@ -3,9 +3,9 @@
 import { $ } from "./dom.js";
 import { CLOSE_SVG, SEARCH_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { initTodoWorkSplit, ownTodo, renderTodoSide } from "./todo.js";
+import { ownTodo, renderTodoModal, selectTodoTab } from "./todo.js";
 import { initTodoAdd } from "./todo-add.js";
-import { editingField, openTab, projectOf, pruneTabs, searching, todoState } from "./todo-data.js";
+import { editingField, projectOf, pruneTabs, searching, todoState } from "./todo-data.js";
 import { renderList } from "./todo-list.js";
 import { initTodoSearch, searchTodo } from "./todo-search.js";
 
@@ -13,7 +13,7 @@ export interface TodoFeaturePage {
   fail: (e: unknown) => void;
 }
 
-const todoFeatureHtml = `<section id="todo" class="split-main side-off">
+const todoFeatureHtml = `<section id="todo" class="split-main">
   <div id="todo-work" class="split-main">
     <div id="todo-body">
       <header>
@@ -43,13 +43,6 @@ const todoFeatureHtml = `<section id="todo" class="split-main side-off">
         <div id="todo-list"></div>
       </div>
     </div>
-    <div id="todo-split" class="split-bar" role="separator" aria-orientation="horizontal" aria-label="詳細の高さ" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" tabindex="0" hidden><span></span></div>
-    <div id="todo-side" hidden>
-      <div id="todo-tools">
-        <div id="todo-tabs" role="tablist" aria-label="開いているタスク"></div>
-      </div>
-      <div id="todo-pane"></div>
-    </div>
   </div>
 </section>`;
 
@@ -63,7 +56,7 @@ function render() {
   if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
   pruneTabs();
   renderList();
-  renderTodoSide();
+  renderTodoModal();
 }
 
 async function load(quiet: boolean, withDone: boolean, cached = false) {
@@ -108,15 +101,14 @@ function mount(shown: TodoFeaturePage) {
   detail.hidden = true;
   detail.replaceChildren();
   delete detail.dataset.task;
-  $("todo-pane").append(detail);
-  initTodoWorkSplit();
+  $("todo-work").append(detail);
   initTodoSearch();
   initTodoAdd();
   ownTodo({
     render,
     load: (quiet, withDone) => load(quiet, withDone),
     open: (id) => {
-      openTab(id);
+      selectTodoTab(id);
       render();
     },
   });

@@ -462,7 +462,7 @@ export function descLine(description: string, spans: HitSpan[]) {
 function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
   const li = tag("li", "task tall");
   li.dataset.id = t.id;
-  li.classList.toggle("tabbed", todoState.tabs.includes(t.id));
+  li.classList.toggle("selected", todoState.selected === t.id);
   li.onclick = () => {
     // A drag that starts in the name field and ends elsewhere on the row clicks the row; the edit keeps it.
     if (li.querySelector(".row-edit")) return;
