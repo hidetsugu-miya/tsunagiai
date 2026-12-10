@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.1
+
+A-64: 開発の画面の左の一覧の「ボット」の見出しを、「メール」などの見出しと同じ高さ、字の大きさ、背景にそろえ、ロボットのアイコンを付けた（#2533）。
+
 ## v0.119.0
 
 A-63: AI 設定の「Claude」タブに「Orca のアカウント」カードを足し、この Mac と保存した環境の各 PC の Orca の Claude アカウントを見て、選び、「追加」でログインの端末を開けるようにした。`tsunagiai-mcp` の `terminal_open` も `orca account add --agent claude` を受け付ける（#2522, #2523, #2524, #2525）。
