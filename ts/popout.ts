@@ -29,7 +29,7 @@ import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
-import { syncSessionPolling } from "./orca-sessions.js";
+import { renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
@@ -42,7 +42,7 @@ import { openTermImage } from "./orca-image.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
-import { orcaFilesHtml } from "./views/orca.js";
+import { orcaFilesHtml, orcaSessionModalHtml } from "./views/orca.js";
 
 const OWNER = "orca-popout";
 
@@ -145,6 +145,7 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
 
 function showBody(shown: "term" | "file" | "todo" | "mail" | "group" | "feature") {
   $("popout-term").hidden = shown !== "term";
+  if (shown !== "term") renderPaneSessionBar($("popout-sbar"), null);
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
   $("popout-mail").hidden = shown !== "mail";
@@ -165,6 +166,7 @@ function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" 
   const { handle, path, stream, ended } = tab.content;
   const source = { kind: stream ? ("stream" as const) : ("mirror" as const), handle, path, environment: tab.environment, ended };
   showTerminals([{ id: handle, source, host: $("popout-term") }], handle, OWNER);
+  renderPaneSessionBar($("popout-sbar"), handle);
 }
 
 // Outside the worktree, a saved environment opens only HTML links (`orca_remote_html_open`) and refuses the others (#1692, #1796).
@@ -346,6 +348,7 @@ async function restore() {
 
 async function init() {
   $("popout-body").insertAdjacentHTML("beforeend", orcaFilesHtml);
+  document.body.insertAdjacentHTML("beforeend", orcaSessionModalHtml);
   fillIcons();
   initToast();
   initTooltip();
