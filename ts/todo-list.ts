@@ -1,10 +1,11 @@
+import type { Due } from "./bindings/Due";
 import type { HitSpan } from "./bindings/HitSpan";
 import type { ProjectItem } from "./bindings/ProjectItem";
 import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, COMMENT_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -423,7 +424,7 @@ function taskRows(t: TaskItem, showProject: boolean, under: string[] = []): HTML
   return open ? [li, ...subs.flatMap((s) => taskRows(s, showProject, [...under, t.id]))] : [li];
 }
 
-export function metaChip(cls: string, icon: string, text: string | Node[]) {
+function metaChip(cls: string, icon: string, text: string | Node[]) {
   const chip = tag("span", cls);
   chip.innerHTML = icon;
   chip.append(...(typeof text === "string" ? [text] : text));
@@ -444,7 +445,7 @@ function marked(text: string, spans: HitSpan[] = []): Node[] {
 }
 
 // or, in a search, the first line a hit is in, so that the row shows why it was found.
-export function descLine(description: string, spans: HitSpan[]) {
+function descLine(description: string, spans: HitSpan[]) {
   let first: { text: string; spans: HitSpan[] } | undefined;
   let at = 0;
   for (const line of description.split("\n")) {
@@ -459,70 +460,128 @@ export function descLine(description: string, spans: HitSpan[]) {
   return first;
 }
 
-function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
-  const li = tag("li", "task tall");
-  li.dataset.id = t.id;
-  li.classList.toggle("selected", todoState.selected === t.id);
-  li.onclick = () => {
-    // A drag that starts in the name field and ends elsewhere on the row clicks the row; the edit keeps it.
-    if (li.querySelector(".row-edit")) return;
-    openTodoTab(t.id);
+export interface TodoRowSpec {
+  id: string;
+  content: string;
+  description: string;
+  due: Due | null;
+  overdue: boolean;
+  labels: string[];
+  subDone: number;
+  subTotal: number;
+  commentCount?: number;
+  done?: boolean;
+  selected?: boolean;
+  priorityColor: string;
+  descClass?: string;
+  hit?: TaskHit;
+  parentName?: string;
+  projectId?: string;
+  task?: TaskItem;
+  unparent?: boolean;
+  onOpen?: () => void;
+  beforeActions?: (name: HTMLElement) => HTMLElement[];
+  afterActions?: HTMLElement[];
+}
+
+export function todoRow(spec: TodoRowSpec) {
+  const done = !!spec.done;
+  const li = tag("li", `task tall${done ? " done" : ""}`);
+  if (spec.selected) li.classList.add("selected");
+  if (spec.task) li.dataset.id = spec.id;
+  const box = checkBox(spec.priorityColor, done, done ? "未完了に戻す" : "完了にする");
+  if (spec.onOpen) {
+    li.onclick = spec.onOpen;
+    // The row opens the task on click; the checkbox must not.
+    box.onclick = (e) => e.stopPropagation();
+  }
+  box.onchange = () => {
+    li.classList.toggle("done", box.checked);
+    setTaskDone(spec.id, box.checked, box);
   };
+  const line = tag("div", "t");
+  const name = tag("span", "tname");
+  name.append(...marked(spec.content, spec.hit?.name));
+  line.append(name);
+  const body = tag("div", "body");
+  body.append(line);
+  li.append(box, body);
+  if (!done) {
+    // Underlined when it is an address, though it is not a link: the row opens the task.
+    const first = descLine(spec.description, spec.hit?.description ?? []);
+    if (first) {
+      const desc = tag("div", `${spec.descClass ?? "desc"}${/^https?:\/\//.test(first.text) ? " url" : ""}`);
+      desc.append(...marked(first.text, first.spans));
+      li.append(desc);
+    }
+    const chips = tag("span", "chips");
+    if (spec.due) chips.append(metaChip(`due${spec.overdue ? " over" : ""}`, DATE_SVG, dueLabel(spec.due)));
+    if (spec.commentCount) chips.append(metaChip("comments", COMMENT_SVG, String(spec.commentCount)));
+    for (const [i, label] of spec.labels.entries()) chips.append(metaChip("label", TAG_SVG, marked(label, spec.hit?.labels[i])));
+    if (spec.subTotal) chips.append(metaChip("subcount", SUB_SVG, `${spec.subDone}/${spec.subTotal}`));
+    if (spec.parentName) chips.append(tag("span", "parent", spec.parentName));
+    if (chips.childElementCount || spec.projectId !== undefined) {
+      const meta = tag("div", "meta");
+      meta.append(chips);
+      if (spec.projectId !== undefined) {
+        const p = projectOf(spec.projectId);
+        const tagEl = tag("div", "ptag");
+        const dot = tag("span", "pdot");
+        dot.style.background = p?.color as string;
+        tagEl.append(dot, tag("span", "pname", projectName(p)));
+        meta.append(tagEl);
+      }
+      li.append(meta);
+    }
+    if (spec.task) {
+      const task = spec.task;
+      const actions = tag("div", "row-actions");
+      if (spec.beforeActions) actions.append(...spec.beforeActions(name));
+      actions.append(rowButton("project-row", "プロジェクトを移動", FOLDER_SVG, (button) => openProjectMenu(button, task)));
+      // A subtask stands alone in its own project, at the end of the top-level tasks.
+      if (spec.unparent) actions.append(rowButton("unparent-row", "親タスクから外す", OUTDENT_SVG, () => moveTask(task.id, task.projectId)));
+      if (spec.afterActions) actions.append(...spec.afterActions);
+      li.append(actions);
+    }
+  }
+  return li;
+}
+
+function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
+  const li = todoRow({
+    id: t.id,
+    content: t.content,
+    description: t.description,
+    due: t.due,
+    overdue: t.bucket === "overdue",
+    labels: t.labels,
+    subDone: t.subDone,
+    subTotal: t.subTotal,
+    selected: todoState.selected === t.id,
+    priorityColor: PRIORITY_COLORS[t.priority],
+    hit,
+    parentName: showProject ? t.parent?.content : undefined,
+    projectId: showProject ? t.projectId : undefined,
+    task: t,
+    unparent: !!t.parent,
+    onOpen: () => {
+      // A drag that starts in the name field and ends elsewhere on the row clicks the row; the edit keeps it.
+      if (li.querySelector(".row-edit")) return;
+      openTodoTab(t.id);
+    },
+    beforeActions: (name) => [
+      rowButton("edit-row", "名前を変更", EDIT_SVG, () => editRowName(name, t)),
+      rowButton("due-row", "期限を変更", DATE_SVG, (button) => openDuePop(button, t)),
+    ],
+    afterActions: [rowButton("open-row", "Todoist で開く", OPEN_SVG, () => invoke("todoist_open", { id: t.id }).catch((e) => showFailure("todo-list", e)))],
+  });
   // The whole row is a drag handle too (T-2), with no preventDefault so a press that moves less than 4px still opens the task.
   li.onpointerdown = (e) => {
     if (e.button !== 0) return;
     if ((e.target as Element | null)?.closest(".check, .row-actions, .row-edit, .toggle, .grip")) return;
     startTaskDrag(e, li, li, t);
   };
-  const box = checkBox(PRIORITY_COLORS[t.priority], false, "完了にする");
-  // The row opens the task on click; the checkbox must not.
-  box.onclick = (e) => e.stopPropagation();
-  box.onchange = () => {
-    li.classList.add("done");
-    setTaskDone(t.id, true, box);
-  };
-  const line = tag("div", "t");
-  const name = tag("span", "tname");
-  name.append(...marked(t.content, hit?.name));
-  line.append(name);
-  const body = tag("div", "body");
-  body.append(line);
-  li.append(box, body, gripOf(li, t));
-  // Underlined when it is an address, though it is not a link: the row opens the task.
-  const first = descLine(t.description, hit?.description ?? []);
-  if (first) {
-    const desc = tag("div", `desc${/^https?:\/\//.test(first.text) ? " url" : ""}`);
-    desc.append(...marked(first.text, first.spans));
-    li.append(desc);
-  }
-  const chips = tag("span", "chips");
-  if (t.due) chips.append(metaChip(`due${t.bucket === "overdue" ? " over" : ""}`, DATE_SVG, dueLabel(t.due)));
-  for (const [i, label] of t.labels.entries()) chips.append(metaChip("label", TAG_SVG, marked(label, hit?.labels[i])));
-  if (t.subTotal) chips.append(metaChip("subcount", SUB_SVG, `${t.subDone}/${t.subTotal}`));
-  if (t.parent && showProject) chips.append(tag("span", "parent", t.parent.content));
-  if (chips.childElementCount || showProject) {
-    const meta = tag("div", "meta");
-    meta.append(chips);
-    if (showProject) {
-      const p = projectOf(t.projectId);
-      const tagEl = tag("div", "ptag");
-      const dot = tag("span", "pdot");
-      dot.style.background = p?.color as string;
-      tagEl.append(dot, tag("span", "pname", projectName(p)));
-      meta.append(tagEl);
-    }
-    li.append(meta);
-  }
-  const actions = tag("div", "row-actions");
-  actions.append(
-    rowButton("edit-row", "名前を変更", EDIT_SVG, () => editRowName(name, t)),
-    rowButton("due-row", "期限を変更", DATE_SVG, (button) => openDuePop(button, t)),
-    rowButton("project-row", "プロジェクトを移動", FOLDER_SVG, (button) => openProjectMenu(button, t)),
-  );
-  // A subtask stands alone in its own project, at the end of the top-level tasks.
-  if (t.parent) actions.append(rowButton("unparent-row", "親タスクから外す", OUTDENT_SVG, () => moveTask(t.id, t.projectId)));
-  actions.append(rowButton("open-row", "Todoist で開く", OPEN_SVG, () => invoke("todoist_open", { id: t.id }).catch((e) => showFailure("todo-list", e))));
-  li.append(actions);
+  li.append(gripOf(li, t));
   return li;
 }
 
