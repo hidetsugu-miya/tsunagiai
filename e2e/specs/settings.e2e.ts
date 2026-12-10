@@ -1031,7 +1031,8 @@ describe("settings: Claude accounts of Orca (A-63)", () => {
     await $("#ai-usage-settings-btn").click();
     await $("#ai-settings-tab-claude").click();
     await waitForCalls("orca_account_list", 2);
-    await expect($(`${rows} .status.warn`)).toHaveText("未登録");
+    await waitForCount(`${rows} .status.warn`, 2);
+    expect(await textsOf(`${rows} .status.warn`)).toEqual(["未登録", "未登録"]);
     const list = await mock("orca_account_list", view(["a1"], "a1"));
     await $("#orca-accounts-reload").click();
     expect(await waitForCalls(list, 2)).toEqual([{ environment: null }, { environment: "box" }]);
