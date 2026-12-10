@@ -367,7 +367,6 @@ async function fetchWeek(date: string, first: number, refresh: boolean) {
   refresh ||= calRefresh;
   calRefresh = false;
   const week = await invoke("calendar_week", { date, firstDay: first, refresh });
-  noticeCalendarPopouts();
   if (epoch === calEpoch) {
     calCache.delete(week.weekStart);
     calCache.set(week.weekStart, week);
@@ -418,6 +417,8 @@ export async function loadCalendar(refresh = false, follow = false, ahead = true
     const week = await fetchWeek(calDate, first, refresh);
     if (seq === calSeq) {
       if (JSON.stringify(week) !== JSON.stringify(calShown)) renderWeek(week);
+      // Only the week on the screen: a week read ahead is not what the windows of an event wait for.
+      noticeCalendarPopouts();
       if (ahead) prefetchAround(key, first);
     }
   } catch (e) {

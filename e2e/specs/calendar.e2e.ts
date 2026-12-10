@@ -1,7 +1,7 @@
 import type { DirectoryPeople } from "../../ts/bindings/DirectoryPeople";
 import type { PersonWeek } from "../../ts/bindings/PersonWeek";
 import type { Week } from "../../ts/bindings/Week";
-import { account, boot, calendarChoices, callsOf, copiedTexts, count, holds, inbox, isoDate, meetUrl, mock, mocks, ownedCalendars, rejects, release, rfc, setClock, stubClipboard, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, weekOfToday, CARD, CARDS, WARN_CARDS } from "../support";
+import { account, boot, calendarChoices, callsOf, copiedTexts, count, holds, inbox, isoDate, meetUrl, mock, mocks, ownedCalendars, rejects, release, rfc, setClock, settle, stubClipboard, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, weekOfToday, CARD, CARDS, WARN_CARDS } from "../support";
 
 const eventButton = (title: string) => $(`//button[contains(@class, "cal-event") or contains(@class, "cal-chip")][contains(., "${title}")]`);
 
@@ -1403,5 +1403,18 @@ describe("calendar: open an event in a window (C-2, #2513)", () => {
     await mock("calendar_week", withIds());
     await $("#cal-today").click();
     expect((await waitForCalls(read)).length).toBeGreaterThan(0);
+  });
+
+  it("tells the windows of an event once for the week on the screen, not for the weeks it reads ahead", async () => {
+    await openWith(withIds());
+    const [opened] = await mocks({ orca_popout_open: "tab-1" });
+    await rightClick("Team sync");
+    await pickMenu();
+    await waitForCalls(opened);
+    const [read, weeks] = await mocks({ orca_popout_calendar_read: null, calendar_week: withIds() });
+    await $("#cal-next").click();
+    await waitForCalls(weeks, 2);
+    await settle();
+    expect(await callsOf(read)).toHaveLength(1);
   });
 });

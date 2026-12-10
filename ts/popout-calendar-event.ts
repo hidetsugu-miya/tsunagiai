@@ -1,10 +1,12 @@
 // A-46, C-2: the tab of an event shown in a window of its own: the detail of the popover, with no edit or delete.
-// The page reads the week that holds the event (`calendar_week` with no refresh, so Google is not called from here) when it opens and when the screen tells it that it has read the week (`calendarRead`); it draws again only when the event changed, and asks for the close of its window when the week no longer has the event.
+// The page reads the week that holds the event from the weeks the screen kept (`calendar_cached`), and only when none holds that day (a window just opened or restored) once with `calendar_week` with no refresh, so Google is not asked again for each notice. It reads when it opens and when the screen tells it that it has read the week it shows (`calendarRead`); it draws again only when the event changed, and asks for the close of its window when the week no longer has the event.
 import type { Info } from "./bindings/Info";
 import type { PopoutCalendarEvent } from "./bindings/PopoutCalendarEvent";
+import type { Week } from "./bindings/Week";
 import { eventColor } from "./calendar.js";
 import { detailRows, detailTitle } from "./calendar-detail.js";
 import { $, tag } from "./dom.js";
+import { addDays, isoDate } from "./format.js";
 import { invoke } from "./ipc.js";
 
 export interface CalendarEventPage {
@@ -41,13 +43,19 @@ function draw(info: Info, page: CalendarEventPage) {
   page.named(info.summary || "(件名なし)");
 }
 
+async function weekOf(event: PopoutCalendarEvent): Promise<Week> {
+  const kept = (await invoke("calendar_cached").catch((): Week[] => [])).find((w) => w.weekStart <= event.date && event.date < isoDate(addDays(w.weekStart, 7)));
+  if (kept) return kept;
+  const first = await invoke("calendar_first_day");
+  return invoke("calendar_week", { date: event.date, firstDay: first, refresh: false });
+}
+
 async function read() {
   if (current === null) return;
   const { event, page } = current;
   const seq = ++readCount;
   try {
-    const first = await invoke("calendar_first_day");
-    const week = await invoke("calendar_week", { date: event.date, firstDay: first, refresh: false });
+    const week = await weekOf(event);
     if (seq !== readCount) return;
     const found = [...week.allDay, ...week.timed].find((e) => e.account === event.account && e.calendarId === event.calendarId && e.eventId === event.eventId);
     if (found) return draw(found, page);
