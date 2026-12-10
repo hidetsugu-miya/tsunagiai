@@ -2748,7 +2748,7 @@ pub async fn todoist_add_from_slack(
 
 /// Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// and `project_id` the ID of one of `projects` (none for the inbox). Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
-/// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tool of `tsunagiai-mcp` (`add_now`) both create a task here.
+/// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tools of `tsunagiai-mcp` and the push (`Connected::add_task`) both create a task here.
 async fn add_task(
     http: &reqwest::Client,
     api_url: &str,
@@ -2814,37 +2814,6 @@ pub async fn todoist_add_task(
     Ok(created)
 }
 
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means not connected.
-async fn stored_target(dir: &Path, command: &str) -> Result<Option<ActiveTarget>, String> {
-    let dir_bg = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || -> Result<Option<ActiveTarget>, String> {
-        let settings = load_settings(&dir_bg);
-        match settings.provider {
-            TodoProvider::Todoist => Ok(read_token()?.map(|token| ActiveTarget {
-                provider: TodoProvider::Todoist,
-                api_url: API_URL.to_owned(),
-                token,
-            })),
-            TodoProvider::Custom => {
-                let Some(api_url) = settings
-                    .custom_endpoint
-                    .and_then(|ep| validate_custom_endpoint(&ep).ok())
-                else {
-                    return Ok(None);
-                };
-                Ok(read_custom_token()?.map(|token| ActiveTarget {
-                    provider: TodoProvider::Custom,
-                    api_url,
-                    token,
-                }))
-            }
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| log_failure(command, TOKEN_USER, e))
-}
-
 /// Kept nowhere. `None` means the API rejected the token.
 async fn read_with(
     http: &reqwest::Client,
@@ -2872,76 +2841,11 @@ async fn read_with(
     )))
 }
 
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means a token is needed: none is stored, or the API rejected it.
-pub async fn read_now(dir: &Path, _http: &reqwest::Client) -> Result<Option<Todo>, String> {
-    let command = "todoist_read";
-    let Some(target) = stored_target(dir, command).await? else {
-        return Ok(None);
-    };
-    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    read_with(
-        &http,
-        &target.api_url,
-        &target.token,
-        target.provider,
-        command,
-    )
-    .await
-}
-
 fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
     todo.projects
         .iter()
         .map(|p| (p.id.clone(), p.name.clone()))
         .collect()
-}
-
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`), checking the values as `todoist_add_task` does.
-/// The projects are those the active provider has now, read only when a project is named. `None` means a token is needed and nothing was created.
-pub async fn add_now(
-    dir: &Path,
-    _http: &reqwest::Client,
-    content: &str,
-    due: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<Option<bool>, String> {
-    let command = "todoist_add_task";
-    let Some(target) = stored_target(dir, command).await? else {
-        return Ok(None);
-    };
-    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let named = project_id.is_some_and(|p| !p.trim().is_empty());
-    let projects = if named {
-        match read_with(
-            &http,
-            &target.api_url,
-            &target.token,
-            target.provider,
-            command,
-        )
-        .await?
-        {
-            Some(todo) => listed_projects(&todo),
-            None => return Ok(None),
-        }
-    } else {
-        Vec::new()
-    };
-    let draft = TaskDraft {
-        content: content.to_owned(),
-        due: due.map(str::to_owned),
-        project_id: project_id.map(str::to_owned),
-        ..TaskDraft::default()
-    };
-    add_task(
-        &http,
-        &target.api_url,
-        &target.token,
-        command,
-        &draft,
-        &projects,
-    )
-    .await
 }
 
 /// The text of a failure that is not one of the app: no provider is connected, or the one a caller named is not. Shared by the tools and the push of a saved environment's PC.
