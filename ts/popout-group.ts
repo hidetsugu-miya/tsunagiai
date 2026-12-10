@@ -581,6 +581,7 @@ function treeModelOf(node: PaneNode, tabs: WorkTab[], focus: string | null): Tre
     terminal: sel !== undefined && !isDocument(sel) && sel.handle !== null,
     editor: sel !== undefined && isDocument(sel),
     plusDisabled: plusOff(),
+    sessionHandle: sel !== undefined && !isDocument(sel) ? sel.handle : null,
   };
   return { kind: "pane", pane };
 }
@@ -606,6 +607,7 @@ function draw() {
           terminal: tabs[0] !== undefined && !isDocument(tabs[0]) && tabs[0].handle !== null,
           editor: tabs[0] !== undefined && isDocument(tabs[0]),
           plusDisabled: plusOff(),
+          sessionHandle: tabs[0] !== undefined && !isDocument(tabs[0]) ? tabs[0].handle : null,
         },
       };
   hosts = wt.drawTree(model);

@@ -58,7 +58,7 @@ import { type Fields, registerDraftTarget } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
 import { hideStay, showStay } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
-import { initSessions, renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
+import { initSessions, syncSessionPolling } from "./orca-sessions.js";
 import { copyText, restoreSlackSubView, setNavCount, setVisibleFeatures, show } from "./view.js";
 import { syncMailSide } from "./thread.js";
 
@@ -1355,9 +1355,6 @@ function workHandlersFor(gpaneId: string) {
       }
       openTabMenu(anchor, tab, pane);
     },
-    drawSessionBar: (bar: HTMLElement, handle: string | null) => {
-      renderPaneSessionBar(bar, handle);
-    },
   };
 }
 
@@ -1627,7 +1624,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
     if (devGt === null) {
       const empty: TreeModel = {
         kind: "pane",
-        pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled },
+        pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText([], undefined, false), terminal: false, editor: false, plusDisabled, sessionHandle: null },
       };
       groupPaneHosts.set(slice.id, workTree.drawTree(empty));
       continue;
@@ -1638,7 +1635,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
     const layout = layoutOf(lk.environment, lk.project);
     const empty: TreeModel = {
       kind: "pane",
-      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled },
+      pane: { id: "", key: "", tabs: () => [], title: "", focused: false, empty: emptyText(gtTabs, undefined, true), terminal: false, editor: false, plusDisabled, sessionHandle: null },
     };
     const model = layout?.root ? treeOf(layout.root, gtTabs, layout.focus, plusDisabled, (id) => tabOfIdIn(lk, gtTabs, id), true) : empty;
     groupPaneHosts.set(slice.id, workTree.drawTree(model));

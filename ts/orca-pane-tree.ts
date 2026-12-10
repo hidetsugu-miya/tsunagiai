@@ -5,6 +5,7 @@ import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { tag } from "./dom.js";
 import { PLUS_SVG, POPOUT_SVG } from "./icons.js";
 import { MIN_SHARE } from "./orca-panes.js";
+import { renderPaneSessionBar } from "./orca-sessions.js";
 
 const EDGE_SHARE = 0.25;
 const DRAG_PX = 5;
@@ -21,7 +22,7 @@ export interface PaneModel {
   terminal: boolean;
   editor: boolean;
   plusDisabled: boolean;
-  sessionHandle?: string | null;
+  sessionHandle: string | null;
 }
 export type TreeModel = { kind: "pane"; pane: PaneModel } | { kind: "split"; direction: Direction; children: TreeModel[]; sizes: number[] };
 
@@ -41,7 +42,6 @@ export interface TreeHandlers {
   popoutAt?: (tab: string, at: PopoutPosition) => void;
   resize: (before: string, after: string, share: number) => void;
   menu: (anchor: Element, tab: string, pane: string) => void;
-  drawSessionBar?: (bar: HTMLElement, handle: string | null) => void;
 }
 
 export interface PaneTreeInstance {
@@ -194,7 +194,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     p.host.hidden = !m.terminal;
     p.editor.hidden = !m.editor;
     p.plus.disabled = m.plusDisabled;
-    if (handlers.drawSessionBar) handlers.drawSessionBar(p.sessionBar, m.sessionHandle ?? null);
+    renderPaneSessionBar(p.sessionBar, m.sessionHandle);
   }
 
   function build(tree: TreeModel): HTMLElement {
