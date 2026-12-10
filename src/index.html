@@ -31,20 +31,28 @@
   <footer id="orca-footer">
     <div id="orca-resources" role="group" aria-label="リソース" hidden></div>
     <div id="footer-right">
-      <span id="app-version"></span>
+      <button id="app-version" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="update-pop"><span class="ver-text"></span><span class="ver-dot" aria-hidden="true" hidden></span></button>
       <button id="nav-settings" class="icon-btn" aria-label="設定">
         <svg data-svg="settings"></svg>
-        <span class="nav-dot" aria-hidden="true" hidden></span>
       </button>
     </div>
   </footer>
   <div id="account-popup" role="dialog" aria-label="アカウントの情報" hidden></div>
   <div id="update-pop" class="pop" role="status" hidden>
-    <div class="up-body">
-      <span class="up-icon"><svg data-svg="update"></svg></span>
-      <div class="up-text"><b id="update-pop-title"></b><span id="update-pop-text"></span></div>
+    <div class="up-head">
+      <b id="update-pop-title"></b>
+      <span id="update-status" class="status"></span>
+      <button id="update-recheck" class="icon-btn" type="button" aria-label="今すぐ確認"><svg data-svg="reload"></svg></button>
     </div>
-    <div class="up-actions">
+    <div id="update-pop-text"></div>
+    <div id="update-mode" class="up-mode" role="group" aria-label="更新の方法">
+      <span>更新</span>
+      <span class="up-mode-btns">
+        <button id="update-mode-manual" class="text-btn" type="button" aria-pressed="false">手動</button>
+        <button id="update-mode-auto" class="text-btn" type="button" aria-pressed="false">自動</button>
+      </span>
+    </div>
+    <div id="update-actions" class="up-actions">
       <button id="update-later" class="text-btn" type="button">あとで</button>
       <button id="update-go" class="text-btn primary" type="button"></button>
     </div>

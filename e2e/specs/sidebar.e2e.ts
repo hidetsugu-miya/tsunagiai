@@ -74,11 +74,19 @@ describe("sidebar", () => {
       const r = document.querySelector(s)!.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width };
     }, selector);
-  // Runs the settings card's "今すぐ確認" as the settings screen would, so the popup can be checked without leaving the screen.
-  const recheck = () => browser.execute(() => document.getElementById("update-recheck")!.click());
+  const update = (mode: "manual" | "auto", over: Record<string, unknown> = {}) => ({ inbox: inbox(), claude_status: claudeReady, update_mode: mode, check_update: { version: "9.9.9", installed: false }, ...over });
+  const modeButton = (label: string) => $("#update-mode").$(`button=${label}`);
+  // A press outside the popover as the browser sends it, because the E2E app has no pointer.
+  const pressOutside = () => browser.execute(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+  const pressEscape = () => browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+  const openByVersion = async () => {
+    await expect($("#app-version")).toHaveText("v1.2.3");
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+  };
 
-  it("manual: shows the popup at the bottom right with the new version, and on a press replaces the app and restarts it", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
+  it("manual: shows the popover at the bottom right with the new version, and on a press replaces the app and restarts it", async () => {
+    await boot(update("manual"));
     await popup().waitForDisplayed();
     await expect($("#update-pop-title")).toHaveText("v9.9.9 があります");
     await expect($("#update-pop-text")).toHaveText("入れ替えて再起動します");
@@ -87,8 +95,6 @@ describe("sidebar", () => {
     const rect = await rectOf("#update-pop");
     expect({ width: rect.width, right: await browser.execute(() => innerWidth), bottom: await browser.execute(() => innerHeight) }).toEqual({ width: 320, right: rect.right + 24, bottom: rect.bottom + 48 });
     expect(await browser.execute(() => document.getElementById("update-pop")!.contains(document.activeElement))).toBe(false);
-    await expect($("#nav-settings .nav-dot")).toBeDisplayed();
-    await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定（v9.9.9 があります）");
     expect(await footerRight()).toEqual(["app-version", "nav-settings"]);
     expect(await callsOf("install_update")).toEqual([]);
     const install = await mock("install_update", null);
@@ -98,12 +104,24 @@ describe("sidebar", () => {
     expect(await callsOf(install)).toEqual([null]);
   });
 
-  it("auto: replaces the app by itself, then the popup asks for a restart and the button restarts the app and nothing else", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "auto", check_update: { version: "9.9.9", installed: false } });
+  it("shows the new version with an arrow and the red dot on the version button, and no dot on the settings button, while an update is out", async () => {
+    await boot(update("manual"));
+    await popup().waitForDisplayed();
+    await expect($("#app-version")).toHaveText("v1.2.3 → v9.9.9");
+    await expect($("#app-version")).toHaveAttribute("aria-label", "v1.2.3（v9.9.9 があります）");
+    await expect($("#app-version")).toHaveAttribute("aria-expanded", "true");
+    await expect($("#app-version .ver-dot")).toBeDisplayed();
+    await expect($("#nav-settings .nav-dot")).not.toExist();
+    await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定");
+  });
+
+  it("auto: replaces the app by itself, then the popover asks for a restart and the button restarts the app and nothing else", async () => {
+    await boot(update("auto"));
     expect(await waitForCalls("install_update")).toEqual([null]);
     await popup().waitForDisplayed();
     await expect($("#update-pop-title")).toHaveText("新しい版の準備ができました");
     await expect($("#update-pop-text")).toHaveText("再起動すると v9.9.9 になります");
+    await expect($("#update-status")).toHaveText("再起動で v9.9.9 になります");
     await expect($("#update-go")).toHaveText("再起動");
     expect(await callsOf("restart_app")).toEqual([]);
     const [check, install, restart] = await mocks({ check_update: { version: "9.9.9", installed: true }, install_update: null, restart_app: null });
@@ -116,17 +134,17 @@ describe("sidebar", () => {
   });
 
   it("auto: while the restart waits, a version newer than the replaced one is replaced too, and the same version is not", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "auto", check_update: { version: "9.9.9", installed: false } });
+    await boot(update("auto"));
     expect(await waitForCalls("install_update")).toEqual([null]);
     await expect($("#update-pop-text")).toHaveText("再起動すると v9.9.9 になります");
     const same = await mock("check_update", { version: "9.9.9", installed: true });
     const install = await mock("install_update", null);
-    await recheck();
+    await $("#update-recheck").click();
     await waitForCalls(same);
     await browser.pause(300);
     expect(await callsOf(install)).toEqual([]);
     const newer = await mock("check_update", { version: "9.9.10", installed: false });
-    await recheck();
+    await $("#update-recheck").click();
     await waitForCalls(newer);
     expect(await waitForCalls(install)).toEqual([null]);
     await expect($("#update-pop-title")).toHaveText("新しい版の準備ができました");
@@ -134,8 +152,8 @@ describe("sidebar", () => {
     await expect($("#update-go")).toHaveText("再起動");
   });
 
-  it("waits while the update is on its way, and on a failure shows the error and keeps the popup", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
+  it("waits while the update is on its way, and on a failure shows the error and keeps the popover", async () => {
+    await boot(update("manual"));
     await popup().waitForDisplayed();
     const install = await mock("install_update", holds);
     const restart = await mock("restart_app", null);
@@ -150,26 +168,27 @@ describe("sidebar", () => {
   });
 
   it("closes with あとで for that version only: the same version stays away, a newer one shows it, and the dot stays", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
+    await boot(update("manual"));
     await popup().waitForDisplayed();
     await $("#update-later").click();
     await expect(popup()).not.toBeDisplayed();
-    await expect($("#nav-settings .nav-dot")).toBeDisplayed();
-    await expect($("#settings-tab-update .tab-dot")).toExist();
+    await expect($("#app-version")).toHaveAttribute("aria-expanded", "false");
+    await expect($("#app-version .ver-dot")).toBeDisplayed();
+    await expect($("#app-version")).toHaveText("v1.2.3 → v9.9.9");
     const same = await mock("check_update", { version: "9.9.9", installed: false });
-    await recheck();
+    await browser.execute(() => document.getElementById("update-recheck")!.click());
     await waitForCalls(same);
     await browser.pause(300);
     await expect(popup()).not.toBeDisplayed();
     const newer = await mock("check_update", { version: "9.9.10", installed: false });
-    await recheck();
+    await browser.execute(() => document.getElementById("update-recheck")!.click());
     await waitForCalls(newer);
     await popup().waitForDisplayed();
     await expect($("#update-pop-title")).toHaveText("v9.9.10 があります");
   });
 
-  it("stacks a toast above the popup while it shows, and puts it back at the corner when the popup closes", async () => {
-    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
+  it("stacks a toast above the popover while it shows, and puts it back at the corner when the popover closes", async () => {
+    await boot(update("manual"));
     await waitForCount("#unread-threads li", 2);
     await popup().waitForDisplayed();
     await mock("archive", true);
@@ -183,6 +202,120 @@ describe("sidebar", () => {
     expect(toast.right).toBe(pop.right);
     await $("#update-later").click();
     expect(await browser.execute(() => getComputedStyle(document.querySelector(".toast")!).bottom)).toBe("48px");
+  });
+
+  it("opens with a press of the version when no update is out, and closes with a second press, a press outside and Esc", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await expect($("#app-version")).toHaveText("v1.2.3");
+    await expect($("#app-version")).not.toHaveAttribute("aria-label");
+    await expect($("#app-version .ver-dot")).not.toBeDisplayed();
+    await expect(popup()).not.toBeDisplayed();
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    await expect($("#app-version")).toHaveAttribute("aria-expanded", "true");
+    await expect($("#update-pop-title")).toHaveText("v1.2.3");
+    await expect($("#update-pop-text")).toHaveText("現在の版");
+    await expect($("#update-status")).toHaveText("最新");
+    await expect($("#update-actions")).not.toBeDisplayed();
+    await $("#app-version").click();
+    await expect(popup()).not.toBeDisplayed();
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    await pressOutside();
+    await expect(popup()).not.toBeDisplayed();
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    await pressEscape();
+    await expect(popup()).not.toBeDisplayed();
+    await expect($("#app-version")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a popover that opened by itself on a press outside and on Esc, and a press of the version closes it as あとで", async () => {
+    await boot(update("manual"));
+    await popup().waitForDisplayed();
+    await pressOutside();
+    await pressEscape();
+    await expect(popup()).toBeDisplayed();
+    await $("#app-version").click();
+    await expect(popup()).not.toBeDisplayed();
+    await expect($("#app-version .ver-dot")).toBeDisplayed();
+  });
+
+  it("opens again with a press of the version after あとで, with the buttons of the update, and a press outside closes it", async () => {
+    await boot(update("manual"));
+    await popup().waitForDisplayed();
+    await $("#update-later").click();
+    await expect(popup()).not.toBeDisplayed();
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    await expect($("#update-pop-title")).toHaveText("v9.9.9 があります");
+    await expect($("#update-go")).toBeDisplayed();
+    await pressOutside();
+    await expect(popup()).not.toBeDisplayed();
+  });
+
+  it("shows the version and 対応していません without checking where the app cannot update itself", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady, app_info: { version: "0.15.0", updatable: false } });
+    await expect($("#app-version")).toHaveText("v0.15.0");
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    await expect($("#update-pop-title")).toHaveText("v0.15.0");
+    await expect($("#update-status")).toHaveText("対応していません");
+    await expect($("#update-recheck")).toBeDisabled();
+    await expect($("#update-mode")).not.toBeDisplayed();
+    expect(await callsOf("check_update")).toEqual([]);
+  });
+
+  it("saves the mode with set_update_mode, and marks the chosen one", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady, update_mode: "manual" });
+    await openByVersion();
+    await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
+    await expect(modeButton("自動")).toHaveAttribute("aria-pressed", "false");
+    const save = await mock("set_update_mode", null);
+    await modeButton("自動").click();
+    expect(await waitForCalls(save)).toEqual([{ mode: "auto" }]);
+    await expect(modeButton("自動")).toHaveAttribute("aria-pressed", "true");
+    await modeButton("手動").click();
+    expect(await waitForCalls(save, 2)).toEqual([{ mode: "auto" }, { mode: "manual" }]);
+    await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("replaces a newer version found earlier as soon as the mode becomes auto", async () => {
+    await boot(update("manual"));
+    await popup().waitForDisplayed();
+    await expect($("#update-status")).toHaveText("v9.9.9 があります");
+    const install = await mock("install_update", null);
+    await modeButton("自動").click();
+    expect(await waitForCalls(install)).toEqual([null]);
+    await expect($("#update-status")).toHaveText("再起動で v9.9.9 になります");
+  });
+
+  it("checks again on 今すぐ確認, and draws the new version in the popover and on the button", async () => {
+    await boot({ inbox: inbox(), claude_status: claudeReady });
+    await openByVersion();
+    await expect($("#update-status")).toHaveText("最新");
+    const check = await mock("check_update", { version: "9.9.9", installed: false });
+    await $("#update-recheck").click();
+    expect(await waitForCalls(check)).toEqual([null]);
+    await expect($("#update-status")).toHaveText("v9.9.9 があります");
+    await expect($("#update-pop-title")).toHaveText("v9.9.9 があります");
+    await expect($("#app-version")).toHaveText("v1.2.3 → v9.9.9");
+  });
+
+  it("restarts from the popover once the app is replaced, and the button waits while it works", async () => {
+    await boot(update("manual"));
+    await popup().waitForDisplayed();
+    await $("#update-later").click();
+    await $("#app-version").click();
+    await popup().waitForDisplayed();
+    const install = await mock("install_update", holds);
+    const restart = await mock("restart_app", null);
+    await $("#update-go").click();
+    await waitForCalls(install);
+    await expect($("#update-go")).toBeDisabled();
+    await release(install, null);
+    expect(await waitForCalls(restart)).toEqual([null]);
+    expect(await callsOf(install)).toEqual([null]);
   });
 
   it("keeps the version and settings at the bottom right of the footer with no account, no Claude and no update", async () => {
@@ -421,11 +554,11 @@ describe("sidebar", () => {
     expect(empty).toEqual([]);
   });
 
-  it("shows no update popup when this is the latest version", async () => {
+  it("shows no update popover when this is the latest version", async () => {
     await boot({ inbox: inbox(), claude_status: claudeReady });
     await waitForCalls("check_update");
     await expect(popup()).not.toBeDisplayed();
-    await expect($("#nav-settings .nav-dot")).not.toBeDisplayed();
+    await expect($("#nav-settings .nav-dot")).not.toExist();
     await expect($("#nav-settings")).toHaveAttribute("aria-label", "設定");
   });
 });

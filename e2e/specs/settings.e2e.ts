@@ -3,7 +3,7 @@ import type { NotionAccount } from "../../ts/bindings/NotionAccount";
 import type { SentryConnection } from "../../ts/bindings/SentryConnection";
 import { account, boot, thread, copiedTexts, logLine, stubClipboard, checked, chooseAppearance, chooseOption, fontSettings, formationConsent, orcaOverview, chooseTheme, hiddenChannel, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, claudeSettings, connection, count, emitEvent, holds, inbox, mock, mocks, rejects, onceId, release, slackLoad, socketStatus, workspace, terminalThemes, textsOf, timeline, todoData, todoPrompt, todoSettings, waitForCalls, waitForCount, waitForText, weekOfToday, callsOf, CARD, CARDS, waitForLog } from "../support";
 
-type GlobalTab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "orca" | "menu" | "font" | "update" | "log";
+type GlobalTab = "google" | "icloud" | "calendar" | "todoist" | "slack" | "notion" | "orca" | "menu" | "font" | "log";
 type AiTab = "usage" | "claude" | "antigravity";
 type Tab = GlobalTab | AiTab;
 
@@ -38,7 +38,7 @@ async function openSettings(missingScopes: string[], claude: unknown = claudeMis
   if (tab !== "google") await openTab(tab);
 }
 
-const TABS: [GlobalTab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todo"], ["slack", "Slack"], ["notion", "Notion"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["update", "アップデート"], ["log", "ログ"]];
+const TABS: [GlobalTab, string][] = [["google", "Google"], ["icloud", "iCloud"], ["calendar", "カレンダー"], ["todoist", "Todo"], ["slack", "Slack"], ["notion", "Notion"], ["orca", "開発"], ["menu", "メニュー"], ["font", "フォント"], ["log", "ログ"]];
 
 const unlinkButton = () => $('button[aria-label="Example Team の接続を解除"]');
 
@@ -1548,98 +1548,6 @@ describe("settings: Todo prompt", () => {
   });
 });
 
-describe("settings: update", () => {
-  const openUpdate = async (fixtures: Record<string, unknown> = {}) => {
-    await boot({ inbox: inbox(), ...fixtures });
-    await $("#nav-settings").click();
-    await expect($("#settings")).toBeDisplayed();
-    await openTab("update");
-  };
-  const status = () => $("#update-items .status");
-  const modeButton = (label: string) => $("#update-items").$(`button=${label}`);
-
-  it("shows the running version from app_info and that this is the latest", async () => {
-    await openUpdate({ app_info: { version: "0.15.0", updatable: true } });
-    await expect($("#update-items .item-name")).toHaveText("v0.15.0");
-    await expect(status()).toHaveText("最新");
-  });
-
-  it("says a newer version is out while the mode is manual, and replaced once the mode is auto", async () => {
-    await openUpdate({ update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
-    await expect(status()).toHaveText("v9.9.9 があります");
-    expect(await callsOf("install_update")).toEqual([]);
-    await openUpdate({ update_mode: "auto", check_update: { version: "9.9.9", installed: false } });
-    await expect(status()).toHaveText("再起動で v9.9.9 になります");
-  });
-
-  it("shows the version and 対応していません without checking where the app cannot update itself", async () => {
-    await openUpdate({ app_info: { version: "0.15.0", updatable: false } });
-    await expect($("#update-items .item-name")).toHaveText("v0.15.0");
-    await expect(status()).toHaveText("対応していません");
-    await expect($("#update-recheck")).toBeDisabled();
-    expect(await callsOf("check_update")).toEqual([]);
-  });
-
-  it("saves the mode with set_update_mode, and marks the chosen one", async () => {
-    await openUpdate({ update_mode: "manual" });
-    await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
-    await expect(modeButton("自動")).toHaveAttribute("aria-pressed", "false");
-    const save = await mock("set_update_mode", null);
-    await modeButton("自動").click();
-    expect(await waitForCalls(save)).toEqual([{ mode: "auto" }]);
-    await expect(modeButton("自動")).toHaveAttribute("aria-pressed", "true");
-    await modeButton("手動").click();
-    expect(await waitForCalls(save, 2)).toEqual([{ mode: "auto" }, { mode: "manual" }]);
-    await expect(modeButton("手動")).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("replaces a newer version found earlier as soon as the mode becomes auto", async () => {
-    await openUpdate({ update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
-    await expect(status()).toHaveText("v9.9.9 があります");
-    const install = await mock("install_update", null);
-    await modeButton("自動").click();
-    expect(await waitForCalls(install)).toEqual([null]);
-    await expect(status()).toHaveText("再起動で v9.9.9 になります");
-  });
-
-  it("checks again on 今すぐ確認, and redraws the card and the popup", async () => {
-    await openUpdate();
-    await expect(status()).toHaveText("最新");
-    await expect($("#update-pop")).not.toBeDisplayed();
-    await expect($("#update-items").$("button=更新して再起動")).not.toExist();
-    const check = await mock("check_update", { version: "9.9.9", installed: false });
-    await $("#update-recheck").click();
-    expect(await waitForCalls(check)).toEqual([null]);
-    await expect(status()).toHaveText("v9.9.9 があります");
-    await expect($("#update-pop-title")).toHaveText("v9.9.9 があります");
-  });
-
-  it("has the same button as the popup in the card, which waits while it works, and still shows after あとで", async () => {
-    await openUpdate({ update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
-    await expect(status()).toHaveText("v9.9.9 があります");
-    await $("#update-later").click();
-    await expect($("#update-pop")).not.toBeDisplayed();
-    const button = $("#update-items").$("button=更新して再起動");
-    await expect(button).toHaveElementClass("primary");
-    const install = await mock("install_update", holds);
-    const restart = await mock("restart_app", null);
-    await button.click();
-    await waitForCalls(install);
-    await expect($("#update-items").$("button=更新して再起動")).toBeDisabled();
-    await release(install, null);
-    expect(await waitForCalls(restart)).toEqual([null]);
-    expect(await callsOf(install)).toEqual([null]);
-  });
-
-  it("names the button 再起動 in the card once the app is replaced", async () => {
-    await openUpdate({ update_mode: "auto", check_update: { version: "9.9.9", installed: false } });
-    await expect(status()).toHaveText("再起動で v9.9.9 になります");
-    const restart = await mock("restart_app", null);
-    await $("#update-items").$("button=再起動").click();
-    expect(await waitForCalls(restart)).toEqual([null]);
-  });
-});
-
 describe("settings: the PCs with the server of a saved environment (the Orca tab)", () => {
   async function openOrcaTab(fixtures: Record<string, unknown> = {}) {
     await boot({ inbox: inbox(), slack_load: slackLoad, slack_check: checked([]), claude_status: claudeMissing, ...fixtures });
@@ -3011,19 +2919,6 @@ describe("settings: tabs", () => {
     await openTab("slack");
     expect(await browser.execute(() => document.getElementById("settings-main")!.scrollTop)).toBe(0);
   });
-
-  it("puts the dot on the update tab only while a newer version is out", async () => {
-    await boot({ inbox: inbox(), update_mode: "manual", check_update: { version: "9.9.9", installed: false } });
-    await $("#nav-settings").click();
-    await waitForText("#update-items .status", "v9.9.9 があります");
-    await expect($("#settings-tab-update .tab-dot")).toBeDisplayed();
-    expect(await browser.execute(() => document.querySelectorAll("#settings-tabs .tab-dot:not([hidden])").length)).toBe(1);
-    await boot({ inbox: inbox() });
-    await $("#nav-settings").click();
-    await waitForCalls("check_update");
-    await waitForText("#update-items .status", "最新");
-    await expect($("#settings-tab-update .tab-dot")).not.toBeDisplayed();
-  });
 });
 
 describe("settings: Slack channels kept off the list", () => {
@@ -3093,7 +2988,7 @@ describe("settings: log (the ログ tab, A-3, A-28)", () => {
     expect((await waitForCalls("log_read", 2)).length).toBe(2);
   });
 
-  it("puts the tab after アップデート and draws the lines in the order Rust answered, under 時刻, 重さ, 場所 and 内容", async () => {
+  it("puts the tab after フォント and draws the lines in the order Rust answered, under 時刻, 重さ, 場所 and 内容", async () => {
     await openLog();
     await waitForCount("#log-body tbody tr", 4);
     expect(await textsOf("#log-body thead th")).toEqual(["時刻", "重さ", "場所", "内容"]);

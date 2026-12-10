@@ -27,7 +27,7 @@ import { createTabController } from "./settings-ui.js";
 
 let settingsSeq = 0;
 
-export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "orca", "menu", "font", "update", "log"] as const;
+export const SETTINGS_TABS = ["google", "icloud", "calendar", "todoist", "slack", "notion", "orca", "menu", "font", "log"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 const settingsTabs = createTabController({

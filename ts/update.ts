@@ -2,10 +2,8 @@
 import type { AppInfo } from "./bindings/AppInfo";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
 import type { UpdateMode } from "./bindings/UpdateMode";
-import { $, tag } from "./dom.js";
-import { hintPopup, toggleHint } from "./hint.js";
+import { $, composing } from "./dom.js";
 import { invoke } from "./ipc.js";
-import { itemRow } from "./settings.js";
 import { logError, showFailure } from "./error-card.js";
 
 const CHECK_EVERY_MS = 5 * 60 * 1000;
@@ -21,6 +19,8 @@ let lastCheck = 0;
 let autoFailed: string | null = null;
 let dismissed: string | null = null;
 let applying = false;
+// The popover was opened by a press of the version: an outside press and Esc close it. One that opened by itself for a newer version is closed by あとで or by the version only.
+let clicked = false;
 
 function status(): [string, string] {
   if (!info?.updatable) return ["off", "対応していません"];
@@ -32,46 +32,41 @@ function status(): [string, string] {
 
 const goLabel = (u: UpdateInfo) => (u.installed ? "再起動" : "更新して再起動");
 
-// The toast stacks above it while it shows (--toast-bottom); the popup takes no focus.
-function renderPopup() {
-  const pop = $("update-pop");
-  pop.hidden = update === null || update.version === dismissed;
+const isOpen = () => clicked || (update !== null && update.version !== dismissed);
+
+// The toast stacks above the popover while it shows (--toast-bottom); the popover takes no focus.
+function render() {
+  if (!info) return;
+  const open = isOpen();
+  const [kind, label] = status();
+  const pending = update !== null;
+  const ver = $("app-version");
+  ver.querySelector<HTMLElement>(".ver-text")!.textContent = update ? `v${info.version} → v${update.version}` : `v${info.version}`;
+  ver.querySelector<HTMLElement>(".ver-dot")!.hidden = !pending;
+  ver.classList.toggle("has-update", pending);
+  if (update) ver.setAttribute("aria-label", `v${info.version}（v${update.version} があります）`);
+  else ver.removeAttribute("aria-label");
+  ver.setAttribute("aria-expanded", String(open));
+  $("update-pop-title").textContent = update ? (update.installed ? "新しい版の準備ができました" : `v${update.version} があります`) : `v${info.version}`;
+  const state = $("update-status");
+  state.className = `status ${kind}`;
+  state.textContent = label;
+  $("update-pop-text").textContent = update ? (update.installed ? `再起動すると v${update.version} になります` : "入れ替えて再起動します") : "現在の版";
+  $("update-mode").hidden = !info.updatable;
+  $("update-mode-manual").setAttribute("aria-pressed", String(mode === "manual"));
+  $("update-mode-auto").setAttribute("aria-pressed", String(mode === "auto"));
+  $("update-actions").hidden = !update;
   if (update) {
-    $("update-pop-title").textContent = update.installed ? "新しい版の準備ができました" : `v${update.version} があります`;
-    $("update-pop-text").textContent = update.installed ? `再起動すると v${update.version} になります` : "入れ替えて再起動します";
     const go = $<HTMLButtonElement>("update-go");
     go.textContent = goLabel(update);
     go.disabled = applying;
   }
+  $<HTMLButtonElement>("update-recheck").disabled = checking || !info.updatable;
+  const pop = $("update-pop");
+  pop.hidden = !open;
   const root = document.documentElement.style;
   if (pop.hidden) root.removeProperty("--toast-bottom");
   else root.setProperty("--toast-bottom", `${48 + pop.offsetHeight + 8}px`);
-}
-
-function render() {
-  if (!info) return;
-  renderPopup();
-  $("app-version").textContent = `v${info.version}`;
-  $("nav-settings").querySelector<HTMLElement>(".nav-dot")!.hidden = update === null;
-  $("settings-tab-update").querySelector<HTMLElement>(".tab-dot")!.hidden = update === null;
-  $("nav-settings").setAttribute("aria-label", update ? `設定（v${update.version} があります）` : "設定");
-  const modes = (["manual", "auto"] as const).map((m) => {
-    const b = tag("button", "text-btn", m === "auto" ? "自動" : "手動");
-    b.type = "button";
-    b.setAttribute("aria-pressed", String(m === mode));
-    b.onclick = () => setMode(m);
-    return b;
-  });
-  const actions = [...modes];
-  if (update) {
-    const go = tag("button", "text-btn primary", goLabel(update));
-    go.type = "button";
-    go.disabled = applying;
-    go.onclick = applyUpdate;
-    actions.push(go);
-  }
-  $("update-items").replaceChildren(itemRow({ name: `v${info.version}`, meta: "現在の版", status: status(), actions: info.updatable ? actions : [] }));
-  $<HTMLButtonElement>("update-recheck").disabled = checking || !info.updatable;
 }
 
 async function check() {
@@ -83,7 +78,7 @@ async function check() {
   try {
     update = await invoke("check_update");
   } catch {
-    // Offline or no release yet is no reason to bother the user: the card says so, the sidebar stays as it was. The backend logs it.
+    // Offline or no release yet is no reason to bother the user: the popover says so, the version stays as it was. The backend logs it.
     failed = true;
   }
   if (!failed && mode === "auto" && update && !update.installed && update.version !== autoFailed) {
@@ -127,27 +122,41 @@ async function applyUpdate() {
   await check();
 }
 
+// A press of the version closes what is open (a popover that opened by itself counts as あとで for its version), and opens it when it is closed.
+function toggle() {
+  if (!info) return;
+  if (isOpen()) {
+    clicked = false;
+    if (update) dismissed = update.version;
+  } else {
+    clicked = true;
+  }
+  render();
+}
+
+function closeByHand() {
+  if (!clicked) return;
+  clicked = false;
+  render();
+}
+
 export function initUpdate() {
+  $("app-version").onclick = toggle;
   $("update-go").onclick = applyUpdate;
   $("update-later").onclick = () => {
     dismissed = update?.version ?? null;
+    clicked = false;
     render();
   };
   $("update-recheck").onclick = check;
-  $("update-help").onclick = (e) =>
-    toggleHint(
-      e.currentTarget as Element,
-      hintPopup(
-        "アップデートの使い方",
-        [
-          ["GitHub Releases を、起動時と 5 分ごとに確認します（「今すぐ確認」でもできます）"],
-          ["手動: 新しい版があると右下にポップアップが出ます。「更新して再起動」を押すと入れ替えて、再起動します"],
-          ["自動: 新しい版を裏で入れ替えます。再起動は自動ではしません。右下のポップアップの「再起動」を押すと再起動します"],
-          ["ポップアップを「あとで」で閉じると、同じ版では、アプリを終了するまで出ません。このタブの同じボタンでは更新できます"],
-        ],
-        "署名を確かめてから入れ替えます。対象は Apple Silicon の macOS だけです",
-      ),
-    );
+  $("update-mode-manual").onclick = () => setMode("manual");
+  $("update-mode-auto").onclick = () => setMode("auto");
+  document.addEventListener("pointerdown", (e) => {
+    if (!(e.target as Element).closest("#update-pop, #app-version")) closeByHand();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !composing(e)) closeByHand();
+  });
   (async () => {
     try {
       [info, mode] = await Promise.all([invoke("app_info"), invoke("update_mode")]);
