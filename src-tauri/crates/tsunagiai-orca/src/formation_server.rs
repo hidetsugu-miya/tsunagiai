@@ -38,6 +38,7 @@ use tokio_tungstenite::{
     tungstenite::{protocol::WebSocketConfig, Message},
     WebSocketStream,
 };
+use tsunagiai_todoist::todo_push;
 use x25519_dalek::{x25519, X25519_BASEPOINT_BYTES};
 
 pub const PORT: u16 = 47823;
@@ -104,6 +105,13 @@ const MAIL_ACK_TIMEOUT: Duration = MAIL_ACK;
 #[cfg(test)]
 const MAIL_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const MAIL_WAIT: Duration = Duration::from_secs(80);
+/// A read of both providers is two requests of up to 30 seconds each (`REQUEST_TIMEOUT` of `tsunagiai-todoist`), and an add that names a project is a read and a write of one provider, so 60 seconds at most fit, with room to spare (T-1, #2436).
+const TODO_ACK: Duration = Duration::from_secs(75);
+#[cfg(not(test))]
+const TODO_ACK_TIMEOUT: Duration = TODO_ACK;
+#[cfg(test)]
+const TODO_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const TODO_WAIT: Duration = Duration::from_secs(80);
 const PUSH_QUEUE: usize = 8;
 /// A long push (`project_group.start`, up to 300 seconds) must not hold the ones behind it, so the daemon sends the next before the app has answered; the number kept in flight is bounded so a PC cannot start an unbounded number of jobs in the app (#1957).
 const PUSH_IN_FLIGHT: usize = 4;
@@ -696,6 +704,17 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: MAIL_ACK_TIMEOUT,
             whole: MAIL_WAIT,
+        }
+    } else if [
+        todo_push::PROJECTS_METHOD,
+        todo_push::TASKS_METHOD,
+        todo_push::ADD_TASK_METHOD,
+    ]
+    .contains(&request.method.as_str())
+    {
+        PushWaits {
+            ack: TODO_ACK_TIMEOUT,
+            whole: TODO_WAIT,
         }
     } else {
         PushWaits {
@@ -2542,6 +2561,18 @@ mod tests {
         }
         assert!(MAIL_ACK > Duration::from_secs(30) * tsunagiai_core::api_error::MAX_RETRIES as u32);
         assert!(MAIL_WAIT > MAIL_ACK);
+        for method in [
+            todo_push::PROJECTS_METHOD,
+            todo_push::TASKS_METHOD,
+            todo_push::ADD_TASK_METHOD,
+        ] {
+            let todo = waits(&request(method));
+            assert!(todo.ack > other.ack && todo.whole > other.whole, "{method}");
+            assert!(todo.whole > todo.ack, "{method}");
+        }
+        // Two requests of 30 seconds each (a read of both providers, or the read and the write of an add) fit in the app's time.
+        assert!(TODO_ACK > Duration::from_secs(30) * 2);
+        assert!(TODO_WAIT > TODO_ACK);
     }
 
     #[tokio::test]
