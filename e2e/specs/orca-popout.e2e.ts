@@ -1644,6 +1644,15 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#slack-list")).not.toBeDisplayed();
     });
 
+    it("keeps reading the list from the main window with no cached read while the tab is in a window of its own, so that Rust alone cuts the double read (#2418)", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#slack-feed .feed-row", 2);
+      await browser.switchToWindow("main");
+      await boot({ inbox: inbox(), ...fixtures(), slack_timeline: timeline(messages(), { refreshSecs: 1 }), claude_status: claudeReady });
+      const reads = await waitForCalls("slack_timeline", 2);
+      expect(reads.filter((args) => (args as { cached?: boolean } | undefined)?.cached === true)).toEqual([]);
+    });
+
     it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#slack-feed .feed-row", 2);

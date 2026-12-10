@@ -184,6 +184,55 @@ pub struct SlackState {
     /// In memory only. Mail's `fetch_images` cannot read them.
     images: SlackFileCache,
     sockets: socket::SocketHub,
+    /// Which full read of `slack_timeline` runs or ran last, so that the main window and a window of the Slack tab (S-5) do not both read Slack.
+    reads: Mutex<ReadGate>,
+}
+
+/// The state of the full reads of `slack_timeline`.
+/// A read is not left to one window (a hidden window's clock stops, so nobody would read): every window may ask, and the asks that come while a read runs or before its `refreshSecs` have passed are answered from the cache.
+#[derive(Default)]
+struct ReadGate {
+    running: bool,
+    /// When the last full read that failed nowhere ended, its `refreshSecs` and the workspaces it read.
+    done: Option<(Instant, u32, Vec<String>)>,
+}
+
+impl ReadGate {
+    /// True when the caller may read (and now holds the read); false when the cache answers.
+    /// A change of the workspaces or a read that failed in a workspace is read again at once.
+    fn try_start(&mut self, now: Instant, teams: &[String]) -> bool {
+        if self.running {
+            return false;
+        }
+        let fresh = self.done.as_ref().is_some_and(|(at, secs, read)| {
+            read == teams
+                && now.saturating_duration_since(*at) < Duration::from_secs(u64::from(*secs))
+        });
+        if fresh {
+            return false;
+        }
+        self.running = true;
+        true
+    }
+
+    fn record(&mut self, at: Instant, refresh_secs: u32, teams: Vec<String>) {
+        self.done = Some((at, refresh_secs, teams));
+    }
+}
+
+/// Lets the next read start when the read ends by any way, an error included.
+struct ReadHeld<'a>(&'a Mutex<ReadGate>);
+
+impl Drop for ReadHeld<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().running = false;
+    }
+}
+
+fn sorted_teams(workspaces: &[Workspace]) -> Vec<String> {
+    let mut teams: Vec<String> = workspaces.iter().map(|w| w.team_id.clone()).collect();
+    teams.sort();
+    teams
 }
 
 fn valid_channel(id: &str) -> bool {
@@ -5316,10 +5365,20 @@ pub async fn slack_timeline(
 ) -> Result<Timeline, String> {
     let command = "slack_timeline";
     let dir = config_dir(&app)?;
-    if cached == Some(true) {
-        let workspaces = load_workspaces(&dir)
-            .await
-            .map_err(|e| log_failure(command, "-", e))?;
+    if cached != Some(true) {
+        migrate(&dir, auth.http(), &state).await;
+    }
+    let workspaces = load_workspaces(&dir)
+        .await
+        .map_err(|e| log_failure(command, "-", e))?;
+    let read_teams = sorted_teams(&workspaces);
+    let may_read = cached != Some(true)
+        && state
+            .reads
+            .lock()
+            .unwrap()
+            .try_start(Instant::now(), &read_teams);
+    if !may_read {
         let hidden = load_hidden(&dir).await;
         let watched = load_watched(&dir).await;
         let seen = load_thread_seen(&dir).await;
@@ -5337,10 +5396,7 @@ pub async fn slack_timeline(
         );
         return Ok(timeline);
     }
-    migrate(&dir, auth.http(), &state).await;
-    let workspaces = load_workspaces(&dir)
-        .await
-        .map_err(|e| log_failure(command, "-", e))?;
+    let _held = ReadHeld(&state.reads);
     let http = auth.http().clone();
     let hidden = load_hidden(&dir).await;
     let jobs = workspaces.iter().cloned().map(|w| {
@@ -5560,12 +5616,20 @@ pub async fn slack_timeline(
     let watched = watched_messages(&state.timeline, &workspaces, &rows);
     state.timeline.put_notice(&failed, &missing);
     let live = state.sockets.all_connected(&workspaces);
+    let refresh = live_refresh_secs(refresh_secs(pending, largest, unchecked), live);
+    if failed.is_empty() {
+        state
+            .reads
+            .lock()
+            .unwrap()
+            .record(Instant::now(), refresh, read_teams);
+    }
     Ok(Timeline {
         messages,
         watched,
         failed,
         missing,
-        refresh_secs: live_refresh_secs(refresh_secs(pending, largest, unchecked), live),
+        refresh_secs: refresh,
         pending_channels: u32::try_from(pending).unwrap_or(u32::MAX),
         unread_total: picked.unread_total,
         unread_channels: picked.channels,
@@ -8290,6 +8354,57 @@ mod tests {
         assert_eq!(cache.scopes("T2"), None);
         cache.forget("T1");
         assert_eq!(cache.scopes("T1"), None);
+    }
+
+    fn teams(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_full_read_is_refused_while_another_runs() {
+        let mut gate = ReadGate::default();
+        let now = Instant::now();
+        assert!(gate.try_start(now, &teams(&["T1"])));
+        assert!(!gate.try_start(now, &teams(&["T1"])));
+        assert!(!gate.try_start(now + Duration::from_secs(1000), &teams(&["T2"])));
+    }
+
+    #[test]
+    fn a_full_read_is_refused_until_the_refresh_time_of_the_last_one_has_passed() {
+        let mut gate = ReadGate::default();
+        let now = Instant::now();
+        assert!(gate.try_start(now, &teams(&["T1"])));
+        gate.running = false;
+        gate.record(now, 120, teams(&["T1"]));
+        assert!(!gate.try_start(now + Duration::from_secs(119), &teams(&["T1"])));
+        assert!(gate.try_start(now + Duration::from_secs(120), &teams(&["T1"])));
+    }
+
+    #[test]
+    fn a_full_read_is_made_at_once_when_the_workspaces_changed_or_no_read_was_recorded() {
+        let mut gate = ReadGate::default();
+        let now = Instant::now();
+        gate.record(now, 120, teams(&["T1"]));
+        assert!(gate.try_start(now, &teams(&["T1", "T2"])));
+        gate.running = false;
+        let mut failed = ReadGate::default();
+        assert!(failed.try_start(now, &teams(&["T1"])));
+        failed.running = false;
+        assert!(failed.try_start(now, &teams(&["T1"])));
+    }
+
+    #[test]
+    fn a_held_read_lets_the_next_one_start_when_it_ends() {
+        let gate = Mutex::new(ReadGate::default());
+        assert!(gate
+            .lock()
+            .unwrap()
+            .try_start(Instant::now(), &teams(&["T1"])));
+        drop(ReadHeld(&gate));
+        assert!(gate
+            .lock()
+            .unwrap()
+            .try_start(Instant::now(), &teams(&["T1"])));
     }
 
     #[test]
