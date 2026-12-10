@@ -7,6 +7,7 @@ import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { closeCalendarClaude } from "./calendar-claude.js";
+import { closeMailClaude } from "./mail-claude.js";
 import { closeAllDatabaseTerminals } from "./database-terminal.js";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
@@ -28,6 +29,7 @@ import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
+import { syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
@@ -311,6 +313,7 @@ async function closeWindow() {
   if (current?.content.kind === "feature" && current.content.feature === "database") closeAllDatabaseTerminals();
   if (current?.content.kind === "feature" && current.content.feature === "calendar") closeCalendarClaude();
   if (current?.content.kind === "feature" && current.content.feature === "slack") closeThreadClaude();
+  if (current?.content.kind === "feature" && current.content.feature === "mail") closeMailClaude();
   invoke("orca_popout_close").catch(fail);
 }
 
@@ -328,6 +331,7 @@ async function restore() {
     if (tab?.content.kind === "feature" && tab.content.feature === "database") closeAllDatabaseTerminals();
     if (tab?.content.kind === "feature" && tab.content.feature === "calendar") closeCalendarClaude();
     if (tab?.content.kind === "feature" && tab.content.feature === "slack") closeThreadClaude();
+    if (tab?.content.kind === "feature" && tab.content.feature === "mail") closeMailClaude();
     invoke("orca_popout_restore").catch(fail);
     return;
   }
@@ -483,7 +487,9 @@ async function init() {
     else refreshFiles(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
+  syncSessionPolling(!document.hidden);
   document.addEventListener("visibilitychange", () => {
+    syncSessionPolling(!document.hidden);
     reread();
   });
   window.addEventListener("focus", () => refreshFiles());

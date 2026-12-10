@@ -1244,12 +1244,17 @@ describe("orca: the window of a tab (A-46)", () => {
     expect((await browser.getWindowHandles()).length).toBe(2);
   });
 
-  describe("a mail feature tab (#2303)", () => {
+  describe("a mail feature tab (#2303, #2470, #2473)", () => {
     const feat = popoutTab("feat:mail", "", "メール", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "mail" } });
     const fixtures = () => ({ inbox: inbox(), thread: threadDetail("First unread", "Hello in the window", true), set_read: true, claude_status: claudeReady });
+    const syncRound = () =>
+      browser.execute((id) => {
+        if (!window.__e2e_once__(id)) return;
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, onceId());
 
-    it("draws the inbox with no left sidebar, no right tool rail and no thread, with the unread and the read in their own lists", async () => {
-      await openWindow(feat, fixtures());
+    it("draws the same mail screen with compose and mark-all-read, no left sidebar or right tool rail, and does not touch the Dock badge", async () => {
+      await openWindow(feat, { ...fixtures(), set_badge: null });
       await expect($("#popout-name")).toHaveText("メール");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
       await expect($("#popout-feature")).toBeDisplayed();
@@ -1260,15 +1265,20 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await textsOf("#unread-threads li .subject")).toEqual([expect.stringContaining("First unread"), expect.stringContaining("Second unread")]);
       expect(await count("#read-threads li")).toBe(1);
       await expect($("#unread-count")).toHaveText("2");
+      await expect($("#mail-compose")).toBeDisplayed();
+      await expect($("#mail-mark-all")).toBeDisplayed();
       await expect($("#mail-side")).not.toBeDisplayed();
+      expect(await count("#mail-split")).toBe(0);
       expect(await count("#thread")).toBe(1);
+      expect(await callsOf("set_badge")).toHaveLength(0);
     });
 
-    it("opens the thread at the right of the list when a row is pressed, and marks it read in the list", async () => {
+    it("opens the thread in the detail modal when a row is pressed, marks it read, and keeps the modal open on sync", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#unread-threads li", 2);
       await rowOf("unread-threads", "First unread").click();
-      await expect($("#mail-side")).toBeDisplayed();
+      await expect($(".detail-modal-scrim.mail-detail-modal")).toBeDisplayed();
+      await expect($(".detail-modal-context")).toHaveText(account);
       await threadLoaded();
       await expect($("#thread-subject")).toHaveText("First unread");
       await expect($("#messages .plain")).toHaveText("Hello in the window");
@@ -1276,18 +1286,39 @@ describe("orca: the window of a tab (A-46)", () => {
       await waitForCount("#unread-threads li", 1);
       expect(await count("#read-threads li")).toBe(2);
       await expect($("#unread-count")).toHaveText("1");
+      const synced = await mock("sync", { kind: "changed", threads: [], removed: [], historyId: "101" });
+      await syncRound();
+      await waitForCalls(synced);
+      await expect($(".detail-modal-scrim.mail-detail-modal")).toBeDisplayed();
     });
 
-    it("turns the read mark of a row without opening the thread", async () => {
+    it("turns the read mark of a row without opening the modal, and marks all read with #mail-mark-all", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#unread-threads li", 2);
       await rowOf("unread-threads", "Second unread").$(".read-box").click();
       expect(await waitForCalls("set_read")).toEqual([{ account, id: "t2", read: true }]);
       await waitForCount("#unread-threads li", 1);
+      await expect($(".detail-modal-scrim.mail-detail-modal")).not.toExist();
+      await $("#mail-mark-all").click();
+      await waitForCount("#unread-threads li", 0);
+      expect(await count("#read-threads li")).toBe(3);
+    });
+
+    it("opens new-mail compose with the Claude pane and returns to the inbox on discard", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      await $("#mail-compose").click();
+      await expect($("#new-mail")).toBeDisplayed();
+      await expect($("#mail-side")).toBeDisplayed();
+      await expect($("#mail-claude")).toBeDisplayed();
+      await expect($("#new-mail-from-text")).toHaveText(account);
+      await $("#new-mail-discard").click();
+      await expect($("#new-mail")).not.toBeDisplayed();
+      await expect($("#threads")).toBeDisplayed();
       await expect($("#mail-side")).not.toBeDisplayed();
     });
 
-    it("takes the row out of the list and closes the thread when it is archived from the detail, and keeps the window", async () => {
+    it("takes the row out of the list and closes the modal when archived or trashed from the detail, and keeps the window", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#unread-threads li", 2);
       await rowOf("unread-threads", "First unread").click();
@@ -1297,7 +1328,16 @@ describe("orca: the window of a tab (A-46)", () => {
       await $("#archive").click();
       expect(await waitForCalls(archived)).toEqual([{ account, id: "t1" }]);
       await waitForCount("#unread-threads li", 1);
-      await expect($("#mail-side")).not.toBeDisplayed();
+      await expect($(".detail-modal-scrim.mail-detail-modal")).not.toExist();
+      expect(await callsOf(closed)).toHaveLength(0);
+
+      await rowOf("unread-threads", "Second unread").click();
+      await threadLoaded();
+      const trashed = await mock("trash", true);
+      await $("#trash").click();
+      expect(await waitForCalls(trashed)).toEqual([{ account, id: "t2" }]);
+      await waitForCount("#unread-threads li", 0);
+      await expect($(".detail-modal-scrim.mail-detail-modal")).not.toExist();
       expect(await callsOf(closed)).toHaveLength(0);
     });
 
@@ -2301,6 +2341,65 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($(".preview-reply-dialog")).toBeDisplayed();
       await $(".preview-reply-send").click();
       expect(await waitForCalls(replyMock, 1)).toEqual([{ environment: null, terminal: "term_next", text: "ok" }]);
+    });
+
+    it("renders the per-pane session bar for a bound terminal tab and hides it for an unbound tab (#2465)", async () => {
+      const boundSession = {
+        id: "local:claude:sess-group-1",
+        machine: "local",
+        environment: null,
+        agent: "claude",
+        nativeId: "sess-group-1",
+        profile: null,
+        cwd: "/work/example-app",
+        branch: "main",
+        title: "Group session",
+        startedAt: 1_700_000_000_000,
+        endedAt: 1_700_000_120_000,
+        truncated: false,
+        nPrompt: 1,
+        nRead: 2,
+        nEdit: 1,
+        nCmd: 1,
+        nCmdFail: 0,
+        nExternal: 0,
+        nHookReject: 0,
+        nUserReject: 0,
+        nLinks: 2,
+        tokIn: 1000,
+        tokOut: 500,
+        tokCacheRead: 0,
+        tokCacheWrite: 0,
+        subTokTotal: 0,
+        activeMs: 10_000,
+        terminal: "term_1",
+        lastSyncedAt: 1_700_000_120_000,
+      };
+      const ov = orcaOverview(
+        [orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" })],
+        [orcaWorktree("example-app", "main")],
+        { terminals: [orcaTerminal("example-app", "zsh", { handle: "term_2" })] },
+      );
+      await openWindow(groupPopout(), {
+        orca_overview: ov,
+        orca_panes: { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1", "orca:term_2"], selected: "claude:pane_1" }, focus: "p1" },
+        orca_terminal_read: ["$ ready"],
+        jira_connection_get: null,
+        session_list: [boundSession],
+        session_live_bindings: [{ environment: null, terminal: "term_1", paneKey: null, agent: "claude", nativeId: "sess-group-1", sessionId: "local:claude:sess-group-1" }],
+      });
+      await waitForCalls("session_list", 1);
+      await waitForCalls("session_live_bindings", 1);
+      await waitForCount("#popout-group .orca-tab", 2);
+
+      await expect($("#popout-group .orca-pane-sbar")).toBeDisplayed();
+      await expect($("#popout-group .orca-pane-sbar .orca-sbar-links")).toHaveText("2");
+      await expect($("#popout-group .orca-pane-sbar .orca-sbar-stats")).toBeDisplayed();
+      expect(await count("#popout-group .orca-pane-sbar .orca-sbar-btn")).toBe(2);
+
+      await mock("orca_panes", { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1", "orca:term_2"], selected: "orca:term_2" }, focus: "p1" });
+      await $('#popout-group .orca-tab[data-tab="orca:term_2"] .orca-tab-btn').click();
+      await expect($("#popout-group .orca-pane-sbar")).not.toBeDisplayed();
     });
   });
 });

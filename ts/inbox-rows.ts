@@ -1,9 +1,10 @@
 import type { ThreadItem } from "./bindings/ThreadItem";
-import { $, span, tag } from "./dom.js";
+import { $, span } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
 import { ARCHIVE_FLAT_SVG, CHECK_SVG, TRASH_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
+import { leftCard, leftCardAction } from "./left-card.js";
 import { setScreen } from "./nav.js";
 import { applySelectedClass, openThread } from "./thread.js";
 import { toast } from "./toast.js";
@@ -21,18 +22,6 @@ const countUnread = (rows: Map<string, { t: ThreadItem }>, pending: Set<string>)
 
 const LEFT_MAIL_CAP = 5;
 
-function leftCardAction(className: string, label: string, svg: string, run: (btn: HTMLButtonElement) => void) {
-  const btn = tag("button", `left-item-act ${className}`);
-  btn.type = "button";
-  btn.setAttribute("aria-label", label);
-  btn.innerHTML = svg;
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    run(btn);
-  };
-  return btn;
-}
-
 function drawLeftMailCards() {
   const host = $("left-mail-cards");
   const unread = [...rows]
@@ -45,30 +34,27 @@ function drawLeftMailCards() {
     return;
   }
   host.replaceChildren(
-    ...unread.map(({ t, li }) => {
-      const card = tag("div", "left-item-card");
-      const open = tag("button", "left-item-open");
-      open.type = "button";
-      const head = tag("span", "left-item-head");
-      head.append(span("left-item-title", t.fromName || t.fromAddress), span("left-item-date", formatDate(t.dateMs)));
-      open.append(head, span("left-item-sub", t.subject || "(件名なし)"));
-      open.onclick = () => setScreen("mail", undefined, () => openThread(t, li));
-      const actions = tag("div", "left-item-actions");
-      actions.append(
-        leftCardAction("left-mail-read", "既読にする", CHECK_SVG, (btn) => {
-          const box = li.querySelector<HTMLInputElement>(".read-box")!;
-          if (box.disabled) return;
-          btn.disabled = true;
-          void sendRead(t, li, true, box).finally(() => {
-            btn.disabled = false;
-          });
-        }),
-        leftCardAction("left-mail-archive", "アーカイブ", ARCHIVE_FLAT_SVG, () => removeRow("archive", t.account, t.id, li)),
-        leftCardAction("left-mail-trash danger", "ゴミ箱へ移動", TRASH_SVG, () => removeRow("trash", t.account, t.id, li)),
-      );
-      card.append(open, actions);
-      return card;
-    }),
+    ...unread.map(
+      ({ t, li }) =>
+        leftCard({
+          title: t.fromName || t.fromAddress,
+          date: formatDate(t.dateMs),
+          sub: t.subject || "(件名なし)",
+          open: () => setScreen("mail", undefined, () => openThread(t, li)),
+          actions: [
+            leftCardAction("left-mail-read", "既読にする", CHECK_SVG, (btn) => {
+              const box = li.querySelector<HTMLInputElement>(".read-box")!;
+              if (box.disabled) return;
+              btn.disabled = true;
+              void sendRead(t, li, true, box).finally(() => {
+                btn.disabled = false;
+              });
+            }),
+            leftCardAction("left-mail-archive", "アーカイブ", ARCHIVE_FLAT_SVG, () => removeRow("archive", t.account, t.id, li)),
+            leftCardAction("left-mail-trash danger", "ゴミ箱へ移動", TRASH_SVG, () => removeRow("trash", t.account, t.id, li)),
+          ],
+        }).card,
+    ),
   );
 }
 
@@ -76,10 +62,11 @@ let badge = 0;
 
 export function updateBadge() {
   const count = countUnread(rows, pending);
-  drawLeftMailCards();
+  const hasMainNav = document.getElementById("nav-mail") !== null;
+  if (hasMainNav) drawLeftMailCards();
   if (count === badge) return;
   badge = count;
-  setNavCount("nav-mail", count, "受信トレイ", "未読");
+  if (hasMainNav) setNavCount("nav-mail", count, "受信トレイ", "未読");
   syncMarkAll();
 }
 
