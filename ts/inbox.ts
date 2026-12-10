@@ -6,11 +6,45 @@ import { $, composing, isMac, tag } from "./dom.js";
 import { markAllRead, place, pending, row, rowKey, rows, updateBadge } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { currentScreen } from "./nav.js";
+import { syncMailClaude } from "./mail-claude.js";
 import { endMailPopout } from "./orca-popout.js";
-import { closeMailTab, opened, renderMailModal } from "./thread.js";
+import { closeMailTab, opened, renderMailModal, syncMailSide } from "./thread.js";
 import { hideToast, toast } from "./toast.js";
-import { logError, setNotice, showFailure } from "./error-card.js";
+import { clearRelogin, logError, setNotice, setRelogin, showFailure } from "./error-card.js";
 import { show } from "./view.js";
+
+export const hasMainNav = () => document.getElementById("nav-mail") !== null;
+
+let popoutListScroll = 0;
+
+export function showMailView(view: "list" | "login" | "new-mail") {
+  if (hasMainNav()) return show(view);
+  if (!$("threads").hidden) popoutListScroll = $("main").scrollTop;
+  $("mail-screen").hidden = false;
+  $("inbox-header").hidden = view !== "list";
+  $("new-mail-header").hidden = view !== "new-mail";
+  $("new-mail").hidden = view !== "new-mail";
+  $("main").hidden = false;
+  $("login").hidden = view !== "login";
+  $("inbox-state").hidden = view !== "list";
+  $("threads").hidden = view !== "list";
+  syncMailSide(view === "list" ? "list" : view === "new-mail" ? "new-mail" : "other");
+  $("main").scrollTop = view === "list" ? popoutListScroll : 0;
+  syncMailClaude();
+}
+
+async function reloginPopout(hint: string | null, button: HTMLButtonElement) {
+  button.disabled = true;
+  try {
+    await invoke("login", { loginHint: hint });
+    clearRelogin("mail", hint);
+    await load();
+  } catch (e) {
+    showFailure("inbox", e);
+  } finally {
+    button.disabled = false;
+  }
+}
 
 let lastRemoved: { undo: "unarchive" | "untrash"; account: string; id: string; t: ThreadItem } | null = null;
 let removeSeq = 0; // taken when a removal starts, so a slower older one cannot replace a newer one
@@ -80,7 +114,9 @@ export const historyIds = new Map<string, string>();
 
 let inboxLoaded = false;
 let noAccount = false;
+let googleAccounts: string[] = [];
 export const hasNoAccount = () => noAccount;
+export const inboxAccounts = () => googleAccounts;
 
 // The wait doubles after each failure, from 60 seconds up to 5 minutes, and a load that works clears it.
 const RELOAD_FIRST_MS = 60000;
@@ -180,9 +216,18 @@ export async function load() {
     failed = Object.keys(inbox.failed).length > 0;
     loadFailure = failed ? Object.entries(inbox.failed).map(([a, m]) => `${a}: ${m}`).join("、") : null;
     inboxLoaded = true;
-    renderAccounts(inbox);
+    googleAccounts = inbox.accounts;
+    if (hasMainNav()) {
+      renderAccounts(inbox);
+    } else {
+      setRelogin("mail", inbox.needsLogin, (a) => `${a} は再ログインが必要です`, reloginPopout);
+    }
     if (noAccount) {
-      if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("login");
+      if (hasMainNav()) {
+        if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("login");
+      } else if ($("new-mail").hidden) {
+        showMailView("login");
+      }
       return;
     }
     historyIds.clear();
@@ -199,7 +244,11 @@ export async function load() {
     drawInboxState();
   }
   // A load that ends while another screen is shown (e.g. after a re-login there) must not switch the screen; show("list") keeps any open mail tabs.
-  if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("list");
+  if (hasMainNav()) {
+    if (currentScreen() === "mail" || (!$("mail-screen").hidden && $("new-mail").hidden)) show("list");
+  } else if ($("new-mail").hidden) {
+    showMailView("list");
+  }
 }
 
 const sameRow = (a: ThreadItem, b: ThreadItem) =>
@@ -306,6 +355,9 @@ async function syncAll() {
 
 export function initInbox() {
   $("mail-mark-all").onclick = markAllRead;
+  if (!hasMainNav()) {
+    $("login-button").onclick = () => void reloginPopout(null, $<HTMLButtonElement>("login-button"));
+  }
   const watch = new MutationObserver(drawInboxState);
   watch.observe($("unread-threads"), { childList: true });
   watch.observe($("read-threads"), { childList: true });

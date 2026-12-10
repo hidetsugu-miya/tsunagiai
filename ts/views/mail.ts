@@ -1,8 +1,8 @@
 import { ARCHIVE_FLAT_SVG, BACK_SVG, CLAUDE_SVG, CLIP_SVG, DOT_SVG, EDIT_SVG, EYE_SVG, SUMMARY_SVG, TRASH_SVG } from "../icons.js";
 
-export const mailHtml = `    <div id="mail-screen" class="split-main side-off">
+const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split-main side-off"${hidden ? " hidden" : ""}>
     <div id="mail-col">
-    <header id="inbox-header" data-tauri-drag-region="deep" hidden>
+    <header id="inbox-header" data-tauri-drag-region="deep"${hidden ? " hidden" : ""}>
       <h1>受信トレイ</h1>
       <button id="mail-compose" class="icon-btn" aria-label="作成">
         ${EDIT_SVG}
@@ -20,8 +20,8 @@ export const mailHtml = `    <div id="mail-screen" class="split-main side-off">
       <section id="login" hidden>
         <button id="login-button" type="button" class="text-btn primary">Google でログイン</button>
       </section>
-      <div id="inbox-state" hidden></div>
-      <div id="threads" hidden>
+      <div id="inbox-state"${hidden ? " hidden" : ""}></div>
+      <div id="threads"${hidden ? " hidden" : ""}>
         <h2 id="unread-heading" hidden>${DOT_SVG}<span>未読</span><span id="unread-count"></span><button id="mail-mark-all" class="text-btn">すべて既読にする</button></h2>
         <ul id="unread-threads"></ul>
         <h2 id="read-heading">${EYE_SVG}既読</h2>
@@ -122,3 +122,6 @@ export const mailHtml = `    <div id="mail-screen" class="split-main side-off">
       </aside>
     </div>
     </div>`;
+
+export const mailHtml = mailSection(true);
+export const mailWindowHtml = mailSection(false);

@@ -54,7 +54,8 @@ function openMailClaude() {
   syncMailClaude();
 }
 
-function closeMailClaude() {
+export function closeMailClaude() {
+  if (!open) return;
   open = false;
   closeClaudeCode(ID, OWNER);
   drawMailClaude();
