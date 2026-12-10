@@ -6339,6 +6339,7 @@ dependencies = [
  "tsunagiai-orca-fs",
  "tsunagiai-sessions",
  "tsunagiai-slack",
+ "tsunagiai-todoist",
  "url",
  "x25519-dalek",
 ]

@@ -30,6 +30,7 @@ use crate::{
     identity::IDENTIFIER,
     keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview, terminal_open,
 };
+use tsunagiai_todoist::todo_push;
 
 pub const KEYCHAIN_SERVICE: &str = "jp.mysis.tsunagiai.formation";
 const KEYCHAIN_USER: &str = "client-key";
@@ -1145,7 +1146,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). The request to open a preview gives no value back. Every other push is refused.
+/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). Todo is read and added to for any PC that is connected, with no switch of its own (T-1, #2438: `todo.projects`, `todo.tasks` and `todo.add_task`, answered by `todo_answer`, which tells the Todo screen `todo` changed after an add). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). The request to open a preview gives no value back. Every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1213,6 +1214,15 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                     .await
                     .map(Some);
             }
+            if let Some(parsed) = todo_push::TodoPush::of(&request) {
+                return todo_answer(
+                    parsed,
+                    |push| async move { push.answer(&config).await },
+                    || crate::screen_bridge::notify_changed(&app, TODO_CHANGED),
+                )
+                .await
+                .map(Some);
+            }
             if let Some(parsed) = crate::screen_bridge::slack_thread_of_push(&request) {
                 parsed?;
                 let fields = crate::screen_bridge::read_screen(&app, "slack-thread").await?;
@@ -1240,6 +1250,27 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(|()| None)
         })
     })
+}
+
+/// The name of the change that makes the Todo screen read its list again (`RULES.changes` of `screen_bridge`).
+const TODO_CHANGED: &str = "todo";
+
+/// Todo is answered for any PC the owner agreed to, with no switch of its own and with the provider tokens of this Mac, which no answer carries (T-1, #2438). A task that was added is told to the Todo screen of the app, which reads its list again. What is read or added is data, the owner's Todo: it is answered, never run.
+async fn todo_answer<Fut>(
+    parsed: Result<todo_push::TodoPush, String>,
+    answer: impl FnOnce(todo_push::TodoPush) -> Fut,
+    changed: impl FnOnce(),
+) -> Result<Value, String>
+where
+    Fut: Future<Output = Result<Value, String>>,
+{
+    let push = parsed?;
+    let adds = matches!(push, todo_push::TodoPush::AddTask { .. });
+    let value = answer(push).await?;
+    if adds {
+        changed();
+    }
+    Ok(value)
 }
 
 const THREAD_NOT_READ: &str = "スレッドの欄を読めませんでした";
@@ -2091,6 +2122,94 @@ mod tests {
         set_pin(&config, "pc-a", mail_pin(4)).unwrap();
         assert!(!mail_allowed(&config, "pc-a").unwrap());
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_todo_push_is_answered_and_only_an_add_tells_the_todo_screen() {
+        let told = std::cell::Cell::new(0);
+        let answer = |push: todo_push::TodoPush| async move {
+            Ok(match push {
+                todo_push::TodoPush::AddTask { .. } => serde_json::json!({"added": true}),
+                _ => serde_json::json!({"providers": []}),
+            })
+        };
+        let run = |request: PushRequest| {
+            let parsed = todo_push::TodoPush::of(&request).unwrap();
+            todo_answer(parsed, answer, || told.set(told.get() + 1))
+        };
+        let todo = |method: &str, params: Value| PushRequest {
+            method: method.to_owned(),
+            params,
+        };
+        assert_eq!(
+            run(todo("todo.projects", serde_json::json!({}))).await,
+            Ok(serde_json::json!({"providers": []}))
+        );
+        assert_eq!(
+            run(todo("todo.tasks", Value::Null)).await,
+            Ok(serde_json::json!({"providers": []}))
+        );
+        assert_eq!(told.get(), 0);
+        assert_eq!(
+            run(todo("todo.add_task", serde_json::json!({"content": "a"}))).await,
+            Ok(serde_json::json!({"added": true}))
+        );
+        assert_eq!(told.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_todo_push_that_fails_or_cannot_be_read_tells_nothing_and_quotes_nothing_of_the_request(
+    ) {
+        let told = std::cell::Cell::new(0);
+        let failing = |_push: todo_push::TodoPush| async {
+            Err::<Value, _>("つながりません".to_owned())
+        };
+        let add = todo_push::TodoPush::of(&PushRequest {
+            method: "todo.add_task".to_owned(),
+            params: serde_json::json!({"content": "a"}),
+        })
+        .unwrap();
+        assert_eq!(
+            todo_answer(add, failing, || told.set(1)).await,
+            Err("つながりません".to_owned())
+        );
+        for params in [
+            serde_json::json!({"content": "a", "environment": "pc-b"}),
+            serde_json::json!({"provider": "pc-b"}),
+        ] {
+            let method = if params.get("content").is_some() {
+                "todo.add_task"
+            } else {
+                "todo.tasks"
+            };
+            let parsed = todo_push::TodoPush::of(&PushRequest {
+                method: method.to_owned(),
+                params,
+            })
+            .unwrap();
+            let reason = todo_answer(
+                parsed,
+                |_| async { panic!("answered a request that was not read") },
+                || told.set(1),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(reason, "依頼を読めませんでした");
+        }
+        assert_eq!(told.get(), 0);
+    }
+
+    #[test]
+    fn a_todo_method_that_is_not_known_is_left_to_be_refused() {
+        let unknown = PushRequest {
+            method: "todo.delete".to_owned(),
+            params: serde_json::json!({"id": "t1"}),
+        };
+        assert!(todo_push::TodoPush::of(&unknown).is_none());
+        assert_eq!(
+            screen_of_push(&unknown, "pc-a").unwrap_err(),
+            "アプリはこの依頼を受けられません"
+        );
     }
 
     #[tokio::test]
