@@ -55,7 +55,7 @@ const TRAILING_PUNCT = /[.,!~]+$/;
 // A single-segment file name (no `/`) must carry a letter-starting extension so plain words and version numbers are skipped.
 const SINGLE_FILE_REGEX = /^[^/.][^/]*\.[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 
-export type TermPathAction = "preview" | "editor" | "outside" | "browser";
+export type TermPathAction = "preview" | "editor" | "outside" | "browser" | "image";
 
 export const pathToFileUri = (path: string) => `file://${path.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -423,12 +423,14 @@ function openPathMenu(anchor: HTMLElement, source: TermSource, target: OrcaTermP
     current: false,
     pick: () => onTermPath(source, target, action),
   });
-  const items =
-    target.kind === "outside"
-      ? [row("既定のアプリで開く", OPEN_SVG, "outside")]
-      : target.html
-        ? [row("プレビューで開く", EYE_SVG, "preview"), row("エディタで開く", FILE_SVG, "editor")]
-        : [row("エディタで開く", FILE_SVG, "editor")];
+  const view = row("画像を見る", EYE_SVG, "image");
+  let items: MenuItem[];
+  if (target.kind === "outside") {
+    // A saved environment's file is not on this Mac, so the default app cannot open it there (A-33).
+    items = target.image ? [view, ...(source.environment === null ? [row("既定のアプリで開く", OPEN_SVG, "outside")] : [])] : [row("既定のアプリで開く", OPEN_SVG, "outside")];
+  } else if (target.image) items = [view, row("エディタで開く", FILE_SVG, "editor")];
+  else if (target.html) items = [row("プレビューで開く", EYE_SVG, "preview"), row("エディタで開く", FILE_SVG, "editor")];
+  else items = [row("エディタで開く", FILE_SVG, "editor")];
   openMenu(anchor, items, { at });
 }
 
@@ -523,9 +525,10 @@ function newInstance(source: TermSource, owner: string): Instance {
             range: { start: { x: c.from.startX, y: c.from.y }, end: { x: c.to.endX, y: c.to.y } },
             text: c.text,
             activate: (event) => {
-              if (!event.metaKey || event.ctrlKey || event.altKey || event.button !== 0 || !hit.html) return;
+              const action: TermPathAction | null = hit.image ? "image" : hit.html ? "browser" : null;
+              if (!event.metaKey || event.ctrlKey || event.altKey || event.button !== 0 || action === null) return;
               if (instance.source.path === "" || !DEVELOPMENT_OWNERS.has(instance.owner)) return;
-              onTermPath(instance.source, hit, "browser");
+              onTermPath(instance.source, hit, action);
               term.clearSelection();
             },
             hover: () => {

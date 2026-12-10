@@ -334,13 +334,15 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
     expect(await waitForCalls(open)).toEqual([{ uri: "file:///Users/me/notes/memo.md" }]);
   });
 
-  it("opens an HTML path inside the worktree in the browser on ⌘+left-click and ignores plain click or non-HTML ⌘+click", async () => {
-    await openMirrorWith(["$ open", "tmp/page.html src/main.rs https://example.com/docs"], "example.com");
+  it("opens an HTML path inside the worktree in the browser, and a picture in a modal, on ⌘+left-click, and ignores plain click or non-HTML ⌘+click (#2416)", async () => {
+    await openMirrorWith(["$ open", "tmp/page.html src/main.rs https://example.com/docs tmp/shot.png"], "example.com");
     await mock("orca_term_path", [
-      { kind: "inside", path: "tmp/page.html", html: true },
-      { kind: "inside", path: "src/main.rs", html: false },
+      { kind: "inside", path: "tmp/page.html", html: true, image: false },
+      { kind: "inside", path: "src/main.rs", html: false, image: false },
+      { kind: "inside", path: "tmp/shot.png", html: false, image: true },
     ]);
-    const [browserOpen, open, popout] = await mocks({ orca_file_open_in_browser: null, orca_open_url: null, orca_popout_open: "tab-1" });
+    const shot = `data:image/png;base64,${PNG}`;
+    const [browserOpen, open, popout, picture] = await mocks({ orca_file_open_in_browser: null, orca_open_url: null, orca_popout_open: "tab-1", orca_file_image: shot });
     await clickPathOn("tmp/page.html");
     await clickPathOn("src/main.rs", { metaKey: true });
     await browser.pause(200);
@@ -352,6 +354,16 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
     expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: null }]);
     await clickOn("example.com", { metaKey: true });
     expect(await waitForCalls(open)).toEqual([{ url: "https://example.com/docs" }]);
+    await clickPathOn("tmp/shot.png");
+    await browser.pause(200);
+    expect(await callsOf(picture)).toEqual([]);
+    await expect($(".orca-image")).not.toExist();
+    await clickPathOn("tmp/shot.png", { metaKey: true });
+    expect(await waitForCalls(picture)).toEqual([{ path: WORKTREE, relative: "tmp/shot.png", environment: null }]);
+    await expect($(".orca-image-name")).toHaveText("shot.png");
+    expect(await browser.execute(() => document.querySelector(".orca-image img")!.getAttribute("src"))).toBe(shot);
+    await $(".orca-image .icon-btn").click();
+    await expect($(".orca-image")).not.toExist();
   });
 
   it("opens an HTML path outside the worktree via orca_remote_html_open on ⌘+left-click and right-click in a saved environment", async () => {

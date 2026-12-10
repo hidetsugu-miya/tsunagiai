@@ -281,7 +281,7 @@ describe("orca: the window of a tab (A-46)", () => {
         shownBox,
         needle,
       );
-    const mouse = (type: "mousemove" | "mousedown" | "mouseup", at: { x: number; y: number }, init: MouseEventInit) =>
+    const mouse = (type: "mousemove" | "mousedown" | "mouseup" | "contextmenu", at: { x: number; y: number }, init: MouseEventInit) =>
       browser.execute(
         (selector, t, point, extra) => {
           document.querySelector(`${selector} .xterm-screen`)!.dispatchEvent(new MouseEvent(t, { clientX: point.x, clientY: point.y, button: 0, bubbles: true, cancelable: true, ...extra }));
@@ -304,6 +304,12 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.pause(250);
       await mouse("mousedown", at, init);
       await mouse("mouseup", at, init);
+    }
+    async function rightClickOn(needle: string) {
+      const at = await aim(needle);
+      await mouse("mousemove", at, {});
+      await browser.pause(250);
+      await mouse("contextmenu", at, { button: 2 });
     }
 
     it("opens an HTML file inside the worktree in the browser when its file: link is ⌘+clicked, without calling orca_open_url", async () => {
@@ -433,6 +439,101 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: "Studio" }]);
       await clickPathOn("report.html", { metaKey: true });
       expect(await waitForCalls(remoteHtml)).toEqual([{ path: "/Users/me/Desktop/report.html", environment: "Studio" }]);
+    });
+
+    describe("a picture path opens in a modal of the window (#2416)", () => {
+      const SHOT = `data:image/png;base64,${PNG}`;
+      const OUTSIDE = "/Users/me/notes/shot.png";
+      const modalSrc = () => browser.execute(() => document.querySelector(".orca-image img")?.getAttribute("src") ?? null);
+
+      it("opens a picture inside the worktree and one outside it on ⌘+left-click, one at a time, and reads each as the main window does", async () => {
+        await openWindow(shell, { orca_terminal_read: ["$ shot", `tmp/shot.png ${OUTSIDE}`] });
+        await browser.waitUntil(async () => (await screenText()).includes("shot.png"), { timeoutMsg: "the screen never showed" });
+        await mock("orca_term_path", [
+          { kind: "inside", path: "tmp/shot.png", html: false, image: true },
+          { kind: "outside", path: OUTSIDE, html: false, image: true },
+        ]);
+        const [inside, outside, linkOpen] = await mocks({ orca_file_image: SHOT, orca_term_image: SHOT, orca_link_open: null });
+        await clickPathOn("tmp/shot.png", { metaKey: true });
+        expect(await waitForCalls(inside)).toEqual([{ path: WORKTREE, relative: "tmp/shot.png", environment: null }]);
+        await expect($(".orca-image")).toBeDisplayed();
+        await expect($(".orca-image-name")).toHaveText("shot.png");
+        expect(await modalSrc()).toBe(SHOT);
+        await clickPathOn("/Users/me/notes/shot.png", { metaKey: true });
+        expect(await waitForCalls(outside)).toEqual([{ path: OUTSIDE, environment: null }]);
+        expect(await count(".orca-image")).toBe(1);
+        expect(await callsOf(linkOpen)).toEqual([]);
+      });
+
+      it("closes with the close button, with Escape and with a click outside the box", async () => {
+        await openWindow(shell, { orca_terminal_read: ["$ shot", "tmp/shot.png"] });
+        await browser.waitUntil(async () => (await screenText()).includes("shot.png"), { timeoutMsg: "the screen never showed" });
+        await mock("orca_term_path", [{ kind: "inside", path: "tmp/shot.png", html: false, image: true }]);
+        await mock("orca_file_image", SHOT);
+        await clickPathOn("tmp/shot.png", { metaKey: true });
+        await expect($(".orca-image")).toBeDisplayed();
+        await $(".orca-image-box").click();
+        await expect($(".orca-image")).toBeDisplayed();
+        await $(".orca-image .icon-btn").click();
+        await expect($(".orca-image")).not.toExist();
+        await clickPathOn("tmp/shot.png", { metaKey: true });
+        await expect($(".orca-image")).toBeDisplayed();
+        await browser.keys("Escape");
+        await expect($(".orca-image")).not.toExist();
+        await clickPathOn("tmp/shot.png", { metaKey: true });
+        await expect($(".orca-image")).toBeDisplayed();
+        await browser.execute(() => document.querySelector<HTMLElement>(".orca-image")!.click());
+        await expect($(".orca-image")).not.toExist();
+      });
+
+      it("offers the picture item from the right-click menu, before the editor item inside the worktree and with the default app outside it", async () => {
+        await openWindow(shell, { orca_terminal_read: ["$ shot", `tmp/shot.png ${OUTSIDE}`] });
+        await browser.waitUntil(async () => (await screenText()).includes("shot.png"), { timeoutMsg: "the screen never showed" });
+        await mock("orca_term_path", [
+          { kind: "inside", path: "tmp/shot.png", html: false, image: true },
+          { kind: "outside", path: OUTSIDE, html: false, image: true },
+        ]);
+        const inside = await mock("orca_file_image", SHOT);
+        await rightClickOn("tmp/shot.png");
+        await expect($('.menu[role="menu"]')).toBeDisplayed();
+        expect(await menuItems()).toEqual(["画像を見る", "エディタで開く"]);
+        await $('.menu[role="menu"]').$("button=画像を見る").click();
+        expect(await waitForCalls(inside)).toEqual([{ path: WORKTREE, relative: "tmp/shot.png", environment: null }]);
+        await expect($(".orca-image")).toBeDisplayed();
+        await $(".orca-image .icon-btn").click();
+        await rightClickOn("/Users/me/notes/shot.png");
+        await expect($('.menu[role="menu"]')).toBeDisplayed();
+        expect(await menuItems()).toEqual(["画像を見る", "既定のアプリで開く"]);
+      });
+
+      it("reads a picture outside the worktree through the saved environment, and offers no default-app item there", async () => {
+        const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: WORKTREE, stream: true, ended: false } });
+        await openWindow(streamed);
+        await waitForCalls("orca_stream_terminal");
+        await browser.pause(300);
+        await sendTerm({ kind: "snapshot", data: `$ shot\r\n${OUTSIDE}`, cols: 80, rows: 24 });
+        await browser.waitUntil(async () => (await screenText()).includes("shot.png"), { timeoutMsg: "the screen never showed" });
+        await mock("orca_term_path", [{ kind: "outside", path: OUTSIDE, html: false, image: true }]);
+        const [read, linkOpen] = await mocks({ orca_term_image: SHOT, orca_link_open: null });
+        await clickPathOn("shot.png", { metaKey: true });
+        expect(await waitForCalls(read)).toEqual([{ path: OUTSIDE, environment: "Studio" }]);
+        await expect($(".orca-image")).toBeDisplayed();
+        await $(".orca-image .icon-btn").click();
+        await rightClickOn("shot.png");
+        await expect($('.menu[role="menu"]')).toBeDisplayed();
+        expect(await menuItems()).toEqual(["画像を見る"]);
+        expect(await callsOf(linkOpen)).toEqual([]);
+      });
+
+      it("shows the refusal on a card and opens no modal when the picture cannot be read", async () => {
+        await openWindow(shell, { orca_terminal_read: ["$ shot", OUTSIDE] });
+        await browser.waitUntil(async () => (await screenText()).includes("shot.png"), { timeoutMsg: "the screen never showed" });
+        await mock("orca_term_path", [{ kind: "outside", path: OUTSIDE, html: false, image: true }]);
+        await mock("orca_term_image", rejects("画像が大きすぎます（4096 KiB。3072 KiB までに縮められませんでした）"));
+        await clickPathOn("shot.png", { metaKey: true });
+        await expect($(CARD)).toHaveText("画像が大きすぎます（4096 KiB。3072 KiB までに縮められませんでした）");
+        await expect($(".orca-image")).not.toExist();
+      });
     });
   });
 

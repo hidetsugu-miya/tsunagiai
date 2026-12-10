@@ -48,6 +48,7 @@ import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGr
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import { openTermImage } from "./orca-image.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
 import { definitionIcon, diffIcon, fileIcon, lockIcon, STATUS_LABELS, statusIcon } from "./orca-status.js";
@@ -1910,6 +1911,10 @@ async function openTerminalLink(source: TermSource, uri: string) {
 
 // Outside the worktree: `orca_remote_html_open` (HTML) or `orca_link_open` (non-HTML, this machine only) (#1759, #1796).
 async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
+  if (action === "image") {
+    await openTermImage(source, target);
+    return;
+  }
   if (target.kind === "outside") {
     if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
     else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
