@@ -3,45 +3,44 @@
 // The red button is not handled here: Rust stops it and asks the Orca screen to close the tab, except for a file, whose text and save this page holds, and a group, which asks the owner here first (end, return to the screen, or stay).
 // A file is read from the disk again: nothing of the editor it left (the undo history, the scroll, the caret) comes with it. Its disk is read by the clock, because the watch of the disk belongs to the Orca screen.
 // A place that a definition tab opens (A-34) is shown by the Orca screen in its own pane (`orca_popout_definition`).
-import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { closeCalendarClaude } from "./calendar-claude.js";
 import { closeMailClaude } from "./mail-claude.js";
 import { closeAllDatabaseTerminals } from "./database-terminal.js";
-import { $, tag } from "./dom.js";
+import { $ } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
+import { showFailure } from "./error-card.js";
+import { applyFontSettings } from "./font-settings.js";
 import { initHint } from "./hint.js";
-import { CLOSE_SVG, EDIT_SVG, fillIcons } from "./icons.js";
+import { EDIT_SVG, fillIcons } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { initMenu, openMenu } from "./menu.js";
 import { confirmCloseDatabase } from "./nav.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { GROUP_COLORS } from "./project-groups.js";
 import { closeThreadClaude } from "./slack-thread.js";
-import { initSplit } from "./split.js";
 import { initToast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
 import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEditors, reloadPreview, renameFile, resolveServers, saveFile, setAutosaveMs, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { initFileDrops } from "./orca-attach.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
-import { type FilesContext, filesShown, initOrcaFiles, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
+import { type FilesContext, filesShown, initOrcaFiles, initOrcaFileSplits, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
-import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
 import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
 import { showSlackFeature } from "./popout-slack-feature.js";
-import { openTermImage } from "./orca-image.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
-import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { applyTerminalTheme, hideTerminals, initOrcaTerminal, showTerminals } from "./orca-terminal.js";
+import { openTerminalLink, openTerminalPath, popoutTabIcon } from "./orca-work-tab.js";
 import { threadHtml } from "./views/mail.js";
 import { orcaFilesHtml, orcaSessionModalHtml } from "./views/orca.js";
 import { todoDetailHtml } from "./views/todo.js";
@@ -63,23 +62,7 @@ function activePickedWorktrees(): Map<string, FilesContext> {
   return out;
 }
 
-// `error-card.ts` is not loaded in this page, so a failure is written to the log and shown as a card here (A-28).
-function fail(e: unknown) {
-  const text = String(e);
-  invoke("log_write", { level: "error", source: "orca-popout", message: text }).catch(() => {});
-  if ([...document.querySelectorAll(".error-card-text")].some((n) => n.textContent === text)) return;
-  const card = tag("div", "error-card");
-  card.setAttribute("role", "alert");
-  const close = tag("button", "icon-btn error-card-close");
-  close.type = "button";
-  close.setAttribute("aria-label", "閉じる");
-  close.innerHTML = CLOSE_SVG;
-  close.onclick = () => card.remove();
-  const body = tag("div", "error-card-body");
-  body.append(tag("div", "error-card-text", text));
-  card.append(body, close);
-  $("error-cards").prepend(card);
-}
+const fail = (e: unknown) => showFailure("orca-popout", e);
 
 const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content: { kind: K } }) => void } = {
   claude: (tab) => showTerminal(tab),
@@ -171,53 +154,9 @@ function showTerminal(tab: PopoutTab & { content: { kind: "claude" | "terminal" 
   renderPaneSessionBar($("popout-sbar"), handle);
 }
 
-// Outside the worktree, a saved environment opens only HTML links (`orca_remote_html_open`) and refuses the others (#1692, #1796).
-async function openTerminalLink(source: TermSource, uri: string) {
-  const { path, environment } = source;
-  let relative: string;
-  try {
-    relative = await invoke("orca_link_relative", { uri, path });
-  } catch (e) {
-    if (environment !== null) {
-      const htmlPath = fileUriToHtmlPath(uri);
-      if (htmlPath === null) throw e;
-      await invoke("orca_remote_html_open", { path: htmlPath, environment });
-      return;
-    }
-    await invoke("orca_link_open", { uri });
-    return;
-  }
-  if (/\.html?$/i.test(relative)) await invoke("orca_file_open_in_browser", { path, relative, environment });
-  else await invoke("orca_popout_open_file", { path, relative });
-}
-
-async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
-  if (action === "image") {
-    await openTermImage(source, target);
-    return;
-  }
-  if (target.kind === "outside") {
-    if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
-    else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });
-    return;
-  }
-  if (action === "browser" || action === "preview") {
-    await invoke("orca_file_open_in_browser", { path: source.path, relative: target.path, environment: source.environment });
-  } else {
-    await invoke("orca_popout_open_file", { path: source.path, relative: target.path });
-  }
-}
-
-function iconOf(tab: PopoutTab) {
-  const { content } = tab;
-  if (content.kind === "file") return content.server === null ? fileIcon() : lockIcon();
-  if (content.kind === "diff") return diffIcon();
-  if (content.kind === "definition") return definitionIcon();
-  if (content.kind === "todo") return todoIcon();
-  if (content.kind === "mail") return mailIcon();
-  if (content.kind === "feature") return featureIcon(content.feature);
-  return statusIcon(tab.status, tab.label);
-}
+const terminalOpenHandlers = {
+  openFile: (path: string, relative: string) => invoke("orca_popout_open_file", { path, relative }),
+};
 
 const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "feature";
 
@@ -272,7 +211,7 @@ function editGroupTitle() {
 function draw(tab: PopoutTab) {
   current = tab;
   drawGroupDot(tab);
-  $("popout-icon").replaceChildren(iconOf(tab));
+  $("popout-icon").replaceChildren(popoutTabIcon(tab));
   $("popout-name").textContent = tab.title;
   document.title = tab.title;
   $("popout-restore").hidden = false;
@@ -283,23 +222,10 @@ function draw(tab: PopoutTab) {
 async function drawLook() {
   const [themes, fonts, editor] = await Promise.all([invoke("terminal_themes"), invoke("font_settings"), invoke("editor_settings")]);
   setAutosaveMs(editor.autosaveMs);
-  const root = document.documentElement.style;
-  if (fonts.editor.family) root.setProperty("--editor-family", `${JSON.stringify(fonts.editor.family)}, ui-monospace, Menlo, monospace`);
-  root.setProperty("--editor-size", `${fonts.editor.size}px`);
-  if (fonts.app.family) root.setProperty("--ff-app", `${JSON.stringify(fonts.app.family)}, -apple-system, sans-serif`);
-  if (fonts.app.size !== 14) root.setProperty("--fs-app", String(fonts.app.size / 14));
-  if (fonts.mail.family) root.setProperty("--ff-mail", `${JSON.stringify(fonts.mail.family)}, var(--ff-base)`);
-  if (fonts.mail.size !== 14) root.setProperty("--fs-mail", String(fonts.mail.size / 14));
-  if (fonts.slack.family) root.setProperty("--ff-slack", `${JSON.stringify(fonts.slack.family)}, var(--ff-base)`);
-  if (fonts.slack.size !== 14) root.setProperty("--fs-slack", String(fonts.slack.size / 14));
-  if (fonts.todoWork.family) root.setProperty("--ff-todo-work", `${JSON.stringify(fonts.todoWork.family)}, var(--ff-base)`);
-  if (fonts.todoWork.size !== 14) root.setProperty("--fs-todo-work", String(fonts.todoWork.size / 14));
-  if (fonts.mono.family) root.setProperty("--ff-mono", `${JSON.stringify(fonts.mono.family)},`);
+  applyFontSettings(fonts);
   const colorsOf = (name: string) => themes.themes.find((t) => t.name === name)?.colors;
   const [light, dark] = [colorsOf(themes.selection.light), colorsOf(themes.selection.dark)];
   applyTerminalTheme(light && dark ? { light, dark, appearance: themes.selection.appearance } : null);
-  const pick = fonts.orcaWork;
-  applyTerminalFont({ family: pick.family, size: pick.size });
 }
 
 // The records tab of the database gathers changes that are not sent (D-10), and only the window of the database tab holds any: the page asks before it goes, as the screen asks before it leaves them (A-46).
@@ -359,12 +285,11 @@ async function init() {
   initMenu();
   initHint();
   initFileDrops();
-  initSplit($("popout-body"), $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
-  initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
+  initOrcaFileSplits($("popout-body"));
   initOrcaTerminal(
     fail,
-    (source, uri) => void openTerminalLink(source, uri).catch(fail),
-    (source, target, action) => void openTerminalPath(source, target, action).catch(fail),
+    (source, uri) => void openTerminalLink(source, uri, terminalOpenHandlers).catch(fail),
+    (source, target, action) => void openTerminalPath(source, target, action, terminalOpenHandlers).catch(fail),
   );
   initOrcaEditor({
     changed: () => {

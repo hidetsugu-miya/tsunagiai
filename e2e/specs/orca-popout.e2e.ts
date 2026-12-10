@@ -322,6 +322,58 @@ describe("orca: the window of a tab (A-46)", () => {
     await expect($("#popout-pin")).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("applies all font settings including calendar, todoList, orcaList, and orcaPane in the popout window (#2480)", async () => {
+    await openWindow(shell, {
+      orca_terminal_read: ["$"],
+      font_settings: {
+        app: { family: null, size: 14 },
+        mail: { family: null, size: 14 },
+        calendar: { family: "Hiragino Sans", size: 16 },
+        todoList: { family: "Menlo", size: 12 },
+        todoWork: { family: null, size: 14 },
+        slack: { family: null, size: 14 },
+        orcaList: { family: "Times New Roman", size: 15 },
+        orcaPane: { family: "Hiragino Sans", size: 13 },
+        orcaWork: { family: null, size: 13 },
+        editor: { family: null, size: 12.5 },
+        mono: { family: null, size: 14 },
+      },
+    });
+    const vars = await browser.execute(() => {
+      const s = document.documentElement.style;
+      return {
+        ffCalendar: s.getPropertyValue("--ff-calendar"),
+        fsCalendar: s.getPropertyValue("--fs-calendar"),
+        ffTodoList: s.getPropertyValue("--ff-todo-list"),
+        fsTodoList: s.getPropertyValue("--fs-todo-list"),
+        ffOrcaList: s.getPropertyValue("--ff-orca-list"),
+        fsOrcaList: s.getPropertyValue("--fs-orca-list"),
+        ffOrcaPane: s.getPropertyValue("--ff-orca-pane"),
+        fsOrcaPane: s.getPropertyValue("--fs-orca-pane"),
+      };
+    });
+    expect(vars).toEqual({
+      ffCalendar: '"Hiragino Sans", var(--ff-base)',
+      fsCalendar: String(16 / 14),
+      ffTodoList: '"Menlo", var(--ff-base)',
+      fsTodoList: String(12 / 14),
+      ffOrcaList: '"Times New Roman", var(--ff-base)',
+      fsOrcaList: String(15 / 14),
+      ffOrcaPane: '"Hiragino Sans", var(--ff-base)',
+      fsOrcaPane: String(13 / 14),
+    });
+  });
+
+  it("shows the ログを見る button on an error card in the popout window and opens the log folder when pressed (#2480)", async () => {
+    await openWindow(shell, { orca_terminal_read: ["$"], orca_popout_pinned: rejects("読めませんでした") });
+    await expect($(CARD)).toHaveText("読めませんでした");
+    await expect($(".error-card-log")).toBeDisplayed();
+    await expect($(".error-card-log")).toHaveText("ログを見る");
+    const openFolder = await mock("log_open_folder", null);
+    await $(".error-card-log").click();
+    expect(await waitForCalls(openFolder)).toHaveLength(1);
+  });
+
   it("draws what the Orca screen says of the tab now, and follows the terminal to a stream when the screen's list streams", async () => {
     await openWindow(shell, { orca_terminal_read: ["$"], ...timers({ orcaMirror: 250 }) });
     await waitForCalls("orca_terminal_read");
@@ -969,10 +1021,13 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await waitForCalls("orca_popout_restore")).toHaveLength(1);
     });
 
-    it("shows the failure of the read as a card with no button to the log, and keeps the window", async () => {
+    it("shows the failure of the read as a card with ログを見る, and keeps the window (#2480)", async () => {
       await openWindow(work, { todoist_load: rejects("Todoist に接続できません") });
       await expect($(CARD)).toHaveText(expect.stringContaining("Todoist に接続できません"));
-      expect(await count(".error-card-log")).toBe(0);
+      await expect($(".error-card-log")).toHaveText("ログを見る");
+      const openFolder = await mock("log_open_folder", null);
+      await $(".error-card-log").click();
+      expect(await waitForCalls(openFolder)).toHaveLength(1);
     });
 
     it("is refused by Rust for a task id that Todoist does not make, or a tab that is not the task's own", async () => {
@@ -1775,6 +1830,61 @@ describe("orca: the window of a tab (A-46)", () => {
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+
+    it("renders group tabs with role=presentation, close labels, disabled close on handleless Claude tab, and file attributes matching the main window (#2479)", async () => {
+      const ov = orcaOverview(
+        [
+          orcaRow("example-app", "main", "Build feature", { paneKey: "pane_1", handle: "term_1" }),
+          orcaRow("example-app", "main", "No handle", { paneKey: "pane_2", handle: null }),
+        ],
+        [orcaWorktree("example-app", "main")],
+      );
+      await openWindow(groupPopout(), {
+        orca_overview: ov,
+        orca_terminal_read: ["$ ready"],
+        orca_files_list: {
+          entries: [{ name: "README.md", path: "README.md", isDirectory: false, ignored: false, icon: "markdown" }],
+          total: 1,
+        },
+        orca_files_ignored: [],
+        orca_files_changes: [],
+        orca_file_read: { content: "hello\n", crlf: false, signature: "sig-1", language: "markdown" } satisfies OrcaFileText,
+        jira_connection_get: null,
+      });
+      await waitForCount("#popout-group .orca-tab", 2);
+      const initialTabs = await browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>("#popout-group .orca-tab")].map((el) => {
+          const close = el.querySelector<HTMLButtonElement>(".orca-tab-close");
+          return {
+            tab: el.dataset.tab ?? null,
+            role: el.getAttribute("role"),
+            closeLabel: close?.getAttribute("aria-label") ?? null,
+            closeDisabled: close?.disabled ?? null,
+          };
+        }),
+      );
+      expect(initialTabs).toEqual([
+        { tab: "claude:pane_1", role: "presentation", closeLabel: "Build featureを閉じる", closeDisabled: false },
+        { tab: "claude:pane_2", role: "presentation", closeLabel: "No handleを閉じる", closeDisabled: true },
+      ]);
+
+      await $("#orca-rail-mode-files").click();
+      await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector('#orca-files-tree .orca-file[data-path="README.md"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true })), onceId());
+      await waitForCount("#popout-group .orca-tab", 3);
+      const fileTab = await browser.execute(() => {
+        const el = document.querySelector<HTMLElement>('#popout-group .orca-tab[data-file="true"]');
+        if (!el) return null;
+        const close = el.querySelector<HTMLButtonElement>(".orca-tab-close");
+        return {
+          role: el.getAttribute("role"),
+          hasFileIcon: el.querySelector(".orca-file-tab-ic") !== null,
+          closeLabel: close?.getAttribute("aria-label") ?? null,
+          closeDisabled: close?.disabled ?? null,
+        };
+      });
+      expect(fileTab).toEqual({ role: "presentation", hasFileIcon: true, closeLabel: "README.mdを閉じる", closeDisabled: false });
     });
 
     describe("the red button (A-46, #2261)", () => {

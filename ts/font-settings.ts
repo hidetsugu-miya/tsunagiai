@@ -42,7 +42,7 @@ const idOf = (area: FontArea, part: "family" | "size") => `font-${kebab(area)}-$
 let terminalKey = JSON.stringify([null, 13]);
 
 // The font of the terminals is applied only when theirs changed, as it draws and fits every terminal.
-function apply(next: FontSettings) {
+export function applyFontSettings(next: FontSettings) {
   const root = document.documentElement.style;
   const set = (name: string, value: string | null) => (value === null ? root.removeProperty(name) : root.setProperty(name, value));
   for (const [area] of ROWS) {
@@ -121,7 +121,7 @@ async function choose(area: FontArea, familyChoice: string, size: number) {
   for (const select of document.querySelectorAll<HTMLSelectElement>("#font-items select")) select.disabled = true;
   try {
     settings = await invoke("font_settings_set", { area, family, size });
-    apply(settings);
+    applyFontSettings(settings);
   } catch (e) {
     showFailure("font-settings", e);
   } finally {
@@ -156,7 +156,7 @@ export function initFontSettings() {
   invoke("font_settings").then(
     (read) => {
       settings = read;
-      apply(read);
+      applyFontSettings(read);
       if (shown) render();
     },
     (e) => logError("font-settings", e),

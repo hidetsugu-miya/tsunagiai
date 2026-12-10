@@ -18,6 +18,7 @@ import { checkHistory, initHistory, refreshHistory, reloadHistory, syncHistory }
 import { syncLsp } from "./orca-lsp.js";
 import { syncSessions } from "./orca-sessions.js";
 import { type Dropped, fileBase64, listenForDrops } from "./orca-attach.js";
+import { initSplit } from "./split.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 
@@ -1549,6 +1550,11 @@ export function syncFiles(next: FilesContext | null, open: Set<string>, options:
   invalidateAllFiles(true);
   refreshHistory();
   branchMoved();
+}
+
+export function initOrcaFileSplits(container: HTMLElement) {
+  initSplit(container, $("orca-files-split"), { side: "right", min: 0.15, max: 0.4, initial: 0.25, property: "--files-w" });
+  initSplit($("orca-files"), $("orca-files-vsplit"), { side: "left", min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h", lying: { min: 0.15, max: 0.85, initial: 0.5, property: "--files-top-h" } }).lie(true);
 }
 
 export function initOrcaFiles(on: { open: (relative: string, here?: FilesContext) => void; diff: (relative: string, here?: FilesContext) => void; commitDiff: (relative: string, commit: DiffCommit, here?: FilesContext) => void; switched: (here: FilesContext, branch: string) => void; picked: (here: FilesContext, worktree: OrcaGitWorktree) => void; read: (here: FilesContext, worktrees: OrcaGitWorktree[]) => void; moved: () => void; watching: () => void; deleted: (here: FilesContext, deleted: OrcaDeleteEntry[]) => void; moving: (here: FilesContext, relative: string) => Promise<(to: string | null) => void>; onModesChange?: (modes: Set<FilesMode>) => void }) {
