@@ -3,8 +3,9 @@ import type { OrcaWorktree } from "./bindings/OrcaWorktree";
 import { tag } from "./dom.js";
 import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, SCRATCHPAD_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { closeMenu, type MenuItem, openMenu, showMenu } from "./menu.js";
+import { type MenuItem, openMenu } from "./menu.js";
 import { openProjectPicker, type ProjectRow } from "./orca-project-picker.js";
+import { createDestPopup, EMPTY_WORKTREES_TEXT, worktreeRow } from "./orca-worktree-picker.js";
 
 export type StartKind = "claude" | "terminal" | "agent";
 
@@ -133,37 +134,22 @@ function chooseWorktree(anchor: Element, key: string, environment: string | null
 }
 
 export function openWorktreeDialog(anchor: Element, worktrees: OrcaWorktree[], chosen: string | null, pick: (worktree: OrcaWorktree) => unknown) {
-  const pop = tag("div", "menu orca-dest-pop");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "起動先の worktree");
-  const filter = tag("input");
-  filter.setAttribute("aria-label", "worktree を絞り込む");
-  filter.placeholder = "worktree を絞り込む";
-  filter.autocomplete = "off";
-  const rows = tag("div", "orca-dest-list");
+  const { filter, list, show } = createDestPopup("起動先の worktree", "worktree を絞り込む");
   const drawRows = () => {
     const q = filter.value.trim().toLowerCase();
     const hits = worktrees.filter((w) => worktreeLabel(w).toLowerCase().includes(q));
-    rows.replaceChildren(
+    list.replaceChildren(
       ...(hits.length
-        ? hits.map((w) => {
-            const b = tag("button");
-            b.type = "button";
-            b.dataset.path = w.path;
-            b.setAttribute("aria-current", String(w.path === chosen));
-            b.append(tag("b", "", w.repo), tag("span", "", w.branch));
-            b.onclick = () => {
-              closeMenu();
-              pick(w);
-            };
-            return b;
-          })
-        : [tag("p", "empty", "該当する worktree がありません")]),
+        ? hits.map((w) =>
+            worktreeRow(
+              { path: w.path, name: w.repo, branch: w.branch, search: worktreeLabel(w) },
+              { current: chosen, pickCurrent: true, pick: () => pick(w) },
+            ),
+          )
+        : [tag("p", "empty", EMPTY_WORKTREES_TEXT)]),
     );
   };
   filter.oninput = drawRows;
   drawRows();
-  pop.append(filter, rows);
-  showMenu(anchor, pop);
-  filter.focus();
+  show(anchor);
 }

@@ -4307,8 +4307,8 @@ describe("database: terminal pane, terminals", () => {
     const create = await mock("orca_terminal_create", created);
     await plus().click();
     await expect($(".orca-dest-pop")).toBeDisplayed();
-    expect(await textsOf(".orca-dest-pop button b")).toEqual(["example-app", "example-api"]);
-    expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a", "main"]);
+    expect(await textsOf(".orca-dest-pop .orca-branch-row > span:first-child")).toEqual(["example-app", "example-api"]);
+    expect(await textsOf(".orca-dest-pop .orca-wt-branch")).toEqual(["feat/a", "main"]);
     await browser.keys("Escape");
     await expect($(".orca-dest-pop")).not.toExist();
     expect(await callsOf(create)).toEqual([]);

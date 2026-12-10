@@ -4,7 +4,8 @@ import { tag } from "./dom.js";
 import { BRANCH_SVG, CHECK_SVG, CLOUD_SVG, DOWN_SVG, FOLDER_SVG } from "./icons.js";
 import { periodMs } from "./e2e-timers.js";
 import { invoke } from "./ipc.js";
-import { closeMenu, showMenu } from "./menu.js";
+import { closeMenu } from "./menu.js";
+import { createDestPopup, EMPTY_WORKTREES_TEXT, worktreeRow } from "./orca-worktree-picker.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 
@@ -110,14 +111,7 @@ export function openBranchDialog(anchor: Element, here: BranchContext, switched:
 }
 
 export function openBranchList(anchor: Element, here: BranchSource, options: BranchListOptions) {
-  const pop = tag("div", "menu orca-dest-pop");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", "ブランチ");
-  const filter = tag("input");
-  filter.setAttribute("aria-label", "ブランチを絞り込む");
-  filter.placeholder = "ブランチを絞り込む";
-  filter.autocomplete = "off";
-  const list = tag("div", "orca-dest-list");
+  const { pop, filter, list, show } = createDestPopup("ブランチ", "ブランチを絞り込む");
   // A section keeps its rows between the typing: the filter only hides them, and a row is made again only when its answer comes.
   const makeSection = (title: string, icon: string, limit: number | null, none = "該当するブランチがありません") => {
     const mark = tag("span", "orca-dest-icon");
@@ -159,7 +153,7 @@ export function openBranchList(anchor: Element, here: BranchSource, options: Bra
   const remoteSection = makeSection("リモート", CLOUD_SVG, REMOTE_FIRST);
   list.append(localSection.section, remoteSection.section);
   // The worktrees are above the branches, and the section is put in the list when its answer has a worktree or failed, so that a project with none draws no heading.
-  const worktreeSection = makeSection("worktree", FOLDER_SVG, null, "該当する worktree がありません");
+  const worktreeSection = makeSection("worktree", FOLDER_SVG, null, EMPTY_WORKTREES_TEXT);
   const sections = options.worktrees ? [worktreeSection, localSection, remoteSection] : [localSection, remoteSection];
 
   const row = (kind: "local" | "remote", name: string, localName: string, current: boolean, inUse: boolean) => {
@@ -184,30 +178,11 @@ export function openBranchList(anchor: Element, here: BranchSource, options: Bra
     };
     return b;
   };
-  const worktreeRow = (w: OrcaGitWorktree) => {
-    const current = w.path.replace(/\/+$/, "") === (options.worktrees?.current ?? "").replace(/\/+$/, "");
-    const b = tag("button", "orca-branch-row");
-    b.type = "button";
-    b.dataset.kind = "worktree";
-    b.dataset.name = w.name;
-    b.dataset.path = w.path;
-    b.dataset.search = `${w.name} ${w.gitBranch}`;
-    b.setAttribute("aria-current", String(current));
-    const tail = tag("span", "orca-wt-tail");
-    if (w.gitBranch !== "") tail.append(tag("span", "orca-wt-branch", w.gitBranch));
-    if (w.gitOnly) tail.append(tag("span", "chip orca-wt-git", "git"));
-    if (current) {
-      const mark = tag("span", "orca-branch-mark");
-      mark.innerHTML = CHECK_SVG;
-      tail.append(mark);
-    }
-    b.append(tag("span", "", w.name), tail);
-    b.onclick = () => {
-      closeMenu();
-      if (!current) options.worktrees?.pick(w);
-    };
-    return b;
-  };
+  const rowOfWorktree = (w: OrcaGitWorktree) =>
+    worktreeRow(
+      { path: w.path, name: w.name, branch: w.gitBranch, gitOnly: w.gitOnly },
+      { current: options.worktrees?.current, pick: () => options.worktrees?.pick(w) },
+    );
   const narrow = () => {
     const q = filter.value.trim().toLowerCase();
     for (const s of sections) {
@@ -271,10 +246,8 @@ export function openBranchList(anchor: Element, here: BranchSource, options: Bra
     timer = window.setTimeout(() => pop.isConnected && void searchRemote(), SEARCH_MS);
   };
 
-  pop.append(filter, list);
-  showMenu(anchor, pop);
+  show(anchor);
   openPop = pop;
-  filter.focus();
   void searchRemote();
   // The branches are drawn first: the worktrees are asked for when the local branches have answered, so that the read of them (a process and a call to Orca) does not hold the rows back. A read held is drawn at once.
   const local = invoke("orca_local_branches", { path: here.path, environment: here.target }).then(
@@ -286,7 +259,7 @@ export function openBranchList(anchor: Element, here: BranchSource, options: Bra
     const showWorktrees = () => {
       if (!pop.isConnected) return;
       readWorktrees(here, worktrees.read).then(
-        (read) => pop.isConnected && fill(worktreeSection, read.map(worktreeRow), null),
+        (read) => pop.isConnected && fill(worktreeSection, read.map(rowOfWorktree), null),
         (e) => pop.isConnected && fill(worktreeSection, [], String(e)),
       );
     };
