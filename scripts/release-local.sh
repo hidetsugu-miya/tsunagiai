@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 手元の Apple Silicon Mac で署名済みリリースビルドを作り、タグと GitHub Release を公開する。
-# 使い方: APPLE_CERTIFICATE=... APPLE_CERTIFICATE_PASSWORD=... APPLE_SIGNING_IDENTITY=... \
-#         TAURI_SIGNING_PRIVATE_KEY=... TAURI_SIGNING_PRIVATE_KEY_PASSWORD=... \
-#         scripts/release-local.sh [commit]
+# 使い方: scripts/release-local.sh [commit]
+# 署名の 5 つの値（APPLE_CERTIFICATE、APPLE_CERTIFICATE_PASSWORD、APPLE_SIGNING_IDENTITY、TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD）は、
+# 環境変数になければ、オーナーのアカウントの op で項目 tsunagiai-release から読む。
 # 引数を省略したときは現在の HEAD（origin/main に含まれる clean なコミット）をリリースする。
 set -euo pipefail
 
@@ -13,13 +13,6 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "作業ツリーが clean ではありません。コミットまたは退避してから実行してください。" >&2
   exit 1
 fi
-
-for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-  if [ -z "${!var:-}" ]; then
-    echo "環境変数 $var が設定されていません。" >&2
-    exit 1
-  fi
-done
 
 git fetch origin main --quiet
 sha=$(git rev-parse "${1:-HEAD}")
@@ -46,6 +39,22 @@ if gh release view "$tag" >/dev/null 2>&1; then
 fi
 
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+
+# 保管庫は指定しない。開発機のサービスアカウント（--vault が要る）が読めない保管庫に置いてあり、その名前をここに書かないため (#2539)。
+for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+  if [ -z "${!var:-}" ]; then
+    value=$(op item get tsunagiai-release --fields "label=$var" --reveal --format json | jq -r '.value // empty') || value=""
+    if [ -z "$value" ]; then
+      echo "op で tsunagiai-release の $var を読めませんでした。" >&2
+      exit 1
+    fi
+    export "$var=$value"
+  fi
+done
+unset value
+
+# このチェックアウトはリリースのときにしか更新しないので、node_modules が package-lock.json とずれていることがある。
+.agents/tools/ensure-deps.sh "$root"
 
 tmp=$(mktemp -d)
 keychain="$tmp/sign.keychain-db"
