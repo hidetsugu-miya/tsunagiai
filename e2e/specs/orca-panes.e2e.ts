@@ -3832,10 +3832,10 @@ describe("orca: the groups of the projects (A-58)", () => {
       if (base !== undefined) await fieldOf(repo, "base").setValue(base);
     };
     // Orca lists the new worktree only once it is made, so the list is swapped between the call and its answer.
-    const finishCreate = async (create: string, list = trees(orcaWorktree("example-web", "feat/x", { path: NEW }))) => {
+    const finishCreate = async (create: string, list = trees(orcaWorktree("example-web", "feat/x", { path: NEW })), path = NEW) => {
       await waitForCalls(create);
       await mock("orca_overview", list);
-      await release(create, NEW);
+      await release(create, path);
     };
     const savedProjects = async () => ((await callsOf("orca_selection_set")) as { selection: { openProjects: unknown[] } }[]).at(-1)!.selection.openProjects;
     const waitForStrip = (n: number) => browser.waitUntil(async () => (await strip()).length === n, { timeoutMsg: `the strip never held ${n} group tab(s)` });
@@ -3918,7 +3918,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       await asNew("example-app", "feat/x");
       await $(`${MODAL} .picker-open`).click();
       expect(await waitForCalls(create)).toEqual([{ project: "/work/example-app", branch: "feat/x", base: null, environment: null }]);
-      await finishCreate(create, trees(orcaWorktree("example-app", "feat/x", { path: NEW_APP })));
+      await finishCreate(create, trees(orcaWorktree("example-app", "feat/x", { path: NEW_APP })), NEW_APP);
       expect(await waitForCalls(groupCreate)).toEqual([{ name: "example-app", color: null, projects: [{ environment: null, path: NEW_APP }] }]);
       await waitForStrip(2);
       expect((await strip()).map((t) => [t.group, t.selected])).toEqual([
@@ -4175,12 +4175,24 @@ describe("orca: the groups of the projects (A-58)", () => {
       expect(((await callsOf(saved)) as { selection: { openProjects: unknown[] } }[]).at(-1)!.selection.openProjects).toEqual([app, { ...app, worktree: FEAT }]);
     });
 
-    it("selects the group tab of a worktree when its card in the list is pressed", async () => {
-      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+    it("selects the group tab of a worktree when its card in the list is pressed, and keeps the other worktree's tab when that card is dropped on another group", async () => {
+      await openOrca(apart(), { project_groups: [...GROUPS_APART, group("bugfix", "teal")], orca_selection_get: SELECTION });
       await waitForCount("#orca-feed .orca-active", 2);
-      await $(`#orca-feed .orca-active-group[data-group="feat-dev"] .orca-active[data-session="${FEAT_TAB}"]`).click();
+      const card = `#orca-feed .orca-active-group[data-group="feat-dev"] .orca-active[data-session="${FEAT_TAB}"]`;
+      await $(card).click();
       await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feat-dev");
       expect(await shownSessions()).toEqual([FEAT_TAB]);
+      const added = await mock("project_group_add_project", [
+        group("main-dev", "blue", "example-app"),
+        { name: "feat-dev", color: "purple", projects: [] },
+        { name: "bugfix", color: "teal", projects: [{ environment: null, path: FEAT }] },
+      ]);
+      await dragCard(card, boxOf("group:bugfix"));
+      expect(await waitForCalls(added)).toEqual([{ name: "bugfix", project: { environment: null, path: FEAT } }]);
+      await waitForCount('.orca-ptab[data-group="bugfix"]', 1);
+      expect(await strips().then((s) => s.map(([name]) => name))).toEqual(["main-dev", "bugfix"]);
+      expect(await sessionsOf("main-dev")).toEqual([claudeTab("example-app")]);
+      expect(await sessionsOf("bugfix")).toEqual([FEAT_TAB]);
     });
 
     it("puts a worktree that no group names in the group of its project's main worktree, with no tab of its own", async () => {

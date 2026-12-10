@@ -761,6 +761,7 @@ async function moveCardToBox(item: Active, { groupName, tab }: CardDrop) {
   const { group, path } = cardSource(item);
   if (path === null) return;
   const open = openProjects.some((o) => sameProject(o, t.projectKey, t.environment));
+  const srcRefs = refsOfTab(t.environment, t.projectKey, group?.name ?? null);
   if (tab !== undefined) {
     await moveProjectToGroupTab(t.environment, t.projectKey, path, group?.name ?? null, tab, t.id, open);
     return;
@@ -774,7 +775,7 @@ async function moveCardToBox(item: Active, { groupName, tab }: CardDrop) {
   }
   if (!open) return;
   const before = openProjects;
-  preserveGroupSlot(group?.name ?? null, t.environment, t.projectKey);
+  preserveGroupSlot(group?.name ?? null, srcRefs);
   if (openProjects !== before) persistSelection();
   draw();
 }
@@ -3053,13 +3054,30 @@ function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneI
   openMenu(anchor, items);
 }
 
-function preserveGroupSlot(oldGroupName: string | null, srcEnv: string | null, srcKey: string) {
+// The refs of one project that make one tab of the upper row, taken before a move changes which tab each is in: a project with two worktrees in two groups has two refs, and a move takes only the one of the dragged tab.
+function refsOfTab(srcEnv: string | null, srcKey: string, groupName: string | null): OrcaProjectRef[] {
+  const id = groupTabIdOf(groupName, srcEnv, srcKey);
+  return openProjects.filter((ref) => sameProject(ref, srcKey, srcEnv) && tabIdOfRef(ref) === id);
+}
+
+// The ref keeps its worktree only when that worktree is in another tab than the project's main worktree.
+function movedRef(srcEnv: string | null, srcKey: string, srcPath: string): OrcaProjectRef {
+  const worktree = scopeWorktree(srcEnv, srcKey, srcPath);
+  return worktree === null ? { environment: srcEnv, projectKey: srcKey } : { environment: srcEnv, projectKey: srcKey, worktree };
+}
+
+function withMoved(rest: OrcaProjectRef[], moved: OrcaProjectRef, at: number): OrcaProjectRef[] {
+  if (rest.some((ref) => sameProject(ref, moved.projectKey, moved.environment) && tabIdOfRef(ref) === tabIdOfRef(moved))) return rest;
+  return [...rest.slice(0, at), moved, ...rest.slice(at)];
+}
+
+function preserveGroupSlot(oldGroupName: string | null, srcRefs: readonly OrcaProjectRef[]) {
   if (oldGroupName === null) return;
   const remaining = mix.projects.find((p) => groupOfProject(placeOf(p), p.key)?.name === oldGroupName);
   if (remaining === undefined) return;
-  const hasOpen = openProjects.some((ref) => !sameProject(ref, srcKey, srcEnv) && groupOfProject(ref.environment, ref.projectKey)?.name === oldGroupName);
+  const hasOpen = openProjects.some((ref) => !srcRefs.includes(ref) && groupOfProject(ref.environment, ref.projectKey)?.name === oldGroupName);
   if (hasOpen) return;
-  const idx = openProjects.findIndex((ref) => sameProject(ref, srcKey, srcEnv));
+  const idx = openProjects.findIndex((ref) => srcRefs.includes(ref));
   const keep: OrcaProjectRef = { environment: placeOf(remaining), projectKey: remaining.key };
   if (idx >= 0) openProjects = [...openProjects.slice(0, idx), keep, ...openProjects.slice(idx)];
   else openProjects = [...openProjects, keep];
@@ -3067,6 +3085,7 @@ function preserveGroupSlot(oldGroupName: string | null, srcEnv: string | null, s
 
 // `keepSlot` is false for a project that is not a tab of the upper row (a card of the list): it leaves no slot of its old group behind, which `preserveGroupSlot` would open as a tab.
 async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcPath: string, oldGroupName: string | null, target: GroupTab, tabId: string, keepSlot = true) {
+  const srcRefs = refsOfTab(srcEnv, srcKey, oldGroupName);
   try {
     if (target.groupName !== null) {
       await addProjectToGroup(target.groupName, { environment: srcEnv, path: srcPath });
@@ -3082,8 +3101,9 @@ async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcP
     showFailure("orca", e);
     return;
   }
-  if (keepSlot) preserveGroupSlot(oldGroupName, srcEnv, srcKey);
-  const withoutSrc = openProjects.filter((ref) => !sameProject(ref, srcKey, srcEnv));
+  if (keepSlot) preserveGroupSlot(oldGroupName, srcRefs);
+  const withoutSrc = openProjects.filter((ref) => !srcRefs.includes(ref));
+  const moved = movedRef(srcEnv, srcKey, srcPath);
   const targetKeys = new Set(target.projects.map((p) => groupKey(p.environment, p.key)));
   let insertAt = withoutSrc.length;
   for (let i = withoutSrc.length - 1; i >= 0; i--) {
@@ -3092,26 +3112,29 @@ async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcP
       break;
     }
   }
-  openProjects = [...withoutSrc.slice(0, insertAt), { environment: srcEnv, projectKey: srcKey }, ...withoutSrc.slice(insertAt)];
+  openProjects = withMoved(withoutSrc, moved, insertAt);
   selectionSeq++;
   started = null;
-  setProject(srcKey);
+  setProject(srcKey, true, moved.worktree ?? null);
   chooseTab(tabId);
   draw();
 }
 
 async function detachProjectFromGroup(groupName: string, srcEnv: string | null, srcKey: string, srcPath: string, tabId: string) {
+  const srcRefs = refsOfTab(srcEnv, srcKey, groupName);
   try {
     await removeProjectFromGroup(groupName, { environment: srcEnv, path: srcPath });
   } catch (e) {
     showFailure("orca", e);
     return;
   }
-  preserveGroupSlot(groupName, srcEnv, srcKey);
-  openProjects = [...openProjects.filter((ref) => !sameProject(ref, srcKey, srcEnv)), { environment: srcEnv, projectKey: srcKey }];
+  preserveGroupSlot(groupName, srcRefs);
+  const rest = openProjects.filter((ref) => !srcRefs.includes(ref));
+  const moved = movedRef(srcEnv, srcKey, srcPath);
+  openProjects = withMoved(rest, moved, rest.length);
   selectionSeq++;
   started = null;
-  setProject(srcKey);
+  setProject(srcKey, true, moved.worktree ?? null);
   chooseTab(tabId);
   draw();
 }
