@@ -451,6 +451,163 @@ pub fn group_projects(dir: &Path, caller: Caller, name: &str) -> Result<Vec<Grou
     projects_in(&run(dir, caller, &GroupOp::List)?, name)
 }
 
+/// A worktree as Orca lists it, with its project (A-59, #2441, #2461): `worktree` is the path that was asked for (the worktree of a terminal, or the project path a start names) and `paths` are the paths of all the worktrees of its project, the main one first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Located {
+    pub environment: Option<String>,
+    pub name: String,
+    pub paths: Vec<String>,
+    pub worktree: String,
+}
+
+impl Located {
+    /// The path through which the groups hold this worktree (A-58, #2461, as `worktreeGroup` of `ts/project-groups.ts`): its own path when a group names it, else the main worktree's.
+    fn place(&self, groups: &[ProjectGroup]) -> &str {
+        let named = groups.iter().any(|g| {
+            g.projects
+                .iter()
+                .any(|p| p.environment == self.environment && p.path == self.worktree)
+        });
+        if named {
+            &self.worktree
+        } else {
+            &self.paths[0]
+        }
+    }
+
+    fn member(&self, groups: &[ProjectGroup]) -> GroupProject {
+        GroupProject {
+            environment: self.environment.clone(),
+            path: self.place(groups).to_owned(),
+        }
+    }
+
+    fn group<'a>(&self, groups: &'a [ProjectGroup]) -> Option<&'a ProjectGroup> {
+        let member = self.member(groups);
+        groups.iter().find(|g| g.projects.contains(&member))
+    }
+}
+
+/// The name of a group made for a project, that no group has: the project's name, then `{name} 2`, `{name} 3` and so on.
+fn free_name(groups: &[ProjectGroup], project: &str) -> Result<String, String> {
+    let base: String = project
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME - 4)
+        .collect();
+    (1..=groups.len() + 1)
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| groups.iter().all(|g| g.name != *name))
+        .ok_or_else(|| "グループ名を決められません".to_owned())
+        .and_then(|name| clean_name(&name))
+}
+
+/// Puts the worktree `target` in the group `name` (made when it is not there) and takes it out of every other group; a group that is left empty is dissolved. Only the path that holds the worktree moves (`Located::place`): a worktree that another group names stays in that group.
+fn put_in(next: &mut Vec<ProjectGroup>, name: &str, target: &Located) -> Result<(), String> {
+    let member = target.member(next);
+    let at = match next.iter().position(|g| g.name == name) {
+        Some(at) => at,
+        None => {
+            if next.len() >= MAX_GROUPS {
+                return Err(format!("グループは {MAX_GROUPS} 個までです"));
+            }
+            next.push(ProjectGroup {
+                name: name.to_owned(),
+                color: auto_color(next).to_owned(),
+                projects: Vec::new(),
+            });
+            next.len() - 1
+        }
+    };
+    if !next[at].projects.contains(&member) {
+        next[at].projects.push(member.clone());
+    }
+    check_size(&next[at])?;
+    next.retain_mut(|g| {
+        if g.name == name {
+            return true;
+        }
+        let before = g.projects.len();
+        g.projects.retain(|p| *p != member);
+        g.projects.len() == before || !g.projects.is_empty()
+    });
+    Ok(())
+}
+
+/// What `teammate_start` asks of the groups (A-59, #2441, #2461). With `group`, `target` goes into it. Without, it goes into the group of `leader` (the worktree of the terminal that asked): a leader that is in no group first gets one named after it. A leader that is not known, or that is in the place of the target already (the same worktree, or two worktrees that no group names), changes nothing. Answers the group `target` is in.
+fn join_in(
+    groups: &mut Vec<ProjectGroup>,
+    caller: Caller,
+    leader: Option<&Located>,
+    target: &Located,
+    group: Option<&str>,
+) -> Result<Option<String>, String> {
+    if let Caller::Pc(pc) = caller {
+        if target.environment.as_deref() != Some(pc) {
+            return Err("接続先が正しくありません".to_owned());
+        }
+    }
+    let mut next = groups.clone();
+    let name = match group {
+        Some(group) => {
+            let name = clean_name(group)?;
+            find(&next, caller, &name)?;
+            name
+        }
+        None => {
+            let Some(leader) = leader.filter(|l| l.member(&next) != target.member(&next)) else {
+                return Ok(None);
+            };
+            match leader.group(&next) {
+                Some(held) => held.name.clone(),
+                None => {
+                    let name = free_name(&next, &leader.name)?;
+                    put_in(&mut next, &name, leader)?;
+                    name
+                }
+            }
+        }
+    };
+    put_in(&mut next, &name, target)?;
+    *groups = next;
+    Ok(Some(name))
+}
+
+/// `group` is checked before a teammate is started, so that a name that cannot be used stops the start (a name only the groups of the others have is refused for a PC).
+pub fn usable_name(dir: &Path, caller: Caller, group: &str) -> Result<String, String> {
+    let name = clean_name(group)?;
+    find(&groups_of(dir)?, caller, &name)?;
+    Ok(name)
+}
+
+/// Changes `project-groups.json` for `teammate_start`: the group `target` is in, and whether a group changed.
+pub fn join(
+    dir: &Path,
+    caller: Caller,
+    leader: Option<&Located>,
+    target: &Located,
+    group: Option<&str>,
+) -> Result<(Option<String>, bool), String> {
+    let mut joined = None;
+    let (_, changed) = mutate(dir, |groups| {
+        let mut next = groups.clone();
+        joined = join_in(&mut next, caller, leader, target, group)?;
+        if next == *groups {
+            return Ok(false);
+        }
+        *groups = next;
+        Ok(true)
+    })?;
+    Ok((joined, changed))
+}
+
 fn groups_of(dir: &Path) -> Result<Vec<ProjectGroup>, String> {
     Ok(load(dir)?.groups)
 }
@@ -1480,6 +1637,395 @@ mod tests {
             remove_project_from_group(&dir, "one", project(None, "/w/b")).unwrap();
         assert!(changed);
         assert_eq!(groups, vec![]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn located(environment: Option<&str>, name: &str, paths: &[&str]) -> Located {
+        located_in(environment, name, paths[0], paths)
+    }
+
+    fn located_in(
+        environment: Option<&str>,
+        name: &str,
+        worktree: &str,
+        paths: &[&str],
+    ) -> Located {
+        Located {
+            environment: environment.map(str::to_owned),
+            name: name.to_owned(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+            worktree: worktree.to_owned(),
+        }
+    }
+
+    fn app() -> Located {
+        located(None, "app", &["/w/app", "/w/app-feat"])
+    }
+
+    fn lib() -> Located {
+        located(None, "lib", &["/w/lib"])
+    }
+
+    fn joined(
+        groups: &mut Vec<ProjectGroup>,
+        leader: Option<&Located>,
+        target: &Located,
+        name: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        join_in(groups, HERE, leader, target, name)
+    }
+
+    #[test]
+    fn a_project_started_without_a_group_joins_the_group_of_the_leader() {
+        let mut groups = vec![group("dev", "blue", vec![project(None, "/w/app")])];
+        assert_eq!(
+            joined(&mut groups, Some(&app()), &lib(), None),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            groups,
+            vec![group(
+                "dev",
+                "blue",
+                vec![project(None, "/w/app"), project(None, "/w/lib")]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_project_of_another_group_moves_to_the_leaders_and_the_group_it_leaves_empty_is_dissolved_but_a_worktree_another_group_names_stays(
+    ) {
+        let mut groups = vec![
+            group("dev", "blue", vec![project(None, "/w/app")]),
+            group("solo", "green", vec![project(None, "/w/lib")]),
+            group(
+                "many",
+                "red",
+                vec![project(None, "/w/web"), project(None, "/w/lib-x")],
+            ),
+        ];
+        let target = located(None, "lib", &["/w/lib", "/w/lib-x"]);
+        assert_eq!(
+            joined(&mut groups, Some(&app()), &target, None),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            groups,
+            vec![
+                group(
+                    "dev",
+                    "blue",
+                    vec![project(None, "/w/app"), project(None, "/w/lib")]
+                ),
+                group(
+                    "many",
+                    "red",
+                    vec![project(None, "/w/web"), project(None, "/w/lib-x")]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_leader_in_no_group_gets_one_named_after_it_with_a_number_when_the_name_is_taken() {
+        let mut groups = vec![group("app", "blue", vec![project(None, "/w/other")])];
+        assert_eq!(
+            joined(&mut groups, Some(&app()), &lib(), None),
+            Ok(Some("app 2".to_owned()))
+        );
+        assert_eq!(
+            groups[1],
+            group(
+                "app 2",
+                "purple",
+                vec![project(None, "/w/app"), project(None, "/w/lib")]
+            )
+        );
+        assert_eq!(groups.len(), 2);
+    }
+
+    #[test]
+    fn nothing_changes_for_the_leader_itself_for_a_leader_that_is_not_known_or_for_a_project_already_in_the_group(
+    ) {
+        let mut groups = vec![group("dev", "blue", vec![project(None, "/w/app")])];
+        let before = groups.clone();
+        assert_eq!(joined(&mut groups, Some(&app()), &app(), None), Ok(None));
+        // Two worktrees that no group names are in the place of the main one, so the leader is the target.
+        assert_eq!(
+            joined(
+                &mut groups,
+                Some(&located_in(
+                    None,
+                    "app",
+                    "/w/app-feat",
+                    &["/w/app", "/w/app-feat"]
+                )),
+                &app(),
+                None
+            ),
+            Ok(None)
+        );
+        assert_eq!(joined(&mut groups, None, &lib(), None), Ok(None));
+        assert_eq!(groups, before);
+        groups[0].projects.push(project(None, "/w/lib"));
+        let before = groups.clone();
+        assert_eq!(
+            joined(&mut groups, Some(&app()), &lib(), None),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(groups, before);
+    }
+
+    #[test]
+    fn only_the_path_that_holds_the_target_leaves_the_other_groups_and_the_group_is_joined_once() {
+        let mut groups = vec![
+            group(
+                "dev",
+                "blue",
+                vec![project(None, "/w/app"), project(None, "/w/lib-x")],
+            ),
+            group(
+                "old",
+                "red",
+                vec![project(None, "/w/lib"), project(None, "/w/z")],
+            ),
+        ];
+        let target = located(None, "lib", &["/w/lib", "/w/lib-x"]);
+        assert_eq!(
+            joined(&mut groups, None, &target, Some(" dev ")),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            groups,
+            vec![
+                group(
+                    "dev",
+                    "blue",
+                    vec![
+                        project(None, "/w/app"),
+                        project(None, "/w/lib-x"),
+                        project(None, "/w/lib")
+                    ]
+                ),
+                group("old", "red", vec![project(None, "/w/z")]),
+            ]
+        );
+        let before = groups.clone();
+        assert_eq!(
+            joined(&mut groups, None, &target, Some("dev")),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(groups, before);
+    }
+
+    fn app_feat_leader() -> Located {
+        located_in(None, "app", "/w/app-feat", &["/w/app", "/w/app-feat"])
+    }
+
+    #[test]
+    fn the_leader_in_a_worktree_a_group_names_brings_the_target_to_that_group_and_not_to_the_main_ones(
+    ) {
+        // The group of the main worktree is written first in the file.
+        let mut groups = vec![
+            group("main", "blue", vec![project(None, "/w/app")]),
+            group("feat", "green", vec![project(None, "/w/app-feat")]),
+        ];
+        assert_eq!(
+            joined(&mut groups, Some(&app_feat_leader()), &lib(), None),
+            Ok(Some("feat".to_owned()))
+        );
+        assert_eq!(
+            groups,
+            vec![
+                group("main", "blue", vec![project(None, "/w/app")]),
+                group(
+                    "feat",
+                    "green",
+                    vec![project(None, "/w/app-feat"), project(None, "/w/lib")]
+                ),
+            ]
+        );
+        // A worktree that no group names is in the group of the main worktree.
+        let mut groups = vec![
+            group("other", "red", vec![project(None, "/w/z")]),
+            group("main", "blue", vec![project(None, "/w/app")]),
+        ];
+        assert_eq!(
+            joined(&mut groups, Some(&app_feat_leader()), &lib(), None),
+            Ok(Some("main".to_owned()))
+        );
+        // A leader in a worktree of its own that no group holds and with no group on the main one gets a group named after the project.
+        let mut groups = vec![group("other", "red", vec![project(None, "/w/z")])];
+        assert_eq!(
+            joined(&mut groups, Some(&app_feat_leader()), &lib(), None),
+            Ok(Some("app".to_owned()))
+        );
+        assert_eq!(
+            groups[1].projects,
+            vec![project(None, "/w/app"), project(None, "/w/lib")]
+        );
+    }
+
+    #[test]
+    fn a_target_with_a_group_of_its_own_worktree_keeps_it_unless_that_worktree_is_the_target() {
+        let groups = vec![
+            group("dev", "blue", vec![project(None, "/w/app")]),
+            group("libx", "green", vec![project(None, "/w/lib-x")]),
+        ];
+        // The main worktree of the target moves, and the group of another worktree stays as it is.
+        let mut now = groups.clone();
+        assert_eq!(
+            joined(&mut now, Some(&app()), &lib(), None),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            now,
+            vec![
+                group(
+                    "dev",
+                    "blue",
+                    vec![project(None, "/w/app"), project(None, "/w/lib")]
+                ),
+                group("libx", "green", vec![project(None, "/w/lib-x")]),
+            ]
+        );
+        // A worktree that a group names moves alone, and the group it leaves empty is dissolved.
+        let mut now = groups.clone();
+        let lib_x = located_in(None, "lib", "/w/lib-x", &["/w/lib", "/w/lib-x"]);
+        assert_eq!(
+            joined(&mut now, Some(&app()), &lib_x, None),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            now,
+            vec![group(
+                "dev",
+                "blue",
+                vec![project(None, "/w/app"), project(None, "/w/lib-x")]
+            )]
+        );
+        // A worktree that no group names takes the main path, which a group of the main worktree leaves.
+        let mut now = vec![
+            group(
+                "old",
+                "red",
+                vec![project(None, "/w/lib"), project(None, "/w/z")],
+            ),
+            group("dev", "blue", vec![project(None, "/w/app")]),
+        ];
+        let unnamed = located_in(None, "lib", "/w/lib-y", &["/w/lib", "/w/lib-x", "/w/lib-y"]);
+        assert_eq!(
+            joined(&mut now, None, &unnamed, Some("dev")),
+            Ok(Some("dev".to_owned()))
+        );
+        assert_eq!(
+            now,
+            vec![
+                group("old", "red", vec![project(None, "/w/z")]),
+                group(
+                    "dev",
+                    "blue",
+                    vec![project(None, "/w/app"), project(None, "/w/lib")]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_named_group_that_is_not_there_is_made_with_the_main_path_and_a_bad_name_is_refused() {
+        let mut groups = vec![group("dev", "blue", vec![project(None, "/w/other")])];
+        assert_eq!(
+            joined(&mut groups, None, &app(), Some("new")),
+            Ok(Some("new".to_owned()))
+        );
+        assert_eq!(
+            groups[1],
+            group("new", "purple", vec![project(None, "/w/app")])
+        );
+        let before = groups.clone();
+        for bad in ["", "  ", "a\nb"] {
+            assert!(
+                joined(&mut groups, None, &app(), Some(bad)).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(groups, before);
+    }
+
+    #[test]
+    fn a_full_list_or_a_full_group_refuses_and_changes_nothing() {
+        let mut full: Vec<ProjectGroup> = (0..MAX_GROUPS)
+            .map(|n| {
+                group(
+                    &format!("g{n}"),
+                    "blue",
+                    vec![project(None, &format!("/w/p{n}"))],
+                )
+            })
+            .collect();
+        let before = full.clone();
+        assert!(joined(&mut full, None, &app(), Some("new")).is_err());
+        assert!(joined(&mut full, Some(&app()), &lib(), None).is_err());
+        assert_eq!(full, before);
+        let crowd = (0..MAX_PROJECTS)
+            .map(|n| project(None, &format!("/w/c{n}")))
+            .collect();
+        let mut groups = vec![group("crowd", "red", crowd)];
+        let before = groups.clone();
+        assert!(joined(&mut groups, None, &app(), Some("crowd")).is_err());
+        assert_eq!(groups, before);
+    }
+
+    #[test]
+    fn a_pc_joins_only_a_group_it_sees_and_only_with_a_project_of_its_own_place() {
+        let theirs = group("secret", "red", vec![project(Some("other"), "/srv/x")]);
+        let mine = group("mine", "blue", vec![project(Some("pc"), "/srv/a")]);
+        let mut groups = vec![theirs.clone(), mine];
+        let target = located(Some("pc"), "b", &["/srv/b"]);
+        assert_eq!(
+            join_in(&mut groups, Caller::Pc("pc"), None, &target, Some("secret")),
+            Err("グループ名「secret」は使えません".to_owned())
+        );
+        assert_eq!(groups[0], theirs);
+        assert_eq!(
+            join_in(&mut groups, Caller::Pc("pc"), None, &target, Some("mine")),
+            Ok(Some("mine".to_owned()))
+        );
+        assert_eq!(
+            groups[1].projects,
+            vec![project(Some("pc"), "/srv/a"), project(Some("pc"), "/srv/b")]
+        );
+        let elsewhere = located(Some("other"), "c", &["/srv/c"]);
+        assert!(join_in(
+            &mut groups,
+            Caller::Pc("pc"),
+            None,
+            &elsewhere,
+            Some("mine")
+        )
+        .is_err());
+        assert!(join_in(&mut groups, Caller::Pc("pc"), None, &app(), Some("mine")).is_err());
+    }
+
+    #[test]
+    fn join_writes_the_file_once_and_tells_whether_a_group_changed() {
+        let dir = temp_dir("join");
+        create_group(&dir, "dev", Some("blue"), vec![project(None, "/w/app")]).unwrap();
+        let (name, changed) = join(&dir, HERE, Some(&app()), &lib(), None).unwrap();
+        assert_eq!((name.as_deref(), changed), (Some("dev"), true));
+        let (name, changed) = join(&dir, HERE, Some(&app()), &lib(), None).unwrap();
+        assert_eq!((name.as_deref(), changed), (Some("dev"), false));
+        assert_eq!(
+            list(&dir, HERE),
+            vec![group(
+                "dev",
+                "blue",
+                vec![project(None, "/w/app"), project(None, "/w/lib")]
+            )]
+        );
+        assert_eq!(usable_name(&dir, HERE, " dev "), Ok("dev".to_owned()));
+        assert!(usable_name(&dir, HERE, "").is_err());
+        assert!(usable_name(&dir, Caller::Pc("pc"), "dev").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

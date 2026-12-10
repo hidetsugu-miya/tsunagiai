@@ -58,7 +58,6 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
               <button id="orca-sessions-f-all" class="orca-session-chip active" type="button">すべて</button>
               <button id="orca-sessions-f-claude" class="orca-session-chip" type="button">Claude</button>
               <button id="orca-sessions-f-agy" class="orca-session-chip" type="button">Antigravity</button>
-              <button id="orca-sessions-f-pinned" class="orca-session-chip" type="button">ピン留め</button>
             </div>
           </div>
           <div id="orca-sessions-list"></div>

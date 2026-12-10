@@ -26,9 +26,9 @@ export interface GroupOf {
 }
 
 let groups: ProjectGroup[] = [];
-// Raised at each change, so that `groupMap` keeps its last answer for the same worktrees and version, and a read that was on its way before a save does not overwrite the saved groups.
+// Raised at each change, so that `indexOf` keeps its last answer for the same worktrees and version, and a read that was on its way before a save does not overwrite the saved groups.
 let version = 0;
-let memo: { worktrees: readonly OrcaWorktree[]; version: number; map: Map<string, GroupOf> } | null = null;
+let memo: { worktrees: readonly OrcaWorktree[]; version: number; index: GroupIndex } | null = null;
 const listeners: (() => void)[] = [];
 
 export function onProjectGroupsChange(listener: () => void) {
@@ -107,31 +107,52 @@ export const projectGroupNames = () => groups.map((g) => g.name);
 
 export const groupKey = (environment: string | null, project: string) => `${environment ?? ""}\n${project}`;
 
-// A project that two groups reach through two of its worktrees is in the first.
-export function groupMap(worktrees: readonly OrcaWorktree[]): Map<string, GroupOf> {
-  if (memo !== null && memo.worktrees === worktrees && memo.version === version) return memo.map;
-  const map = findGroups(worktrees);
-  memo = { worktrees, version, map };
-  return map;
+interface GroupIndex {
+  byPath: Map<string, GroupOf>;
+  mainOf: Map<string, string>;
+  byProject: Map<string, GroupOf[]>;
 }
 
-function findGroups(worktrees: readonly OrcaWorktree[]): Map<string, GroupOf> {
+const pathKey = (environment: string | null, path: string) => `${environment ?? ""}\n${path}`;
+
+function indexOf(worktrees: readonly OrcaWorktree[]): GroupIndex {
+  if (memo !== null && memo.worktrees === worktrees && memo.version === version) return memo.index;
   const byPath = new Map<string, GroupOf>();
   for (const g of groups) {
     const color = groupColorOf(g.color);
     for (const p of g.projects) {
-      const key = `${p.environment ?? ""}\n${p.path}`;
+      const key = pathKey(p.environment, p.path);
       if (!byPath.has(key)) byPath.set(key, { name: g.name, color, path: p.path });
     }
   }
-  const found = new Map<string, GroupOf>();
-  if (byPath.size === 0) return found;
-  for (const w of worktrees) {
+  // A project with no main worktree in the list takes its first one for the main.
+  const mainOf = new Map<string, string>();
+  for (const w of worktrees) if (w.projectKey !== "" && w.isMain && !mainOf.has(groupKey(w.environment ?? null, w.projectKey))) mainOf.set(groupKey(w.environment ?? null, w.projectKey), w.path);
+  for (const w of worktrees) if (w.projectKey !== "" && !mainOf.has(groupKey(w.environment ?? null, w.projectKey))) mainOf.set(groupKey(w.environment ?? null, w.projectKey), w.path);
+  const index: GroupIndex = { byPath, mainOf, byProject: new Map() };
+  // The main worktree's group comes first.
+  const ordered = [...worktrees.filter((w) => w.isMain), ...worktrees.filter((w) => !w.isMain)];
+  for (const w of ordered) {
     if (w.projectKey === "") continue;
+    const of = groupAt(index, w.environment ?? null, w.projectKey, w.path);
+    if (of === null) continue;
     const key = groupKey(w.environment ?? null, w.projectKey);
-    if (found.has(key)) continue;
-    const of = byPath.get(`${w.environment ?? ""}\n${w.path}`);
-    if (of !== undefined) found.set(key, of);
+    const list = index.byProject.get(key) ?? index.byProject.set(key, []).get(key)!;
+    if (!list.some((g) => g.name === of.name)) list.push(of);
   }
-  return found;
+  memo = { worktrees, version, index };
+  return index;
 }
+
+function groupAt(index: GroupIndex, environment: string | null, project: string, path: string | null): GroupOf | null {
+  const named = path === null ? undefined : index.byPath.get(pathKey(environment, path));
+  if (named !== undefined) return named;
+  const main = index.mainOf.get(groupKey(environment, project));
+  return main === undefined ? null : (index.byPath.get(pathKey(environment, main)) ?? null);
+}
+
+// A worktree is in the group that names its path, else in the group of its project's main worktree, else in none (A-58). `path` null is the main worktree.
+export const worktreeGroup = (worktrees: readonly OrcaWorktree[], environment: string | null, project: string, path: string | null): GroupOf | null => groupAt(indexOf(worktrees), environment, project, path);
+
+// Every group that a worktree of a project is in, the main worktree's first.
+export const groupsOfProject = (worktrees: readonly OrcaWorktree[], environment: string | null, project: string): readonly GroupOf[] => indexOf(worktrees).byProject.get(groupKey(environment, project)) ?? [];

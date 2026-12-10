@@ -1,4 +1,4 @@
-import { callsOf, waitForCalls } from "../support";
+import { waitForCalls } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -14,7 +14,6 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     title: "Harness test research",
     startedAt: 1_700_000_000_000,
     endedAt: 1_700_000_120_000,
-    pinned: false,
     truncated: false,
     nPrompt: 2,
     nRead: 3,
@@ -52,7 +51,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
     ],
   };
 
-  it("opens Sessions rail panel, shows per-pane bar, toggles pin, and switches modal category tabs", async () => {
+  it("opens Sessions rail panel, shows per-pane bar with link and stats buttons only, and switches modal category tabs", async () => {
     await openOrca(orcaOverview(sample(), worktrees()), {
       orca_terminal_read: ["$"],
       orca_files_list: { entries: [], total: 0 },
@@ -61,7 +60,6 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
       session_list: [sampleSession],
       session_live_bindings: [{ environment: null, terminal: "term_example-app", paneKey: null, agent: "claude", nativeId: "sess-1", sessionId: "local:claude:sess-1" }],
       session_detail: sampleDetail,
-      session_pin: true,
     });
     await selectProject("example-app");
     await expect(selectedTab()).toBeDisplayed();
@@ -69,19 +67,21 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
 
     // Per-pane session bar is shown under the bound pane
     await expect($(".orca-pane-sbar")).toBeDisplayed();
-    await expect($(".orca-pane-sbar .orca-sbar-agent")).toHaveText("Claude");
-
-    // Toggle pin from per-pane session bar
-    await $(".orca-pane-sbar .orca-sbar-pin").click();
-    await waitForCalls("session_pin", 1);
-    const pinCalls = await callsOf("session_pin");
-    expect(pinCalls[0]).toEqual({ sessionId: "local:claude:sess-1", pinned: true });
+    // It holds the link count and stats buttons, and no metrics or pin button
+    await expect($(".orca-pane-sbar .orca-sbar-links")).toHaveText("2");
+    await expect($(".orca-pane-sbar .orca-sbar-stats")).toBeDisplayed();
+    await expect($$(".orca-pane-sbar .orca-sbar-btn")).toBeElementsArrayOfSize(2);
+    await expect($(".orca-pane-sbar .orca-sbar-metrics")).not.toExist();
+    await expect($(".orca-pane-sbar .orca-sbar-pin")).not.toExist();
 
     // Open Sessions rail panel and launch stats modal
     await filesToggle().click();
     await $('#orca-rail [aria-label="セッション"]').click();
     await expect($("#orca-sessions")).toBeDisplayed();
     await expect($(".orca-session-card-title")).toHaveText("Harness test research");
+    // The card has stats, links and delete buttons, and the filters have no pin
+    await expect($$(".orca-session-card .orca-session-act")).toBeElementsArrayOfSize(3);
+    await expect($("#orca-sessions-f-pinned")).not.toExist();
 
     await $(".orca-session-card .orca-session-act-stats").click();
     await expect($("#orca-session-modal")).toBeDisplayed();

@@ -7,12 +7,16 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+    },
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -38,6 +42,19 @@ const HIDDEN_PART: &str = "名前が . で始まるフォルダーやファイ�
 const WORKTREES: &str = ".claude/worktrees/";
 const NOT_OPENED: &str = "ブラウザで開けません";
 const MAX_REMOTE_HTML: usize = 16;
+const MAX_DOCUMENTS: usize = 16;
+const NOT_HTML_DOCUMENT: &str = "HTML のファイルだけをウィンドウで開けます";
+const TOO_MANY_DOCUMENTS: &str = "開いているページが多すぎます。閉じてからもう一度試してください";
+const NOT_DOCUMENT_PLACE: &str = "つなぎAIが置いたファイルではありません";
+const REPLY_PATH: &str = "reply";
+/// The body of a reply that a page posts, as the page sends it: one JSON object with one text.
+const MAX_REPLY_BODY: usize = 32 * 1024;
+/// The owner reads the whole text in the dialog before it is sent, so the text is held to what a dialog shows.
+const MAX_REPLY_TEXT: usize = 3000;
+const REPLY_NO_TERMINAL: &str = "返信先のターミナルが紐づいていません";
+const REPLY_BUSY: &str = "送信確認中です";
+const REPLY_WINDOW_GONE: &str = "ウィンドウが閉じられたため送りませんでした";
+const REPLY_CANCELLED: &str = "キャンセルしました";
 const REMOTE_HTML_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `host` is `None` when the request has none, or more than one: two `Host` headers name no one host.
@@ -180,6 +197,14 @@ pub enum Decision {
         bytes: Arc<Vec<u8>>,
         head_only: bool,
     },
+    Document {
+        path: PathBuf,
+        head_only: bool,
+    },
+    /// `POST /{token}/reply` of a page that a window of the app shows (A-62, #2458).
+    Reply {
+        token: String,
+    },
 }
 
 /// A `Host` that is not this server's is refused before anything else is looked at.
@@ -188,9 +213,22 @@ fn decide(
     port: u16,
     tokens: &Tokens,
     remote: &RemoteHtmlStore,
+    documents: &DocumentStore,
 ) -> Result<Decision, u16> {
     if !host_matches(request.host.as_deref(), port) {
         return Err(403);
+    }
+    if request.method == "POST" {
+        let (token, relative) = split_target(&request.target).ok_or(404_u16)?;
+        if relative != REPLY_PATH {
+            return Err(405);
+        }
+        return documents
+            .binding(token)
+            .map(|_| Decision::Reply {
+                token: token.to_owned(),
+            })
+            .ok_or(404);
     }
     let head_only = match request.method.as_str() {
         "GET" => false,
@@ -209,6 +247,9 @@ fn decide(
     if let Some(bytes) = remote.get(token, &relative) {
         return Ok(Decision::RemoteHtml { bytes, head_only });
     }
+    if let Some(path) = documents.get(token, &relative) {
+        return Ok(Decision::Document { path, head_only });
+    }
     Err(404)
 }
 
@@ -217,6 +258,8 @@ fn refusal(status: u16) -> String {
         400 => ("Bad Request", ""),
         403 => ("Forbidden", ""),
         405 => ("Method Not Allowed", "Allow: GET, HEAD\r\n"),
+        413 => ("Payload Too Large", ""),
+        415 => ("Unsupported Media Type", ""),
         502 => ("Bad Gateway", ""),
         _ => ("Not Found", ""),
     };
@@ -368,6 +411,103 @@ impl RemoteHtmlStore {
     }
 }
 
+/// Who a page that the app opened in a window of its own answers to: the terminal of the AI that asked for it (`ORCA_TERMINAL_HANDLE`, none when the AI has no terminal of Orca) and the place that terminal is in (`None` is this Mac, else the saved environment). They are the app's own record of the request, never a value the page gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocumentBinding {
+    pub terminal: Option<String>,
+    pub environment: Option<String>,
+}
+
+struct Document {
+    filename: String,
+    path: PathBuf,
+    binding: DocumentBinding,
+    /// The window the page is shown in, once it is made.
+    label: Option<String>,
+    /// A reply of the page is waiting for the owner's answer.
+    replying: bool,
+}
+
+enum ReplyStart {
+    Gone,
+    Busy,
+    Started(DocumentBinding, Option<String>),
+}
+
+/// The pages of Documents that a window shows, each under its own token, held in memory only: a token goes when its window closes, and all of them go when the app ends.
+#[derive(Default)]
+struct DocumentStore(HashMap<String, Document>);
+
+impl DocumentStore {
+    fn put(
+        &mut self,
+        token: String,
+        path: PathBuf,
+        binding: DocumentBinding,
+    ) -> Result<(), String> {
+        if self.0.len() >= MAX_DOCUMENTS {
+            return Err(TOO_MANY_DOCUMENTS.to_owned());
+        }
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(NOT_DOCUMENT_PLACE)?
+            .to_owned();
+        self.0.insert(
+            token,
+            Document {
+                filename,
+                path,
+                binding,
+                label: None,
+                replying: false,
+            },
+        );
+        Ok(())
+    }
+
+    /// One reply at a time for a page: the owner is asked about each, and a page that posts again meanwhile is told so.
+    fn begin_reply(&mut self, token: &str) -> ReplyStart {
+        match self.0.get_mut(token) {
+            None => ReplyStart::Gone,
+            Some(doc) if doc.replying => ReplyStart::Busy,
+            Some(doc) => {
+                doc.replying = true;
+                ReplyStart::Started(doc.binding.clone(), doc.label.clone())
+            }
+        }
+    }
+
+    fn end_reply(&mut self, token: &str) {
+        if let Some(doc) = self.0.get_mut(token) {
+            doc.replying = false;
+        }
+    }
+
+    /// The file is read from the disk at each request, so a file placed again is what a reload shows.
+    fn get(&self, token: &str, relative: &str) -> Option<PathBuf> {
+        self.0
+            .get(token)
+            .filter(|doc| doc.filename == relative)
+            .map(|doc| doc.path.clone())
+    }
+
+    fn token_of(&self, path: &Path) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(_, doc)| doc.path == path)
+            .map(|(token, _)| token.clone())
+    }
+
+    fn binding(&self, token: &str) -> Option<DocumentBinding> {
+        self.0.get(token).map(|doc| doc.binding.clone())
+    }
+
+    fn forget(&mut self, token: &str) -> bool {
+        self.0.remove(token).is_some()
+    }
+}
+
 fn remote_html_filename(path: &str) -> String {
     let candidate = std::path::Path::new(path)
         .file_name()
@@ -384,6 +524,7 @@ struct Preview {
     address: SocketAddr,
     tokens: Mutex<Tokens>,
     remote_html: Mutex<RemoteHtmlStore>,
+    documents: Mutex<DocumentStore>,
 }
 
 impl Preview {
@@ -399,6 +540,29 @@ impl Preview {
         self.remote_html
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn documents(&self) -> std::sync::MutexGuard<'_, DocumentStore> {
+        self.documents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The address of the page of Documents at `path`, under a token that is new for it.
+    fn register_document(
+        &self,
+        path: &Path,
+        binding: DocumentBinding,
+    ) -> Result<(String, String), String> {
+        let token = new_token()?;
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(NOT_DOCUMENT_PLACE)?;
+        let url = self.url(&token, filename);
+        self.documents()
+            .put(token.clone(), path.to_owned(), binding)?;
+        Ok((token, url))
     }
 
     fn register_remote_html(&self, path: &str, bytes: Vec<u8>) -> Result<String, String> {
@@ -421,12 +585,53 @@ impl Preview {
 /// The Orca a file is read from, so that the server is the same code for a unit test and for the real connection.
 trait Orca: Send + Sync + 'static {
     fn send(&self, wanted: Wanted, stream: &mut TcpStream) -> impl Future<Output = ()> + Send;
+    /// Asks the owner about the reply of a page and pastes it into the terminal (A-62, #2458). `Ok` only when it was pasted.
+    fn reply(
+        &self,
+        token: &str,
+        binding: DocumentBinding,
+        label: Option<String>,
+        text: String,
+    ) -> impl Future<Output = Result<(), String>> + Send;
+    /// Closes the window of a page whose reply was pasted.
+    fn close_window(&self, label: &str);
 }
 
 /// The real Orca: the worktree is confirmed as a read of A-18 confirms it (the target's list, believed for a while; an SSH host and a worktree that left the list are refused), then the file is read over a connection of its own.
 struct Live;
 
 impl Orca for Live {
+    async fn reply(
+        &self,
+        token: &str,
+        binding: DocumentBinding,
+        label: Option<String>,
+        text: String,
+    ) -> Result<(), String> {
+        let app = REPLY_APP.get().ok_or("つなぎAIの画面を取り出せません")?;
+        let terminal = binding.terminal.as_deref().ok_or(REPLY_NO_TERMINAL)?;
+        // The text is looked at before the owner is asked, so a reply that cannot be pasted shows no dialog.
+        paste_of_reply(&text)?;
+        let window = label.and_then(|label| app.get_webview_window(&label));
+        if !confirm_reply(app, window.as_ref(), &binding, terminal, &text).await? {
+            return Err(REPLY_CANCELLED.to_owned());
+        }
+        // The window may have been closed while the dialog was up: the page that asked is gone, so nothing is sent.
+        if document_binding(token).is_none() {
+            return Err(REPLY_WINDOW_GONE.to_owned());
+        }
+        paste_reply(app, binding.environment.as_deref(), terminal, &text).await
+    }
+
+    fn close_window(&self, label: &str) {
+        if let Some(window) = REPLY_APP
+            .get()
+            .and_then(|app| app.get_webview_window(label))
+        {
+            let _ = window.close();
+        }
+    }
+
     async fn send(&self, wanted: Wanted, stream: &mut TcpStream) {
         let environment = wanted.environment.as_deref();
         if cached_host_of(&wanted.path, environment).await.is_err() {
@@ -455,7 +660,8 @@ impl Orca for Live {
     }
 }
 
-async fn read_head(stream: &mut TcpStream) -> Option<String> {
+/// The head, and the bytes of the body that came with it.
+async fn read_head(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut head = Vec::new();
     let mut buffer = [0_u8; 1024];
     loop {
@@ -469,21 +675,27 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
             return None;
         }
         if let Some(end) = end {
+            let rest = head.split_off(end + 4);
             head.truncate(end);
-            return String::from_utf8(head).ok();
+            return Some((String::from_utf8(head).ok()?, rest));
         }
     }
 }
 
 async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl Orca>) {
-    let head = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream)).await;
-    let request = head.ok().flatten().as_deref().and_then(parse_request);
+    let read = tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream))
+        .await
+        .ok()
+        .flatten();
+    let (head, body_start) = read.unzip();
+    let request = head.as_deref().and_then(parse_request);
     let decided = match &request {
         Some(request) => decide(
             request,
             preview.port(),
             &preview.tokens(),
             &preview.remote_html(),
+            &preview.documents(),
         ),
         None => Err(400),
     };
@@ -496,11 +708,171 @@ async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl
                 let _ = stream.write_all(&bytes).await;
             }
         }
+        Ok(Decision::Document { path, head_only }) => {
+            send_document(&mut stream, path, head_only).await;
+        }
+        Ok(Decision::Reply { token }) => {
+            let head = head.as_deref().unwrap_or_default();
+            let body_start = body_start.unwrap_or_default();
+            answer_reply(&mut stream, &preview, &*orca, &token, head, body_start).await;
+        }
         Err(status) => {
             let _ = stream.write_all(refusal(status).as_bytes()).await;
         }
     }
     let _ = stream.shutdown().await;
+}
+
+/// The value of a header that the request has once; two of the same name are as good as none.
+fn single_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    let mut found = head
+        .split("\r\n")
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// One JSON object with the one key `text` that holds a string: serde would read a list into a struct too, so the shape is looked at by hand.
+fn text_of_reply_body(body: &[u8]) -> Option<String> {
+    let serde_json::Value::Object(mut object) = serde_json::from_slice(body).ok()? else {
+        return None;
+    };
+    match (object.len(), object.remove("text")) {
+        (1, Some(serde_json::Value::String(text))) => Some(text),
+        _ => None,
+    }
+}
+
+fn json_answer(result: &Result<(), String>) -> String {
+    let body = match result {
+        Ok(()) => serde_json::json!({"ok": true}),
+        Err(error) => serde_json::json!({"ok": false, "error": error}),
+    }
+    .to_string();
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\n{COMMON_HEADERS}\r\n{body}",
+        body.len()
+    )
+}
+
+/// What a page posts is checked before anything of the app is asked, and only the page of the window can post: the request must come from the origin of this server (a page of another origin would need a preflight, which is never answered) with a JSON body of one text.
+async fn read_reply_text(
+    stream: &mut TcpStream,
+    port: u16,
+    head: &str,
+    mut body: Vec<u8>,
+) -> Result<String, u16> {
+    if let Some(origin) = single_header(head, "origin") {
+        if origin != format!("http://{LOOPBACK}:{port}") {
+            return Err(403);
+        }
+    }
+    let json = single_header(head, "content-type")
+        .and_then(|kind| kind.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"));
+    if !json {
+        return Err(415);
+    }
+    if single_header(head, "transfer-encoding").is_some() {
+        return Err(400);
+    }
+    let length: usize = single_header(head, "content-length")
+        .and_then(|n| n.parse().ok())
+        .ok_or(400_u16)?;
+    if length > MAX_REPLY_BODY {
+        return Err(413);
+    }
+    let mut buffer = [0_u8; 4096];
+    let reading = async {
+        while body.len() < length {
+            match stream.read(&mut buffer).await {
+                Ok(0) | Err(_) => return false,
+                Ok(read) => body.extend_from_slice(&buffer[..read]),
+            }
+        }
+        true
+    };
+    if !tokio::time::timeout(HEAD_TIMEOUT, reading)
+        .await
+        .unwrap_or(false)
+    {
+        return Err(400);
+    }
+    body.truncate(length);
+    text_of_reply_body(&body).ok_or(400)
+}
+
+/// `POST /{token}/reply` (A-62, #2458): the app, not the page, asks the owner, and the reply goes only to the terminal that the token is tied to. The answer is the JSON `{"ok":true}` or `{"ok":false,"error":…}`; after an `ok` the token is forgotten and the window is closed.
+async fn answer_reply(
+    stream: &mut TcpStream,
+    preview: &Preview,
+    orca: &impl Orca,
+    token: &str,
+    head: &str,
+    body_start: Vec<u8>,
+) {
+    let text = match read_reply_text(stream, preview.port(), head, body_start).await {
+        Ok(text) => text,
+        Err(status) => {
+            let _ = stream.write_all(refusal(status).as_bytes()).await;
+            return;
+        }
+    };
+    let started = preview.documents().begin_reply(token);
+    let (binding, label) = match started {
+        ReplyStart::Gone => {
+            let _ = stream.write_all(refusal(404).as_bytes()).await;
+            return;
+        }
+        ReplyStart::Busy => {
+            let _ = stream
+                .write_all(json_answer(&Err(REPLY_BUSY.to_owned())).as_bytes())
+                .await;
+            return;
+        }
+        ReplyStart::Started(binding, label) => (binding, label),
+    };
+    let result = if binding.terminal.is_none() {
+        Err(REPLY_NO_TERMINAL.to_owned())
+    } else if text.chars().count() > MAX_REPLY_TEXT {
+        Err(format!("返信が長すぎます（{MAX_REPLY_TEXT} 文字までです）"))
+    } else {
+        orca.reply(token, binding, label.clone(), text).await
+    };
+    preview.documents().end_reply(token);
+    let _ = stream.write_all(json_answer(&result).as_bytes()).await;
+    if result.is_ok() {
+        preview.documents().forget(token);
+        if let Some(label) = label {
+            orca.close_window(&label);
+        }
+    }
+}
+
+fn read_document(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    std::fs::read(path)
+}
+
+/// The page is read whole from the disk: it is the owner's own file under Documents, and Orca is not asked.
+async fn send_document(stream: &mut TcpStream, path: PathBuf, head_only: bool) {
+    let kind = content_type(path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+    let read = tokio::task::spawn_blocking(move || read_document(&path)).await;
+    let Ok(Ok(bytes)) = read else {
+        let _ = stream.write_all(refusal(404).as_bytes()).await;
+        return;
+    };
+    let _ = stream
+        .write_all(file_headers(kind, bytes.len() as u64).as_bytes())
+        .await;
+    if !head_only {
+        let _ = stream.write_all(&bytes).await;
+    }
 }
 
 async fn serve(listener: TcpListener, preview: Arc<Preview>, orca: Arc<impl Orca>) {
@@ -522,6 +894,7 @@ async fn start(orca: impl Orca) -> Result<Arc<Preview>, String> {
         address,
         tokens: Mutex::default(),
         remote_html: Mutex::default(),
+        documents: Mutex::default(),
     });
     tokio::spawn(serve(listener, Arc::clone(&preview), Arc::new(orca)));
     Ok(preview)
@@ -540,9 +913,117 @@ pub fn running_port() -> Option<u16> {
 
 /// The navigation check of the window allows an address of the server only under such a token.
 pub fn is_issued_token(token: &str) -> bool {
-    SERVER
-        .get()
-        .is_some_and(|preview| preview.tokens().worktree_of(token).is_some())
+    SERVER.get().is_some_and(|preview| {
+        preview.tokens().worktree_of(token).is_some() || preview.documents().0.contains_key(token)
+    })
+}
+
+/// Who the page under `token` answers to, for the reply that the page gives (A-62, #2458); none for a token that is gone with its window.
+pub fn document_binding(token: &str) -> Option<DocumentBinding> {
+    SERVER.get()?.documents().binding(token)
+}
+
+/// For a file that is to be opened in a window: an HTML file, which the server serves as a page.
+pub fn check_document_name(name: &str) -> Result<(), String> {
+    check_html(name).map_err(|e| {
+        if e == NOT_HTML {
+            NOT_HTML_DOCUMENT.to_owned()
+        } else {
+            e
+        }
+    })
+}
+
+/// The server has no handle of the app; the first page that opens a window gives it, for the dialog, the paste and the close of a reply.
+static REPLY_APP: OnceLock<AppHandle> = OnceLock::new();
+
+static DOCUMENT_WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+fn documents_root() -> Result<PathBuf, String> {
+    Ok(dirs::document_dir()
+        .ok_or("この Mac の書類フォルダの場所が分かりません")?
+        .join("tsunagiai"))
+}
+
+/// Shows the page of `path` in a window of the app of its own, in front, and ties the AI that asked for it to the page (A-62). The page is served by the server of A-31 under a token that only the window's address holds; the window may load that place alone (`navigation_of`, `is_issued_token`), and the token is gone when the window closes. The same file asked for again reloads its window and takes the new terminal. The address holds the token, so it is not logged or put in an error.
+pub async fn open_document(
+    app: &AppHandle,
+    path: PathBuf,
+    binding: DocumentBinding,
+) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(NOT_DOCUMENT_PLACE)?;
+    check_document_name(name)?;
+    if !path.starts_with(documents_root()?) {
+        return Err(NOT_DOCUMENT_PLACE.to_owned());
+    }
+    let preview = server().await?;
+    let _ = REPLY_APP.set(app.clone());
+    let title = name.to_owned();
+    let shown = {
+        let mut documents = preview.documents();
+        documents.token_of(&path).and_then(|token| {
+            let doc = documents.0.get_mut(&token)?;
+            let window = doc
+                .label
+                .as_deref()
+                .and_then(|label| app.get_webview_window(label))?;
+            doc.binding = binding.clone();
+            Some(window)
+        })
+    };
+    if let Some(window) = shown {
+        let _ = window.eval("window.location.reload()");
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    // A record whose window is gone is dropped, and the page gets a token of its own.
+    let stale = preview.documents().token_of(&path);
+    if let Some(stale) = stale {
+        preview.documents().forget(&stale);
+    }
+    let (token, url) = preview.register_document(&path, binding)?;
+    let made = (|| {
+        let url = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+        let label = format!(
+            "document-{}",
+            DOCUMENT_WINDOWS.fetch_add(1, Ordering::Relaxed)
+        );
+        let builder =
+            tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url))
+                .title(&title)
+                .inner_size(1100.0, 840.0)
+                .min_inner_size(360.0, 240.0);
+        // The E2E build shows no window (`e2e.md`).
+        #[cfg(feature = "e2e")]
+        let builder = builder.visible(false);
+        let window = builder.build().map_err(|e| e.to_string())?;
+        Ok::<_, String>((label, window))
+    })();
+    let (label, window) = match made {
+        Ok(made) => made,
+        Err(_) => {
+            preview.documents().forget(&token);
+            return Err("ウィンドウを開けませんでした".to_owned());
+        }
+    };
+    if let Some(doc) = preview.documents().0.get_mut(&token) {
+        doc.label = Some(label);
+    }
+    let closed = token.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            if let Some(preview) = SERVER.get() {
+                preview.documents().forget(&closed);
+            }
+        }
+    });
+    let _ = window.set_focus();
+    Ok(())
 }
 
 /// A part starting with `.` is refused here too, because the server would answer it 404 (`HIDDEN_PART`); `has_hidden_part` leaves out a worktree under `.claude/worktrees/`.
@@ -847,11 +1328,21 @@ pub async fn orca_preview_reply(
     terminal: String,
     text: String,
 ) -> Result<(), String> {
-    let config = crate::auth::config_dir(&app)?;
+    paste_reply(&app, environment.as_deref(), &terminal, &text).await
+}
+
+/// The paste of a reply into the terminal, for the preview tab (A-45) and for a page of a window of its own (A-62).
+async fn paste_reply(
+    app: &AppHandle,
+    environment: Option<&str>,
+    terminal: &str,
+    text: &str,
+) -> Result<(), String> {
+    let config = crate::auth::config_dir(app)?;
     deliver_preview_reply(
-        environment.as_deref(),
-        &terminal,
-        &text,
+        environment,
+        terminal,
+        text,
         |env_name| {
             let pins = crate::formation_remote::pins(&config)?;
             if pins.contains_key(env_name) {
@@ -872,6 +1363,42 @@ pub async fn orca_preview_reply(
         },
     )
     .await
+}
+
+/// The owner is asked by the app, in a native dialog over the page's window: the page has no way to answer for them, and the dialog shows the destination and the whole text, which is what A-45's dialog on the main window shows too.
+async fn confirm_reply(
+    app: &AppHandle,
+    window: Option<&tauri::WebviewWindow>,
+    binding: &DocumentBinding,
+    terminal: &str,
+    text: &str,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let place = binding
+        .environment
+        .as_deref()
+        .map_or_else(String::new, |environment| format!("{environment} / "));
+    let message = format!("送信先: {place}{terminal}\n\n{}", clean_reply(text));
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let builder = app
+        .dialog()
+        .message(message)
+        .title("ターミナルに返信を送りますか？")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "送る".to_owned(),
+            "キャンセル".to_owned(),
+        ));
+    let builder = match window {
+        Some(window) => builder.parent(window),
+        None => builder,
+    };
+    builder.show(move |ok| {
+        let _ = sender.send(ok);
+    });
+    receiver
+        .await
+        .map_err(|_| "確認のダイアログを出せません".to_owned())
 }
 
 /// Both are fixed words of ours, never what a file or a request held.
@@ -1071,7 +1598,13 @@ mod tests {
         let remote = RemoteHtmlStore::default();
         let host = Some("127.0.0.1:4100");
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", host), 4100, &tokens, &remote),
+            decide(
+                &request("GET", "/tok/a.html", host),
+                4100,
+                &tokens,
+                &remote,
+                &DocumentStore::default()
+            ),
             Ok(Decision::Worktree(Wanted {
                 environment: None,
                 path: "/w/app".into(),
@@ -1084,7 +1617,8 @@ mod tests {
                 &request("HEAD", "/tok/img/a.png", host),
                 4100,
                 &tokens,
-                &remote
+                &remote,
+                &DocumentStore::default()
             ),
             Ok(Decision::Worktree(Wanted {
                 head_only: true,
@@ -1097,12 +1631,19 @@ mod tests {
                 &request("POST", "/no/a.html", Some("evil:4100")),
                 4100,
                 &tokens,
-                &remote
+                &remote,
+                &DocumentStore::default()
             ),
             Err(403)
         );
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", None), 4100, &tokens, &remote),
+            decide(
+                &request("GET", "/tok/a.html", None),
+                4100,
+                &tokens,
+                &remote,
+                &DocumentStore::default()
+            ),
             Err(403)
         );
         for method in ["POST", "PUT", "DELETE", "OPTIONS", "get"] {
@@ -1111,7 +1652,8 @@ mod tests {
                     &request(method, "/tok/a.html", host),
                     4100,
                     &tokens,
-                    &remote
+                    &remote,
+                    &DocumentStore::default()
                 ),
                 Err(405),
                 "{method}"
@@ -1126,7 +1668,13 @@ mod tests {
             "/tok/.git/config",
         ] {
             assert_eq!(
-                decide(&request("GET", target, host), 4100, &tokens, &remote),
+                decide(
+                    &request("GET", target, host),
+                    4100,
+                    &tokens,
+                    &remote,
+                    &DocumentStore::default()
+                ),
                 Err(404),
                 "{target}"
             );
@@ -1450,6 +1998,7 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 4100)),
             tokens: Mutex::default(),
             remote_html: Mutex::default(),
+            documents: Mutex::default(),
         };
         assert_eq!(
             preview.url("tok", "docs/a b.html"),
@@ -1543,7 +2092,14 @@ mod tests {
         no_chunks: bool,
         calls: Arc<Mutex<Vec<(String, Value)>>>,
         asked: Arc<Mutex<Vec<Worktree>>>,
+        replies: Arc<Mutex<Vec<AskedReply>>>,
+        closed: Arc<Mutex<Vec<String>>>,
+        reply_error: Option<String>,
+        /// A reply waits here, as it waits for the owner's answer.
+        gate: Option<Arc<tokio::sync::Notify>>,
     }
+
+    type AskedReply = (String, DocumentBinding, Option<String>, String);
 
     impl FakeOrca {
         fn rpc(&self) -> Fake {
@@ -1559,6 +2115,27 @@ mod tests {
     }
 
     impl Orca for FakeOrca {
+        async fn reply(
+            &self,
+            token: &str,
+            binding: DocumentBinding,
+            label: Option<String>,
+            text: String,
+        ) -> Result<(), String> {
+            self.replies
+                .lock()
+                .unwrap()
+                .push((token.to_owned(), binding, label, text));
+            if let Some(gate) = &self.gate {
+                gate.notified().await;
+            }
+            self.reply_error.clone().map_or(Ok(()), Err)
+        }
+
+        fn close_window(&self, label: &str) {
+            self.closed.lock().unwrap().push(label.to_owned());
+        }
+
         async fn send(&self, wanted: Wanted, stream: &mut TcpStream) {
             self.asked
                 .lock()
@@ -1965,5 +2542,440 @@ mod tests {
         assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
 
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    fn bound(terminal: Option<&str>, environment: Option<&str>) -> DocumentBinding {
+        DocumentBinding {
+            terminal: terminal.map(str::to_owned),
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_document_token_keeps_the_terminal_and_the_place_it_was_opened_for_until_it_is_forgotten() {
+        let mut store = DocumentStore::default();
+        let path = PathBuf::from("/Users/a/Documents/tsunagiai/skill/ABC-1/a.html");
+        store
+            .put(
+                "tok".into(),
+                path.clone(),
+                bound(Some("term_1"), Some("pc-1")),
+            )
+            .unwrap();
+        store
+            .put("other".into(), "/d/b.html".into(), bound(None, None))
+            .unwrap();
+        assert_eq!(
+            store.binding("tok"),
+            Some(bound(Some("term_1"), Some("pc-1")))
+        );
+        assert_eq!(store.binding("other"), Some(bound(None, None)));
+        assert_eq!(store.binding("nope"), None);
+        assert_eq!(store.get("tok", "a.html"), Some(path.clone()));
+        assert_eq!(store.get("tok", "b.html"), None);
+        assert_eq!(store.token_of(&path), Some("tok".into()));
+
+        // What the closing of the window does.
+        assert!(store.forget("tok"));
+        assert_eq!(store.binding("tok"), None);
+        assert_eq!(store.get("tok", "a.html"), None);
+        assert_eq!(store.token_of(&path), None);
+        assert!(!store.forget("tok"));
+        assert_eq!(store.binding("other"), Some(bound(None, None)));
+    }
+
+    #[test]
+    fn no_more_than_the_limit_of_pages_are_open_at_once() {
+        let mut store = DocumentStore::default();
+        for n in 0..MAX_DOCUMENTS {
+            store
+                .put(
+                    format!("t{n}"),
+                    format!("/d/{n}.html").into(),
+                    bound(None, None),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            store.put("more".into(), "/d/more.html".into(), bound(None, None)),
+            Err(TOO_MANY_DOCUMENTS.to_owned())
+        );
+        assert!(store.forget("t0"));
+        assert!(store
+            .put("more".into(), "/d/more.html".into(), bound(None, None))
+            .is_ok());
+    }
+
+    #[test]
+    fn only_an_html_file_is_opened_in_a_window() {
+        assert!(check_document_name("report.html").is_ok());
+        assert!(
+            check_document_name("REPORT.HTM").is_ok() || check_document_name("REPORT.HTML").is_ok()
+        );
+        for bad in ["a.md", "a.txt", "a", ".hidden.html", ""] {
+            assert!(check_document_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_document_is_decided_only_at_its_token_and_its_file_name() {
+        let mut documents = DocumentStore::default();
+        documents
+            .put("doc".into(), "/d/a.html".into(), bound(None, None))
+            .unwrap();
+        let (tokens, remote) = (Tokens::default(), RemoteHtmlStore::default());
+        let ask = |target: &str, method: &str| {
+            decide(
+                &request(method, target, Some("127.0.0.1:4100")),
+                4100,
+                &tokens,
+                &remote,
+                &documents,
+            )
+        };
+        assert_eq!(
+            ask("/doc/a.html", "GET"),
+            Ok(Decision::Document {
+                path: "/d/a.html".into(),
+                head_only: false
+            })
+        );
+        assert_eq!(
+            ask("/doc/a.html", "HEAD"),
+            Ok(Decision::Document {
+                path: "/d/a.html".into(),
+                head_only: true
+            })
+        );
+        assert_eq!(ask("/doc/b.html", "GET"), Err(404));
+        assert_eq!(ask("/other/a.html", "GET"), Err(404));
+    }
+
+    #[tokio::test]
+    async fn a_page_of_documents_is_read_from_the_disk_at_its_token_and_is_gone_when_forgotten() {
+        let dir = std::env::temp_dir().join(format!("tsunagiai-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my report.html");
+        std::fs::write(&file, b"<h1>one</h1>").unwrap();
+        let orca = orca();
+        let asked = Arc::clone(&orca.asked);
+        let preview = serving(orca).await;
+        let (token, url) = preview
+            .register_document(&file, bound(Some("term_1"), None))
+            .unwrap();
+        let target = url
+            .strip_prefix(&format!("http://127.0.0.1:{}", preview.port()))
+            .unwrap()
+            .to_owned();
+        assert_eq!(target, format!("/{token}/my%20report.html"));
+
+        let (status, headers, body) = exchange(&preview, &get(&target)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, b"<h1>one</h1>");
+        assert!(headers.contains("Content-Type: text/html; charset=utf-8\r\n"));
+        assert!(headers.contains(COMMON_HEADERS));
+
+        // A page placed again is what the next load shows.
+        std::fs::write(&file, b"<h1>two</h1>").unwrap();
+        let (_, _, body) = exchange(&preview, &get(&target)).await;
+        assert_eq!(body, b"<h1>two</h1>");
+
+        let head_req = format!("HEAD {target} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n");
+        let (status, headers, body) = exchange(&preview, &head_req).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("Content-Length: 12\r\n"));
+        assert!(body.is_empty());
+
+        assert!(preview.documents().forget(&token));
+        let (status, _, _) = exchange(&preview, &get(&target)).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert_eq!(preview.documents().binding(&token), None);
+
+        // The file gone while the window is open is a plain 404.
+        let (token, url) = preview.register_document(&file, bound(None, None)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let target = url
+            .strip_prefix(&format!("http://127.0.0.1:{}", preview.port()))
+            .unwrap();
+        let (status, _, _) = exchange(&preview, &get(target)).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert!(preview.documents().forget(&token));
+        assert!(asked.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn post(token: &str, body: &str, headers: &str) -> String {
+        format!(
+            "POST /{token}/reply HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    const JSON_FROM_PAGE: &str =
+        "Origin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\n";
+
+    /// A page of a window: its token, bound to a terminal, and the window it is shown in.
+    fn page(preview: &Preview, terminal: Option<&str>) -> String {
+        let (token, _) = preview
+            .register_document(Path::new("/d/page.html"), bound(terminal, Some("pc-1")))
+            .unwrap();
+        preview.documents().0.get_mut(&token).unwrap().label = Some("document-9".into());
+        token
+    }
+
+    #[test]
+    fn a_post_is_decided_only_for_the_reply_of_a_token_that_is_held() {
+        let mut documents = DocumentStore::default();
+        documents
+            .put(
+                "doc".into(),
+                "/d/a.html".into(),
+                bound(Some("term_1"), None),
+            )
+            .unwrap();
+        let (tokens, remote) = (Tokens::default(), RemoteHtmlStore::default());
+        let ask = |target: &str| {
+            decide(
+                &request("POST", target, Some("127.0.0.1:4100")),
+                4100,
+                &tokens,
+                &remote,
+                &documents,
+            )
+        };
+        assert_eq!(
+            ask("/doc/reply"),
+            Ok(Decision::Reply {
+                token: "doc".into()
+            })
+        );
+        assert_eq!(ask("/gone/reply"), Err(404));
+        assert_eq!(ask("/doc/a.html"), Err(405));
+        assert_eq!(ask("/doc/other"), Err(405));
+    }
+
+    #[tokio::test]
+    async fn a_reply_of_a_page_is_pasted_by_the_app_and_then_its_window_is_closed_and_its_token_forgotten(
+    ) {
+        let orca = orca();
+        let (replies, closed) = (Arc::clone(&orca.replies), Arc::clone(&orca.closed));
+        let preview = serving(orca).await;
+        let token = page(&preview, Some("term_1"));
+        let body = r#"{"text":"A を選びます\n理由: 速い"}"#;
+        let (status, headers, answer) =
+            exchange(&preview, &post(&token, body, JSON_FROM_PAGE)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("Content-Type: application/json; charset=utf-8\r\n"));
+        assert_eq!(answer, br#"{"ok":true}"#);
+        assert_eq!(
+            *replies.lock().unwrap(),
+            [(
+                token.clone(),
+                bound(Some("term_1"), Some("pc-1")),
+                Some("document-9".to_owned()),
+                "A を選びます\n理由: 速い".to_owned()
+            )]
+        );
+        assert_eq!(*closed.lock().unwrap(), ["document-9"]);
+        assert_eq!(preview.documents().binding(&token), None);
+        let (status, _, _) = exchange(&preview, &post(&token, body, JSON_FROM_PAGE)).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert_eq!(replies.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_cannot_be_pasted_is_told_to_the_page_and_the_window_and_token_stay() {
+        let orca = FakeOrca {
+            reply_error: Some("キャンセルしました".into()),
+            ..orca()
+        };
+        let closed = Arc::clone(&orca.closed);
+        let preview = serving(orca).await;
+        let token = page(&preview, Some("term_1"));
+        let (status, _, answer) =
+            exchange(&preview, &post(&token, r#"{"text":"A"}"#, JSON_FROM_PAGE)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({"ok": false, "error": "キャンセルしました"})
+        );
+        assert!(closed.lock().unwrap().is_empty());
+        assert!(preview.documents().binding(&token).is_some());
+        // Not left waiting for an owner who has answered.
+        let (_, _, again) =
+            exchange(&preview, &post(&token, r#"{"text":"B"}"#, JSON_FROM_PAGE)).await;
+        assert_ne!(
+            serde_json::from_slice::<Value>(&again).unwrap()["error"],
+            REPLY_BUSY
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_that_is_not_held_a_body_that_is_too_big_or_not_one_text_and_a_stranger_are_refused_and_nothing_is_asked(
+    ) {
+        let orca = orca();
+        let replies = Arc::clone(&orca.replies);
+        let preview = serving(orca).await;
+        let token = page(&preview, Some("term_1"));
+        let refused = |what: &str, request: String, expect: &'static str| {
+            let preview = &preview;
+            let what = what.to_owned();
+            async move {
+                let (status, _, _) = exchange(preview, &request).await;
+                assert_eq!(status, expect, "{what}");
+            }
+        };
+        refused(
+            "no such token",
+            post("nope", r#"{"text":"A"}"#, JSON_FROM_PAGE),
+            "HTTP/1.1 404 Not Found",
+        )
+        .await;
+        let big = format!(r#"{{"text":"{}"}}"#, "a".repeat(MAX_REPLY_BODY));
+        refused(
+            "too big",
+            post(&token, &big, JSON_FROM_PAGE),
+            "HTTP/1.1 413 Payload Too Large",
+        )
+        .await;
+        refused(
+            "a number",
+            post(&token, r#"{"text":1}"#, JSON_FROM_PAGE),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "a list",
+            post(&token, r#"["A"]"#, JSON_FROM_PAGE),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "no text",
+            post(&token, "{}", JSON_FROM_PAGE),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "an extra key",
+            post(&token, r#"{"text":"A","keepOpen":true}"#, JSON_FROM_PAGE),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "not json",
+            post(&token, "text=A", JSON_FROM_PAGE),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "a form",
+            post(
+                &token,
+                r#"{"text":"A"}"#,
+                "Origin: http://127.0.0.1:{port}\r\nContent-Type: text/plain\r\n",
+            ),
+            "HTTP/1.1 415 Unsupported Media Type",
+        )
+        .await;
+        refused(
+            "no type",
+            post(
+                &token,
+                r#"{"text":"A"}"#,
+                "Origin: http://127.0.0.1:{port}\r\n",
+            ),
+            "HTTP/1.1 415 Unsupported Media Type",
+        )
+        .await;
+        refused(
+            "another origin",
+            post(
+                &token,
+                r#"{"text":"A"}"#,
+                "Origin: https://evil.example\r\nContent-Type: application/json\r\n",
+            ),
+            "HTTP/1.1 403 Forbidden",
+        )
+        .await;
+        refused(
+            "no length",
+            format!(
+                "POST /{token}/reply HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n{JSON_FROM_PAGE}\r\n"
+            ),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "chunked",
+            post(
+                &token,
+                r#"{"text":"A"}"#,
+                &format!("{JSON_FROM_PAGE}Transfer-Encoding: chunked\r\n"),
+            ),
+            "HTTP/1.1 400 Bad Request",
+        )
+        .await;
+        refused(
+            "another host",
+            format!("POST /{token}/reply HTTP/1.1\r\nHost: evil.example\r\n{JSON_FROM_PAGE}Content-Length: 0\r\n\r\n"),
+            "HTTP/1.1 403 Forbidden",
+        )
+        .await;
+        assert!(replies.lock().unwrap().is_empty());
+        assert!(preview.documents().binding(&token).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_text_that_is_too_long_and_a_page_with_no_terminal_get_a_reason_and_nothing_is_asked()
+    {
+        let orca = orca();
+        let replies = Arc::clone(&orca.replies);
+        let preview = serving(orca).await;
+        let token = page(&preview, Some("term_1"));
+        let long = format!(r#"{{"text":"{}"}}"#, "あ".repeat(MAX_REPLY_TEXT + 1));
+        let (status, _, answer) = exchange(&preview, &post(&token, &long, JSON_FROM_PAGE)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["ok"], false);
+        assert!(answer["error"].as_str().unwrap().contains("長すぎます"));
+
+        let loose = page(&preview, None);
+        let (_, _, answer) =
+            exchange(&preview, &post(&loose, r#"{"text":"A"}"#, JSON_FROM_PAGE)).await;
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["error"], REPLY_NO_TERMINAL);
+        assert!(replies.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_reply_while_the_owner_is_still_asked_is_told_to_wait() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let orca = FakeOrca {
+            gate: Some(Arc::clone(&gate)),
+            ..orca()
+        };
+        let replies = Arc::clone(&orca.replies);
+        let preview = serving(orca).await;
+        let token = page(&preview, Some("term_1"));
+        let first = {
+            let (preview, token) = (Arc::clone(&preview), token.clone());
+            tokio::spawn(async move {
+                exchange(&preview, &post(&token, r#"{"text":"A"}"#, JSON_FROM_PAGE)).await
+            })
+        };
+        while replies.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let (_, _, second) =
+            exchange(&preview, &post(&token, r#"{"text":"B"}"#, JSON_FROM_PAGE)).await;
+        let second: Value = serde_json::from_slice(&second).unwrap();
+        assert_eq!(second["error"], REPLY_BUSY);
+        gate.notify_one();
+        let (_, _, first) = first.await.unwrap();
+        assert_eq!(first, br#"{"ok":true}"#);
+        assert_eq!(replies.lock().unwrap().len(), 1);
     }
 }

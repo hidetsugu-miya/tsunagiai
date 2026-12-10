@@ -101,6 +101,7 @@ fn to_refs(mut entries: Vec<RecentEntry>, now: u64) -> Vec<OrcaProjectRef> {
         .map(|e| OrcaProjectRef {
             environment: e.environment,
             project_key: e.project_key,
+            worktree: None,
         })
         .collect()
 }
@@ -146,6 +147,7 @@ fn record_at(
         .map(|e| OrcaProjectRef {
             environment: e.environment,
             project_key: e.project_key,
+            worktree: None,
         })
         .collect())
 }
@@ -190,6 +192,7 @@ mod tests {
         OrcaProjectRef {
             environment: env.map(str::to_owned),
             project_key: key.to_owned(),
+            worktree: None,
         }
     }
 

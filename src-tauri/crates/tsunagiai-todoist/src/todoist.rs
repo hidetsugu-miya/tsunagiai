@@ -33,6 +33,11 @@ const TOKEN_SERVICE: &str = "jp.mysis.tsunagiai.todoist";
 const SETTINGS_FILE: &str = "todo-settings.json";
 /// Todoist refuses a task name longer than this.
 const CONTENT_LIMIT: usize = 500;
+/// Todoist refuses a task description longer than this.
+const DESCRIPTION_LIMIT: usize = 16_384;
+/// Todoist keeps up to this many labels on a task.
+const LABELS_MAX: usize = 50;
+const PRIORITY_RANGE: &str = "優先度は 1〜4 で指定してください";
 const PAGE_LIMIT: &str = "200";
 // shortcut: past these many pages (200 items each) the rest is dropped, upgrade if the list ever grows that long.
 const MAX_DONE_PAGES: usize = 5;
@@ -419,6 +424,15 @@ pub enum TodoProvider {
     #[default]
     Todoist,
     Custom,
+}
+
+impl TodoProvider {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Todoist => "Todoist",
+            Self::Custom => "カスタム API",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
@@ -1190,7 +1204,7 @@ fn update_body(
     }
     if let Some(p) = priority {
         if !(1..=4).contains(&p) {
-            return Err("優先度は 1〜4 で指定してください".into());
+            return Err(PRIORITY_RANGE.into());
         }
         body.insert("priority".into(), flip_priority(p).into());
     }
@@ -1260,15 +1274,38 @@ fn slack_task_body(
     Ok(body)
 }
 
+/// The values of a task to add, as the command `todoist_add_task`, the tool of `tsunagiai-mcp` and the push of a saved environment's PC (`todo_push`) give them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskDraft {
+    pub content: String,
+    pub due: Option<String>,
+    pub project_id: Option<String>,
+    pub description: Option<String>,
+    /// As the Todoist apps number it: 1 is the most urgent, 4 the natural one.
+    pub priority: Option<u8>,
+    pub labels: Vec<String>,
+}
+
+fn checked_labels(labels: &[String]) -> Result<Vec<&str>, String> {
+    if labels.len() > LABELS_MAX {
+        return Err(format!("ラベルは {LABELS_MAX} 件までです"));
+    }
+    labels
+        .iter()
+        .map(|label| {
+            let label = label_name(label)?;
+            if label.chars().any(char::is_control) {
+                return Err("ラベルの名前に制御文字は使えません".to_owned());
+            }
+            Ok(label)
+        })
+        .collect()
+}
+
 /// The name goes to `content`, which Todoist does not read for dates (Quick Add would), and the date to `due_string` only in the plain forms of `is_plain_due`.
-/// A name past `CONTENT_LIMIT` characters, a date of another form and a project not in `projects` are refused, not cut or dropped.
-fn proposal_task_body(
-    content: &str,
-    due: Option<&str>,
-    project_id: Option<&str>,
-    projects: &[(String, String)],
-) -> Result<Value, String> {
-    let content = content.trim();
+/// A name past `CONTENT_LIMIT` characters, a date of another form, a project not in `projects`, a description past `DESCRIPTION_LIMIT`, a priority outside 1 to 4 and labels that break the limits are refused, not cut or dropped.
+fn proposal_task_body(draft: &TaskDraft, projects: &[(String, String)]) -> Result<Value, String> {
+    let content = draft.content.trim();
     if content.is_empty() {
         return Err("タスクの名前を入力してください".into());
     }
@@ -1278,16 +1315,46 @@ fn proposal_task_body(
         ));
     }
     let mut body = json!({ "content": content });
-    if let Some(due) = due.map(str::trim).filter(|d| !d.is_empty()) {
+    if let Some(due) = draft
+        .due
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         if !is_plain_due(due) {
             return Err("日付は YYYY-MM-DD か YYYY-MM-DD HH:MM の形で指定してください".into());
         }
         body["due_string"] = due.into();
     }
-    if let Some(project) = project_id.map(str::trim).filter(|p| !p.is_empty()) {
+    if let Some(project) = draft
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
         let id = claude::known_project(Some(project.to_owned()), projects)
             .ok_or("プロジェクトが見つかりません")?;
         body["project_id"] = id.into();
+    }
+    if let Some(description) = draft
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
+        if description.chars().count() > DESCRIPTION_LIMIT {
+            return Err(format!("説明が長すぎます（{DESCRIPTION_LIMIT} 文字まで）"));
+        }
+        body["description"] = description.into();
+    }
+    if let Some(priority) = draft.priority {
+        if !(1..=4).contains(&priority) {
+            return Err(PRIORITY_RANGE.into());
+        }
+        body["priority"] = flip_priority(priority).into();
+    }
+    if !draft.labels.is_empty() {
+        body["labels"] = json!(checked_labels(&draft.labels)?);
     }
     Ok(body)
 }
@@ -2681,20 +2748,17 @@ pub async fn todoist_add_from_slack(
 
 /// Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
 /// and `project_id` the ID of one of `projects` (none for the inbox). Unlike `todoist_add`, nothing in the name is read as a date. The values are checked first (`proposal_task_body`), and a refusal is logged and returned.
-/// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tool of `tsunagiai-mcp` (`add_now`) both create a task here.
-#[allow(clippy::too_many_arguments)]
+/// `Ok(None)` means Todoist rejected the token and nothing was created. The command `todoist_add_task` and the tools of `tsunagiai-mcp` and the push (`Connected::add_task`) both create a task here.
 async fn add_task(
     http: &reqwest::Client,
     api_url: &str,
     token: &str,
     command: &str,
-    content: &str,
-    due: Option<&str>,
-    project_id: Option<&str>,
+    draft: &TaskDraft,
     projects: &[(String, String)],
 ) -> Result<Option<bool>, String> {
-    let body = proposal_task_body(content, due, project_id, projects)
-        .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let body =
+        proposal_task_body(draft, projects).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = send_json_at(
         http,
         api_url,
@@ -2729,14 +2793,18 @@ pub async fn todoist_add_task(
         return Ok(None);
     };
     let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let draft = TaskDraft {
+        content,
+        due,
+        project_id,
+        ..TaskDraft::default()
+    };
     let created = add_task(
         &http,
         &target.api_url,
         &target.token,
         command,
-        &content,
-        due.as_deref(),
-        project_id.as_deref(),
+        &draft,
         &state.projects(),
     )
     .await?;
@@ -2744,37 +2812,6 @@ pub async fn todoist_add_task(
         state.forget_token(target.provider).await;
     }
     Ok(created)
-}
-
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means not connected.
-async fn stored_target(dir: &Path, command: &str) -> Result<Option<ActiveTarget>, String> {
-    let dir_bg = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || -> Result<Option<ActiveTarget>, String> {
-        let settings = load_settings(&dir_bg);
-        match settings.provider {
-            TodoProvider::Todoist => Ok(read_token()?.map(|token| ActiveTarget {
-                provider: TodoProvider::Todoist,
-                api_url: API_URL.to_owned(),
-                token,
-            })),
-            TodoProvider::Custom => {
-                let Some(api_url) = settings
-                    .custom_endpoint
-                    .and_then(|ep| validate_custom_endpoint(&ep).ok())
-                else {
-                    return Ok(None);
-                };
-                Ok(read_custom_token()?.map(|token| ActiveTarget {
-                    provider: TodoProvider::Custom,
-                    api_url,
-                    token,
-                }))
-            }
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
 /// Kept nowhere. `None` means the API rejected the token.
@@ -2804,23 +2841,6 @@ async fn read_with(
     )))
 }
 
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`). `None` means a token is needed: none is stored, or the API rejected it.
-pub async fn read_now(dir: &Path, _http: &reqwest::Client) -> Result<Option<Todo>, String> {
-    let command = "todoist_read";
-    let Some(target) = stored_target(dir, command).await? else {
-        return Ok(None);
-    };
-    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    read_with(
-        &http,
-        &target.api_url,
-        &target.token,
-        target.provider,
-        command,
-    )
-    .await
-}
-
 fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
     todo.projects
         .iter()
@@ -2828,23 +2848,123 @@ fn listed_projects(todo: &Todo) -> Vec<(String, String)> {
         .collect()
 }
 
-/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`), checking the values as `todoist_add_task` does.
-/// The projects are those the active provider has now, read only when a project is named. `None` means a token is needed and nothing was created.
-pub async fn add_now(
+/// The text of a failure that is not one of the app: no provider is connected, or the one a caller named is not. Shared by the tools and the push of a saved environment's PC.
+pub fn not_connected_text(provider: Option<TodoProvider>) -> String {
+    match provider {
+        None => "Todo の接続設定がありません。つなぎAIの設定の Todo タブで Todoist またはカスタム API を接続してください".to_owned(),
+        Some(p) => format!(
+            "{} が接続されていません。つなぎAIの設定の Todo タブで接続してください",
+            p.label()
+        ),
+    }
+}
+
+fn rejected_text(provider: TodoProvider) -> String {
+    format!(
+        "{} のトークンが受け付けられませんでした。つなぎAIの設定の Todo タブで入れ直してください",
+        provider.label()
+    )
+}
+
+/// The providers that are connected (a token, and for the custom API an endpoint too), whichever the owner has selected, in the order Todoist, custom API. `active` is the selected one.
+#[derive(Debug, Default)]
+pub struct Connected {
+    targets: Vec<ActiveTarget>,
+    active: TodoProvider,
+}
+
+fn connected_with(
     dir: &Path,
-    _http: &reqwest::Client,
-    content: &str,
-    due: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<Option<bool>, String> {
-    let command = "todoist_add_task";
-    let Some(target) = stored_target(dir, command).await? else {
-        return Ok(None);
+    read_todoist: impl FnOnce() -> Result<Option<String>, String>,
+    read_custom: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Connected, String> {
+    let settings = load_settings(dir);
+    let mut targets = Vec::new();
+    if let Some(token) = read_todoist()? {
+        targets.push(ActiveTarget {
+            provider: TodoProvider::Todoist,
+            api_url: API_URL.to_owned(),
+            token,
+        });
+    }
+    if let Some(api_url) = settings.custom_endpoint {
+        if let Some(token) = read_custom()? {
+            targets.push(ActiveTarget {
+                provider: TodoProvider::Custom,
+                api_url,
+                token,
+            });
+        }
+    }
+    Ok(Connected {
+        targets,
+        active: settings.provider,
+    })
+}
+
+/// For a caller that holds no `TodoistState` (`tsunagiai-mcp`, the push of a saved environment's PC): reads `todo-settings.json` and the keychain.
+pub async fn connected(dir: &Path, command: &str) -> Result<Connected, String> {
+    let dir_bg = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || connected_with(&dir_bg, read_token, read_custom_token))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| log_failure(command, TOKEN_USER, e))
+}
+
+pub async fn connected_providers(dir: &Path) -> Result<Vec<TodoProvider>, String> {
+    Ok(connected(dir, "todoist_read").await?.providers())
+}
+
+/// Each row of the list gets the `provider` it came from, because the IDs of two providers are not told apart otherwise.
+fn with_provider(list: Value, provider: TodoProvider) -> Vec<Value> {
+    let Value::Array(rows) = list else {
+        return Vec::new();
     };
-    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let named = project_id.is_some_and(|p| !p.trim().is_empty());
-    let projects = if named {
-        match read_with(
+    rows.into_iter()
+        .map(|mut row| {
+            if let Some(object) = row.as_object_mut() {
+                object.insert("provider".into(), json!(provider));
+            }
+            row
+        })
+        .collect()
+}
+
+impl Connected {
+    pub fn providers(&self) -> Vec<TodoProvider> {
+        self.targets.iter().map(|t| t.provider).collect()
+    }
+
+    fn target_of(&self, provider: TodoProvider) -> Result<&ActiveTarget, String> {
+        self.targets
+            .iter()
+            .find(|t| t.provider == provider)
+            .ok_or_else(|| not_connected_text(Some(provider)))
+    }
+
+    /// The named provider, else every connected one.
+    fn readable(&self, provider: Option<TodoProvider>) -> Result<Vec<&ActiveTarget>, String> {
+        match provider {
+            Some(p) => Ok(vec![self.target_of(p)?]),
+            None if self.targets.is_empty() => Err(not_connected_text(None)),
+            None => Ok(self.targets.iter().collect()),
+        }
+    }
+
+    /// The named provider, else the only one connected, else (both are) the one the owner selected.
+    fn writable(&self, provider: Option<TodoProvider>) -> Result<&ActiveTarget, String> {
+        match (provider, self.targets.as_slice()) {
+            (Some(p), _) => self.target_of(p),
+            (None, []) => Err(not_connected_text(None)),
+            (None, [only]) => Ok(only),
+            (None, _) => self.target_of(self.active),
+        }
+    }
+
+    async fn read_target(&self, target: &ActiveTarget) -> Result<Todo, String> {
+        let command = "todoist_read";
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        read_with(
             &http,
             &target.api_url,
             &target.token,
@@ -2852,24 +2972,88 @@ pub async fn add_now(
             command,
         )
         .await?
-        {
-            Some(todo) => listed_projects(&todo),
-            None => return Ok(None),
+        .ok_or_else(|| rejected_text(target.provider))
+    }
+
+    /// `{providers, projects}`: the connected providers, and the projects of the named one or of all of them, each with its `provider`.
+    pub async fn read_projects(&self, provider: Option<TodoProvider>) -> Result<Value, String> {
+        let mut projects = Vec::new();
+        for target in self.readable(provider)? {
+            let todo = self.read_target(target).await?;
+            projects.extend(with_provider(projects_answer(&todo), target.provider));
         }
-    } else {
-        Vec::new()
-    };
-    add_task(
-        &http,
-        &target.api_url,
-        &target.token,
-        command,
-        content,
-        due,
-        project_id,
-        &projects,
-    )
-    .await
+        Ok(json!({ "providers": self.providers(), "projects": projects }))
+    }
+
+    /// `{providers, tasks}`, as `read_projects` gives its list.
+    pub async fn read_tasks(&self, provider: Option<TodoProvider>) -> Result<Value, String> {
+        let mut tasks = Vec::new();
+        for target in self.readable(provider)? {
+            let todo = self.read_target(target).await?;
+            tasks.extend(with_provider(tasks_answer(&todo), target.provider));
+        }
+        Ok(json!({ "providers": self.providers(), "tasks": tasks }))
+    }
+
+    /// Adds the task to the provider `writable` picks, checking the values as `todoist_add_task` does, and gives that provider back.
+    /// The projects are those of that provider now, read only when a project is named.
+    pub async fn add_task(
+        &self,
+        provider: Option<TodoProvider>,
+        draft: &TaskDraft,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_add_task";
+        let target = self.writable(provider)?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let named = draft
+            .project_id
+            .as_deref()
+            .is_some_and(|p| !p.trim().is_empty());
+        let projects = if named {
+            listed_projects(&self.read_target(target).await?)
+        } else {
+            Vec::new()
+        };
+        add_task(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            draft,
+            &projects,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+}
+
+pub async fn read_projects_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+) -> Result<Value, String> {
+    connected(dir, "todoist_read")
+        .await?
+        .read_projects(provider)
+        .await
+}
+
+pub async fn read_tasks_now(dir: &Path, provider: Option<TodoProvider>) -> Result<Value, String> {
+    connected(dir, "todoist_read")
+        .await?
+        .read_tasks(provider)
+        .await
+}
+
+pub async fn add_task_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    draft: &TaskDraft,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_add_task")
+        .await?
+        .add_task(provider, draft)
+        .await
 }
 
 pub fn projects_answer(todo: &Todo) -> Value {
@@ -5552,8 +5736,131 @@ mod tests {
         vec![("P1".into(), "仕事".into()), ("P2".into(), "家".into())]
     }
 
+    fn draft_of(content: &str, due: Option<&str>, project: Option<&str>) -> TaskDraft {
+        TaskDraft {
+            content: content.to_owned(),
+            due: due.map(str::to_owned),
+            project_id: project.map(str::to_owned),
+            ..TaskDraft::default()
+        }
+    }
+
     fn task_body(content: &str, due: Option<&str>, project: Option<&str>) -> Result<Value, String> {
-        proposal_task_body(content, due, project, &listed())
+        proposal_task_body(&draft_of(content, due, project), &listed())
+    }
+
+    fn extras_body(extras: TaskDraft) -> Result<Value, String> {
+        proposal_task_body(
+            &TaskDraft {
+                content: "a".into(),
+                ..extras
+            },
+            &listed(),
+        )
+    }
+
+    #[test]
+    fn a_proposed_task_carries_its_description_priority_and_labels() {
+        // Priority is the numbering of the apps, so 1 (the most urgent) goes to the API as 4.
+        assert_eq!(
+            extras_body(TaskDraft {
+                description: Some("  本文\n二行目 ".into()),
+                priority: Some(1),
+                labels: vec![" 仕事 ".into(), "急ぎ".into()],
+                ..TaskDraft::default()
+            }),
+            Ok(json!({
+                "content": "a",
+                "description": "本文\n二行目",
+                "priority": 4,
+                "labels": ["仕事", "急ぎ"],
+            }))
+        );
+        assert_eq!(
+            extras_body(TaskDraft {
+                priority: Some(4),
+                ..TaskDraft::default()
+            })
+            .unwrap()["priority"],
+            1
+        );
+        // What is left out, or blank, is not sent.
+        assert_eq!(
+            extras_body(TaskDraft {
+                description: Some(" \n".into()),
+                ..TaskDraft::default()
+            }),
+            Ok(json!({ "content": "a" }))
+        );
+    }
+
+    #[test]
+    fn a_priority_outside_one_to_four_is_refused() {
+        for priority in [0, 5, 255] {
+            assert_eq!(
+                extras_body(TaskDraft {
+                    priority: Some(priority),
+                    ..TaskDraft::default()
+                }),
+                Err("優先度は 1〜4 で指定してください".into()),
+                "{priority}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_description_past_the_limit_is_refused_and_the_limit_is_kept() {
+        let with = |d: String| {
+            extras_body(TaskDraft {
+                description: Some(d),
+                ..TaskDraft::default()
+            })
+        };
+        assert_eq!(
+            with("あ".repeat(DESCRIPTION_LIMIT + 1)),
+            Err(format!("説明が長すぎます（{DESCRIPTION_LIMIT} 文字まで）"))
+        );
+        let edge = "あ".repeat(DESCRIPTION_LIMIT);
+        assert_eq!(with(edge.clone()).unwrap()["description"], edge);
+    }
+
+    #[test]
+    fn labels_that_break_the_limits_are_refused_and_the_limits_are_kept() {
+        let with = |labels: Vec<String>| {
+            extras_body(TaskDraft {
+                labels,
+                ..TaskDraft::default()
+            })
+        };
+        let many = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<_>>();
+        assert_eq!(
+            with(many(LABELS_MAX)).unwrap()["labels"],
+            json!(many(LABELS_MAX))
+        );
+        assert_eq!(
+            with(many(LABELS_MAX + 1)),
+            Err(format!("ラベルは {LABELS_MAX} 件までです"))
+        );
+        for empty in ["", "  "] {
+            assert_eq!(
+                with(vec!["a".into(), empty.into()]),
+                Err("ラベルの名前を入力してください".into()),
+                "{empty:?}"
+            );
+        }
+        let edge = "あ".repeat(LABEL_LIMIT);
+        assert_eq!(with(vec![edge.clone()]).unwrap()["labels"], json!([edge]));
+        assert_eq!(
+            with(vec!["あ".repeat(LABEL_LIMIT + 1)]),
+            Err(format!("ラベルの名前は {LABEL_LIMIT} 文字までです"))
+        );
+        for bad in ["a\nb", "a\u{7}", "\u{0}a"] {
+            assert_eq!(
+                with(vec![bad.into()]),
+                Err("ラベルの名前に制御文字は使えません".into()),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
@@ -5643,7 +5950,7 @@ mod tests {
             "P1"
         );
         assert_eq!(
-            proposal_task_body("a", None, Some("P1"), &[]),
+            proposal_task_body(&draft_of("a", None, Some("P1")), &[]),
             Err("プロジェクトが見つかりません".into())
         );
     }
@@ -6209,24 +6516,8 @@ mod tests {
         let http = reqwest::Client::new();
         let add = |content: &str, due: Option<&str>, project: Option<&str>| {
             let http = http.clone();
-            let (content, due, project) = (
-                content.to_owned(),
-                due.map(str::to_owned),
-                project.map(str::to_owned),
-            );
-            async move {
-                add_task(
-                    &http,
-                    API_URL,
-                    "t",
-                    "todoist_add_task",
-                    &content,
-                    due.as_deref(),
-                    project.as_deref(),
-                    &listed(),
-                )
-                .await
-            }
+            let draft = draft_of(content, due, project);
+            async move { add_task(&http, API_URL, "t", "todoist_add_task", &draft, &listed()).await }
         };
         assert_eq!(
             add("  ", None, None).await,
@@ -7020,9 +7311,7 @@ mod tests {
             &normalized,
             "custom-tok",
             "todoist_add_task",
-            "Added task",
-            None,
-            None,
+            &draft_of("Added task", None, None),
             &[],
         )
         .await
@@ -7039,6 +7328,266 @@ mod tests {
         assert!(requests[1]
             .to_ascii_lowercase()
             .contains("authorization: bearer custom-tok\r\n"));
+    }
+
+    fn target(provider: TodoProvider, api_url: &str) -> ActiveTarget {
+        ActiveTarget {
+            provider,
+            api_url: api_url.to_owned(),
+            token: format!("{}-tok", provider.label()),
+        }
+    }
+
+    fn sync_answer(project: &str, task: &str) -> String {
+        http_response(
+            "200 OK",
+            &json!({
+                "sync_token": "s",
+                "full_sync": true,
+                "projects": [{"id": "p1", "name": project, "color": "blue", "inbox_project": true, "child_order": 1}],
+                "labels": [],
+                "reminders": [],
+                "items": [{"id": "t1", "project_id": "p1", "content": task, "priority": 4, "child_order": 1}]
+            })
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn only_a_provider_with_a_token_and_for_the_custom_api_an_endpoint_is_connected() {
+        let dir = temp_dir("connected");
+        let never =
+            || -> Result<Option<String>, String> { panic!("read the keychain for nothing") };
+        let token = || Ok(Some("t".to_owned()));
+        let none = || Ok(None);
+        let providers = |c: Connected| c.providers();
+
+        // No settings file: Todoist is selected and the custom API has no endpoint, so its token is not even read.
+        assert_eq!(
+            providers(connected_with(&dir, token, never).unwrap()),
+            [TodoProvider::Todoist]
+        );
+        assert_eq!(providers(connected_with(&dir, none, never).unwrap()), []);
+
+        save_settings(
+            &dir,
+            &TodoSettings {
+                provider: TodoProvider::Custom,
+                custom_endpoint: Some("https://todo.example.com/api/v1/".into()),
+            },
+        )
+        .unwrap();
+        let both = connected_with(&dir, token, token).unwrap();
+        assert_eq!(
+            both.providers(),
+            [TodoProvider::Todoist, TodoProvider::Custom]
+        );
+        assert_eq!(both.targets[1].api_url, "https://todo.example.com/api/v1");
+        assert_eq!(both.active, TodoProvider::Custom);
+        assert_eq!(
+            providers(connected_with(&dir, none, token).unwrap()),
+            [TodoProvider::Custom]
+        );
+        assert_eq!(
+            providers(connected_with(&dir, token, none).unwrap()),
+            [TodoProvider::Todoist]
+        );
+        assert_eq!(providers(connected_with(&dir, none, none).unwrap()), []);
+        assert_eq!(
+            connected_with(&dir, || Err("keychain".into()), token).unwrap_err(),
+            "keychain"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_goes_to_the_named_provider_else_the_only_one_else_the_selected_one() {
+        let two = |active| Connected {
+            targets: vec![
+                target(TodoProvider::Todoist, "http://a"),
+                target(TodoProvider::Custom, "http://b"),
+            ],
+            active,
+        };
+        let only = |p| Connected {
+            targets: vec![target(p, "http://a")],
+            active: TodoProvider::Todoist,
+        };
+        let to = |c: &Connected, p| c.writable(p).map(|t| t.provider);
+        assert_eq!(
+            to(&two(TodoProvider::Todoist), None),
+            Ok(TodoProvider::Todoist)
+        );
+        assert_eq!(
+            to(&two(TodoProvider::Custom), None),
+            Ok(TodoProvider::Custom)
+        );
+        assert_eq!(
+            to(&two(TodoProvider::Todoist), Some(TodoProvider::Custom)),
+            Ok(TodoProvider::Custom)
+        );
+        // The only provider connected is used though the other is selected.
+        assert_eq!(
+            to(&only(TodoProvider::Custom), None),
+            Ok(TodoProvider::Custom)
+        );
+        assert_eq!(
+            to(&only(TodoProvider::Custom), Some(TodoProvider::Todoist)),
+            Err(not_connected_text(Some(TodoProvider::Todoist)))
+        );
+        assert_eq!(
+            to(&Connected::default(), None),
+            Err(not_connected_text(None))
+        );
+    }
+
+    #[test]
+    fn a_read_names_no_provider_that_is_not_connected() {
+        let c = Connected {
+            targets: vec![target(TodoProvider::Custom, "http://b")],
+            active: TodoProvider::Todoist,
+        };
+        assert_eq!(c.readable(None).unwrap().len(), 1);
+        assert!(c.readable(Some(TodoProvider::Custom)).is_ok());
+        assert_eq!(
+            c.readable(Some(TodoProvider::Todoist)).unwrap_err(),
+            not_connected_text(Some(TodoProvider::Todoist))
+        );
+        assert!(not_connected_text(Some(TodoProvider::Todoist)).contains("Todoist"));
+        assert!(not_connected_text(Some(TodoProvider::Custom)).contains("カスタム API"));
+    }
+
+    #[tokio::test]
+    async fn the_lists_of_every_connected_provider_come_with_the_provider_of_each_row() {
+        let (todoist_url, todoist_seen) =
+            serve_api(vec![sync_answer("仕事", "Todoist の件")]).await;
+        let (custom_url, custom_seen) = serve_api(vec![sync_answer("家", "自前の件")]).await;
+        let both = Connected {
+            targets: vec![
+                target(TodoProvider::Todoist, &todoist_url),
+                target(TodoProvider::Custom, &custom_url),
+            ],
+            active: TodoProvider::Todoist,
+        };
+        let tasks = both.read_tasks(None).await.unwrap();
+        assert_eq!(tasks["providers"], json!(["todoist", "custom"]));
+        let rows = tasks["tasks"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0]["provider"].as_str(), rows[0]["content"].as_str()),
+            (Some("todoist"), Some("Todoist の件"))
+        );
+        assert_eq!(
+            (rows[1]["provider"].as_str(), rows[1]["content"].as_str()),
+            (Some("custom"), Some("自前の件"))
+        );
+        // Each provider was asked with its own token, and no token is in the answer.
+        assert!(todoist_seen.await.unwrap()[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer todoist-tok\r\n"));
+        assert!(custom_seen.await.unwrap()[0]
+            .to_ascii_lowercase()
+            .contains("authorization: bearer カスタム api-tok\r\n"));
+        assert!(!tasks.to_string().contains("-tok"));
+    }
+
+    #[tokio::test]
+    async fn a_named_provider_alone_is_asked_and_the_other_is_still_listed_as_connected() {
+        let (custom_url, custom_seen) = serve_api(vec![sync_answer("家", "自前の件")]).await;
+        let both = Connected {
+            targets: vec![
+                // Never asked: nothing listens there.
+                target(TodoProvider::Todoist, "http://127.0.0.1:1/api/v1"),
+                target(TodoProvider::Custom, &custom_url),
+            ],
+            active: TodoProvider::Todoist,
+        };
+        let projects = both
+            .read_projects(Some(TodoProvider::Custom))
+            .await
+            .unwrap();
+        assert_eq!(projects["providers"], json!(["todoist", "custom"]));
+        assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(projects["projects"][0]["name"], "家");
+        assert_eq!(projects["projects"][0]["provider"], "custom");
+        assert_eq!(custom_seen.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_task_is_added_to_the_selected_provider_with_its_description_priority_and_labels() {
+        let (todoist_url, _todoist_seen) = serve_api(vec![]).await;
+        let (custom_url, custom_seen) = serve_api(vec![
+            sync_answer("家", "x"),
+            http_response("200 OK", &json!({"id": "t2"}).to_string()),
+        ])
+        .await;
+        let both = Connected {
+            targets: vec![
+                target(TodoProvider::Todoist, &todoist_url),
+                target(TodoProvider::Custom, &custom_url),
+            ],
+            active: TodoProvider::Custom,
+        };
+        let draft = TaskDraft {
+            content: "牛乳".into(),
+            project_id: Some("p1".into()),
+            description: Some("二本".into()),
+            priority: Some(2),
+            labels: vec!["買い物".into()],
+            ..TaskDraft::default()
+        };
+        assert_eq!(both.add_task(None, &draft).await, Ok(TodoProvider::Custom));
+        let requests = custom_seen.await.unwrap();
+        // The project is looked up in the provider that gets the task, then the task is posted.
+        assert!(requests[0].starts_with("POST /api/v1/sync HTTP/1.1\r\n"));
+        assert!(requests[1].starts_with("POST /api/v1/tasks HTTP/1.1\r\n"));
+        let sent: Value =
+            serde_json::from_str(requests[1].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(
+            sent,
+            json!({
+                "content": "牛乳",
+                "project_id": "p1",
+                "description": "二本",
+                "priority": 3,
+                "labels": ["買い物"],
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn an_add_is_refused_before_any_request_when_a_value_breaks_a_rule_or_nothing_is_connected(
+    ) {
+        let c = Connected {
+            targets: vec![target(TodoProvider::Todoist, "http://127.0.0.1:1/api/v1")],
+            active: TodoProvider::Todoist,
+        };
+        let bad = TaskDraft {
+            content: "a".into(),
+            priority: Some(9),
+            ..TaskDraft::default()
+        };
+        assert_eq!(
+            c.add_task(None, &bad).await,
+            Err("優先度は 1〜4 で指定してください".into())
+        );
+        assert_eq!(
+            Connected::default().add_task(None, &bad).await,
+            Err(not_connected_text(None))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_is_an_error_that_names_the_provider() {
+        let (url, _seen) = serve_api(vec![http_response("401 Unauthorized", "{}")]).await;
+        let c = Connected {
+            targets: vec![target(TodoProvider::Custom, &url)],
+            active: TodoProvider::Custom,
+        };
+        assert_eq!(
+            c.read_tasks(None).await,
+            Err(rejected_text(TodoProvider::Custom))
+        );
     }
 
     #[test]

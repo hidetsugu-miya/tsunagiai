@@ -26,6 +26,10 @@ const RAIL_MODES: [&str; 7] = [
 pub struct OrcaProjectRef {
     pub environment: Option<String>,
     pub project_key: String,
+    /// The worktree whose group this tab is (A-58): set only when it is in another group than the project's main worktree. Absent in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(any(test, feature = "test-helpers"), ts(optional))]
+    pub worktree: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,9 +116,12 @@ fn check_selection(selection: &OrcaSelection) -> Result<(), String> {
     if open_projects.len() > OPEN_LIMIT {
         return Err("開いているプロジェクトが多すぎます".to_owned());
     }
-    open_projects
-        .iter()
-        .try_for_each(|open| check_project(&open.environment, &open.project_key))?;
+    open_projects.iter().try_for_each(|open| {
+        check_project(&open.environment, &open.project_key)?;
+        open.worktree
+            .as_deref()
+            .map_or(Ok(()), |path| check_name("ワークツリー", path))
+    })?;
     check_rail(rail_top, rail_bottom)
 }
 
@@ -200,6 +207,7 @@ mod tests {
                 .map(|(environment, key)| OrcaProjectRef {
                     environment: environment.map(str::to_owned),
                     project_key: (*key).to_owned(),
+                    worktree: None,
                 })
                 .collect(),
             rail_top: None,
@@ -233,12 +241,51 @@ mod tests {
             open_projects: vec![OrcaProjectRef {
                 environment: Some("dev".to_owned()),
                 project_key: "proj_a".to_owned(),
+                worktree: None,
             }],
             rail_top: None,
             rail_bottom: None,
         };
         set(&dir, Some(tabs.clone())).unwrap();
         assert_eq!(load(&dir), Some(tabs));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn saves_the_worktree_of_a_tab_and_reads_a_file_that_has_none() {
+        let dir = temp_dir("worktree-ref");
+        let tabs = OrcaSelection::Project {
+            environment: None,
+            project_key: Some("proj_a".to_owned()),
+            open_projects: vec![
+                OrcaProjectRef {
+                    environment: None,
+                    project_key: "proj_a".to_owned(),
+                    worktree: None,
+                },
+                OrcaProjectRef {
+                    environment: None,
+                    project_key: "proj_a".to_owned(),
+                    worktree: Some("/work/proj_a-feat".to_owned()),
+                },
+            ],
+            rail_top: None,
+            rail_bottom: None,
+        };
+        set(&dir, Some(tabs.clone())).unwrap();
+        assert_eq!(load(&dir), Some(tabs));
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert_eq!(text.matches("worktree").count(), 1);
+
+        let older = r#"{"kind":"project","environment":null,"projectKey":"proj_a","openProjects":[{"environment":null,"projectKey":"proj_a"}]}"#;
+        let Some(OrcaSelection::Project { open_projects, .. }) = parse(older) else {
+            panic!("an older file is read");
+        };
+        assert_eq!(open_projects[0].worktree, None);
+
+        let blank = r#"{"kind":"project","environment":null,"projectKey":null,"openProjects":[{"environment":null,"projectKey":"proj_a","worktree":" "}]}"#;
+        assert_eq!(parse(blank), None);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

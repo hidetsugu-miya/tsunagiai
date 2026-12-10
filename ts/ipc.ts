@@ -429,6 +429,8 @@ export interface Commands {
   orca_agents_installed: { args: { environment: string | null }; result: OrcaAgent[] };
   // A-16: starts the AI CLI `agent` (an `OrcaAgent.id`; never `claude`, which `orca_start` starts) in a terminal of the worktree at `path`. The answer names its `handle` and `paneKey` (null when the reply lacks them). Never run twice.
   orca_agent_launch: { args: { path: string; agent: string; environment: string | null }; result: OrcaStarted };
+  // A-57: makes a worktree for the new branch `branch` (from `base`, or Orca's default when null) of the project whose worktree is at `project`, and answers the path of the worktree made. `environment` null is this machine, else a saved environment's name. Never run twice.
+  orca_worktree_create: { args: { project: string; branch: string; base: string | null; environment: string | null }; result: string };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.
@@ -463,8 +465,10 @@ export interface Commands {
   orca_link_relative: { args: { uri: string; path: string }; result: string };
   // A-8: opens the file of the `file:` link `uri`, for a link ⌘+clicked in a terminal of this machine that names a file outside the worktree: a regular HTML file (`.html` or `.htm`, also what a symbolic link leads to) with `open`, any other file in Zed (`open -a Zed`). Fails with the message when the link names no file (a `..`, a control character), the file is missing, or Zed is not installed.
   orca_link_open: { args: { uri: string }; result: null };
-  // A-8 (#1758, #1795): checks whether each entry in `texts` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers in the same order whether each is inside (relative path) or outside (absolute path; on a saved environment only validated HTML paths) the worktree and whether it is HTML; null for invalid paths, directories, missing files, non-HTML paths outside the worktree in a saved environment, and entries past the batch cap.
+  // A-8 (#1758, #1795): checks whether each entry in `texts` (an absolute path or a path relative to the worktree `path`, taken from terminal text) names an existing file, and answers in the same order whether each is inside (relative path) or outside (absolute path; on a saved environment only validated HTML and image paths) the worktree and whether it is HTML and whether it is an image (#2414); null for invalid paths, directories, missing files, paths outside the worktree in a saved environment that are neither HTML nor an image, and entries past the batch cap.
   orca_term_path: { args: { texts: string[]; path: string; environment: string | null }; result: (OrcaTermPath | null)[] };
+  // A-8 (#2414): the picture of an image path outside the worktree as a data URI (png, jpg, jpeg, gif or webp; made smaller when over 3 MiB): read from this Mac when it has the regular file, else, for a saved environment, over `image.read` of that PC's `tsunagiai-mcp --serve`. Fails with the message when the path is not absolute or has no image name, the file is missing (no environment), the PC's `tsunagiai-mcp` is too old, or the picture is too large.
+  orca_term_image: { args: { path: string; environment: string | null }; result: string };
   // A-12: whether this machine's Orca is paired (the pairing is in the keychain, never returned). Asks Orca nothing.
   orca_pairing_status: { args: undefined; result: OrcaPairing };
   // A-12: keeps the pairing of a link that Orca made for "This computer" (the token is exchanged with Orca, which must run, and stored in the keychain); answers whether a pairing is kept.
@@ -699,11 +703,10 @@ export interface Commands {
   project_group_delete: { args: { name: string }; result: ProjectGroup[] };
   // A-61 (#2421–#2424): Claude Code and Antigravity session viewer and auto-save.
   session_list: {
-    args: { query?: string | null; agent?: SessionAgent | null; pinnedOnly?: boolean | null; environment?: string | null; limit?: number | null };
+    args: { query?: string | null; agent?: SessionAgent | null; environment?: string | null; limit?: number | null };
     result: SessionItem[];
   };
   session_detail: { args: { sessionId: string }; result: SessionDetail | null };
-  session_pin: { args: { sessionId: string; pinned: boolean }; result: boolean };
   session_delete: { args: { sessionId: string }; result: boolean };
   session_live_bindings: { args: undefined; result: SessionLiveBinding[] };
   session_sync_now: { args: undefined; result: null };

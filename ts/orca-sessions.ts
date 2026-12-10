@@ -3,12 +3,12 @@ import type { SessionItem } from "./bindings/SessionItem";
 import type { SessionLiveBinding } from "./bindings/SessionLiveBinding";
 import { $, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
-import { DELETE_SVG, LINK_SVG, RELOAD_SVG, SESSION_SVG, STAR_SVG } from "./icons.js";
+import { DELETE_SVG, LINK_SVG, RELOAD_SVG, SESSION_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openSessionModal } from "./orca-session-modal.js";
 
 type PanelTab = "live" | "history";
-type AgentFilter = "all" | "claude" | "antigravity" | "pinned";
+type AgentFilter = "all" | "claude" | "antigravity";
 
 let initialized = false;
 let panelOpen = false;
@@ -28,25 +28,6 @@ function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
-}
-
-function formatDuration(ms: number): string {
-  if (ms <= 0) return "0s";
-  const totalSec = Math.floor(ms / 1000);
-  const d = Math.floor(totalSec / 86400);
-  const h = Math.floor((totalSec % 86400) / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
-
-function elapsedOf(s: SessionItem): number {
-  if (s.activeMs > 0) return s.activeMs;
-  if (s.endedAt > s.startedAt && s.startedAt > 0) return s.endedAt - s.startedAt;
-  return 0;
 }
 
 export function initSessions() {
@@ -85,7 +66,6 @@ export function initSessions() {
     ["orca-sessions-f-all", "all"],
     ["orca-sessions-f-claude", "claude"],
     ["orca-sessions-f-agy", "antigravity"],
-    ["orca-sessions-f-pinned", "pinned"],
   ];
   for (const [id, f] of filterMap) {
     $(id).addEventListener("click", () => {
@@ -101,25 +81,6 @@ export function initSessions() {
 function syncTabButtons() {
   $("orca-sessions-tab-live").setAttribute("aria-selected", String(panelTab === "live"));
   $("orca-sessions-tab-history").setAttribute("aria-selected", String(panelTab === "history"));
-}
-
-function handlePinChanged(sessionId: string, pinned: boolean) {
-  const hit = items.find((x) => x.id === sessionId);
-  if (hit) hit.pinned = pinned;
-  const allHit = allItems.find((x) => x.id === sessionId);
-  if (allHit) allHit.pinned = pinned;
-  drawList();
-  drawAllPaneBars();
-}
-
-async function togglePin(item: SessionItem) {
-  const next = !item.pinned;
-  try {
-    const ok = await invoke("session_pin", { sessionId: item.id, pinned: next });
-    if (ok) handlePinChanged(item.id, next);
-  } catch (err) {
-    showFailure("orca", String(err));
-  }
 }
 
 async function deleteItem(item: SessionItem) {
@@ -144,14 +105,12 @@ async function fetchList() {
   fetching = true;
   const agent: SessionAgent | null =
     agentFilter === "claude" ? "claude" : agentFilter === "antigravity" ? "antigravity" : null;
-  const pinnedOnly = agentFilter === "pinned";
-  const hasFilter = Boolean(searchQuery) || agent !== null || pinnedOnly;
+  const hasFilter = Boolean(searchQuery) || agent !== null;
   try {
     const [list, bindings, unfiltered] = await Promise.all([
       invoke("session_list", {
         query: searchQuery || null,
         agent,
-        pinnedOnly,
         environment: null,
         limit: 120,
       }),
@@ -160,7 +119,6 @@ async function fetchList() {
         ? invoke("session_list", {
             query: null,
             agent: null,
-            pinnedOnly: false,
             environment: null,
             limit: 120,
           })
@@ -249,28 +207,12 @@ export function renderPaneSessionBar(bar: HTMLElement, terminal: string | null) 
     bar.dataset.sessionKey = "";
     return;
   }
-  const mainTok = s.tokIn + s.tokOut + s.tokCacheRead + s.tokCacheWrite;
-  const dur = formatDuration(elapsedOf(s));
-  const key = `${s.id}:${s.agent}:${mainTok}:${s.subTokTotal}:${dur}:${s.nLinks}:${s.pinned}`;
+  const key = `${s.id}:${s.nLinks}`;
   bar.hidden = false;
   if (bar.dataset.sessionKey === key) return;
   bar.dataset.sessionKey = key;
 
   bar.innerHTML = "";
-  const metrics = tag("div", "orca-sbar-metrics");
-  const agent = tag("span", `orca-sbar-agent ${s.agent}`);
-  agent.textContent = s.agent === "claude" ? "Claude" : "Antigravity";
-  const tokSpan = tag("span", "orca-sbar-tok");
-  tokSpan.textContent =
-    s.subTokTotal > 0
-      ? `${formatTokens(mainTok)} · ${formatTokens(s.subTokTotal)}`
-      : formatTokens(mainTok);
-  const durSpan = tag("span", "orca-sbar-dur");
-  durSpan.textContent = dur;
-  const syncSpan = tag("span", "orca-sbar-sync");
-  syncSpan.textContent = "自動保存済";
-  metrics.append(agent, tokSpan, durSpan, syncSpan);
-
   const actions = tag("div", "orca-sbar-actions");
   const linkBtn = tag("button", "orca-sbar-btn orca-sbar-links");
   linkBtn.type = "button";
@@ -284,14 +226,8 @@ export function renderPaneSessionBar(bar: HTMLElement, terminal: string | null) 
   statsBtn.innerHTML = `${SESSION_SVG}<span>統計</span>`;
   statsBtn.addEventListener("click", () => void openSessionModal(s.id, "stats"));
 
-  const pinBtn = tag("button", `orca-sbar-btn orca-sbar-pin${s.pinned ? " pinned" : ""}`);
-  pinBtn.type = "button";
-  pinBtn.setAttribute("aria-label", s.pinned ? "ピン留めを外す" : "ピン留め");
-  pinBtn.innerHTML = STAR_SVG;
-  pinBtn.addEventListener("click", () => void togglePin(s));
-
-  actions.append(linkBtn, statsBtn, pinBtn);
-  bar.append(metrics, actions);
+  actions.append(linkBtn, statsBtn);
+  bar.append(actions);
 }
 
 function drawAllPaneBars() {
@@ -340,19 +276,13 @@ function drawList() {
     linksBtn.innerHTML = `${LINK_SVG}<span>${s.nLinks}</span>`;
     linksBtn.addEventListener("click", () => void openSessionModal(s.id, "links"));
 
-    const pinBtn = tag("button", `orca-session-act${s.pinned ? " pinned" : ""}`);
-    pinBtn.type = "button";
-    pinBtn.setAttribute("aria-label", s.pinned ? "ピン留めを外す" : "ピン留め");
-    pinBtn.innerHTML = STAR_SVG;
-    pinBtn.addEventListener("click", () => void togglePin(s));
-
     const delBtn = tag("button", "orca-session-act danger");
     delBtn.type = "button";
     delBtn.setAttribute("aria-label", "削除");
     delBtn.innerHTML = DELETE_SVG;
     delBtn.addEventListener("click", () => void deleteItem(s));
 
-    acts.append(statsBtn, linksBtn, pinBtn, delBtn);
+    acts.append(statsBtn, linksBtn, delBtn);
     card.append(top, meta, acts);
     listEl.append(card);
   }

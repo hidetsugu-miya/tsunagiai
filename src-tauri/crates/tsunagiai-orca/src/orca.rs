@@ -20,6 +20,7 @@ use ts_rs::TS;
 use crate::{
     auth::config_dir,
     orca_stream::{clamp_viewport, OrcaViewport},
+    project_groups::Located,
 };
 
 /// Reading the agents is a few local calls (or one to a paired server).
@@ -155,10 +156,18 @@ pub struct OrcaAgent {
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum OrcaTermPath {
-    /// A file inside the terminal's worktree; `path` is relative to the worktree.
-    Inside { path: String, html: bool },
-    /// A file outside the terminal's worktree; `path` is absolute. For a saved environment, only validated HTML candidates (`.html` / `.htm`) are returned (`html: true`).
-    Outside { path: String, html: bool },
+    /// A file inside the terminal's worktree; `path` is relative to the worktree. `image` is the name of a picture the editor shows (`orca_files::image_mime`).
+    Inside {
+        path: String,
+        html: bool,
+        image: bool,
+    },
+    /// A file outside the terminal's worktree; `path` is absolute. For a saved environment, only validated HTML candidates (`.html` / `.htm`) and image names are returned (`html` or `image` is true; #1795, #2414). On this Mac `image` is true for a regular image file (also after symlink resolution), as `html` is for HTML.
+    Outside {
+        path: String,
+        html: bool,
+        image: bool,
+    },
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -800,6 +809,78 @@ pub fn worktrees_of(ps: &Value) -> Vec<OrcaWorktree> {
         .collect()
 }
 
+fn trimmed(path: &str) -> &str {
+    let cut = path.trim_end_matches('/');
+    if cut.is_empty() {
+        "/"
+    } else {
+        cut
+    }
+}
+
+/// The project that has the worktree at `path`, as the project groups name it (A-59, #2441, #2461): the worktree itself, the paths of its project's live worktrees with the main one first, and its name. The worktrees of an SSH host and the archived ones make no project (`live_worktrees`).
+pub fn located_at(ps: &Value, path: &str) -> Option<Located> {
+    let worktrees: Vec<(&Value, String)> = live_worktrees(ps).collect();
+    let (_, key) = worktrees
+        .iter()
+        .find(|(w, _)| text_of(w, "path").is_some_and(|p| trimmed(p) == trimmed(path)))?;
+    let worktree = trimmed(path).to_owned();
+    let mut members: Vec<&Value> = worktrees
+        .iter()
+        .filter(|(_, k)| k == key)
+        .map(|(w, _)| *w)
+        .collect();
+    // A stable sort: the main worktree first, the others in Orca's order.
+    members.sort_by_key(|w| w["isMainWorktree"] != true);
+    Some(Located {
+        environment: None,
+        name: text_of(members[0], "repo").unwrap_or_default().to_owned(),
+        paths: members
+            .iter()
+            .filter_map(|w| text_of(w, "path").map(|p| trimmed(p).to_owned()))
+            .collect(),
+        worktree,
+    })
+}
+
+/// The project of the terminal `handle`, from the worktree Orca says it runs in.
+pub fn located_of_terminal(ps: &Value, terminals: &Value, handle: &str) -> Option<Located> {
+    let terminal = terminals["terminals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["orphaned"] != true && text_of(t, "handle") == Some(handle))?;
+    located_at(ps, text_of(terminal, "worktreePath")?)
+}
+
+/// A list that cannot be read is the error; a project that Orca does not list is `None`. Call it in a thread of `blocking`.
+pub fn read_located(environment: Option<&str>, path: &str) -> Result<Option<Located>, String> {
+    check_listed(environment)?;
+    let (ps, _) = read_lists(environment, false);
+    let ps = ps.map_err(message_of)?;
+    Ok(located_at(&ps, path).map(|l| Located {
+        environment: environment.map(str::to_owned),
+        ..l
+    }))
+}
+
+/// The project of the terminal `handle` of a place, as `read_located` gives it.
+pub fn read_located_terminal(
+    environment: Option<&str>,
+    handle: &str,
+) -> Result<Option<Located>, String> {
+    check_handle(handle)?;
+    check_listed(environment)?;
+    let (ps, terminals) = read_lists(environment, true);
+    let (ps, terminals) = (ps.map_err(message_of)?, terminals.map_err(message_of)?);
+    Ok(
+        located_of_terminal(&ps, &terminals, handle).map(|l| Located {
+            environment: environment.map(str::to_owned),
+            ..l
+        }),
+    )
+}
+
 /// Orca wants the `hostId` with a file sent to the worktree (A-10); `None` when the worktree or its `hostId` is absent.
 fn confirmed_of(ps: &Value, path: &str) -> Option<(String, String)> {
     let worktree = ps["worktrees"]
@@ -1427,14 +1508,20 @@ fn agent_launch_args_with(
 const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
 
 /// `worker_done` adds `--outcome succeeded`, which Orca asks of it. The body is read from standard input (`--body-file -`), so it is in no argument and no shell reads it. The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option. The handles belong to the Orca that issued them (#2051).
+/// `from` is left out when the sender's handle belongs to another Orca server than the one that carries the message: this Mac's Orca is not documented to take such a handle (`orca orchestration send --help` says only that `--from` defaults to the current terminal), so the sender is named in the subject instead (#2455).
+/// `environment` runs the whole command in that server's Orca, for a caller of that server. `on` is the other way: the caller is on this Mac, and `--on` mails a terminal of a paired server from this Mac's Orca (#2454). Orca says not to give both (`orca orchestration send --help`: "do not use --environment" with `--on`), and the callers never do.
 fn orchestration_send_args(
     to: &str,
-    from: &str,
+    from: Option<&str>,
     subject: &str,
     kind: &str,
     environment: Option<&str>,
+    on: Option<&str>,
 ) -> Vec<String> {
-    let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
+    let mut args = args_of(&["orchestration", "send", "--to", to]);
+    if let Some(from) = from {
+        args.extend(["--from".into(), from.into()]);
+    }
     args.extend(["--type".into(), kind.into()]);
     if kind == "worker_done" {
         args.extend(["--outcome".into(), "succeeded".into()]);
@@ -1445,6 +1532,9 @@ fn orchestration_send_args(
         "-".into(),
         "--json".into(),
     ]);
+    if let Some(server) = on {
+        args.push(format!("--on={server}"));
+    }
     with_environment(args, environment)
 }
 
@@ -2369,22 +2459,26 @@ pub fn launch_agent_teammate(
 /// Run once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
 pub fn orchestration_send(
     to: &str,
-    from: &str,
+    from: Option<&str>,
     subject: &str,
     body: &str,
     kind: &str,
     environment: Option<&str>,
+    on: Option<&str>,
 ) -> Result<(), String> {
     check_handle(to)?;
-    check_handle(from)?;
+    if let Some(from) = from {
+        check_handle(from)?;
+    }
     if !MESSAGE_TYPES.contains(&kind) {
         return Err(
             "メッセージの type は question、worker_done、status のどれかにしてください".into(),
         );
     }
     check_listed(environment)?;
+    check_listed(on)?;
     let out = run_with_stdin(
-        &orchestration_send_args(to, from, subject, kind, environment),
+        &orchestration_send_args(to, from, subject, kind, environment, on),
         Some(body.as_bytes()),
         WRITE_TIMEOUT,
     )
@@ -2979,16 +3073,18 @@ enum TermPathCandidate {
         relative: String,
         full: String,
         html: bool,
+        image: bool,
     },
     Outside {
         full: String,
         html: bool,
+        image: bool,
     },
 }
 
 /// Applies the same checks as `link_relative` / `link_absolute` (`check_relative`: no `..`, no `.`, no empty part, no control character, no U+FFFD, at most `MAX_PATH`).
 /// A relative path may start with `./`, which is stripped once before `check_relative`.
-/// For a saved environment (`remote` true), outside-worktree paths are returned only when their name is HTML (`.html` / `.htm`, #1795).
+/// For a saved environment (`remote` true), outside-worktree paths are returned only when their name is HTML (`.html` / `.htm`, #1795) or an image (#2414).
 fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPathCandidate> {
     if !worktree.starts_with('/')
         || worktree.len() > crate::orca_files::MAX_PATH
@@ -3016,16 +3112,19 @@ fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPa
             crate::orca_files::check_relative(relative, false).ok()?;
             Some(TermPathCandidate::Inside {
                 html: has_html_name(Path::new(relative)),
+                image: has_image_name(Path::new(relative)),
                 relative: relative.to_owned(),
                 full: text.to_owned(),
             })
         } else {
             let html = has_html_name(Path::new(text));
-            if remote && !html {
+            let image = has_image_name(Path::new(text));
+            if remote && !html && !image {
                 None
             } else {
                 Some(TermPathCandidate::Outside {
                     html,
+                    image,
                     full: text.to_owned(),
                 })
             }
@@ -3039,19 +3138,21 @@ fn classify_term_path(text: &str, worktree: &str, remote: bool) -> Option<TermPa
         }
         Some(TermPathCandidate::Inside {
             html: has_html_name(Path::new(relative)),
+            image: has_image_name(Path::new(relative)),
             relative: relative.to_owned(),
             full,
         })
     }
 }
 
-/// For a path outside the worktree, `html` follows `html_file` (canonicalized name and regular file), matching `open_link`.
+/// For a path outside the worktree, `html` follows `html_file` and `image` follows `image_file` (canonicalized name and regular file), matching `open_link`.
 fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath> {
     match candidate {
         TermPathCandidate::Inside {
             relative,
             full,
             html,
+            image,
         } => {
             if !std::fs::metadata(&full).is_ok_and(|meta| meta.is_file()) {
                 return None;
@@ -3059,6 +3160,7 @@ fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath>
             Some(OrcaTermPath::Inside {
                 path: relative,
                 html,
+                image,
             })
         }
         TermPathCandidate::Outside { full, .. } => {
@@ -3067,6 +3169,7 @@ fn resolve_local_term_path(candidate: TermPathCandidate) -> Option<OrcaTermPath>
             }
             Some(OrcaTermPath::Outside {
                 html: html_file(&full).is_some(),
+                image: image_file(&full).is_some(),
                 path: full,
             })
         }
@@ -3126,7 +3229,7 @@ fn classify_term_paths(
         .collect()
 }
 
-/// Outside-worktree HTML candidates (`html: true`) are returned directly without hitting Orca RPC (`files.stat` is worktree-only; #1795).
+/// Outside-worktree HTML and image candidates are returned directly without hitting Orca RPC (`files.stat` is worktree-only; #1795, #2414).
 async fn resolve_remote_term_paths(
     rpc: &mut impl crate::orca_attach::Rpc,
     path: &str,
@@ -3135,28 +3238,42 @@ async fn resolve_remote_term_paths(
     let mut out = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let resolved = match candidate {
-            Some(TermPathCandidate::Inside { relative, html, .. }) => {
+            Some(TermPathCandidate::Inside {
+                relative,
+                html,
+                image,
+                ..
+            }) => {
                 if remote_file_exists(rpc, path, &relative).await? {
                     Some(OrcaTermPath::Inside {
                         path: relative,
                         html,
+                        image,
                     })
                 } else {
                     None
                 }
             }
-            Some(TermPathCandidate::Outside { full, html: true }) => Some(OrcaTermPath::Outside {
-                path: full,
-                html: true,
-            }),
-            Some(TermPathCandidate::Outside { html: false, .. }) | None => None,
+            Some(TermPathCandidate::Outside { full, html, image }) => {
+                outside_of_remote(full, html, image)
+            }
+            None => None,
         };
         out.push(resolved);
     }
     Ok(out)
 }
 
-/// On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree; validated outside-worktree HTML paths are returned as `Outside { path, html: true }` (#1795).
+/// Only an HTML or an image name is read on a saved environment's PC, so any other outside path is no link there (#1795, #2414).
+fn outside_of_remote(full: String, html: bool, image: bool) -> Option<OrcaTermPath> {
+    (html || image).then_some(OrcaTermPath::Outside {
+        path: full,
+        html,
+        image,
+    })
+}
+
+/// On a saved environment, opens at most one Orca connection per batch, and opens none when no candidate lies inside the worktree; validated outside-worktree HTML and image paths are returned as `Outside` with `html` or `image` true (#1795, #2414).
 #[tauri::command]
 pub async fn orca_term_path(
     texts: Vec<String>,
@@ -3185,11 +3302,8 @@ pub async fn orca_term_path(
                 return Ok(candidates
                     .into_iter()
                     .map(|c| match c {
-                        Some(TermPathCandidate::Outside { full, html: true }) => {
-                            Some(OrcaTermPath::Outside {
-                                path: full,
-                                html: true,
-                            })
+                        Some(TermPathCandidate::Outside { full, html, image }) => {
+                            outside_of_remote(full, html, image)
                         }
                         _ => None,
                     })
@@ -3211,6 +3325,83 @@ pub async fn orca_term_path(
     }
 }
 
+const TERM_IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The bytes of a regular image file of this Mac (also after symlink resolution), up to `formation_image::FILE_LIMIT`, and its MIME type; `None` when this Mac has no such file (#2414).
+fn read_local_image(path: &str) -> Result<Option<(Vec<u8>, &'static str)>, String> {
+    use std::io::Read;
+    crate::formation_server::check_image_path(path)?;
+    let Some(real) = image_file(path) else {
+        return Ok(None);
+    };
+    let mime = real
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(crate::orca_files::image_mime)
+        .ok_or("画像のファイルではありません")?;
+    let file = std::fs::File::open(&real).map_err(|_| "ファイルを読めません".to_owned())?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "ファイルを読めません".to_owned())?;
+    let too_large = || {
+        format!(
+            "画像が大きすぎます（{} MiB を超えています）",
+            crate::formation_image::FILE_LIMIT / (1024 * 1024)
+        )
+    };
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    if meta.len() > crate::formation_image::FILE_LIMIT {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(crate::formation_image::FILE_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "ファイルを読めません".to_owned())?;
+    if bytes.len() as u64 > crate::formation_image::FILE_LIMIT {
+        return Err(too_large());
+    }
+    Ok(Some((bytes, mime)))
+}
+
+/// The picture of an image path of a terminal that lies outside the worktree, as a data URI for the modal (A-8, #2414): read from this Mac when it has the regular file, else, for a saved environment, from that PC's `tsunagiai-mcp --serve` (`image.read`). Both go through `formation_image::prepare`, so a picture over 3 MiB is made smaller and one with too many pixels is refused. No environment and no file is 「ファイルが見つかりません」. The path is checked as `image.read` checks it (`check_image_path`) before anything is read.
+#[tauri::command]
+pub async fn orca_term_image(
+    app: AppHandle,
+    path: String,
+    environment: Option<String>,
+) -> Result<String, String> {
+    crate::formation_server::check_image_path(&path)?;
+    let local_path = path.clone();
+    let local = blocking(move || read_local_image(&local_path)).await??;
+    let (bytes, mime) = match local {
+        Some(found) => found,
+        None => {
+            let Some(env) = environment else {
+                return Err(crate::orca_files::NOT_FOUND.to_owned());
+            };
+            let mime =
+                crate::orca_files::image_mime(&path).ok_or("画像のファイルではありません")?;
+            let config = crate::auth::config_dir(&app)?;
+            let bytes = tokio::time::timeout(TERM_IMAGE_TIMEOUT, async {
+                let mut client = crate::formation_remote::connect_pinned_within(
+                    &config,
+                    &env,
+                    TERM_IMAGE_TIMEOUT,
+                )
+                .await?;
+                client.image_read(&path).await
+            })
+            .await
+            .unwrap_or_else(|_| Err("時間内に答えがありません".to_owned()))?;
+            (bytes, mime)
+        }
+    };
+    let image = blocking(move || crate::formation_image::prepare(bytes, mime)).await??;
+    Ok(crate::formation_image::data_uri(image.mime, &image.bytes))
+}
+
 pub fn has_html_name(name: &std::path::Path) -> bool {
     name.extension()
         .and_then(|e| e.to_str())
@@ -3225,6 +3416,26 @@ pub fn html_file(path: &str) -> Option<std::path::PathBuf> {
     }
     let real = std::fs::canonicalize(path).ok()?;
     (has_html_name(&real) && real.is_file()).then_some(real)
+}
+
+/// A picture the editor shows (`orca_files::image_mime`: an `svg` is text, #2414); `/tmp/.png` has no extension, as `has_html_name` reads `/tmp/.html`.
+pub fn has_image_name(name: &std::path::Path) -> bool {
+    name.extension().is_some()
+        && name
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(crate::orca_files::image_mime)
+            .is_some()
+}
+
+/// A folder named `x.png` is not one; the name is read again after the symbolic links are followed.
+pub fn image_file(path: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(path);
+    if !has_image_name(path) {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    (has_image_name(&real) && real.is_file()).then_some(real)
 }
 
 /// Never through a shell.
@@ -3340,6 +3551,20 @@ pub async fn orca_terminal_create(
 #[tauri::command]
 pub async fn orca_agents_installed(environment: Option<String>) -> Result<Vec<OrcaAgent>, String> {
     blocking(move || installed_agents(environment.as_deref())).await?
+}
+
+/// A-57 (#2462): the worktree that the plus of the development screen makes for a new branch. `project` is a worktree of the project as Orca lists it, and the answer is the path of the worktree made. The branch and the base are checked again, and nothing is made for a project that Orca's list of the place does not hold. Never run twice.
+#[tauri::command]
+pub async fn orca_worktree_create(
+    project: String,
+    branch: String,
+    base: Option<String>,
+    environment: Option<String>,
+) -> Result<String, String> {
+    blocking(move || {
+        create_teammate_worktree(&project, &branch, base.as_deref(), environment.as_deref())
+    })
+    .await?
 }
 
 /// Never run twice.
@@ -3737,6 +3962,7 @@ mod tests {
                 relative: "tmp/layout.html".into(),
                 full: "/work/example/tmp/layout.html".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3745,6 +3971,7 @@ mod tests {
                 relative: "tmp/OLD.HTM".into(),
                 full: "/work/example/tmp/OLD.HTM".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3753,6 +3980,7 @@ mod tests {
                 relative: "src/view.ts".into(),
                 full: "/work/example/src/view.ts".into(),
                 html: false,
+                image: false,
             })
         );
         assert_eq!(
@@ -3761,6 +3989,7 @@ mod tests {
                 relative: "tmp/page.htm".into(),
                 full: "/work/example/tmp/page.htm".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3769,6 +3998,7 @@ mod tests {
                 relative: "a.html".into(),
                 full: "/a.html".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3776,6 +4006,7 @@ mod tests {
             Some(TermPathCandidate::Outside {
                 full: "/Users/me/notes/a.html".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3783,6 +4014,7 @@ mod tests {
             Some(TermPathCandidate::Outside {
                 full: "/work/example2/a.txt".into(),
                 html: false,
+                image: false,
             })
         );
         assert_eq!(
@@ -3790,6 +4022,7 @@ mod tests {
             Some(TermPathCandidate::Outside {
                 full: "/Users/me/notes/a.html".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3797,6 +4030,7 @@ mod tests {
             Some(TermPathCandidate::Outside {
                 full: "/Users/me/notes/A.HTM".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(classify_term_path("/work/example2/a.txt", wt, true), None);
@@ -3890,6 +4124,7 @@ mod tests {
             Some(OrcaTermPath::Inside {
                 path: "sub/page.html".into(),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3899,6 +4134,7 @@ mod tests {
             Some(OrcaTermPath::Inside {
                 path: "sub/code.rs".into(),
                 html: false,
+                image: false,
             })
         );
         assert_eq!(
@@ -3920,6 +4156,7 @@ mod tests {
             Some(OrcaTermPath::Outside {
                 path: out_str("doc.html"),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3929,6 +4166,7 @@ mod tests {
             Some(OrcaTermPath::Outside {
                 path: out_str("note.md"),
                 html: false,
+                image: false,
             })
         );
         assert_eq!(
@@ -3938,6 +4176,7 @@ mod tests {
             Some(OrcaTermPath::Outside {
                 path: out_str("alias.html"),
                 html: true,
+                image: false,
             })
         );
         assert_eq!(
@@ -3947,6 +4186,7 @@ mod tests {
             Some(OrcaTermPath::Outside {
                 path: out_str("fake.html"),
                 html: false,
+                image: false,
             })
         );
         assert_eq!(
@@ -4101,16 +4341,19 @@ mod tests {
                 Some(OrcaTermPath::Inside {
                     path: "tmp/page.html".into(),
                     html: true,
+                    image: false,
                 }),
                 None,
                 Some(OrcaTermPath::Outside {
                     path: "/Users/me/Desktop/report.html".into(),
                     html: true,
+                    image: false,
                 }),
                 None,
                 Some(OrcaTermPath::Inside {
                     path: "src/main.rs".into(),
                     html: false,
+                    image: false,
                 }),
             ]
         );
@@ -4144,13 +4387,206 @@ mod tests {
                 Some(OrcaTermPath::Outside {
                     path: "/Users/me/Desktop/diagram.html".into(),
                     html: true,
+                    image: false,
                 }),
                 Some(OrcaTermPath::Outside {
                     path: "/tmp/PAGE.HTM".into(),
                     html: true,
+                    image: false,
                 }),
             ])
         );
+    }
+
+    #[test]
+    fn classify_term_path_marks_images_inside_and_outside() {
+        let wt = "/work/example";
+        assert_eq!(
+            classify_term_path("shots/a.PNG", wt, true),
+            Some(TermPathCandidate::Inside {
+                relative: "shots/a.PNG".into(),
+                full: "/work/example/shots/a.PNG".into(),
+                html: false,
+                image: true,
+            })
+        );
+        assert_eq!(
+            classify_term_path("/work/example/vector.svg", wt, false),
+            Some(TermPathCandidate::Inside {
+                relative: "vector.svg".into(),
+                full: "/work/example/vector.svg".into(),
+                html: false,
+                image: false,
+            })
+        );
+        for name in ["a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.WebP"] {
+            let path = format!("/tmp/scratch/{name}");
+            for remote in [false, true] {
+                assert_eq!(
+                    classify_term_path(&path, wt, remote),
+                    Some(TermPathCandidate::Outside {
+                        full: path.clone(),
+                        html: false,
+                        image: true,
+                    }),
+                    "{path} remote={remote}"
+                );
+            }
+        }
+        assert_eq!(
+            classify_term_path("/tmp/a.svg", wt, false),
+            Some(TermPathCandidate::Outside {
+                full: "/tmp/a.svg".into(),
+                html: false,
+                image: false,
+            })
+        );
+        for remote_none in [
+            "/tmp/a.svg",
+            "/tmp/a.txt",
+            "/tmp/.png",
+            "/tmp/png",
+            "/tmp/a.png.txt",
+        ] {
+            assert_eq!(
+                classify_term_path(remote_none, wt, true),
+                None,
+                "{remote_none}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn orca_term_path_remote_returns_outside_images_without_a_connection() {
+        assert_eq!(
+            orca_term_path(
+                vec![
+                    "/Users/me/shot.png".into(),
+                    "/Users/me/vector.svg".into(),
+                    "/Users/me/.png".into(),
+                    "/tmp/PAGE.HTM".into(),
+                ],
+                "/work/a".into(),
+                Some("Studio".into()),
+            )
+            .await,
+            Ok(vec![
+                Some(OrcaTermPath::Outside {
+                    path: "/Users/me/shot.png".into(),
+                    html: false,
+                    image: true,
+                }),
+                None,
+                None,
+                Some(OrcaTermPath::Outside {
+                    path: "/tmp/PAGE.HTM".into(),
+                    html: true,
+                    image: false,
+                }),
+            ])
+        );
+    }
+
+    fn temp_image_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tsunagiai-orca-term-image-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolve_local_term_path_marks_a_regular_image_file_only() {
+        let dir = temp_image_dir("resolve");
+        let wt = dir.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+        std::fs::write(dir.join("shot.png"), b"\x89PNG").unwrap();
+        std::fs::write(dir.join("note.txt"), "note").unwrap();
+        std::fs::write(wt.join("in.jpg"), b"jpg").unwrap();
+        std::os::unix::fs::symlink(dir.join("shot.png"), dir.join("alias.png")).unwrap();
+        std::os::unix::fs::symlink(dir.join("note.txt"), dir.join("fake.png")).unwrap();
+        let wt_str = wt.to_str().unwrap();
+        let out = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        let resolve =
+            |text: &str| resolve_local_term_path(classify_term_path(text, wt_str, false).unwrap());
+
+        assert_eq!(
+            resolve("in.jpg"),
+            Some(OrcaTermPath::Inside {
+                path: "in.jpg".into(),
+                html: false,
+                image: true,
+            })
+        );
+        for (name, image) in [("shot.png", true), ("alias.png", true), ("fake.png", false)] {
+            assert_eq!(
+                resolve(&out(name)),
+                Some(OrcaTermPath::Outside {
+                    path: out(name),
+                    html: false,
+                    image,
+                }),
+                "{name}"
+            );
+        }
+        assert_eq!(resolve(&out("folder.png")), None);
+        assert_eq!(resolve(&out("missing.png")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_local_image_reads_a_regular_image_and_checks_the_path_first() {
+        let dir = temp_image_dir("read");
+        std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+        std::fs::write(dir.join("shot.png"), b"\x89PNG").unwrap();
+        std::fs::write(dir.join("photo.JPG"), b"jpg").unwrap();
+        std::fs::write(dir.join("note.txt"), "note").unwrap();
+        std::os::unix::fs::symlink(dir.join("shot.png"), dir.join("alias.webp")).unwrap();
+        std::os::unix::fs::symlink(dir.join("note.txt"), dir.join("fake.png")).unwrap();
+        let huge = std::fs::File::create(dir.join("huge.png")).unwrap();
+        huge.set_len(crate::formation_image::FILE_LIMIT + 1)
+            .unwrap();
+        let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+
+        assert_eq!(
+            read_local_image(&at("shot.png")),
+            Ok(Some((b"\x89PNG".to_vec(), "image/png")))
+        );
+        assert_eq!(
+            read_local_image(&at("photo.JPG")),
+            Ok(Some((b"jpg".to_vec(), "image/jpeg")))
+        );
+        // The type follows the file the link leads to.
+        assert_eq!(
+            read_local_image(&at("alias.webp")),
+            Ok(Some((b"\x89PNG".to_vec(), "image/png")))
+        );
+        for none in ["fake.png", "folder.png", "missing.png"] {
+            assert_eq!(read_local_image(&at(none)), Ok(None), "{none}");
+        }
+        assert_eq!(
+            read_local_image(&at("huge.png")),
+            Err("画像が大きすぎます（64 MiB を超えています）".to_owned())
+        );
+        for (bad, message) in [
+            ("shot.png", "ファイルの場所が正しくありません"),
+            ("./shot.png", "ファイルの場所が正しくありません"),
+            ("/tmp/a\nb.png", "ファイルの場所が正しくありません"),
+            ("/tmp/../a.png", "ファイルの場所が正しくありません"),
+        ] {
+            assert_eq!(read_local_image(bad), Err(message.to_owned()), "{bad:?}");
+        }
+        for not_image in [at("note.txt"), at("a.svg"), at("page.html")] {
+            assert_eq!(
+                read_local_image(&not_image),
+                Err("画像のファイルだけを読めます".to_owned()),
+                "{not_image}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7356,7 +7792,14 @@ mod tests {
     #[test]
     fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
         assert_eq!(
-            orchestration_send_args("term_to", "term_from", "hello", "question", None),
+            orchestration_send_args(
+                "term_to",
+                Some("term_from"),
+                "hello",
+                "question",
+                None,
+                None
+            ),
             [
                 "orchestration",
                 "send",
@@ -7372,17 +7815,25 @@ mod tests {
                 "--json"
             ]
         );
-        let args =
-            orchestration_send_args("term_to", "term_from", "--json; $(x) 'y'", "question", None);
+        let args = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "--json; $(x) 'y'",
+            "question",
+            None,
+            None,
+        );
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
-        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", None);
+        let done =
+            orchestration_send_args("term_to", Some("term_from"), "s", "worker_done", None, None);
         assert_eq!(
             done[6..10],
             ["--type", "worker_done", "--outcome", "succeeded"]
         );
         assert_eq!(done.len(), 14);
-        let status = orchestration_send_args("term_to", "term_from", "s", "status", None);
+        let status =
+            orchestration_send_args("term_to", Some("term_from"), "s", "status", None, None);
         assert_eq!(status[6..8], ["--type", "status"]);
         assert!(!status.iter().any(|a| a == "--outcome"));
         assert_eq!(
@@ -7392,11 +7843,72 @@ mod tests {
     }
 
     #[test]
+    fn a_message_with_no_sender_has_no_from_and_a_wrong_sender_is_refused() {
+        let args = orchestration_send_args("term_to", None, "s", "question", None, None);
+        assert!(!args.iter().any(|a| a == "--from"));
+        assert_eq!(args[..4], ["orchestration", "send", "--to", "term_to"]);
+        assert!(
+            orchestration_send("term_to", Some("x y"), "s", "b", "question", None, None).is_err()
+        );
+        assert!(orchestration_send("--json", None, "s", "b", "question", None, None).is_err());
+    }
+
+    #[test]
+    fn a_message_to_a_terminal_of_a_paired_server_is_mailed_with_on_from_this_macs_orca() {
+        let sent = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "question",
+            None,
+            Some("pc"),
+        );
+        assert_eq!(sent[sent.len() - 2..], ["--json", "--on=pc"]);
+        assert!(!sent.iter().any(|a| a.starts_with("--environment")));
+        let done = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "worker_done",
+            None,
+            Some("pc"),
+        );
+        assert_eq!(done.last().unwrap(), "--on=pc");
+        let here =
+            orchestration_send_args("term_to", Some("term_from"), "s", "question", None, None);
+        assert!(!here.iter().any(|a| a.starts_with("--on")));
+        assert!(orchestration_send(
+            "--json",
+            Some("term_from"),
+            "s",
+            "b",
+            "question",
+            None,
+            Some("pc")
+        )
+        .is_err());
+    }
+
+    #[test]
     fn the_talk_and_the_check_of_a_saved_environment_run_in_its_orca() {
-        let sent = orchestration_send_args("term_to", "term_from", "s", "question", Some("pc"));
+        let sent = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "question",
+            Some("pc"),
+            None,
+        );
         assert_eq!(sent[sent.len() - 2..], ["--json", "--environment=pc"]);
         assert_eq!(sent[8], "--subject=s");
-        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", Some("pc"));
+        let done = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "worker_done",
+            Some("pc"),
+            None,
+        );
         assert_eq!(done.last().unwrap(), "--environment=pc");
         assert_eq!(
             orchestration_check_args("term_me", Some("pc")),
@@ -7453,13 +7965,34 @@ mod tests {
 
     #[test]
     fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
-        assert!(orchestration_send("--json", "term_from", "s", "b", "question", None).is_err());
-        assert!(orchestration_send("term_to", "x y", "s", "b", "question", None).is_err());
+        assert!(orchestration_send(
+            "--json",
+            Some("term_from"),
+            "s",
+            "b",
+            "question",
+            None,
+            None
+        )
+        .is_err());
         assert!(
-            orchestration_send("--json", "term_from", "s", "b", "question", Some("pc")).is_err()
+            orchestration_send("term_to", Some("x y"), "s", "b", "question", None, None).is_err()
         );
+        assert!(orchestration_send(
+            "--json",
+            Some("term_from"),
+            "s",
+            "b",
+            "question",
+            Some("pc"),
+            None
+        )
+        .is_err());
         for kind in ["handoff", "question --x", ""] {
-            assert!(orchestration_send("term_to", "term_from", "s", "b", kind, None).is_err());
+            assert!(
+                orchestration_send("term_to", Some("term_from"), "s", "b", kind, None, None)
+                    .is_err()
+            );
         }
         assert!(orchestration_check("not-a-handle", None).is_err());
         assert!(orchestration_check("not-a-handle", Some("pc")).is_err());
@@ -8598,6 +9131,39 @@ mod tests {
     }
 
     #[test]
+    fn the_worktree_of_the_screen_is_refused_before_orca_is_asked() {
+        for (branch, base) in [
+            ("", None),
+            ("  ", None),
+            ("-x", None),
+            ("a..b", None),
+            ("feat x", None),
+            ("feat/", None),
+            ("feat/x", Some("-y")),
+            ("feat/x", Some("a b")),
+            ("feat/x", Some("main.lock")),
+        ] {
+            assert!(
+                create_teammate_worktree("/w/repo", branch, base, None).is_err(),
+                "{branch:?} {base:?}"
+            );
+        }
+        // A project that is no absolute path is no project of the list.
+        assert_eq!(
+            create_teammate_worktree("repo", "feat/x", None, None).unwrap_err(),
+            "worktree の場所が正しくありません"
+        );
+        assert_eq!(
+            create_teammate_worktree("/w/repo", "", None, None).unwrap_err(),
+            "ブランチ名を入力してください"
+        );
+        assert_eq!(
+            check_worktree(&[], "/w/repo").unwrap_err(),
+            "起動先の worktree が見つかりません。一覧を読み直してください"
+        );
+    }
+
+    #[test]
     fn the_worktree_of_a_teammate_is_made_in_the_repository_by_its_path() {
         assert_eq!(teammate_worktree_name("feat/A-59/x"), "feat-A-59-x");
         assert_eq!(teammate_worktree_name("fix"), "fix");
@@ -8730,5 +9296,68 @@ mod tests {
         let nowhere = root.join("none").to_string_lossy().into_owned();
         assert!(branch_exists_of(code(&nowhere, "feat/a")).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn located_doc() -> Value {
+        json!({"worktrees": [
+            {"path": "/work/app-feat", "repo": "app", "repoId": "repo-app", "displayName": "feat"},
+            {"path": "/work/app/", "repo": "app", "repoId": "repo-app", "displayName": "main", "isMainWorktree": true},
+            {"path": "/work/lib", "repo": "lib", "repoId": "repo-lib", "isMainWorktree": true},
+            {"path": "/work/old", "repo": "old", "repoId": "repo-old", "isArchived": true},
+            {"path": "/ssh/c", "repo": "c", "repoId": "repo-c", "hostId": "box"},
+        ]})
+    }
+
+    #[test]
+    fn a_project_is_found_by_any_of_its_worktrees_with_the_main_one_first() {
+        let doc = located_doc();
+        let expected = Located {
+            environment: None,
+            name: "app".into(),
+            paths: vec!["/work/app".into(), "/work/app-feat".into()],
+            worktree: "/work/app-feat".into(),
+        };
+        assert_eq!(located_at(&doc, "/work/app-feat"), Some(expected.clone()));
+        // The worktree asked for is kept, whichever the main one is, and a trailing slash is cut.
+        assert_eq!(
+            located_at(&doc, "/work/app/"),
+            Some(Located {
+                worktree: "/work/app".into(),
+                ..expected
+            })
+        );
+        assert_eq!(
+            located_at(&doc, "/work/lib").map(|l| l.paths),
+            Some(vec!["/work/lib".to_owned()])
+        );
+    }
+
+    #[test]
+    fn archived_ssh_and_unlisted_worktrees_make_no_project_for_the_groups() {
+        let doc = located_doc();
+        for path in ["/work/old", "/ssh/c", "/work/none"] {
+            assert_eq!(located_at(&doc, path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_project_of_a_terminal_is_the_one_of_its_worktree_and_an_orphan_has_none() {
+        let doc = located_doc();
+        let terminals = json!({"terminals": [
+            {"handle": "term_a", "worktreePath": "/work/app-feat"},
+            {"handle": "term_o", "worktreePath": "/work/lib", "orphaned": true},
+            {"handle": "term_n"},
+        ]});
+        assert_eq!(
+            located_of_terminal(&doc, &terminals, "term_a").map(|l| l.name),
+            Some("app".to_owned())
+        );
+        for handle in ["term_o", "term_n", "term_x"] {
+            assert_eq!(
+                located_of_terminal(&doc, &terminals, handle),
+                None,
+                "{handle}"
+            );
+        }
     }
 }

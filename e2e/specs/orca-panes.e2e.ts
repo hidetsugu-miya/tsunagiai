@@ -334,13 +334,15 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
     expect(await waitForCalls(open)).toEqual([{ uri: "file:///Users/me/notes/memo.md" }]);
   });
 
-  it("opens an HTML path inside the worktree in the browser on ⌘+left-click and ignores plain click or non-HTML ⌘+click", async () => {
-    await openMirrorWith(["$ open", "tmp/page.html src/main.rs https://example.com/docs"], "example.com");
+  it("opens an HTML path inside the worktree in the browser, and a picture in a modal, on ⌘+left-click, and ignores plain click or non-HTML ⌘+click (#2416)", async () => {
+    await openMirrorWith(["$ open", "tmp/page.html src/main.rs https://example.com/docs tmp/shot.png"], "example.com");
     await mock("orca_term_path", [
-      { kind: "inside", path: "tmp/page.html", html: true },
-      { kind: "inside", path: "src/main.rs", html: false },
+      { kind: "inside", path: "tmp/page.html", html: true, image: false },
+      { kind: "inside", path: "src/main.rs", html: false, image: false },
+      { kind: "inside", path: "tmp/shot.png", html: false, image: true },
     ]);
-    const [browserOpen, open, popout] = await mocks({ orca_file_open_in_browser: null, orca_open_url: null, orca_popout_open: "tab-1" });
+    const shot = `data:image/png;base64,${PNG}`;
+    const [browserOpen, open, popout, picture] = await mocks({ orca_file_open_in_browser: null, orca_open_url: null, orca_popout_open: "tab-1", orca_file_image: shot });
     await clickPathOn("tmp/page.html");
     await clickPathOn("src/main.rs", { metaKey: true });
     await browser.pause(200);
@@ -352,6 +354,16 @@ describe("orca: links in a terminal (A-8, A-12)", () => {
     expect(await waitForCalls(browserOpen)).toEqual([{ path: WORKTREE, relative: "tmp/page.html", environment: null }]);
     await clickOn("example.com", { metaKey: true });
     expect(await waitForCalls(open)).toEqual([{ url: "https://example.com/docs" }]);
+    await clickPathOn("tmp/shot.png");
+    await browser.pause(200);
+    expect(await callsOf(picture)).toEqual([]);
+    await expect($(".orca-image")).not.toExist();
+    await clickPathOn("tmp/shot.png", { metaKey: true });
+    expect(await waitForCalls(picture)).toEqual([{ path: WORKTREE, relative: "tmp/shot.png", environment: null }]);
+    await expect($(".orca-image-name")).toHaveText("shot.png");
+    expect(await browser.execute(() => document.querySelector(".orca-image img")!.getAttribute("src"))).toBe(shot);
+    await $(".orca-image .icon-btn").click();
+    await expect($(".orca-image")).not.toExist();
   });
 
   it("opens an HTML path outside the worktree via orca_remote_html_open on ⌘+left-click and right-click in a saved environment", async () => {
@@ -3807,6 +3819,186 @@ describe("orca: the groups of the projects (A-58)", () => {
     ]);
   });
 
+  describe("a new worktree in the plus modal (A-57, #2463)", () => {
+    const NEW = "/work/example-web-feat-x";
+    const NEW_APP = "/work/example-app-feat-x";
+    const MADE_GROUP = { name: "example-web", color: "blue", projects: [{ environment: null, path: NEW }] };
+    const trees = (...extra: ReturnType<typeof orcaWorktree>[]) => orcaOverview(sample(), [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "feat/b", { path: "/work/example-app-b" }), ...["example-api", "example-web", "example-lib"].map((repo) => orcaWorktree(repo, "main")), ...extra]);
+    const modeOf = (repo: string, mode: "existing" | "new") => $(`${rowOf(repo)} .picker-mode-btn[data-mode="${mode}"]`);
+    const fieldOf = (repo: string, name: "branch" | "base") => $(`${rowOf(repo)} .picker-field[data-field="${name}"]`);
+    const asNew = async (repo: string, branch: string, base?: string) => {
+      await modeOf(repo, "new").click();
+      await fieldOf(repo, "branch").setValue(branch);
+      if (base !== undefined) await fieldOf(repo, "base").setValue(base);
+    };
+    // Orca lists the new worktree only once it is made, so the list is swapped between the call and its answer.
+    const finishCreate = async (create: string, list = trees(orcaWorktree("example-web", "feat/x", { path: NEW })), path = NEW) => {
+      await waitForCalls(create);
+      await mock("orca_overview", list);
+      await release(create, path);
+    };
+    const savedProjects = async () => ((await callsOf("orca_selection_set")) as { selection: { openProjects: unknown[] } }[]).at(-1)!.selection.openProjects;
+    const waitForStrip = (n: number) => browser.waitUntil(async () => (await strip()).length === n, { timeoutMsg: `the strip never held ${n} group tab(s)` });
+
+    it("draws the choice of an existing or a new worktree, the existing one first, and the two fields of a new one, which the footer and the open button follow", async () => {
+      await openOrca(trees(), INSTALLED);
+      await pickIn("example-web");
+      const row = rowOf("example-web");
+      expect(await textsOf(`${row} .picker-mode-btn`)).toEqual(["既存の worktree", "新しい worktree"]);
+      expect([await pressed(modeOf("example-web", "existing")), await pressed(modeOf("example-web", "new"))]).toEqual(["true", "false"]);
+      expect(await count(`${row} .picker-field`)).toBe(0);
+      await expect($(`${MODAL} .picker-group`)).not.toBeDisplayed();
+      await modeOf("example-web", "new").click();
+      expect([await pressed(modeOf("example-web", "existing")), await pressed(modeOf("example-web", "new"))]).toEqual(["false", "true"]);
+      expect(await browser.execute((r) => [...document.querySelectorAll<HTMLInputElement>(`${r} .picker-field`)].map((f) => [f.dataset.field, f.placeholder]), row)).toEqual([
+        ["branch", "ブランチ名"],
+        ["base", "元のブランチ"],
+      ]);
+      await expect($(`${MODAL} .picker-group`)).toHaveText("グループ「example-web」");
+      await expect($(`${MODAL} .picker-open`)).toBeDisabled();
+      await expect($(`${MODAL} .picker-popout`)).toBeDisabled();
+      await fieldOf("example-web", "branch").setValue("feat/x");
+      await expect($(`${MODAL} .picker-open`)).toBeEnabled();
+      await expect($(`${MODAL} .picker-popout`)).toBeEnabled();
+      await modeOf("example-web", "existing").click();
+      expect(await count(`${row} .picker-field`)).toBe(0);
+      await expect($(`${MODAL} .picker-group`)).not.toBeDisplayed();
+      await expect($(`${MODAL} .picker-open`)).toBeEnabled();
+    });
+
+    it("takes the choice of a worktree out of a row that makes a new one", async () => {
+      await openOrca(trees(), INSTALLED);
+      await pickIn("example-app");
+      expect(await count(`${rowOf("example-app")} select.picker-worktree`)).toBe(1);
+      await modeOf("example-app", "new").click();
+      expect(await count(`${rowOf("example-app")} select.picker-worktree`)).toBe(0);
+      await modeOf("example-app", "existing").click();
+      expect(await count(`${rowOf("example-app")} select.picker-worktree`)).toBe(1);
+    });
+
+    it("makes the worktree first, then reads the list, then makes a group of the project that holds only the new worktree, selects its tab and starts the kind in it", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [create, groupCreate, terminal] = await mocks({ orca_worktree_create: holds, project_group_create: [MADE_GROUP], orca_terminal_create: noPane });
+      await pickIn("example-web");
+      await asNew("example-web", "feat/x", "main");
+      await kindOf("example-web", "terminal").click();
+      await $(`${MODAL} .picker-open`).click();
+      await expect($(MODAL)).not.toExist();
+      expect(await waitForCalls(create)).toEqual([{ project: "/work/example-web", branch: "feat/x", base: "main", environment: null }]);
+      expect(await callsOf(groupCreate)).toEqual([]);
+      await finishCreate(create);
+      expect(await waitForCalls(groupCreate)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: NEW }] }]);
+      expect(await waitForCalls(terminal)).toEqual([{ path: NEW, environment: null }]);
+      await waitForStrip(1);
+      expect((await strip()).map((t) => [t.group, t.selected])).toEqual([["example-web", "true"]]);
+      expect(await savedProjects()).toEqual([{ environment: null, projectKey: "proj_example-web", worktree: NEW }]);
+    });
+
+    it("sends no base when the field is empty, so that Orca's default is used", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [create] = await mocks({ orca_worktree_create: holds, project_group_create: [MADE_GROUP] });
+      await pickIn("example-web");
+      await asNew("example-web", "  feat/x  ");
+      await $(`${MODAL} .picker-open`).click();
+      expect(await waitForCalls(create)).toEqual([{ project: "/work/example-web", branch: "feat/x", base: null, environment: null }]);
+      await finishCreate(create);
+      await waitForStrip(1);
+    });
+
+    it("leaves the group of the project's main worktree as it is, and opens the group of the new worktree beside it", async () => {
+      const FEATURE = group("feature-dev", "blue", "example-app");
+      const app = { environment: null, projectKey: "proj_example-app" };
+      await openOrca(trees(), { project_groups: [FEATURE], orca_agents_installed: [claudeAgent, antigravity], orca_selection_get: { kind: "project", ...app, openProjects: [app] } });
+      await waitForCount("#orca-feed .orca-active", 3);
+      expect((await strip()).map((t) => [t.group, t.selected])).toEqual([["feature-dev", "true"]]);
+      const [create, groupCreate] = await mocks({ orca_worktree_create: holds, project_group_create: [FEATURE, { name: "example-app", color: "purple", projects: [{ environment: null, path: NEW_APP }] }] });
+      await pickIn("example-app");
+      await asNew("example-app", "feat/x");
+      await $(`${MODAL} .picker-open`).click();
+      expect(await waitForCalls(create)).toEqual([{ project: "/work/example-app", branch: "feat/x", base: null, environment: null }]);
+      await finishCreate(create, trees(orcaWorktree("example-app", "feat/x", { path: NEW_APP })), NEW_APP);
+      expect(await waitForCalls(groupCreate)).toEqual([{ name: "example-app", color: null, projects: [{ environment: null, path: NEW_APP }] }]);
+      await waitForStrip(2);
+      expect((await strip()).map((t) => [t.group, t.selected])).toEqual([
+        ["feature-dev", "false"],
+        ["example-app", "true"],
+      ]);
+      expect(await savedProjects()).toEqual([app, { ...app, worktree: NEW_APP }]);
+      expect(await callsOf("project_group_add_project")).toEqual([]);
+      expect(await callsOf("project_group_remove_project")).toEqual([]);
+      expect(await count('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active')).toBe(1);
+    });
+
+    it("puts the new worktree of a row beside the main worktrees of the other rows in the one group of two picked", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [create, groupCreate] = await mocks({ orca_worktree_create: holds, project_group_create: [{ name: "example-web", color: "blue", projects: [{ environment: null, path: NEW }, { environment: null, path: "/work/example-lib" }] }] });
+      await pickIn("example-web", "example-lib");
+      await asNew("example-web", "feat/x");
+      await expect($(`${MODAL} .picker-group`)).toHaveText("グループ「example-web」");
+      await $(`${MODAL} .picker-open`).click();
+      await finishCreate(create);
+      expect(await waitForCalls(groupCreate)).toEqual([
+        {
+          name: "example-web",
+          color: null,
+          projects: [
+            { environment: null, path: NEW },
+            { environment: null, path: "/work/example-lib" },
+          ],
+        },
+      ]);
+      await waitForStrip(1);
+      expect((await strip()).map((t) => [t.group, t.selected])).toEqual([["example-web", "true"]]);
+      expect(await savedProjects()).toEqual([{ environment: null, projectKey: "proj_example-web", worktree: NEW }, { environment: null, projectKey: "proj_example-lib" }]);
+    });
+
+    it("pops the group tab of the new worktree out with 「別ウィンドウで開く」", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [create, , opened] = await mocks({ orca_worktree_create: holds, project_group_create: [MADE_GROUP], orca_popout_open: "tab-1" });
+      await pickIn("example-web");
+      await asNew("example-web", "feat/x");
+      await $(`${MODAL} .picker-popout`).click();
+      await finishCreate(create);
+      const [sent] = (await waitForCalls(opened)) as { tab: PopoutTab }[];
+      const content = sent.tab.content;
+      expect(content.kind === "group" ? [content.groupName, content.projects] : null).toEqual(["example-web", [{ environment: null, projectKey: "proj_example-web" }]]);
+      await waitForStrip(0);
+    });
+
+    it("shows the failure and opens nothing when the worktree cannot be made", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [, groupCreate, terminal] = await mocks({ orca_worktree_create: rejects("worktree を作れません: test"), project_group_create: [MADE_GROUP], orca_terminal_create: noPane });
+      await pickIn("example-web");
+      await asNew("example-web", "feat/x");
+      await kindOf("example-web", "terminal").click();
+      await $(`${MODAL} .picker-open`).click();
+      await expect($(MODAL)).not.toExist();
+      await waitForCard("worktree を作れません: test");
+      expect(await callsOf(groupCreate)).toEqual([]);
+      expect(await callsOf(terminal)).toEqual([]);
+      expect(await strip()).toEqual([]);
+    });
+
+    it("shows the failure and starts nothing when the group of the new worktree cannot be made", async () => {
+      await openOrca(trees(), INSTALLED);
+      await waitForCount("#orca-feed .orca-active", 3);
+      const [create, , terminal] = await mocks({ orca_worktree_create: holds, project_group_create: rejects("グループを作れません: test"), orca_terminal_create: noPane });
+      await pickIn("example-web");
+      await asNew("example-web", "feat/x");
+      await kindOf("example-web", "terminal").click();
+      await $(`${MODAL} .picker-open`).click();
+      await finishCreate(create);
+      await waitForCard("グループを作れません: test");
+      expect(await callsOf(terminal)).toEqual([]);
+      expect(await strip()).toEqual([]);
+    });
+  });
+
   it("starts what each row asks for one at a time, in the order of the rows and then of the kinds, and follows the last session started", async () => {
     await openOrca(withTwo(), INSTALLED);
     await waitForCount("#orca-feed .orca-active", 3);
@@ -3937,6 +4129,83 @@ describe("orca: the groups of the projects (A-58)", () => {
     ]);
     await $('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active').click();
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
+  });
+
+  describe("worktrees of one project in two groups (A-58, #2461)", () => {
+    const FEAT = "/work/example-app-feat";
+    const FIX = "/work/example-app-fix";
+    const FEAT_TAB = "claude:tab_example-app-feat:leaf_1";
+    const FIX_TAB = "claude:tab_example-app-fix:leaf_1";
+    const worktreeRow = (branch: string, line: string, path: string, name: string) => orcaRow("example-app", branch, line, { path, handle: `term_${name}`, paneKey: `tab_${name}:leaf_1` });
+    const app = { environment: null, projectKey: "proj_example-app" };
+    const apart = () =>
+      orcaOverview(
+        [orcaRow("example-app", "main", "Main work"), worktreeRow("feat", "Feature work", FEAT, "example-app-feat")],
+        [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "feat", { path: FEAT })],
+      );
+    const GROUPS_APART = [group("main-dev", "blue", "example-app"), { name: "feat-dev", color: "purple", projects: [{ environment: null, path: FEAT }] }];
+    const SELECTION = { kind: "project", environment: null, projectKey: "proj_example-app", openProjects: [app, { ...app, worktree: FEAT }] };
+    const strips = async () => (await strip()).map((t) => [t.group, t.selected]);
+    const sessionsOf = (box: string) => browser.execute((b) => [...document.querySelectorAll<HTMLElement>(`#orca-feed .orca-active-group[data-group="${b}"] .orca-active`)].map((n) => n.dataset.session), box);
+    const shownSessions = () => browser.execute(() => [...document.querySelectorAll<HTMLElement>(".orca-tabs [data-tab]")].map((n) => n.dataset.tab));
+
+    it("draws a group tab for each worktree's group, and puts each session in the box and the tab of its worktree's group", async () => {
+      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      expect(await strips()).toEqual([
+        ["main-dev", "true"],
+        ["feat-dev", "false"],
+      ]);
+      expect(await sessionsOf("main-dev")).toEqual([claudeTab("example-app")]);
+      expect(await sessionsOf("feat-dev")).toEqual([FEAT_TAB]);
+      expect(await shownSessions()).toEqual([claudeTab("example-app")]);
+    });
+
+    it("selects the group tab of a worktree and shows only its sessions, and keeps both tabs in the saved selection", async () => {
+      await openOrca(apart(), { project_groups: GROUPS_APART, orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      const saved = await mock("orca_selection_set");
+      await $('.orca-ptab[data-group="feat-dev"] .orca-ptab-btn').click();
+      await waitForCalls(saved, 1);
+      expect(await strips()).toEqual([
+        ["main-dev", "false"],
+        ["feat-dev", "true"],
+      ]);
+      expect(await shownSessions()).toEqual([FEAT_TAB]);
+      expect(((await callsOf(saved)) as { selection: { openProjects: unknown[] } }[]).at(-1)!.selection.openProjects).toEqual([app, { ...app, worktree: FEAT }]);
+    });
+
+    it("selects the group tab of a worktree when its card in the list is pressed, and keeps the other worktree's tab when that card is dropped on another group", async () => {
+      await openOrca(apart(), { project_groups: [...GROUPS_APART, group("bugfix", "teal")], orca_selection_get: SELECTION });
+      await waitForCount("#orca-feed .orca-active", 2);
+      const card = `#orca-feed .orca-active-group[data-group="feat-dev"] .orca-active[data-session="${FEAT_TAB}"]`;
+      await $(card).click();
+      await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feat-dev");
+      expect(await shownSessions()).toEqual([FEAT_TAB]);
+      const added = await mock("project_group_add_project", [
+        group("main-dev", "blue", "example-app"),
+        { name: "feat-dev", color: "purple", projects: [] },
+        { name: "bugfix", color: "teal", projects: [{ environment: null, path: FEAT }] },
+      ]);
+      await dragCard(card, boxOf("group:bugfix"));
+      expect(await waitForCalls(added)).toEqual([{ name: "bugfix", project: { environment: null, path: FEAT } }]);
+      await waitForCount('.orca-ptab[data-group="bugfix"]', 1);
+      expect(await strips().then((s) => s.map(([name]) => name))).toEqual(["main-dev", "bugfix"]);
+      expect(await sessionsOf("main-dev")).toEqual([claudeTab("example-app")]);
+      expect(await sessionsOf("bugfix")).toEqual([FEAT_TAB]);
+    });
+
+    it("puts a worktree that no group names in the group of its project's main worktree, with no tab of its own", async () => {
+      const read = orcaOverview(
+        [orcaRow("example-app", "main", "Main work"), worktreeRow("fix", "Fix work", FIX, "example-app-fix")],
+        [orcaWorktree("example-app", "main"), orcaWorktree("example-app", "fix", { path: FIX })],
+      );
+      await openOrca(read, { project_groups: [group("main-dev", "blue", "example-app")], orca_selection_get: { ...SELECTION, openProjects: [app] } });
+      await waitForCount("#orca-feed .orca-active", 2);
+      expect(await strips()).toEqual([["main-dev", "true"]]);
+      expect((await sessionsOf("main-dev")).sort()).toEqual([claudeTab("example-app"), FIX_TAB].sort());
+      expect((await shownSessions()).sort()).toEqual([claudeTab("example-app"), FIX_TAB].sort());
+    });
   });
 
   it("folds a box of the work by its head, counts what it holds, and marks the folded box that holds the selected card", async () => {
@@ -4464,6 +4733,117 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('.orca-ptab[data-group="example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
+  const cardPointer = (kind: "pointerdown" | "pointermove" | "pointerup", card: string, at: string, dx = 0, click = false) =>
+    browser.execute(
+      (k, cardSel, atSel, offset, once, andClick) => {
+        if (!window.__e2e_once__(once)) return;
+        const from = document.querySelector<HTMLElement>(cardSel)!;
+        const r = document.querySelector<HTMLElement>(atSel)!.getBoundingClientRect();
+        const init = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2 + offset, clientY: r.top + r.height / 2, button: 0, buttons: k === "pointerup" ? 0 : 1, pointerId: 15, isPrimary: true };
+        (k === "pointerdown" ? from : document).dispatchEvent(new PointerEvent(k, init));
+        // In the same task as the release, as the click of a real release is: the swallow of the drag is gone a task later.
+        if (andClick) from.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      },
+      kind,
+      card,
+      at,
+      dx,
+      onceId(),
+      click,
+    );
+  const dragCard = async (card: string, to: string, release = true, click = false) => {
+    await cardPointer("pointerdown", card, card);
+    await cardPointer("pointermove", card, to);
+    if (release) await cardPointer("pointerup", card, to, 0, click);
+  };
+  const cardOf = (repo: string) => `#orca-feed .orca-active[data-session="${claudeTab(repo)}"]`;
+  const boxOf = (id: string) => `#orca-feed [data-group-box="${id}"]`;
+  const FEATURE_APP = [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-api")];
+
+  it("moves the project of a card into the group of another box when the card is dropped on it, and selects the card (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const added = await mock("project_group_add_project", [group("feature-dev", "blue"), group("bugfix", "purple", "example-api", "example-app")]);
+    await dragCard(cardOf("example-app"), boxOf("group:bugfix"), false);
+    await expect($(".orca-tab-ghost")).toHaveText("example-app");
+    expect(await count(".orca-drop")).toBe(1);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:bugfix"));
+    expect(await waitForCalls(added)).toEqual([{ name: "bugfix", project: { environment: null, path: "/work/example-app" } }]);
+    await waitForCount(`${boxOf("group:bugfix")} .orca-active[data-session="${claudeTab("example-app")}"]`, 1);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "true");
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(0);
+  });
+
+  it("moves the project of a card into an empty group's box, and the click after the drop does not select the card (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app"), group("backlog", "teal")] });
+    await waitForCount(boxOf("group:backlog"), 1);
+    const added = await mock("project_group_add_project", [group("feature-dev", "blue"), group("backlog", "teal", "example-app")]);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+    await dragCard(cardOf("example-app"), boxOf("group:backlog"), true, true);
+    expect(await waitForCalls(added)).toEqual([{ name: "backlog", project: { environment: null, path: "/work/example-app" } }]);
+    await waitForCount(`${boxOf("group:backlog")} .orca-active`, 1);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("makes a group of the two projects when a card is dropped on the box of a single tab (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app")] });
+    await open("example-lib");
+    await waitForCount("#orca-feed .orca-active-tab", 1);
+    const created = await mock("project_group_create", [group("feature-dev", "blue"), group("example-lib", "green", "example-lib", "example-app")]);
+    await dragCard(cardOf("example-app"), "#orca-feed .orca-active-tab");
+    expect(await waitForCalls(created)).toEqual([
+      {
+        name: "example-lib",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-lib" },
+          { environment: null, path: "/work/example-app" },
+        ],
+      },
+    ]);
+  });
+
+  it("draws no target on the card's own box and calls nothing when the card is dropped there (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await dragCard(cardOf("example-app"), boxOf("group:feature-dev"), false);
+    await expect($(".orca-tab-ghost")).toBeDisplayed();
+    expect(await count(".orca-drop")).toBe(0);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:feature-dev"));
+    await waitForCount(".orca-tab-ghost", 0);
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
+  it("cancels the drag of a card with Escape and calls nothing at the release (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await dragCard(cardOf("example-app"), boxOf("group:bugfix"), false);
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(2);
+    await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await waitForCount(".orca-tab-ghost, .orca-drop", 0);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:bugfix"));
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
+  it("starts no drag under 5 px: the card is selected and nothing is called (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+    await cardPointer("pointerdown", cardOf("example-app"), cardOf("example-app"));
+    await cardPointer("pointermove", cardOf("example-app"), cardOf("example-app"), 3);
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(0);
+    await cardPointer("pointerup", cardOf("example-app"), cardOf("example-app"), 3, true);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "true");
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
   it("detaches a lower-row tab's project into a solo group tab at the end when dropped on empty space of the upper bar (#1951)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib");
@@ -4493,78 +4873,35 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
-  it("adds a teammate-started project to the caller's group without changing selection (#1979)", async () => {
+  // The group is changed in Rust before the event (A-59, #2441): the screen only opens the tab, so no group command is called from it.
+  it("opens a teammate-started project as a tab without changing the selection and calls no group command (#2441)", async () => {
     await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api")] });
     await open("example-app", "example-web");
     await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
-    const addProject = await mock("project_group_add_project", [group("feature-dev", "blue", "example-app", "example-api", "example-lib")]);
+    const [addProject, createGroup] = await mocks({ project_group_add_project: GROUPS, project_group_create: GROUPS });
     const selBefore = (await callsOf("orca_selection_set")).length;
     await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
-    expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-lib" } }]);
     await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
     const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { projectKey: string | null; openProjects: { projectKey: string }[] } };
     expect(saved.selection.projectKey).toBe("proj_example-web");
     expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
+    expect([await callsOf(addProject), await callsOf(createGroup)]).toEqual([[], []]);
     await expect($('.orca-ptab[data-project="proj_example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
-  it("creates a 2-project group named after the caller when teammate-started comes from a solo tab without changing selection (#1979)", async () => {
-    await openOrca(all(), { project_groups: [] });
-    await open("example-app", "example-api");
-    await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
-    const createGroup = await mock("project_group_create", [group("example-app", "blue", "example-app", "example-lib")]);
-    const selBefore = (await callsOf("orca_selection_set")).length;
-    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
-    expect(await waitForCalls(createGroup)).toEqual([
-      {
-        name: "example-app",
-        color: null,
-        projects: [
-          { environment: null, path: "/work/example-app" },
-          { environment: null, path: "/work/example-lib" },
-        ],
-      },
-    ]);
-    await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
-    const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { projectKey: string | null; openProjects: { projectKey: string }[] } };
-    expect(saved.selection.projectKey).toBe("proj_example-api");
-    expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
-    await expect($('.orca-ptab[data-project="proj_example-api"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
-  });
-
-  // The second event is a sentinel: it is handled after the first, and its call shows that the first one changed no group.
-  it("leaves the groups unchanged when teammate-started from a grouped tab names a project that is already in another group (#2052)", async () => {
+  it("opens a teammate-started project that is already in another group as a tab and leaves the groups to Rust (#2441)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");
-    const addProject = await mock("project_group_add_project", GROUPS);
-    const createGroup = await mock("project_group_create", GROUPS);
+    const [addProject, createGroup] = await mocks({ project_group_add_project: GROUPS, project_group_create: GROUPS });
+    const selBefore = (await callsOf("orca_selection_set")).length;
     await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
-    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-web", environment: null });
-    expect(await waitForCalls(addProject)).toEqual([{ name: "feature-dev", project: { environment: null, path: "/work/example-web" } }]);
-    expect(await callsOf(createGroup)).toEqual([]);
+    await browser.waitUntil(async () => (await callsOf("orca_selection_set")).length > selBefore);
+    const saved = (await callsOf("orca_selection_set")).at(-1) as { selection: { openProjects: { projectKey: string }[] } };
+    expect(saved.selection.openProjects.map((p) => p.projectKey)).toContain("proj_example-lib");
+    expect([await callsOf(addProject), await callsOf(createGroup)]).toEqual([[], []]);
   });
 
-  it("leaves the groups unchanged when teammate-started from a solo tab names a project that is already in another group (#2052)", async () => {
-    await openOrca(all(), { project_groups: [group("bugfix", "purple", "example-lib")] });
-    await open("example-app");
-    const addProject = await mock("project_group_add_project", GROUPS);
-    const createGroup = await mock("project_group_create", GROUPS);
-    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-lib", environment: null });
-    await emitEvent("teammate-started", { callerTerminal: "term_example-app", project: "/work/example-web", environment: null });
-    expect(await waitForCalls(createGroup)).toEqual([
-      {
-        name: "example-app",
-        color: null,
-        projects: [
-          { environment: null, path: "/work/example-app" },
-          { environment: null, path: "/work/example-web" },
-        ],
-      },
-    ]);
-    expect(await callsOf(addProject)).toEqual([]);
-  });
-
-  it("ignores teammate-started when the caller handle is unknown or empty (#1979)", async () => {
+  it("calls no group command for teammate-started with an unknown or empty caller handle (#2441)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app");
     const addProject = await mock("project_group_add_project", GROUPS);

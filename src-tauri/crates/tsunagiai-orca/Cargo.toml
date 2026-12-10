@@ -34,6 +34,7 @@ tsunagiai-mail = { path = "../tsunagiai-mail" }
 tsunagiai-orca-fs = { path = "../tsunagiai-orca-fs" }
 tsunagiai-sessions = { path = "../tsunagiai-sessions" }
 tsunagiai-slack = { path = "../tsunagiai-slack" }
+tsunagiai-todoist = { path = "../tsunagiai-todoist" }
 url = "2"
 x25519-dalek = "3"
 

@@ -901,10 +901,12 @@ mod tests {
                     OrcaProjectRef {
                         environment: None,
                         project_key: "proj_a".into(),
+                        worktree: None,
                     },
                     OrcaProjectRef {
                         environment: Some("Studio".into()),
                         project_key: "proj_b".into(),
+                        worktree: None,
                     },
                 ],
                 streamed: vec![None, Some("Studio".into())],

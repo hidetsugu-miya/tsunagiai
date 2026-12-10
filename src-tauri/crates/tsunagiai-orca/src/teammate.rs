@@ -1,5 +1,5 @@
 //! `ListAgents` does not list a teammate of another AI than Claude (Antigravity #2002, Codex #2354), so the app records its terminal (`Started`) for the talk that reaches it through that terminal (`teammate_send`, which reaches a Claude teammate and the leader of a teammate too, #2029).
-//! The session is started with `claude -n`, so that it shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents` and `SendMessage` (A-59).
+//! The session is started with `claude -n`, so that it shows as a tab of the development screen and the Claude Codes of this Mac find it with `ListAgents`; the talk with it, as with every teammate, is `teammate_send` and `teammate_check` (A-59).
 //! The app starts the session in the environment of the connection the push came through, never in one the request names (#1940).
 //! `check` and `start` are apart so that the launch of a saved environment's project (#1940) and of a group (#1941) call them too.
 
@@ -34,6 +34,8 @@ pub const BRANCH_FIELD: &str = "branch";
 pub const LEADER_FIELD: &str = "leader";
 pub const PUSH_METHOD: &str = "teammate.start";
 pub const STARTED_EVENT: &str = "teammate-started";
+pub const GROUP_FIELD: &str = "group";
+const GROUP_SOURCE: &str = "teammate:group";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -343,6 +345,9 @@ pub struct Teammate {
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leader: Option<String>,
+    /// The group the project is in after this start (A-59, #2441): the one asked for, or the leader's; none when no group was involved or the join failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Teammate {
@@ -367,6 +372,7 @@ impl Teammate {
             (PATH_FIELD, &self.path),
             (BRANCH_FIELD, &self.branch),
             (LEADER_FIELD, &self.leader),
+            (GROUP_FIELD, &self.group),
         ] {
             if let Some(value) = value {
                 fields.insert(field.to_owned(), value.clone());
@@ -391,6 +397,7 @@ impl Teammate {
             path: fields.get(PATH_FIELD).cloned(),
             branch: fields.get(BRANCH_FIELD).cloned(),
             leader: fields.get(LEADER_FIELD).cloned(),
+            group: fields.get(GROUP_FIELD).cloned(),
         })
     }
 
@@ -422,6 +429,9 @@ pub struct StartPush {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_dirs: Vec<String>,
+    /// The group to put the project in (A-59, #2441); left out: the group of the caller's project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl StartPush {
@@ -652,6 +662,7 @@ fn started_teammate(
         path: Some(checked.project.clone()),
         branch: None,
         leader: leader.map(|l| l.handle.to_owned()),
+        group: None,
         agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
@@ -866,7 +877,45 @@ impl Started {
         self.save(&book);
     }
 
-    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another.
+    /// A teammate that the caller started in a saved environment, reached from this Mac (#2454): its record names the caller as its leader, and the leader's place is this Mac, so the caller's handle is one that this Mac's Orca issued. Gives the teammate's handle and the saved environment to mail it on (`--on`). A caller on a PC, a teammate that another session started and a record that names another leader place are not found here.
+    fn route_to_other_place(
+        &self,
+        environment: Option<&str>,
+        terminal: Option<&str>,
+        caller: &str,
+    ) -> Option<(String, String)> {
+        if environment.is_some() {
+            return None;
+        }
+        let terminal = terminal?;
+        let book = self.book.lock().unwrap();
+        let record = book.get(terminal)?;
+        let on = record.environment.clone()?;
+        let led = record.leader.as_deref() == Some(caller) && record.leader_environment.is_none();
+        led.then(|| (terminal.to_owned(), on))
+    }
+
+    /// The leader of a teammate that the app started in the saved environment `environment` (a call from that PC, #2455), when the leader is a session of this Mac: the record names the leader's place as this Mac, so its handle is one that this Mac's Orca issued, and the message goes from this Mac's Orca (`Via::ThisMac`). `terminal` is left out or names that leader. A teammate that another PC or this Mac started, a record whose leader is none or of that PC's own Orca, and any other `terminal` are not found here.
+    fn route_to_this_mac(
+        &self,
+        environment: Option<&str>,
+        terminal: Option<&str>,
+        caller: &str,
+    ) -> Option<String> {
+        let environment = environment?;
+        let book = self.book.lock().unwrap();
+        let record = book.get(caller)?;
+        if record.environment.as_deref() != Some(environment) || record.leader_environment.is_some()
+        {
+            return None;
+        }
+        let leader = record.leader.clone()?;
+        terminal
+            .is_none_or(|named| named == leader)
+            .then_some(leader)
+    }
+
+    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place that the caller did not start, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another. `route` serves the caller's own place only; `route_to_other_place` (a call from this Mac) and `route_to_this_mac` (a call from a PC) are the two ways out of it.
     fn route(
         &self,
         environment: Option<&str>,
@@ -1049,6 +1098,47 @@ fn emit_started(app: &tauri::AppHandle, teammate: &Teammate, caller_terminal: Op
     }
 }
 
+/// Puts the project of a started teammate in a group, and tells the screens when a group changed (A-59, #2441): with `group` in it, else in the group of the leader's project. The teammate runs whatever happens here, so a failure is only written to the app's log. Call it in a thread of `orca::blocking`.
+fn join_group(
+    app: &tauri::AppHandle,
+    dir: &Path,
+    caller: Caller,
+    leader: Option<Leader>,
+    target_environment: Option<&str>,
+    project: &str,
+    group: Option<&str>,
+) -> Option<String> {
+    let joined = (|| {
+        let target = orca::read_located(target_environment, project)?
+            .ok_or_else(|| "Orca の一覧にプロジェクトがありません".to_owned())?;
+        let leader = match (group, leader) {
+            (None, Some(l)) if crate::orca_preview::check_terminal(l.handle).is_ok() => {
+                orca::read_located_terminal(l.environment, l.handle)?
+            }
+            _ => None,
+        };
+        project_groups::join(dir, caller, leader.as_ref(), &target, group)
+    })();
+    match joined {
+        Ok((name, changed)) => {
+            if changed {
+                crate::screen_bridge::notify_changed(app, project_groups::CHANGED);
+            }
+            name
+        }
+        Err(e) => {
+            let _ = crate::app_log::write(
+                dir,
+                crate::app_log::LogLevel::Warn,
+                GROUP_SOURCE,
+                &format!("チームメイトのプロジェクトをグループに入れられませんでした: {e}"),
+            );
+            None
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn start_here(
     app: &tauri::AppHandle,
     project: &str,
@@ -1057,22 +1147,30 @@ pub async fn start_here(
     environment: Option<&str>,
     extras: &Extras,
     caller_terminal: Option<&str>,
+    group: Option<&str>,
 ) -> Result<Teammate, String> {
     let checked = check(project, prompt, name)?;
     let (agent, options) = check_extras(extras, environment)?;
+    let group = group.map(project_groups::clean_name).transpose()?;
     let environment = environment.map(str::to_owned);
     let leader = caller_terminal.map(str::to_owned);
+    let app_handle = app.clone();
     let teammate = orca::blocking(move || {
         let dir = crate::identity::config_dir()?;
         let options =
             with_recorded_folder(&dir, &checked.project, environment.as_deref(), options)?;
-        start_agent(
-            &checked,
-            agent,
+        let leader = leader.as_deref().map(|handle| Leader::new(handle, None));
+        let mut teammate = start_agent(&checked, agent, environment.as_deref(), leader, &options)?;
+        teammate.group = join_group(
+            &app_handle,
+            &dir,
+            Caller::This { environment: None },
+            leader,
             environment.as_deref(),
-            leader.as_deref().map(|handle| Leader::new(handle, None)),
-            &options,
-        )
+            &checked.project,
+            group.as_deref(),
+        );
+        Ok::<_, String>(teammate)
     })
     .await??;
     emit_started(app, &teammate, caller_terminal);
@@ -1103,18 +1201,35 @@ pub async fn answer_push(
     let app = app.clone();
     orca::blocking(move || {
         let leader = push.caller_terminal.clone();
+        let dir = crate::identity::config_dir()?;
+        let group = push
+            .group
+            .as_deref()
+            .map(|group| project_groups::usable_name(&dir, Caller::Pc(&environment), group))
+            .transpose()?;
         answer_with(
             &environment,
             &push,
             |checked, environment, options| {
-                let dir = crate::identity::config_dir()?;
                 let options =
                     with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
                 let leader = leader
                     .as_deref()
                     .map(|handle| Leader::new(handle, environment));
                 let agent = Agent::of_id(push.agent.as_deref())?;
-                start_agent(checked, agent, environment, leader, &options)
+                let mut teammate = start_agent(checked, agent, environment, leader, &options)?;
+                if let Some(pc) = environment {
+                    teammate.group = join_group(
+                        &app,
+                        &dir,
+                        Caller::Pc(pc),
+                        leader,
+                        environment,
+                        &checked.project,
+                        group.as_deref(),
+                    );
+                }
+                Ok(teammate)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -1211,6 +1326,40 @@ pub fn check_send(
     Ok((subject, body, kind))
 }
 
+/// Which Orca carries a message: the one of the caller's place, this Mac's Orca with `--on` for a teammate of a saved environment (#2454), or this Mac's Orca with no sender for the leader of a PC's teammate (#2455).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Via {
+    Place,
+    On(String),
+    ThisMac,
+}
+
+/// The sender of a `Via::ThisMac` message is a handle of the PC's Orca, which this Mac's Orca is not documented to take as `--from`, so the message names it at the head of the subject instead (the record keeps no session name, and the handle is what the leader holds as the `terminal` of the start).
+fn named_subject(caller: &str, subject: &str) -> String {
+    format!("[{caller}] {subject}")
+}
+
+fn deliver(
+    to: &str,
+    from: &str,
+    subject: &str,
+    body: &str,
+    kind: MessageType,
+    environment: Option<&str>,
+    via: &Via,
+) -> Result<(), String> {
+    let kind = kind.id();
+    match via {
+        Via::Place => {
+            orca::orchestration_send(to, Some(from), subject, body, kind, environment, None)
+        }
+        Via::On(server) => {
+            orca::orchestration_send(to, Some(from), subject, body, kind, None, Some(server))
+        }
+        Via::ThisMac => orca::orchestration_send(to, None, subject, body, kind, None, None),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send_checked(
     book: &Started,
@@ -1220,11 +1369,23 @@ fn send_checked(
     subject: &str,
     body: &str,
     kind: Option<&str>,
-    send: impl FnOnce(&str, &str, &str, &str, MessageType) -> Result<(), String>,
+    send: impl FnOnce(&str, &str, &str, &str, MessageType, &Via) -> Result<(), String>,
 ) -> Result<String, String> {
     let (subject, body, kind) = check_send(terminal, caller, subject, body, kind)?;
-    let to = book.route(environment, terminal, caller)?;
-    send(&to, caller, &subject, &body, kind)?;
+    let (to, via, subject) = match book.route(environment, terminal, caller) {
+        Ok(to) => (to, Via::Place, subject),
+        // The refusal of `route` is what the caller learns when no other way is found.
+        Err(refused) => {
+            if let Some((to, on)) = book.route_to_other_place(environment, terminal, caller) {
+                (to, Via::On(on), subject)
+            } else if let Some(leader) = book.route_to_this_mac(environment, terminal, caller) {
+                (leader, Via::ThisMac, named_subject(caller, &subject))
+            } else {
+                return Err(refused);
+            }
+        }
+    };
+    send(&to, caller, &subject, &body, kind, &via)?;
     Ok(to)
 }
 
@@ -1244,9 +1405,7 @@ pub async fn send_here(
             &subject,
             &body,
             kind.as_deref(),
-            |to, from, subject, body, kind| {
-                orca::orchestration_send(to, from, subject, body, kind.id(), None)
-            },
+            |to, from, subject, body, kind, via| deliver(to, from, subject, body, kind, None, via),
         )
     })
     .await?
@@ -2132,9 +2291,7 @@ pub async fn answer_send_push(environment: String, push: SendPush) -> Result<Val
             &push.subject,
             &push.body,
             push.kind.as_deref(),
-            |to, from, subject, body, kind| {
-                orca::orchestration_send(to, from, subject, body, kind.id(), env)
-            },
+            |to, from, subject, body, kind, via| deliver(to, from, subject, body, kind, env, via),
         )?;
         Ok(json!({ TERMINAL_FIELD: to }))
     })
@@ -2540,6 +2697,25 @@ mod tests {
     }
 
     #[test]
+    fn a_push_carries_its_group_only_when_it_has_one() {
+        let with_group = StartPush {
+            group: Some("dev".into()),
+            ..push("/w/a", "p", None)
+        };
+        let carried = with_group.to_push();
+        assert_eq!(
+            carried.params,
+            json!({"project": "/w/a", "prompt": "p", "group": "dev"})
+        );
+        assert_eq!(StartPush::of_push(&carried), Some(Ok(with_group)));
+        assert!(push("/w/a", "p", None)
+            .to_push()
+            .params
+            .get("group")
+            .is_none());
+    }
+
+    #[test]
     fn another_push_is_not_taken_and_a_malformed_one_is_refused_without_quoting_it() {
         let other = PushRequest {
             method: "project_groups.apply".to_owned(),
@@ -2584,6 +2760,7 @@ mod tests {
                         path: None,
                         branch: None,
                         leader: None,
+                        group: None,
                     })
                 },
                 |payload| emitted.borrow_mut().push(payload),
@@ -2658,6 +2835,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         assert_eq!(
             started_event(&teammate, Some("term_abc-1")),
@@ -2683,6 +2861,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         let fields = here.to_fields();
         assert_eq!(fields.len(), 3);
@@ -2697,12 +2876,22 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         let fields = there.to_fields();
         assert_eq!(fields[ENVIRONMENT_FIELD], "pc-a");
         assert_eq!(fields[TERMINAL_FIELD], "term_abc");
         assert_eq!(fields.len(), 5);
         assert_eq!(Teammate::of_fields(&fields), Ok(there.clone()));
+        let grouped = Teammate {
+            group: Some("dev".into()),
+            ..there.clone()
+        };
+        let fields = grouped.to_fields();
+        assert_eq!(fields[GROUP_FIELD], "dev");
+        assert_eq!(Teammate::of_fields(&fields), Ok(grouped.clone()));
+        assert_eq!(json!(grouped)["group"], "dev");
+        assert!(json!(there.clone()).get("group").is_none());
         // The row of a start has the terminal; an answer with none (an older app) still reads.
         assert_eq!(json!(there.clone())["terminal"], "term_abc");
         assert!(json!(Teammate {
@@ -2875,6 +3064,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         assert!(json!(claude).get("agent").is_none());
         assert_eq!(
@@ -2975,6 +3165,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 })
             },
         );
@@ -3005,6 +3196,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 },
                 Teammate {
                     agent: Agent::Claude,
@@ -3015,6 +3207,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 }
             ]
         );
@@ -3069,6 +3262,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 })
             },
         );
@@ -3196,6 +3390,7 @@ mod tests {
                 path: None,
                 branch: None,
                 leader: None,
+                group: None,
             }],
             running: vec![at(Some("pc"), "/srv/a")],
             failed: vec![Failed {
@@ -3361,7 +3556,7 @@ mod tests {
             " hi ",
             "body",
             kind,
-            |to, from, s, b, k| {
+            |to, from, s, b, k, _| {
                 sent.borrow_mut().push([
                     to.to_owned(),
                     from.to_owned(),
@@ -3407,7 +3602,7 @@ mod tests {
             assert!(result.is_err(), "{terminal:?} {caller:?}");
             assert!(sent.is_empty());
         }
-        let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType| Ok(());
+        let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType, _: &Via| Ok(());
         let bad = send_checked(&book, None, Some("term_agy"), "term_me", "", "b", None, ok);
         assert!(bad.unwrap_err().contains("件名"));
         let failed = send_checked(
@@ -3418,7 +3613,7 @@ mod tests {
             "s",
             "b",
             None,
-            |_, _, _, _, _| Err("Orca が動いていません".to_owned()),
+            |_, _, _, _, _, _| Err("Orca が動いていません".to_owned()),
         );
         assert_eq!(failed, Err("Orca が動いていません".to_owned()));
     }
@@ -5443,6 +5638,7 @@ mod tests {
                     path: Some("/srv/a-feat".into()),
                     branch: Some("feat/a".into()),
                     leader: None,
+                    group: None,
                 })
             },
             |_| {},
@@ -5497,6 +5693,188 @@ mod tests {
             Err(NOT_STARTED_SEND.to_owned())
         );
         assert_eq!(book.route(None, None, "term_pc"), Err(NO_LEADER.to_owned()));
+    }
+
+    #[test]
+    fn this_macs_leader_reaches_the_teammate_it_started_in_a_saved_environment_with_on_and_no_other(
+    ) {
+        let book = Started::default();
+        book.record("term_pc", Some("pc-a"), Some(Leader::new("term_me", None)));
+        book.record(
+            "term_pc_owned",
+            Some("pc-a"),
+            Some(Leader::new("term_owner", None)),
+        );
+        book.record("term_pc_free", Some("pc-a"), None);
+        book.record(
+            "term_pc_led_there",
+            Some("pc-a"),
+            Some(Leader::new("term_me", Some("pc-a"))),
+        );
+        book.record("term_mac", None, Some(Leader::new("term_me", None)));
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |to: &str, terminal: Option<&str>, caller: &str, env: Option<&str>| {
+            send_checked(
+                &book,
+                env,
+                terminal,
+                caller,
+                "s",
+                "b",
+                None,
+                |to, _, _, _, _, via| {
+                    sent.borrow_mut().push((
+                        to.to_owned(),
+                        match via {
+                            Via::On(server) => Some(server.clone()),
+                            _ => None,
+                        },
+                    ));
+                    Ok(())
+                },
+            )
+            .map_err(|refused| (to.to_owned(), refused))
+        };
+        assert_eq!(
+            send("a", Some("term_pc"), "term_me", None),
+            Ok("term_pc".to_owned())
+        );
+        // The same place as before: no `--on`.
+        assert_eq!(
+            send("b", Some("term_mac"), "term_me", None),
+            Ok("term_mac".to_owned())
+        );
+        // Not started by the caller, started with no leader, or led from the PC's own Orca: refused, as before.
+        for to in [
+            "term_pc_owned",
+            "term_pc_free",
+            "term_pc_led_there",
+            "term_none",
+        ] {
+            assert_eq!(
+                send(to, Some(to), "term_me", None),
+                Err((to.to_owned(), NOT_STARTED_SEND.to_owned())),
+                "{to}"
+            );
+        }
+        // Another caller of this Mac does not reach it, and a call from a PC never goes to this Mac's teammates or out of its place.
+        assert_eq!(
+            send("c", Some("term_pc"), "term_stranger", None),
+            Err(("c".to_owned(), NOT_STARTED_SEND.to_owned()))
+        );
+        assert_eq!(
+            send("d", Some("term_mac"), "term_me", Some("pc-a")),
+            Err(("d".to_owned(), NOT_STARTED_SEND_PC.to_owned()))
+        );
+        assert_eq!(
+            *sent.borrow(),
+            [
+                ("term_pc".to_owned(), Some("pc-a".to_owned())),
+                ("term_mac".to_owned(), None)
+            ]
+        );
+        assert_eq!(stop_with(&book, "term_pc", |_, _| Ok(())), Ok(()));
+        let closed = send_checked(
+            &book,
+            None,
+            Some("term_pc"),
+            "term_me",
+            "s",
+            "b",
+            None,
+            |_, _, _, _, _, _| panic!("nothing is sent"),
+        );
+        assert_eq!(closed, Err(NOT_STARTED_SEND.to_owned()));
+    }
+
+    #[test]
+    fn a_teammate_of_a_saved_environment_reaches_its_leader_on_this_mac_from_this_macs_orca_and_no_other(
+    ) {
+        let book = Started::default();
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_mac", None)),
+        );
+        book.record(
+            "term_pc_there",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
+        book.record("term_pc_free", Some("pc-a"), None);
+        book.record(
+            "term_pcb",
+            Some("pc-b"),
+            Some(Leader::new("term_lead_mac", None)),
+        );
+        let send = |env: Option<&str>, terminal: Option<&str>, caller: &str| {
+            let sent = std::cell::RefCell::new(Vec::new());
+            let result = send_checked(
+                &book,
+                env,
+                terminal,
+                caller,
+                "s",
+                "b",
+                None,
+                |to, from, subject, _, _, via| {
+                    sent.borrow_mut().push((
+                        to.to_owned(),
+                        from.to_owned(),
+                        subject.to_owned(),
+                        via.clone(),
+                    ));
+                    Ok(())
+                },
+            );
+            (result, sent.into_inner())
+        };
+        // The leader is a session of this Mac: this Mac's Orca carries it, and the subject names the teammate.
+        let via_mac = vec![(
+            "term_lead_mac".to_owned(),
+            "term_pc".to_owned(),
+            "[term_pc] s".to_owned(),
+            Via::ThisMac,
+        )];
+        for terminal in [None, Some("term_lead_mac")] {
+            let (result, sent) = send(Some("pc-a"), terminal, "term_pc");
+            assert_eq!(result, Ok("term_lead_mac".to_owned()), "{terminal:?}");
+            assert_eq!(sent, via_mac);
+        }
+        // A leader of the PC's own Orca is carried by that PC's Orca, with the sender and the plain subject, as before.
+        let (result, sent) = send(Some("pc-a"), None, "term_pc_there");
+        assert_eq!(result, Ok("term_lead_pc".to_owned()));
+        assert_eq!(
+            sent,
+            [(
+                "term_lead_pc".to_owned(),
+                "term_pc_there".to_owned(),
+                "s".to_owned(),
+                Via::Place
+            )]
+        );
+        // Anything else is refused with the refusal of the place, and nothing is sent.
+        for (env, terminal, caller, refused) in [
+            (
+                Some("pc-a"),
+                Some("term_other"),
+                "term_pc",
+                NOT_STARTED_SEND_PC,
+            ),
+            (Some("pc-a"), None, "term_pc_free", NO_LEADER),
+            (Some("pc-b"), None, "term_pc", NO_LEADER),
+            (Some("pc-a"), None, "term_pcb", NO_LEADER),
+            (Some("pc-a"), None, "term_unknown", NO_LEADER),
+            (None, None, "term_pc", NO_LEADER),
+        ] {
+            let (result, sent) = send(env, terminal, caller);
+            assert_eq!(
+                result,
+                Err(refused.to_owned()),
+                "{env:?} {terminal:?} {caller}"
+            );
+            assert!(sent.is_empty());
+        }
     }
 
     #[test]
@@ -5555,7 +5933,7 @@ mod tests {
             Some(Leader::new("term_lead_pc", Some("pc-a"))),
         );
         let sent = std::cell::RefCell::new(Vec::new());
-        let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType| {
+        let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType, _: &Via| {
             sent.borrow_mut().push((to.to_owned(), from.to_owned()));
             Ok(())
         };
@@ -5584,7 +5962,7 @@ mod tests {
             "s",
             "b",
             None,
-            |_, _, _, _, _| panic!("nothing is sent"),
+            |_, _, _, _, _, _| panic!("nothing is sent"),
         );
         assert_eq!(refused, Err(NOT_STARTED_SEND_PC.to_owned()));
         let bad = send_checked(
@@ -5595,7 +5973,7 @@ mod tests {
             "",
             "b",
             None,
-            |_, _, _, _, _| panic!("nothing is sent"),
+            |_, _, _, _, _, _| panic!("nothing is sent"),
         );
         assert!(bad.unwrap_err().contains("件名"));
     }

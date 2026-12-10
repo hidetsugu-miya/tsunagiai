@@ -33,6 +33,7 @@ import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
 import { showSlackFeature } from "./popout-slack-feature.js";
+import { openTermImage } from "./orca-image.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
@@ -182,6 +183,10 @@ async function openTerminalLink(source: TermSource, uri: string) {
 }
 
 async function openTerminalPath(source: TermSource, target: OrcaTermPath, action: TermPathAction) {
+  if (action === "image") {
+    await openTermImage(source, target);
+    return;
+  }
   if (target.kind === "outside") {
     if (target.html) await invoke("orca_remote_html_open", { path: target.path, environment: source.environment });
     else await invoke("orca_link_open", { uri: pathToFileUri(target.path) });

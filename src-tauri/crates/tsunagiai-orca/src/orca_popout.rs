@@ -2484,10 +2484,12 @@ mod tests {
         let proj_a = OrcaProjectRef {
             environment: None,
             project_key: "proj_a".into(),
+            worktree: None,
         };
         let proj_b = OrcaProjectRef {
             environment: Some("Studio".into()),
             project_key: "proj_b".into(),
+            worktree: None,
         };
         let valid = group_tab(
             "group:feature-dev",
@@ -2562,6 +2564,7 @@ mod tests {
                     .map(|i| OrcaProjectRef {
                         environment: None,
                         project_key: format!("proj_{i}"),
+                        worktree: None,
                     })
                     .collect(),
             ),
@@ -2571,6 +2574,7 @@ mod tests {
                 vec![OrcaProjectRef {
                     environment: None,
                     project_key: String::new(),
+                    worktree: None,
                 }],
             ),
             group_tab(
@@ -2579,6 +2583,7 @@ mod tests {
                 vec![OrcaProjectRef {
                     environment: Some("a\nb".into()),
                     project_key: "proj_a".into(),
+                    worktree: None,
                 }],
             ),
             {
@@ -2611,6 +2616,7 @@ mod tests {
         let proj_a = OrcaProjectRef {
             environment: None,
             project_key: "proj_a".into(),
+            worktree: None,
         };
         let mut table = Table::default();
         let (group, _) = table

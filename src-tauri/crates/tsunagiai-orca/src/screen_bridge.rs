@@ -61,6 +61,8 @@ const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
 /// How long a client waits for a `teammate_start` with a `branch` (#1958, #2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
+/// Longer than `document_place::TIMEOUT`, so that the app's own error comes first.
+const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(130);
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
@@ -108,6 +110,9 @@ pub enum Request {
         /// Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         add_dirs: Option<Vec<String>>,
+        /// The group to put the project in (A-59, #2441); left out: the group of the caller's project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
     },
     ProjectGroupStart {
         group: String,
@@ -143,6 +148,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delete_branch_if_merged_into: Option<String>,
     },
+    /// Places a file of a worktree in the Documents folder of this Mac (A-62): no screen is asked, Rust does it (`document_place::place_here`); the answer's one field `result` is the absolute path of the placed file.
+    DocumentPlace(crate::document_place::PlaceParams),
 }
 
 /// `error` is Japanese text for the owner or the tool's caller.
@@ -254,9 +261,13 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             model,
             effort,
             add_dirs,
+            group,
             ..
         } => {
             crate::teammate::check(project, prompt, name.as_deref())?;
+            if let Some(group) = group {
+                crate::project_groups::clean_name(group)?;
+            }
             let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
             crate::teammate::check_extras(&extras, environment.as_deref()).map(|_| ())
         }
@@ -297,6 +308,7 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::teammate::check_folder_name(name)?;
             crate::teammate::check_merged_into(delete_branch_if_merged_into.as_deref()).map(|_| ())
         }
+        Request::DocumentPlace(params) => crate::document_place::check_place(params),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview or terminal: it knows it from the connection a push came through (A-45, A-60).
@@ -445,9 +457,8 @@ pub async fn handle(
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
-        | Request::TeammateFolderRemove { .. } => {
-            ScreenAnswer::failed("この要求は画面に取り次げません")
-        }
+        | Request::TeammateFolderRemove { .. }
+        | Request::DocumentPlace(_) => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -552,6 +563,7 @@ fn call_limit(request: &Request) -> Duration {
     match request {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
+        Request::DocumentPlace { .. } => DOCUMENT_TIMEOUT,
         Request::TeammateStart {
             branch: Some(_), ..
         } => TEAMMATE_BRANCH_TIMEOUT,
@@ -821,6 +833,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     model,
                     effort,
                     add_dirs,
+                    group,
                 } = &request
                 {
                     let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
@@ -833,6 +846,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             environment.as_deref(),
                             &extras,
                             caller_terminal.as_deref(),
+                            group.as_deref(),
                         )
                         .await,
                     );
@@ -925,6 +939,14 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             delete_branch_if_merged_into.clone(),
                         )
                         .await,
+                    );
+                }
+                if let Request::DocumentPlace(params) = &request {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    return db_answer(
+                        crate::document_place::place_and_open(&app, None, params.clone()).await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1401,6 +1423,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         }
     }
 
@@ -1417,7 +1440,27 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         }
+    }
+
+    #[test]
+    fn a_teammate_start_carries_a_group_that_must_be_a_group_name_and_leaves_it_out_when_none() {
+        let with_group = |group: &str| {
+            serde_json::from_str::<Request>(&format!(
+                r#"{{"op":"teammate_start","project":"/w/a","prompt":"p","group":{}}}"#,
+                serde_json::to_string(group).unwrap()
+            ))
+            .unwrap()
+        };
+        assert!(check(&with_group("dev"), &LISTED).is_ok());
+        assert!(check(&with_group(" dev "), &LISTED).is_ok());
+        for bad in ["", "  ", "a\nb"] {
+            assert!(check(&with_group(bad), &LISTED).is_err(), "{bad:?}");
+        }
+        assert!(!serde_json::to_string(&teammate("/w/a", "p", None))
+            .unwrap()
+            .contains("group"));
     }
 
     #[test]
@@ -1458,6 +1501,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         };
         let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
         assert_eq!(parse(with_caller_json).unwrap(), with_caller);
@@ -1491,6 +1535,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         };
         let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"agent":"antigravity"}"#;
         assert_eq!(
@@ -1578,6 +1623,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         }));
         let fields = answer.into_result().unwrap();
         assert_eq!(fields["name"], "n");
@@ -1594,6 +1640,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         }));
         assert_eq!(there.into_result().unwrap()["environment"], "pc");
         let failed = teammate_answer(Err("起動先の worktree が見つかりません".to_owned()));
@@ -1771,6 +1818,68 @@ mod tests {
                 .into_result()
                 .unwrap_err(),
             "Orca が動いていません"
+        );
+    }
+
+    fn place(relative: &str, rules: &str) -> Request {
+        Request::DocumentPlace(crate::document_place::PlaceParams {
+            path: "/w/app".into(),
+            relative: relative.into(),
+            rules: rules.into(),
+            sub_rules: "ABC-1".into(),
+            open: false,
+            terminal: None,
+        })
+    }
+
+    #[test]
+    fn a_document_place_that_opens_a_window_names_the_terminal_in_the_line() {
+        let line = r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill","sub_rules":"ABC-1","open":true,"terminal":"term_a"}"#;
+        let request = serde_json::from_str::<Request>(line).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), line);
+        assert!(check(&request, &LISTED).is_ok());
+        let Request::DocumentPlace(mut params) = request else {
+            panic!("not a document place")
+        };
+        params.relative = "a.md".into();
+        assert!(check(&Request::DocumentPlace(params), &LISTED).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_document_place_is_one_json_object_checked_first_waits_longer_and_asks_no_screen() {
+        let line = r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill","sub_rules":"ABC-1"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(line).unwrap(),
+            place("a.html", "skill")
+        );
+        assert_eq!(
+            serde_json::to_string(&place("a.html", "skill")).unwrap(),
+            line
+        );
+        assert!(serde_json::from_str::<Request>(
+            r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill"}"#
+        )
+        .is_err());
+        assert!(check(&place("a.html", "skill"), &LISTED).is_ok());
+        for bad in [
+            place("../a.html", "skill"),
+            place("a.html", "../skill"),
+            place("a.html", ""),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+        assert_eq!(call_limit(&place("a.html", "skill")), DOCUMENT_TIMEOUT);
+        assert!(DOCUMENT_TIMEOUT > crate::document_place::TIMEOUT);
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, place("a.html", "skill")).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(
+            db_answer(Ok("/Users/a/Documents/tsunagiai/skill/ABC-1/a.html".into()))
+                .into_result()
+                .unwrap()[RESULT_FIELD],
+            "/Users/a/Documents/tsunagiai/skill/ABC-1/a.html"
         );
     }
 
@@ -2266,6 +2375,7 @@ mod tests {
             model: Some("claude-opus-4-6".into()),
             effort: Some("high".into()),
             add_dirs: Some(vec!["/d/one".into(), "/d/two".into()]),
+            group: None,
         };
         let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"branch":"feat/a","base":"origin/main","model":"claude-opus-4-6","effort":"high","add_dirs":["/d/one","/d/two"]}"#;
         assert_eq!(
@@ -2291,6 +2401,7 @@ mod tests {
                 model: Some("gemini-3.1-pro".into()),
                 effort: Some("high".into()),
                 add_dirs: None,
+                group: None,
             };
             assert_eq!(check(&other_model_effort, &RULES), Ok(()), "{agent}");
             let mut other_effort_only = other_model_effort;
