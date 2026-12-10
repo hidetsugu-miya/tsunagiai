@@ -7,9 +7,10 @@ import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
 import { getSlackWorkspaces, loadSlackWorkspaces } from "./slack-workspaces.js";
 import { toast } from "./toast.js";
-import { dueLabel, inboxOf, projectName, projectOf, todoState, viewProjectId } from "./todo-data.js";
+import { dueLabel, inboxOf, projectName, projectOf, searching, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { openDueEditor, openProjectPicker } from "./todo-detail.js";
 import { type DraftHooks, openDraft } from "./todo-draft.js";
+import { renderList } from "./todo-list.js";
 import { todoCall } from "./todo-write.js";
 import { loadTodo } from "./todo.js";
 import { setNotice, showFailure } from "./error-card.js";
@@ -89,6 +90,8 @@ export function closeAddForm() {
   $<HTMLInputElement>("todo-add-input").value = "";
   updateAddMode();
   placeAdd(true);
+  // The empty inbox draws its own centered button only while the form is closed, so the list is drawn again to bring it back.
+  if (todoState.todo && !searching() && !$("todo-list").hidden && todoState.view === "inbox" && viewTasks("inbox").length === 0) renderList();
 }
 
 // The list's redraw calls updateAddMode every 10 seconds.

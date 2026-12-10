@@ -1061,6 +1061,13 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await expect($("#todo-inbox-add-btn")).not.toExist();
     await $("#todo-add-cancel").click();
     await expect($("#todo-inbox-add-btn")).toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
+    await $("#todo-inbox-add-btn").click();
+    await expect($("#todo-add")).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-inbox-add-btn")).toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
   });
 
   it("keeps the projects and their counts when the list is drawn again", async () => {
