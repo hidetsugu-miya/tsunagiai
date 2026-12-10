@@ -3344,6 +3344,72 @@ describe("orca: project tabs (A-57)", () => {
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
   });
 
+  it("keeps saved openProjects when another project is selected before the saved selection or its environment has loaded (#2448)", async () => {
+    const studioOnly = { target: "Studio", environments: ["Studio"], local: beside(sample(), worktrees()) };
+    const saved = {
+      kind: "project",
+      environment: "Studio",
+      projectKey: "proj_studio-1",
+      openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, ...keysOf("example-app")],
+    };
+    await openOrca(orcaOverview([], [], studioOnly), { orca_selection_get: holds });
+    await waitForCalls("orca_selection_get");
+    await pickProject("example-api");
+    await settle();
+    expect(await callsOf("orca_selection_set")).toEqual([]);
+    await release("orca_selection_get", saved);
+    await waitForCalls("orca_selection_set");
+    expect(await lastSaved()).toEqual({
+      kind: "project",
+      environment: null,
+      projectKey: "proj_example-api",
+      openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, ...keysOf("example-app", "example-api")],
+    });
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+    await pickProject("example-lib");
+    await waitForCalls("orca_selection_set", 2);
+    expect(await lastSaved()).toEqual({
+      kind: "project",
+      environment: null,
+      projectKey: "proj_example-lib",
+      openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, ...keysOf("example-app", "example-api", "example-lib")],
+    });
+  });
+
+  it("restores and draws saved openProjects tabs even when saved.projectKey is not in the list at startup (#2448)", async () => {
+    const saved = { kind: "project", environment: null, projectKey: "proj_gone", openProjects: keysOf("example-app", "example-api") };
+    await openOrca(orcaOverview(sample(), worktrees()), { orca_selection_get: holds });
+    await waitForCalls("orca_selection_get");
+    await waitForCount("#orca-feed .orca-active", 3);
+    expect(await ptabNames()).toEqual([]);
+    await release("orca_selection_get", saved);
+    await waitForCount("#orca-ptabs .orca-ptab:not([data-feature])", 2);
+    expect(await ptabNames()).toEqual(["example-app", "example-api"]);
+  });
+
+  it("keeps non-selected openProjects when an environment temporarily returns ready with an empty project list (#2448)", async () => {
+    const studioOnly = { target: "Studio", environments: ["Studio"], local: beside(sample(), worktrees()) };
+    await openOrca(orcaOverview([], [], studioOnly), {
+      orca_selection_get: {
+        kind: "project",
+        environment: "Studio",
+        projectKey: "proj_studio-1",
+        openProjects: [{ environment: "Studio", projectKey: "proj_studio-1" }, { environment: "Studio", projectKey: "proj_studio-2" }, ...keysOf("example-app")],
+      },
+    });
+    await waitForCalls("orca_stream_open");
+    await sendStream(streamList([finished("studio-1"), finished("studio-2")], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "main")]));
+    await waitForCount("#orca-ptabs .orca-ptab:not([data-feature])", 3);
+    expect(await ptabNames()).toEqual(["studio-1", "studio-2", "example-app"]);
+    const saved = await mock("orca_selection_set");
+    await sendStream(streamList([], []));
+    await settle();
+    expect(await callsOf(saved)).toEqual([]);
+    await sendStream(streamList([finished("studio-1"), finished("studio-2")], [orcaWorktree("studio-1", "main"), orcaWorktree("studio-2", "main")]));
+    await waitForCount("#orca-ptabs .orca-ptab:not([data-feature])", 3);
+    expect(await ptabNames()).toEqual(["studio-1", "studio-2", "example-app"]);
+  });
+
   it("puts group tools at the right end of the upper row, session tabs in the second row, and pane tools directly under the tab bar (#1972)", async () => {
     await openOrca();
     await pickProject("example-app");
@@ -3530,6 +3596,20 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active-group", 3);
     expect(await textsOf("#orca-feed .orca-active-group-name")).toEqual(["example-api", "example-app", "example-lib"]);
     expect(await count("#orca-feed .orca-active-solo-head")).toBe(0);
+  });
+
+  it("does not call project_group_create before the initial project_groups load completes (#2448)", async () => {
+    const partial = [group("feature-dev", "blue", "example-app", "example-api")];
+    const completed = [...partial, group("example-lib", "purple", "example-lib")];
+    await openOrca(all(), { project_groups: holds, project_group_create: completed });
+    await waitForCalls("project_groups");
+    await waitForCount("#orca-feed .orca-active", 3);
+    await settle();
+    expect(await callsOf("project_group_create")).toEqual([]);
+    await release("project_groups", partial);
+    const calls = (await waitForCalls("project_group_create", 1)) as { name: string }[];
+    expect(calls.map((c) => c.name)).toEqual(["example-lib"]);
+    await waitForCount("#orca-feed .orca-active-group", 2);
   });
 
   it("makes the groups again for the sessions of a tab that was closed and its group dissolved (A-58, #2158)", async () => {

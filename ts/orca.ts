@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject, type ProjectRow } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, projectGroupsLoaded, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -116,6 +116,7 @@ const closedGroupTabs = new Set<string>();
 let savedSelection: Promise<OrcaSelection | null> | null = null;
 let selectionApplied = false;
 let railApplied = false;
+let openProjectsApplied = false;
 // A read does not reorder them (the project list of the read is newest first by activity, which moves with the work); one that starts to work is put first, one that stops leaves the group.
 let workingOrder: string[] = [];
 let workingTarget: string | null = null;
@@ -2519,15 +2520,30 @@ function persistRailOnly() {
   });
 }
 
+function applySavedRail(saved: OrcaSelection | null) {
+  if (railApplied) return;
+  railApplied = true;
+  if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
+    setRailLayout(saved.railTop, saved.railBottom);
+  }
+}
+
+function applySavedOpenProjects(saved: OrcaSelection | null): boolean {
+  if (openProjectsApplied) return false;
+  openProjectsApplied = true;
+  const savedOpen = saved?.openProjects ?? [];
+  if (savedOpen.length === 0) return false;
+  const extra = openProjects.filter((cur) => !savedOpen.some((s) => sameProject(s, cur.projectKey, cur.environment) && (s.worktree ?? null) === (cur.worktree ?? null)));
+  openProjects = [...savedOpen, ...extra];
+  return true;
+}
+
 function persistSelection() {
-  if (!railApplied) {
+  if (!railApplied || !openProjectsApplied) {
     void readSavedSelection().then((saved) => {
-      if (!railApplied) {
-        railApplied = true;
-        if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
-          setRailLayout(saved.railTop, saved.railBottom);
-        }
-      }
+      applySavedRail(saved);
+      const merged = applySavedOpenProjects(saved);
+      if (merged) draw();
       persistSelectionNow();
     });
     return;
@@ -2581,16 +2597,13 @@ function readSavedSelection(): Promise<OrcaSelection | null> {
 }
 
 async function maybeRestoreSelection() {
-  if (selectionApplied && railApplied) return;
+  if (selectionApplied && railApplied && openProjectsApplied) return;
   const saved = await readSavedSelection();
-  if (!railApplied) {
-    railApplied = true;
-    if (saved !== null && ((saved.railTop?.length ?? 0) > 0 || (saved.railBottom?.length ?? 0) > 0)) {
-      setRailLayout(saved.railTop, saved.railBottom);
-    }
-  }
+  applySavedRail(saved);
+  const mergedOpen = applySavedOpenProjects(saved);
   if (selectionApplied || projectKey !== null) {
     selectionApplied = true;
+    if (mergedOpen) draw();
     return;
   }
   if (saved === null) {
@@ -2599,22 +2612,20 @@ async function maybeRestoreSelection() {
   }
   if (saved.projectKey === null) {
     selectionApplied = true;
-    openProjects = saved.openProjects ?? [];
     draw();
     return;
   }
   const found = mix.projects.some((p) => p.key === saved.projectKey && placeOf(p) === saved.environment);
   if (found) {
     selectionApplied = true;
-    openProjects = saved.openProjects ?? [];
     setProject(saved.projectKey, false, openProjects.find((o) => sameProject(o, saved.projectKey!, saved.environment))?.worktree ?? null);
     draw();
     return;
   }
   if (view?.state === "missing" || (listRead(saved.environment) && mix.projects.length > 0)) {
     selectionApplied = true;
-    openProjects = saved.openProjects ?? [];
   }
+  if (mergedOpen) draw();
 }
 
 function setProject(key: string | null, persist = true, worktree: string | null = null) {
@@ -2730,7 +2741,12 @@ function forgetProjectTabs() {
   const selected = projectKey === null ? null : projectPlace(projectKey);
   const isSelected = (ref: OrcaProjectRef) => projectKey !== null && sameProject(ref, projectKey, selected);
   const inClosedGroup = (ref: OrcaProjectRef) => closedGroupTabs.has(tabIdOfRef(ref));
-  const kept = openProjects.filter((ref) => isSelected(ref) || (!inClosedGroup(ref) && (!listRead(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment))));
+  const hasProjectsIn = (env: string | null) => mix.projects.some((p) => placeOf(p) === env);
+  const kept = openProjects.filter(
+    (ref) =>
+      isSelected(ref) ||
+      (!inClosedGroup(ref) && (!listRead(ref.environment) || !hasProjectsIn(ref.environment) || mix.projects.some((p) => p.key === ref.projectKey && placeOf(p) === ref.environment))),
+  );
   if (kept.length === openProjects.length) return;
   openProjects = kept;
   persistSelection();
@@ -3226,6 +3242,7 @@ function freeGroupName(name: string) {
 
 // A project that shows on the screen is in a group at once, so that no list draws a project as "グループなし" (A-58). While the answer is awaited, and after a failure, the project is drawn as before.
 function ensureGroup(environment: string | null, key: string, worktree: string | null = null) {
+  if (!projectGroupsLoaded()) return;
   const id = groupKey(environment, key);
   if (groupOfProject(environment, key, worktree) !== null) {
     askedGroups.delete(id);
