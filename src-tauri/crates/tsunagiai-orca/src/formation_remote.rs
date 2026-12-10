@@ -1244,6 +1244,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
                 .map(Some);
             }
+            if let Some(parsed) = crate::document_place::PlaceParams::of_push(&request) {
+                return crate::document_place::place_here(Some(environment), parsed?)
+                    .await
+                    .map(|path| Some(serde_json::json!(path)));
+            }
             let (target, fields) = screen_of_push(&request, &environment)?;
             crate::screen_bridge::write_screen(&app, target, fields)
                 .await

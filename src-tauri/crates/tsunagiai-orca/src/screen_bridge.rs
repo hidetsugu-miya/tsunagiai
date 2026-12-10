@@ -61,6 +61,8 @@ const DB_QUERY_TIMEOUT: Duration = Duration::from_secs(190);
 const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
 /// How long a client waits for a `teammate_start` with a `branch` (#1958, #2031): the same, and the creation of the worktree before the launch (`orca worktree create`, `WRITE_TIMEOUT`, 60 seconds), with room to spare.
 const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
+/// Longer than `document_place::TIMEOUT`, so that the app's own error comes first.
+const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(130);
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
@@ -145,6 +147,13 @@ pub enum Request {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         delete_branch_if_merged_into: Option<String>,
+    },
+    /// Places a file of a worktree in the Documents folder of this Mac (A-62): no screen is asked, Rust does it (`document_place::place_here`); the answer's one field `result` is the absolute path of the placed file.
+    DocumentPlace {
+        path: String,
+        relative: String,
+        rules: String,
+        sub_rules: String,
     },
 }
 
@@ -304,6 +313,17 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::teammate::check_folder_name(name)?;
             crate::teammate::check_merged_into(delete_branch_if_merged_into.as_deref()).map(|_| ())
         }
+        Request::DocumentPlace {
+            path,
+            relative,
+            rules,
+            sub_rules,
+        } => crate::document_place::check_place(&crate::document_place::PlaceParams {
+            path: path.clone(),
+            relative: relative.clone(),
+            rules: rules.clone(),
+            sub_rules: sub_rules.clone(),
+        }),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview or terminal: it knows it from the connection a push came through (A-45, A-60).
@@ -452,9 +472,8 @@ pub async fn handle(
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
-        | Request::TeammateFolderRemove { .. } => {
-            ScreenAnswer::failed("この要求は画面に取り次げません")
-        }
+        | Request::TeammateFolderRemove { .. }
+        | Request::DocumentPlace { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -559,6 +578,7 @@ fn call_limit(request: &Request) -> Duration {
     match request {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
+        Request::DocumentPlace { .. } => DOCUMENT_TIMEOUT,
         Request::TeammateStart {
             branch: Some(_), ..
         } => TEAMMATE_BRANCH_TIMEOUT,
@@ -932,6 +952,26 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             dir,
                             name.clone(),
                             delete_branch_if_merged_into.clone(),
+                        )
+                        .await,
+                    );
+                }
+                if let Request::DocumentPlace {
+                    path,
+                    relative,
+                    rules,
+                    sub_rules,
+                } = &request
+                {
+                    return db_answer(
+                        crate::document_place::place_here(
+                            None,
+                            crate::document_place::PlaceParams {
+                                path: path.clone(),
+                                relative: relative.clone(),
+                                rules: rules.clone(),
+                                sub_rules: sub_rules.clone(),
+                            },
                         )
                         .await,
                     );
@@ -1805,6 +1845,53 @@ mod tests {
                 .into_result()
                 .unwrap_err(),
             "Orca が動いていません"
+        );
+    }
+
+    fn place(relative: &str, rules: &str) -> Request {
+        Request::DocumentPlace {
+            path: "/w/app".into(),
+            relative: relative.into(),
+            rules: rules.into(),
+            sub_rules: "ABC-1".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_document_place_is_one_json_object_checked_first_waits_longer_and_asks_no_screen() {
+        let line = r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill","sub_rules":"ABC-1"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(line).unwrap(),
+            place("a.html", "skill")
+        );
+        assert_eq!(
+            serde_json::to_string(&place("a.html", "skill")).unwrap(),
+            line
+        );
+        assert!(serde_json::from_str::<Request>(
+            r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill"}"#
+        )
+        .is_err());
+        assert!(check(&place("a.html", "skill"), &LISTED).is_ok());
+        for bad in [
+            place("../a.html", "skill"),
+            place("a.html", "../skill"),
+            place("a.html", ""),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+        assert_eq!(call_limit(&place("a.html", "skill")), DOCUMENT_TIMEOUT);
+        assert!(DOCUMENT_TIMEOUT > crate::document_place::TIMEOUT);
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, place("a.html", "skill")).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(
+            db_answer(Ok("/Users/a/Documents/tsunagiai/skill/ABC-1/a.html".into()))
+                .into_result()
+                .unwrap()[RESULT_FIELD],
+            "/Users/a/Documents/tsunagiai/skill/ABC-1/a.html"
         );
     }
 

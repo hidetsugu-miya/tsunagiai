@@ -15,6 +15,8 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>AI が作ったページを書類フォルダに置くために使います</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>ja</string>

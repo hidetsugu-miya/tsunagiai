@@ -17,7 +17,7 @@ use tsunagiai_mail::{
     gmail, mail, mail_push,
 };
 use tsunagiai_orca::{
-    ai_usage, formation,
+    ai_usage, document_place, formation,
     formation_server::{self, PushRequest},
     lsp::{self, LspServerSettings},
     lsp_plugin, mcp_auth, orca_preview,
@@ -552,6 +552,18 @@ struct TerminalOpenArgs {
 
 /// The terminal window is opened by the app, not by this server.
 const TERMINAL_ASKED: &str = "つなぎAIに端末を別ウィンドウで開くよう頼みました";
+
+#[derive(Deserialize, JsonSchema)]
+struct DocumentPlaceArgs {
+    /// The absolute path of the worktree that holds the file, as the checkout of the project is on this PC (for a Claude Code that was started in a worktree of Orca, the folder it works in).
+    worktree: String,
+    /// The path of the file from the worktree, with `/` between its parts (for example `docs/report.html`).
+    file: String,
+    /// The name of the skill that made the file. One folder name: no `/`, no control character, no leading `.`, at most 100 bytes. For a file made outside a skill, `session`.
+    rules: String,
+    /// The key of the ticket the file is for. One folder name, as `rules`. For a file made outside a skill (`rules` is `session`), the date as `YYYY-MM-DD`.
+    sub_rules: String,
+}
 
 #[derive(Deserialize, JsonSchema)]
 struct McpAuthArgs {
@@ -1420,6 +1432,48 @@ impl Tsunagiai {
     }
 
     #[tool(
+        description = "Place a file of a worktree in the Documents folder of the Mac that runs the app (つなぎAI), at `~/Documents/tsunagiai/{rules}/{sub_rules}/{the file's name}`, so that the owner finds it there. Give the absolute path of the worktree (the folder you are working in), the path of the file from it, `rules` (the name of the skill that made the file; `session` outside a skill) and `sub_rules` (the key of the ticket; the date `YYYY-MM-DD` outside a skill). `rules` and `sub_rules` are each one folder name: no `/`, no control character, no leading `.`, at most 100 bytes. A file of the same name there is replaced. The file is read through Orca, so there is no size limit of the editor, and the worktree must be one that Orca lists for the project; any other is refused by the app. The app writes the file, also when this Claude Code runs on another PC that the app is connected to, and the file is placed on the Mac of the app, not on this PC. Answers the absolute path of the placed file on that Mac. It fails, in Japanese, when a value breaks a rule above, or when the app is not running, is not connected to this PC, cannot read the file or cannot write to Documents; nothing is placed then.",
+        annotations(destructive_hint = true)
+    )]
+    async fn document_place(
+        &self,
+        Parameters(a): Parameters<DocumentPlaceArgs>,
+    ) -> Result<String, String> {
+        let params = document_place::PlaceParams {
+            path: a.worktree,
+            relative: a.file,
+            rules: a.rules,
+            sub_rules: a.sub_rules,
+        };
+        document_place::check_place(&params)?;
+        // Never the socket of this PC: a saved environment's PC has no app to answer on it.
+        if formation_server::is_remote_pc(&self.dir) {
+            return match formation_server::push_to_daemon_result(&self.dir, &params.to_push()?)
+                .await
+            {
+                Ok(Some(serde_json::Value::String(path))) => Ok(path),
+                Ok(_) => Err(document_place::place_failed(
+                    "つなぎAIが場所を返しませんでした",
+                )),
+                Err(reason) => Err(document_place::place_failed(&reason)),
+            };
+        }
+        let mut fields = screen_bridge::request_app(
+            &self.dir,
+            &ScreenRequest::DocumentPlace {
+                path: params.path,
+                relative: params.relative,
+                rules: params.rules,
+                sub_rules: params.sub_rules,
+            },
+        )
+        .await?;
+        fields
+            .remove(screen_bridge::RESULT_FIELD)
+            .ok_or_else(|| "つなぎAIの答えに場所がありませんでした".to_owned())
+    }
+
+    #[tool(
         description = "Open a new terminal in a pop-out window of the app (つなぎAI) for a worktree and run an allowed command in it, so the owner can complete an interactive remote login such as AWS login. Give the absolute path of the worktree (the folder you are working in) and the command. Only `aws login --profile {profile} --remote` (where `{profile}` consists of ASCII letters, digits, `_`, or `-`) is accepted; any other command or extra arguments are refused. The worktree must be one that Orca lists for the project; any other is refused by the app. The terminal window is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the window. It fails, in Japanese, when the path or command breaks a rule above, or when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
     )]
     async fn terminal_open(
@@ -2268,9 +2322,9 @@ mod tests {
         relogin_icloud, screen_read_answer, screen_text_answer, todo_answer,
         CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs, CalendarShowSlotsArgs,
         CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs, DbProfileSaveArgs, DbQueryArgs,
-        LspMode, LspServerArgs, LspServerSaveArgs, LspServerSettings, LspSshHostArgs, NewEvent,
-        PreviewOpenArgs, ScreenReadArgs, ScreenWriteArgs, TerminalOpenArgs, TodoAddTaskArgs,
-        Tsunagiai, LSP_SSH_HOST_TOOL, LSP_TOOLS,
+        DocumentPlaceArgs, LspMode, LspServerArgs, LspServerSaveArgs, LspServerSettings,
+        LspSshHostArgs, NewEvent, PreviewOpenArgs, ScreenReadArgs, ScreenWriteArgs,
+        TerminalOpenArgs, TodoAddTaskArgs, Tsunagiai, LSP_SSH_HOST_TOOL, LSP_TOOLS,
     };
 
     #[test]
@@ -2710,6 +2764,47 @@ mod tests {
             .list_all()
             .iter()
             .any(|t| t.name == "preview_open"));
+    }
+
+    #[test]
+    fn document_place_takes_a_worktree_a_file_and_two_names_and_is_only_in_default_mode() {
+        let tools = Tsunagiai::tool_router().list_all();
+        let place = tools.iter().find(|t| t.name == "document_place").unwrap();
+        let text = place.description.as_deref().unwrap();
+        for must in [
+            "~/Documents/tsunagiai/{rules}/{sub_rules}",
+            "absolute path of the worktree",
+            "another PC",
+            "replaced",
+            "in Japanese",
+        ] {
+            assert!(text.contains(must), "{must}");
+        }
+        let properties = place.input_schema.get("properties").unwrap();
+        for name in ["worktree", "file", "rules", "sub_rules"] {
+            assert!(properties.get(name).is_some(), "{name}: {properties}");
+        }
+        // A file is written and replaced, so it is not marked as one that only reads.
+        assert!(place
+            .annotations
+            .as_ref()
+            .is_none_or(|a| a.read_only_hint != Some(true)));
+        let args = |value: serde_json::Value| serde_json::from_value::<DocumentPlaceArgs>(value);
+        assert!(args(serde_json::json!({
+            "worktree": "/w", "file": "a.html", "rules": "skill", "sub_rules": "ABC-1"
+        }))
+        .is_ok());
+        for missing in ["worktree", "file", "rules", "sub_rules"] {
+            let mut value = serde_json::json!({
+                "worktree": "/w", "file": "a.html", "rules": "skill", "sub_rules": "ABC-1"
+            });
+            value.as_object_mut().unwrap().remove(missing);
+            assert!(args(value).is_err(), "{missing}");
+        }
+        assert!(tool_names().iter().any(|n| n == "document_place"));
+        for other in [calendar_router(), Tsunagiai::lsp_pushed_router()] {
+            assert!(!other.list_all().iter().any(|t| t.name == "document_place"));
+        }
     }
 
     #[test]
@@ -6430,6 +6525,170 @@ mod tests {
     }
 
     #[cfg(unix)]
+    mod document_place_routes {
+        use std::sync::{Arc, Mutex};
+
+        use rmcp::handler::server::wrapper::Parameters;
+        use tsunagiai_orca::screen_bridge::{self, Request as ScreenRequest, ScreenAnswer};
+
+        use super::super::{DocumentPlaceArgs, Tsunagiai};
+
+        fn server(name: &str) -> Tsunagiai {
+            let dir =
+                std::path::PathBuf::from("/tmp").join(format!("dp-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Tsunagiai {
+                auth: tsunagiai_core::auth::Auth::new(),
+                dir,
+                skills: tsunagiai_orca_fs::mcp_skills::SkillMode::Default,
+                router: Tsunagiai::tool_router(),
+            }
+        }
+
+        fn args(file: &str, rules: &str, sub_rules: &str) -> Parameters<DocumentPlaceArgs> {
+            Parameters(DocumentPlaceArgs {
+                worktree: "/w/app".into(),
+                file: file.into(),
+                rules: rules.into(),
+                sub_rules: sub_rules.into(),
+            })
+        }
+
+        #[tokio::test]
+        async fn a_value_that_breaks_a_rule_is_refused_before_anything_is_sent() {
+            let server = server("rules");
+            for (file, rules, sub_rules) in [
+                ("../a.html", "skill", "ABC-1"),
+                ("a.html", "../skill", "ABC-1"),
+                ("a.html", "skill", "a/b"),
+                ("a.html", "", "ABC-1"),
+                ("a.html", "skill", "."),
+            ] {
+                assert!(
+                    server
+                        .document_place(args(file, rules, sub_rules))
+                        .await
+                        .is_err(),
+                    "{file} {rules} {sub_rules}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn with_no_app_the_error_says_it_is_not_running() {
+            let error = server("none")
+                .document_place(args("a.html", "skill", "ABC-1"))
+                .await
+                .unwrap_err();
+            assert!(error.contains("つなぎAIが動いていません"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn on_the_apps_own_pc_the_request_goes_to_its_socket_and_the_path_comes_back() {
+            let server = server("app");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    ScreenAnswer {
+                        ok: true,
+                        fields: Some(
+                            [(
+                                screen_bridge::RESULT_FIELD.to_owned(),
+                                "/Users/a/Documents/tsunagiai/skill/ABC-1/a.html".to_owned(),
+                            )]
+                            .into(),
+                        ),
+                        error: None,
+                    }
+                }
+            }));
+            let answer = server
+                .document_place(args("docs/a.html", "skill", "ABC-1"))
+                .await
+                .unwrap();
+            assert_eq!(answer, "/Users/a/Documents/tsunagiai/skill/ABC-1/a.html");
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [ScreenRequest::DocumentPlace {
+                    path: "/w/app".into(),
+                    relative: "docs/a.html".into(),
+                    rules: "skill".into(),
+                    sub_rules: "ABC-1".into(),
+                }]
+            );
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_of_a_saved_environment_it_is_pushed_and_never_sent_to_the_socket() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let server = server("daemon");
+            let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            let daemon = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut text = Vec::new();
+                stream.read_to_end(&mut text).await.unwrap();
+                stream
+                    .write_all(br#"{"ok": true, "result": "/Users/a/Documents/tsunagiai/session/2026-12-10/a.html"}"#)
+                    .await
+                    .unwrap();
+                text
+            });
+            let answer = server
+                .document_place(args("docs/a.html", "session", "2026-12-10"))
+                .await
+                .unwrap();
+            assert_eq!(
+                answer,
+                "/Users/a/Documents/tsunagiai/session/2026-12-10/a.html"
+            );
+            let sent: serde_json::Value = serde_json::from_slice(&daemon.await.unwrap()).unwrap();
+            assert_eq!(
+                sent,
+                serde_json::json!({
+                    "method": "document.place",
+                    "params": {
+                        "path": "/w/app",
+                        "relative": "docs/a.html",
+                        "rules": "session",
+                        "sub_rules": "2026-12-10"
+                    }
+                })
+            );
+        }
+
+        #[tokio::test]
+        async fn a_refusal_of_the_daemons_app_is_the_error_and_nothing_falls_back() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let server = server("refused");
+            let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut text = Vec::new();
+                stream.read_to_end(&mut text).await.unwrap();
+                stream
+                    .write_all(r#"{"ok": false, "error": "ファイルを読めません"}"#.as_bytes())
+                    .await
+                    .unwrap();
+            });
+            let error = server
+                .document_place(args("a.html", "skill", "ABC-1"))
+                .await
+                .unwrap_err();
+            assert!(error.contains("ファイルを読めません"), "{error}");
+            assert!(error.contains("何も置いていません"), "{error}");
+            assert!(!error.contains("つなぎAIが動いていません"), "{error}");
+        }
+    }
+
     mod terminal_open_routes {
         use std::sync::{Arc, Mutex};
 

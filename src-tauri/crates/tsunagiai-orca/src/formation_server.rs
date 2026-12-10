@@ -112,6 +112,13 @@ const TODO_ACK_TIMEOUT: Duration = TODO_ACK;
 #[cfg(test)]
 const TODO_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const TODO_WAIT: Duration = Duration::from_secs(80);
+/// The app's own limit for one file (`document_place::TIMEOUT`) fits, with room to spare (A-62).
+const PLACE_ACK: Duration = Duration::from_secs(130);
+#[cfg(not(test))]
+const PLACE_ACK_TIMEOUT: Duration = PLACE_ACK;
+#[cfg(test)]
+const PLACE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const PLACE_WAIT: Duration = Duration::from_secs(135);
 const PUSH_QUEUE: usize = 8;
 /// A long push (`project_group.start`, up to 300 seconds) must not hold the ones behind it, so the daemon sends the next before the app has answered; the number kept in flight is bounded so a PC cannot start an unbounded number of jobs in the app (#1957).
 const PUSH_IN_FLIGHT: usize = 4;
@@ -755,6 +762,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: GROUP_START_ACK_TIMEOUT,
             whole: GROUP_START_WAIT,
+        }
+    } else if request.method == crate::document_place::PUSH_METHOD {
+        PushWaits {
+            ack: PLACE_ACK_TIMEOUT,
+            whole: PLACE_WAIT,
         }
     } else if request.method == crate::mail_push::INBOX_METHOD
         || request.method == crate::mail_push::THREAD_METHOD
@@ -2647,6 +2659,10 @@ mod tests {
         // Two requests of 30 seconds each (a read of both providers, or the read and the write of an add) fit in the app's time.
         assert!(TODO_ACK > Duration::from_secs(30) * 2);
         assert!(TODO_WAIT > TODO_ACK);
+        let place = waits(&request(crate::document_place::PUSH_METHOD));
+        assert!(place.ack > other.ack && place.whole > place.ack);
+        assert!(PLACE_ACK > crate::document_place::TIMEOUT);
+        assert!(PLACE_WAIT > PLACE_ACK);
     }
 
     #[tokio::test]
