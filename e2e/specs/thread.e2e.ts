@@ -1274,7 +1274,7 @@ describe("mail detail modal (M-14)", () => {
     await $("#nav-orca").click();
     await expect($("#mail-screen")).not.toBeDisplayed();
     await mock("thread", threadDetail("First unread", "Body 1", false));
-    await $("#left-mail-cards .left-item-open").click();
+    await $$("#left-mail-cards .left-item-open")[0].click();
     await expect($("#mail-screen")).toBeDisplayed();
     await expect($(".detail-modal-scrim")).toBeDisplayed();
     await threadLoaded();

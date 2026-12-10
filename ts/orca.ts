@@ -1361,8 +1361,22 @@ function allUnifiedTabs(): GroupTab[] {
   for (const id of unifiedTabOrder) {
     if (byId.has(id)) order.push(id);
   }
-  for (const id of byId.keys()) {
-    if (!order.includes(id)) order.push(id);
+  const devIds = devTabs.map((t) => t.id);
+  for (let i = 0; i < devIds.length; i++) {
+    const id = devIds[i];
+    if (order.includes(id)) continue;
+    let insertAt = order.length;
+    for (let j = i + 1; j < devIds.length; j++) {
+      const idx = order.indexOf(devIds[j]);
+      if (idx !== -1) {
+        insertAt = idx;
+        break;
+      }
+    }
+    order.splice(insertAt, 0, id);
+  }
+  for (const t of featTabs) {
+    if (!order.includes(t.id)) order.push(t.id);
   }
   unifiedTabOrder = order;
   return order.map((id) => byId.get(id)!);

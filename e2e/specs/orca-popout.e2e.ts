@@ -1537,15 +1537,27 @@ describe("orca: the window of a tab (A-46)", () => {
     });
 
     it("answers screen-bridge-ask for calendar targets, ignores non-owned targets, and reloads on screen-bridge-changed", async () => {
-      await openWindow(feat, fixtures());
+      const label = await openWindow(feat, fixtures());
       await waitForTextOf("#cal-body .cal-name", "Team sync");
       await $("#cal-bar-claude").click();
       await waitForCalls("claude_code_start");
-      expect(await askScreen("read", "calendar-slots")).toEqual({ ok: true, fields: {} });
-      await emitEvent("screen-bridge-ask", { id: 99999, op: "read", target: "mail-draft", fields: {} });
-      await settle();
-      expect(((await callsOf("screen_bridge_answer")) as { id: number }[]).some((c) => c.id === 99999)).toBe(false);
+      // `tab-*` windows have `core:event:allow-listen` only, so Tauri events are emitted from `main`.
+      await browser.switchToWindow("main");
+      await emitEvent("screen-bridge-ask", { id: 1001, op: "read", target: "calendar-slots", fields: {} });
+      await emitEvent("screen-bridge-ask", { id: 1002, op: "read", target: "mail-draft", fields: {} });
       await emitEvent("screen-bridge-changed", "calendar");
+      await browser.switchToWindow(label);
+      let answered: { id: number; answer: unknown } | undefined;
+      await browser.waitUntil(
+        async () => {
+          answered = ((await callsOf("screen_bridge_answer")) as { id: number; answer: unknown }[]).find((c) => c.id === 1001);
+          return answered !== undefined;
+        },
+        { timeoutMsg: "screen_bridge_answer was not called for id 1001" },
+      );
+      expect(answered!.answer).toEqual({ ok: true, fields: {} });
+      await settle();
+      expect(((await callsOf("screen_bridge_answer")) as { id: number }[]).some((c) => c.id === 1002)).toBe(false);
       await waitForCalls("calendar_week", 2);
     });
 

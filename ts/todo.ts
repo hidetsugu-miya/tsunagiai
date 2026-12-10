@@ -71,8 +71,8 @@ export function todoMode(mode: "token" | "list") {
   $("todo-list").hidden = mode !== "list";
   $("todo-search").hidden = mode === "token";
   if (mode !== "list") {
-    closeDetailModal("todo-detail-modal");
     stashDetail();
+    closeDetailModal("todo-detail-modal");
     unmountDraft();
     clearCommentNotices();
   }
@@ -99,8 +99,8 @@ export function clearTodoForSwitch() {
   $("left-todo-cards")?.replaceChildren();
   $("todo-projects")?.replaceChildren();
   $("todo-list").replaceChildren();
-  closeDetailModal("todo-detail-modal");
   stashDetail();
+  closeDetailModal("todo-detail-modal");
 }
 
 export function showTokenForm(provider?: TodoProvider) {
@@ -157,8 +157,8 @@ function listedTaskIds(): string[] {
 export function renderTodoModal() {
   const id = todoState.selected;
   if (tokenForm || id === null) {
-    closeDetailModal("todo-detail-modal");
     stashDetail();
+    closeDetailModal("todo-detail-modal");
     unmountDraft();
     clearCommentNotices();
     return;
@@ -186,8 +186,8 @@ export function renderTodoModal() {
   }
   const task = todoState.taskById.get(id);
   if (!task) {
-    closeDetailModal("todo-detail-modal");
     stashDetail();
+    closeDetailModal("todo-detail-modal");
     clearCommentNotices();
     return;
   }

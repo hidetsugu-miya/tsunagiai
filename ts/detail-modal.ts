@@ -45,7 +45,7 @@ interface ActiveModal {
 let active: ActiveModal | null = null;
 
 function hasOpenOverlay() {
-  return document.querySelector(".menu, .pop, .menu-scrim") !== null;
+  return document.querySelector(".menu:not([hidden]), .pop:not([hidden]), .menu-scrim:not([hidden])") !== null;
 }
 
 function requestClose() {
