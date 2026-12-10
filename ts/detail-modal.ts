@@ -208,8 +208,9 @@ export function setDetailModalCloseDisabled(disabled: boolean) {
   active.closeBtn.disabled = disabled;
 }
 
-export function closeDetailModal() {
+export function closeDetailModal(ownerClass?: string) {
   if (!active) return;
+  if (ownerClass && !active.scrim.classList.contains(ownerClass)) return;
   closeMenu();
   document.removeEventListener("keydown", active.onKeyCapture, true);
   document.removeEventListener("keydown", active.onKeyBubble);

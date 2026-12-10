@@ -81,9 +81,8 @@ function closeThreadModal(discard: boolean) {
   frameObserver.disconnect();
   resetImageBars();
   $("messages").replaceChildren();
-  const owningModal = $("mail-pane").closest(".detail-modal-scrim") !== null;
   stashMailPane();
-  if (owningModal) closeDetailModal();
+  closeDetailModal("mail-detail-modal");
   syncMailRowClasses();
 }
 
@@ -144,7 +143,7 @@ export function renderMailModal(resetScroll = false) {
       prev: prevKey ? () => openKey(prevKey) : null,
       next: nextKey ? () => openKey(nextKey) : null,
     },
-    more: [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutMailTab() }],
+    more: document.body.id === "popout" ? undefined : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutMailTab() }],
     resetScroll,
     onClose: () => closeThreadModal(false),
   });

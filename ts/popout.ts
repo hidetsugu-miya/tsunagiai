@@ -19,6 +19,7 @@ import { initMenu, openMenu } from "./menu.js";
 import { confirmCloseDatabase } from "./nav.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { GROUP_COLORS } from "./project-groups.js";
+import { initScreenBridge } from "./screen-bridge.js";
 import { closeThreadClaude } from "./slack-thread.js";
 import { initToast } from "./toast.js";
 import { initTooltip } from "./tooltip.js";
@@ -160,6 +161,8 @@ const terminalOpenHandlers = {
 
 const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "feature";
 
+const needsSessionPolling = () => current !== null && (current.content.kind === "claude" || current.content.kind === "terminal" || current.content.kind === "group");
+
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
   const pickedMap = activePickedWorktrees();
@@ -210,6 +213,7 @@ function editGroupTitle() {
 
 function draw(tab: PopoutTab) {
   current = tab;
+  syncSessionPolling(!document.hidden && needsSessionPolling());
   drawGroupDot(tab);
   $("popout-icon").replaceChildren(popoutTabIcon(tab));
   $("popout-name").textContent = tab.title;
@@ -284,6 +288,7 @@ async function init() {
   initTooltip();
   initMenu();
   initHint();
+  initScreenBridge();
   initFileDrops();
   initOrcaFileSplits($("popout-body"));
   initOrcaTerminal(
@@ -419,9 +424,8 @@ async function init() {
     else refreshFiles(true);
   };
   window.setInterval(reread, periodMs("orcaClock", 10_000));
-  syncSessionPolling(!document.hidden);
   document.addEventListener("visibilitychange", () => {
-    syncSessionPolling(!document.hidden);
+    syncSessionPolling(!document.hidden && needsSessionPolling());
     reread();
   });
   window.addEventListener("focus", () => refreshFiles());

@@ -71,7 +71,7 @@ export function todoMode(mode: "token" | "list") {
   $("todo-list").hidden = mode !== "list";
   $("todo-search").hidden = mode === "token";
   if (mode !== "list") {
-    closeDetailModal();
+    closeDetailModal("todo-detail-modal");
     stashDetail();
     unmountDraft();
     clearCommentNotices();
@@ -99,7 +99,7 @@ export function clearTodoForSwitch() {
   $("left-todo-cards")?.replaceChildren();
   $("todo-projects")?.replaceChildren();
   $("todo-list").replaceChildren();
-  closeDetailModal();
+  closeDetailModal("todo-detail-modal");
   stashDetail();
 }
 
@@ -157,7 +157,7 @@ function listedTaskIds(): string[] {
 export function renderTodoModal() {
   const id = todoState.selected;
   if (tokenForm || id === null) {
-    closeDetailModal();
+    closeDetailModal("todo-detail-modal");
     stashDetail();
     unmountDraft();
     clearCommentNotices();
@@ -168,7 +168,7 @@ export function renderTodoModal() {
     clearCommentNotices();
     const page = draftElement(id);
     if (!page) {
-      closeDetailModal();
+      closeDetailModal("todo-detail-modal");
       return;
     }
     openDetailModal({
@@ -186,14 +186,14 @@ export function renderTodoModal() {
   }
   const task = todoState.taskById.get(id);
   if (!task) {
-    closeDetailModal();
+    closeDetailModal("todo-detail-modal");
     stashDetail();
     clearCommentNotices();
     return;
   }
   unmountDraft();
   const detail = $("todo-detail");
-  const switched = detail.hidden || detail.dataset.task !== id;
+  const switched = Boolean(detail.hidden) || detail.dataset.task !== id;
   const p = projectOf(task.projectId);
   const ctx = tag("span", "detail-modal-project");
   if (p) {
@@ -215,7 +215,7 @@ export function renderTodoModal() {
       prev: prevId ? () => openTodoTab(prevId) : null,
       next: nextId ? () => openTodoTab(nextId) : null,
     },
-    more: [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }],
+    more: document.body.id === "popout" ? undefined : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }],
     resetScroll: switched,
     onClose: () => {
       closeTab(id);

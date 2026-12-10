@@ -8,7 +8,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutPage } from "../../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -202,9 +202,9 @@ describe("orca: the window of a tab (A-46)", () => {
       session_live_bindings: [{ environment: null, terminal: "term_c", paneKey: null, agent: "claude", nativeId: "sess-single-1", sessionId: "local:claude:sess-single-1" }],
     });
     await waitForText("a note\n");
-    await waitForCalls("session_list", 1);
-    await waitForCalls("session_live_bindings", 1);
     await expect($("#popout-sbar")).not.toBeDisplayed();
+    expect(await callsOf("session_list")).toEqual([]);
+    expect(await callsOf("session_live_bindings")).toEqual([]);
   });
 
   it("mirrors the terminal of this machine, and sends the keys typed to its handle", async () => {
@@ -1041,7 +1041,7 @@ describe("orca: the window of a tab (A-46)", () => {
   describe("a Todo feature tab (#2302)", () => {
     const feat = popoutTab("feat:todo", "", "Todo", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "todo" } });
 
-    it("draws the Todo screen with the left project sidebar and splitter, switches views by project, keeps a single #todo-detail, and shows the modal with its more menu (#2472)", async () => {
+    it("draws the Todo screen with the left project sidebar and splitter, switches views by project, keeps a single #todo-detail, and omits the popout more menu in the modal (#2472)", async () => {
       await openWindow(feat, { todoist_load: todoData(), todoist_comments: [] });
       await expect($("#popout-name")).toHaveText("Todo");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
@@ -1064,16 +1064,12 @@ describe("orca: the window of a tab (A-46)", () => {
       await waitForCount("#todo-list li.task", 2);
       expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report", "Plan trip"]);
 
-      // Clicking a task row opens the task detail modal with the same ••• menu as the main screen.
+      // Clicking a task row opens the task detail modal without the ••• popout menu (a popout window cannot spawn another popout).
       await $('#todo-list li.task[data-id="k1"]').click();
       await expect($(".detail-modal-scrim")).toBeDisplayed();
       await expect($(".detail-modal-context")).toHaveText("Work");
       await expect($("#todo-detail")).toBeDisplayed();
-      await expect($(".detail-modal-more")).toBeDisplayed();
-      await $(".detail-modal-more").click();
-      await expect($('.menu[role="menu"]')).toBeDisplayed();
-      expect(await menuItems()).toEqual(["別ウィンドウで開く"]);
-      await browser.keys("Escape");
+      expect(await count(".detail-modal-more")).toBe(0);
       const detailName = await browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
       expect(detailName).toBe("Write report");
     });
@@ -1404,6 +1400,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await waitForCount("#unread-threads li", 2);
       await rowOf("unread-threads", "First unread").click();
       await expect($(".detail-modal-scrim.mail-detail-modal")).toBeDisplayed();
+      expect(await count(".detail-modal-more")).toBe(0);
       await expect($(".detail-modal-context")).toHaveText(account);
       await threadLoaded();
       await expect($("#thread-subject")).toHaveText("First unread");
@@ -1537,6 +1534,19 @@ describe("orca: the window of a tab (A-46)", () => {
       const emptyDay = new Date().getDay() === 6 ? 5 : new Date().getDay() + 1;
       await browser.action("pointer").move({ origin: $(`#cal-allday > :nth-child(${emptyDay + 2})`), x: 0, y: 8 }).down().up().perform();
       await expect($(".cal-pop.cal-create")).toBeDisplayed();
+    });
+
+    it("answers screen-bridge-ask for calendar targets, ignores non-owned targets, and reloads on screen-bridge-changed", async () => {
+      await openWindow(feat, fixtures());
+      await waitForTextOf("#cal-body .cal-name", "Team sync");
+      await $("#cal-bar-claude").click();
+      await waitForCalls("claude_code_start");
+      expect(await askScreen("read", "calendar-slots")).toEqual({ ok: true, fields: {} });
+      await emitEvent("screen-bridge-ask", { id: 99999, op: "read", target: "mail-draft", fields: {} });
+      await settle();
+      expect(((await callsOf("screen_bridge_answer")) as { id: number }[]).some((c) => c.id === 99999)).toBe(false);
+      await emitEvent("screen-bridge-changed", "calendar");
+      await waitForCalls("calendar_week", 2);
     });
 
     it("asks the screen to put the tab back when the button at the right end is pressed", async () => {

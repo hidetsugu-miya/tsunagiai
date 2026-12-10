@@ -5,6 +5,7 @@
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { PopoutAction } from "./bindings/PopoutAction";
+import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import { invoke } from "./ipc.js";
@@ -76,6 +77,8 @@ export const popoutsAnswered = () => answered;
 export const isAway = (tab: string) => windows.has(tab);
 
 export const isGroupAway = (groupId: string) => windows.get(groupId)?.content.kind === "group";
+
+export const isFeatureAway = (feature: PopoutFeatureKind) => windows.get(`feat:${feature}`)?.content.kind === "feature";
 
 export const awayGroupIds = () => [...windows.values()].filter((w) => w.content.kind === "group").map((w) => w.tab);
 
