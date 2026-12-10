@@ -61,7 +61,9 @@ const foldedTeams = new Set<string>();
 
 const feed = () => $("slack-feed");
 
-const openSettings = () => setScreen("settings", "slack");
+const openSettings = () => {
+  if (document.getElementById("settings") !== null) setScreen("settings", "slack");
+};
 
 const everyFailed = () => timeline !== null && workspaces !== null && timeline.failed.length > 0 && timeline.failed.length >= workspaces.length;
 
@@ -70,7 +72,7 @@ const readFailed = () => loadError !== null || everyFailed();
 function drawNotice() {
   const notices = new Map<string, Notice>();
   if (!$("slack-screen").hidden) {
-    const settings = inSlackWindow() ? [] : [{ label: "設定を開く", run: openSettings }];
+    const settings = [{ label: "設定を開く", run: openSettings }];
     const retry = { label: "再読み込み", run: () => load() };
     if (loadError !== null) notices.set("slack-list:load", { text: `読み込めませんでした: ${loadError}`, actions: [retry, ...settings] });
     for (const f of timeline?.failed ?? []) notices.set(`slack-list:failed/${f.teamId}`, { text: `${f.team} を読み込めませんでした: ${f.error}`, actions: everyFailed() ? [retry, ...settings] : settings });
@@ -661,11 +663,9 @@ function emptyNode() {
   // With no workspace no timeline is ever read, so this must come before the wait for the timeline.
   if (workspaces.length === 0 && loadError === null) {
     const box = tag("div", "feed-empty", "Slack のワークスペースが接続されていません");
-    if (!inSlackWindow()) {
-      const open = tag("button", "text-btn", "設定を開く");
-      open.onclick = openSettings;
-      box.append(open);
-    }
+    const open = tag("button", "text-btn", "設定を開く");
+    open.onclick = openSettings;
+    box.append(open);
     return box;
   }
   if (timeline === null && loadError === null) return loadingRow();
@@ -964,8 +964,6 @@ export function initSlackList() {
     if (!$("slack-list").hidden) listScroll = feed().scrollTop;
   });
   new MutationObserver(drawNotice).observe($("slack-screen"), { attributes: true, attributeFilter: ["hidden"] });
-  if (!inSlackWindow()) {
-    $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
-    $("slack-hidden-open").onclick = openSettings;
-  }
+  $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
+  $("slack-hidden-open").onclick = openSettings;
 }
