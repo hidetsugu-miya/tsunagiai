@@ -21,6 +21,15 @@ A group (A-58) is projects of the development screen that work together. A teamm
 3. If there is one and you started it with teammate_start (you hold its terminal), send the work with teammate_send to that terminal. teammate_send reaches only a teammate that the app started: for any other session, ask the owner.
 4. If there is none, call teammate_start(project, prompt, name). It starts Claude Code in that project as a tab of the development screen, and answers the terminal to give teammate_send. For a project of a saved environment (its environment is not null in project_group_list), pass that environment too.
 
+## Put the teammate's project in a group
+
+teammate_start(project, prompt, name, group) puts the teammate's project in a project group of the development screen, and the answer's `group` says which one. `group` is optional.
+
+- With `group` (1 to 64 characters, no control character), the project goes into that group. The group is made when it is not there, and a project that is in another group moves into it. On the PC of a saved environment only a group that PC sees is allowed; a name that only a group of the others has is refused before anything is started.
+- Left out, when you run in a terminal of Orca (ORCA_TERMINAL_HANDLE is set), the project goes into the group of your own project. A project that is already in another group is moved there, and the group it leaves is dissolved when it is empty. When your own project is in no group, a group named after it is made with both projects in it. When the teammate's project is your own, nothing changes.
+- The tab that is selected stays as it is. If the groups cannot be changed (a full list, a file that cannot be read) the teammate is still started, and `group` in the answer is null.
+- To leave a project in the group it is already in, pass that group's name as `group`.
+
 ## Start a teammate on a branch
 
 teammate_start(project, prompt, name, branch, base, model, effort, add_dirs) puts the teammate in a worktree of its own, with a setting of its own. All five are optional, and work the same for a project of this Mac, for a project of a saved environment (pass environment) and on the PC of a saved environment (the app does it there, through its connection).
