@@ -108,7 +108,13 @@ The Claude tab of the AI settings has a fourth card, 「Orca のアカウント�
 - The accounts are read each time the Claude tab is shown, and by ↻.
   They are not read when the app starts.
 - The screen shows no text that explains the card.
-  Adding an account is another item of A-63 (#2525).
+- Each 「選択中」 and 「未登録」 row has a text button 「追加」 (#2525).
+  It opens a terminal in a pop-out window (A-46) in the first project of the Orca list of that row's machine, and sends `orca account add --agent claude` to it (A-60: `orca_terminal_create`, `orca_popout_open`, `orca_terminal_input`, in this order).
+  The login goes on by hand: the browser of that machine opens, or, when it cannot be opened, the owner opens the URL that the terminal shows and pastes the code.
+  When it is done, ↻ reads the machine again; the card does not read it by itself.
+  A 「確認中」 or 「未接続」 row has no button.
+  When the Orca list of the machine holds no project, a failure card says 「Orca の一覧にプロジェクトがありません」 and no terminal is made.
+  A saved environment's list is held only while it is the target of the development screen, so the button of another PC shows that card.
 
-E2E (`settings.e2e.ts`, "settings: Claude accounts of Orca (A-63)"): the tab reads each machine when it is opened, the state and the options of a row, the arguments of the select command, a failure, and ↻.
+E2E (`settings.e2e.ts`, "settings: Claude accounts of Orca (A-63)"): the tab reads each machine when it is opened, the state and the options of a row, the arguments of the select command, a failure, ↻, which rows have 「追加」, and that 「追加」 calls `orca_terminal_create`, `orca_popout_open` and `orca_terminal_input` (`orca account add --agent claude` with `\r`) in this order, and the card of an empty list.
 Unit tests (`cargo test`, `orca_account.rs`, `formation_server.rs`): reading the list, the check of the id and the arguments of `orca account select`, a PC that cannot be reached, and the refusal of requests that the daemon must not run.
