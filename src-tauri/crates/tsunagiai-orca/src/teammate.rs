@@ -872,7 +872,7 @@ impl Started {
         environment: Option<&str>,
         terminal: Option<&str>,
         caller: &str,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(String, String)> {
         if environment.is_some() {
             return None;
         }
@@ -881,10 +881,30 @@ impl Started {
         let record = book.get(terminal)?;
         let on = record.environment.clone()?;
         let led = record.leader.as_deref() == Some(caller) && record.leader_environment.is_none();
-        led.then(|| (terminal.to_owned(), Some(on)))
+        led.then(|| (terminal.to_owned(), on))
     }
 
-    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place that the caller did not start, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another. `route` serves the caller's own place only; `route_to_other_place` is the one way out of it.
+    /// The leader of a teammate that the app started in the saved environment `environment` (a call from that PC, #2455), when the leader is a session of this Mac: the record names the leader's place as this Mac, so its handle is one that this Mac's Orca issued, and the message goes from this Mac's Orca (`Via::ThisMac`). `terminal` is left out or names that leader. A teammate that another PC or this Mac started, a record whose leader is none or of that PC's own Orca, and any other `terminal` are not found here.
+    fn route_to_this_mac(
+        &self,
+        environment: Option<&str>,
+        terminal: Option<&str>,
+        caller: &str,
+    ) -> Option<String> {
+        let environment = environment?;
+        let book = self.book.lock().unwrap();
+        let record = book.get(caller)?;
+        if record.environment.as_deref() != Some(environment) || record.leader_environment.is_some()
+        {
+            return None;
+        }
+        let leader = record.leader.clone()?;
+        terminal
+            .is_none_or(|named| named == leader)
+            .then_some(leader)
+    }
+
+    /// Anything else (a tab of the owner's, a closed teammate, a teammate of another place that the caller did not start, a caller that has no leader, a caller that is a teammate of another place, a leader whose handle another place's Orca issued) is refused, so a handle of one Orca is never asked of another. `route` serves the caller's own place only; `route_to_other_place` (a call from this Mac) and `route_to_this_mac` (a call from a PC) are the two ways out of it.
     fn route(
         &self,
         environment: Option<&str>,
@@ -1229,6 +1249,40 @@ pub fn check_send(
     Ok((subject, body, kind))
 }
 
+/// Which Orca carries a message: the one of the caller's place, this Mac's Orca with `--on` for a teammate of a saved environment (#2454), or this Mac's Orca with no sender for the leader of a PC's teammate (#2455).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Via {
+    Place,
+    On(String),
+    ThisMac,
+}
+
+/// The sender of a `Via::ThisMac` message is a handle of the PC's Orca, which this Mac's Orca is not documented to take as `--from`, so the message names it at the head of the subject instead (the record keeps no session name, and the handle is what the leader holds as the `terminal` of the start).
+fn named_subject(caller: &str, subject: &str) -> String {
+    format!("[{caller}] {subject}")
+}
+
+fn deliver(
+    to: &str,
+    from: &str,
+    subject: &str,
+    body: &str,
+    kind: MessageType,
+    environment: Option<&str>,
+    via: &Via,
+) -> Result<(), String> {
+    let kind = kind.id();
+    match via {
+        Via::Place => {
+            orca::orchestration_send(to, Some(from), subject, body, kind, environment, None)
+        }
+        Via::On(server) => {
+            orca::orchestration_send(to, Some(from), subject, body, kind, None, Some(server))
+        }
+        Via::ThisMac => orca::orchestration_send(to, None, subject, body, kind, None, None),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send_checked(
     book: &Started,
@@ -1238,17 +1292,23 @@ fn send_checked(
     subject: &str,
     body: &str,
     kind: Option<&str>,
-    send: impl FnOnce(&str, &str, &str, &str, MessageType, Option<&str>) -> Result<(), String>,
+    send: impl FnOnce(&str, &str, &str, &str, MessageType, &Via) -> Result<(), String>,
 ) -> Result<String, String> {
     let (subject, body, kind) = check_send(terminal, caller, subject, body, kind)?;
-    let (to, on) = match book.route(environment, terminal, caller) {
-        Ok(to) => (to, None),
-        Err(refused) => match book.route_to_other_place(environment, terminal, caller) {
-            Some(found) => found,
-            None => return Err(refused),
-        },
+    let (to, via, subject) = match book.route(environment, terminal, caller) {
+        Ok(to) => (to, Via::Place, subject),
+        // The refusal of `route` is what the caller learns when no other way is found.
+        Err(refused) => {
+            if let Some((to, on)) = book.route_to_other_place(environment, terminal, caller) {
+                (to, Via::On(on), subject)
+            } else if let Some(leader) = book.route_to_this_mac(environment, terminal, caller) {
+                (leader, Via::ThisMac, named_subject(caller, &subject))
+            } else {
+                return Err(refused);
+            }
+        }
     };
-    send(&to, caller, &subject, &body, kind, on.as_deref())?;
+    send(&to, caller, &subject, &body, kind, &via)?;
     Ok(to)
 }
 
@@ -1268,9 +1328,7 @@ pub async fn send_here(
             &subject,
             &body,
             kind.as_deref(),
-            |to, from, subject, body, kind, on| {
-                orca::orchestration_send(to, from, subject, body, kind.id(), None, on)
-            },
+            |to, from, subject, body, kind, via| deliver(to, from, subject, body, kind, None, via),
         )
     })
     .await?
@@ -2156,9 +2214,7 @@ pub async fn answer_send_push(environment: String, push: SendPush) -> Result<Val
             &push.subject,
             &push.body,
             push.kind.as_deref(),
-            |to, from, subject, body, kind, _| {
-                orca::orchestration_send(to, from, subject, body, kind.id(), env, None)
-            },
+            |to, from, subject, body, kind, via| deliver(to, from, subject, body, kind, env, via),
         )?;
         Ok(json!({ TERMINAL_FIELD: to }))
     })
@@ -3431,7 +3487,7 @@ mod tests {
             assert!(result.is_err(), "{terminal:?} {caller:?}");
             assert!(sent.is_empty());
         }
-        let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType, _: Option<&str>| Ok(());
+        let ok = |_: &str, _: &str, _: &str, _: &str, _: MessageType, _: &Via| Ok(());
         let bad = send_checked(&book, None, Some("term_agy"), "term_me", "", "b", None, ok);
         assert!(bad.unwrap_err().contains("件名"));
         let failed = send_checked(
@@ -5550,9 +5606,14 @@ mod tests {
                 "s",
                 "b",
                 None,
-                |to, _, _, _, _, on| {
-                    sent.borrow_mut()
-                        .push((to.to_owned(), on.map(str::to_owned)));
+                |to, _, _, _, _, via| {
+                    sent.borrow_mut().push((
+                        to.to_owned(),
+                        match via {
+                            Via::On(server) => Some(server.clone()),
+                            _ => None,
+                        },
+                    ));
                     Ok(())
                 },
             )
@@ -5589,7 +5650,6 @@ mod tests {
             send("d", Some("term_mac"), "term_me", Some("pc-a")),
             Err(("d".to_owned(), NOT_STARTED_SEND_PC.to_owned()))
         );
-        drop(send);
         assert_eq!(
             *sent.borrow(),
             [
@@ -5609,6 +5669,96 @@ mod tests {
             |_, _, _, _, _, _| panic!("nothing is sent"),
         );
         assert_eq!(closed, Err(NOT_STARTED_SEND.to_owned()));
+    }
+
+    #[test]
+    fn a_teammate_of_a_saved_environment_reaches_its_leader_on_this_mac_from_this_macs_orca_and_no_other(
+    ) {
+        let book = Started::default();
+        book.record(
+            "term_pc",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_mac", None)),
+        );
+        book.record(
+            "term_pc_there",
+            Some("pc-a"),
+            Some(Leader::new("term_lead_pc", Some("pc-a"))),
+        );
+        book.record("term_pc_free", Some("pc-a"), None);
+        book.record(
+            "term_pcb",
+            Some("pc-b"),
+            Some(Leader::new("term_lead_mac", None)),
+        );
+        let send = |env: Option<&str>, terminal: Option<&str>, caller: &str| {
+            let sent = std::cell::RefCell::new(Vec::new());
+            let result = send_checked(
+                &book,
+                env,
+                terminal,
+                caller,
+                "s",
+                "b",
+                None,
+                |to, from, subject, _, _, via| {
+                    sent.borrow_mut().push((
+                        to.to_owned(),
+                        from.to_owned(),
+                        subject.to_owned(),
+                        via.clone(),
+                    ));
+                    Ok(())
+                },
+            );
+            (result, sent.into_inner())
+        };
+        // The leader is a session of this Mac: this Mac's Orca carries it, and the subject names the teammate.
+        let via_mac = vec![(
+            "term_lead_mac".to_owned(),
+            "term_pc".to_owned(),
+            "[term_pc] s".to_owned(),
+            Via::ThisMac,
+        )];
+        for terminal in [None, Some("term_lead_mac")] {
+            let (result, sent) = send(Some("pc-a"), terminal, "term_pc");
+            assert_eq!(result, Ok("term_lead_mac".to_owned()), "{terminal:?}");
+            assert_eq!(sent, via_mac);
+        }
+        // A leader of the PC's own Orca is carried by that PC's Orca, with the sender and the plain subject, as before.
+        let (result, sent) = send(Some("pc-a"), None, "term_pc_there");
+        assert_eq!(result, Ok("term_lead_pc".to_owned()));
+        assert_eq!(
+            sent,
+            [(
+                "term_lead_pc".to_owned(),
+                "term_pc_there".to_owned(),
+                "s".to_owned(),
+                Via::Place
+            )]
+        );
+        // Anything else is refused with the refusal of the place, and nothing is sent.
+        for (env, terminal, caller, refused) in [
+            (
+                Some("pc-a"),
+                Some("term_other"),
+                "term_pc",
+                NOT_STARTED_SEND_PC,
+            ),
+            (Some("pc-a"), None, "term_pc_free", NO_LEADER),
+            (Some("pc-b"), None, "term_pc", NO_LEADER),
+            (Some("pc-a"), None, "term_pcb", NO_LEADER),
+            (Some("pc-a"), None, "term_unknown", NO_LEADER),
+            (None, None, "term_pc", NO_LEADER),
+        ] {
+            let (result, sent) = send(env, terminal, caller);
+            assert_eq!(
+                result,
+                Err(refused.to_owned()),
+                "{env:?} {terminal:?} {caller}"
+            );
+            assert!(sent.is_empty());
+        }
     }
 
     #[test]
@@ -5667,7 +5817,7 @@ mod tests {
             Some(Leader::new("term_lead_pc", Some("pc-a"))),
         );
         let sent = std::cell::RefCell::new(Vec::new());
-        let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType, _: Option<&str>| {
+        let send = |to: &str, from: &str, _: &str, _: &str, _: MessageType, _: &Via| {
             sent.borrow_mut().push((to.to_owned(), from.to_owned()));
             Ok(())
         };

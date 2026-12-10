@@ -1427,16 +1427,20 @@ fn agent_launch_args_with(
 const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
 
 /// `worker_done` adds `--outcome succeeded`, which Orca asks of it. The body is read from standard input (`--body-file -`), so it is in no argument and no shell reads it. The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option. The handles belong to the Orca that issued them (#2051).
+/// `from` is left out when the sender's handle belongs to another Orca server than the one that carries the message: this Mac's Orca is not documented to take such a handle (`orca orchestration send --help` says only that `--from` defaults to the current terminal), so the sender is named in the subject instead (#2455).
 /// `environment` runs the whole command in that server's Orca, for a caller of that server. `on` is the other way: the caller is on this Mac, and `--on` mails a terminal of a paired server from this Mac's Orca (#2454). Orca says not to give both (`orca orchestration send --help`: "do not use --environment" with `--on`), and the callers never do.
 fn orchestration_send_args(
     to: &str,
-    from: &str,
+    from: Option<&str>,
     subject: &str,
     kind: &str,
     environment: Option<&str>,
     on: Option<&str>,
 ) -> Vec<String> {
-    let mut args = args_of(&["orchestration", "send", "--to", to, "--from", from]);
+    let mut args = args_of(&["orchestration", "send", "--to", to]);
+    if let Some(from) = from {
+        args.extend(["--from".into(), from.into()]);
+    }
     args.extend(["--type".into(), kind.into()]);
     if kind == "worker_done" {
         args.extend(["--outcome".into(), "succeeded".into()]);
@@ -2374,7 +2378,7 @@ pub fn launch_agent_teammate(
 /// Run once: a second run after a lost reply would send it twice. The handles were checked by the caller (`teammate`), and are checked again. Call it in a thread of `blocking`.
 pub fn orchestration_send(
     to: &str,
-    from: &str,
+    from: Option<&str>,
     subject: &str,
     body: &str,
     kind: &str,
@@ -2382,7 +2386,9 @@ pub fn orchestration_send(
     on: Option<&str>,
 ) -> Result<(), String> {
     check_handle(to)?;
-    check_handle(from)?;
+    if let Some(from) = from {
+        check_handle(from)?;
+    }
     if !MESSAGE_TYPES.contains(&kind) {
         return Err(
             "メッセージの type は question、worker_done、status のどれかにしてください".into(),
@@ -7363,7 +7369,14 @@ mod tests {
     #[test]
     fn a_message_is_sent_with_its_subject_as_one_word_and_its_body_from_stdin() {
         assert_eq!(
-            orchestration_send_args("term_to", "term_from", "hello", "question", None, None),
+            orchestration_send_args(
+                "term_to",
+                Some("term_from"),
+                "hello",
+                "question",
+                None,
+                None
+            ),
             [
                 "orchestration",
                 "send",
@@ -7381,7 +7394,7 @@ mod tests {
         );
         let args = orchestration_send_args(
             "term_to",
-            "term_from",
+            Some("term_from"),
             "--json; $(x) 'y'",
             "question",
             None,
@@ -7389,13 +7402,15 @@ mod tests {
         );
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
-        let done = orchestration_send_args("term_to", "term_from", "s", "worker_done", None, None);
+        let done =
+            orchestration_send_args("term_to", Some("term_from"), "s", "worker_done", None, None);
         assert_eq!(
             done[6..10],
             ["--type", "worker_done", "--outcome", "succeeded"]
         );
         assert_eq!(done.len(), 14);
-        let status = orchestration_send_args("term_to", "term_from", "s", "status", None, None);
+        let status =
+            orchestration_send_args("term_to", Some("term_from"), "s", "status", None, None);
         assert_eq!(status[6..8], ["--type", "status"]);
         assert!(!status.iter().any(|a| a == "--outcome"));
         assert_eq!(
@@ -7405,19 +7420,43 @@ mod tests {
     }
 
     #[test]
+    fn a_message_with_no_sender_has_no_from_and_a_wrong_sender_is_refused() {
+        let args = orchestration_send_args("term_to", None, "s", "question", None, None);
+        assert!(!args.iter().any(|a| a == "--from"));
+        assert_eq!(args[..4], ["orchestration", "send", "--to", "term_to"]);
+        assert!(
+            orchestration_send("term_to", Some("x y"), "s", "b", "question", None, None).is_err()
+        );
+        assert!(orchestration_send("--json", None, "s", "b", "question", None, None).is_err());
+    }
+
+    #[test]
     fn a_message_to_a_terminal_of_a_paired_server_is_mailed_with_on_from_this_macs_orca() {
-        let sent =
-            orchestration_send_args("term_to", "term_from", "s", "question", None, Some("pc"));
+        let sent = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "question",
+            None,
+            Some("pc"),
+        );
         assert_eq!(sent[sent.len() - 2..], ["--json", "--on=pc"]);
         assert!(!sent.iter().any(|a| a.starts_with("--environment")));
-        let done =
-            orchestration_send_args("term_to", "term_from", "s", "worker_done", None, Some("pc"));
+        let done = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "worker_done",
+            None,
+            Some("pc"),
+        );
         assert_eq!(done.last().unwrap(), "--on=pc");
-        let here = orchestration_send_args("term_to", "term_from", "s", "question", None, None);
+        let here =
+            orchestration_send_args("term_to", Some("term_from"), "s", "question", None, None);
         assert!(!here.iter().any(|a| a.starts_with("--on")));
         assert!(orchestration_send(
             "--json",
-            "term_from",
+            Some("term_from"),
             "s",
             "b",
             "question",
@@ -7429,12 +7468,24 @@ mod tests {
 
     #[test]
     fn the_talk_and_the_check_of_a_saved_environment_run_in_its_orca() {
-        let sent =
-            orchestration_send_args("term_to", "term_from", "s", "question", Some("pc"), None);
+        let sent = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "question",
+            Some("pc"),
+            None,
+        );
         assert_eq!(sent[sent.len() - 2..], ["--json", "--environment=pc"]);
         assert_eq!(sent[8], "--subject=s");
-        let done =
-            orchestration_send_args("term_to", "term_from", "s", "worker_done", Some("pc"), None);
+        let done = orchestration_send_args(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "worker_done",
+            Some("pc"),
+            None,
+        );
         assert_eq!(done.last().unwrap(), "--environment=pc");
         assert_eq!(
             orchestration_check_args("term_me", Some("pc")),
@@ -7491,13 +7542,22 @@ mod tests {
 
     #[test]
     fn a_message_with_a_wrong_handle_is_refused_before_it_asks_orca() {
-        assert!(
-            orchestration_send("--json", "term_from", "s", "b", "question", None, None).is_err()
-        );
-        assert!(orchestration_send("term_to", "x y", "s", "b", "question", None, None).is_err());
         assert!(orchestration_send(
             "--json",
-            "term_from",
+            Some("term_from"),
+            "s",
+            "b",
+            "question",
+            None,
+            None
+        )
+        .is_err());
+        assert!(
+            orchestration_send("term_to", Some("x y"), "s", "b", "question", None, None).is_err()
+        );
+        assert!(orchestration_send(
+            "--json",
+            Some("term_from"),
             "s",
             "b",
             "question",
@@ -7507,7 +7567,8 @@ mod tests {
         .is_err());
         for kind in ["handoff", "question --x", ""] {
             assert!(
-                orchestration_send("term_to", "term_from", "s", "b", kind, None, None).is_err()
+                orchestration_send("term_to", Some("term_from"), "s", "b", kind, None, None)
+                    .is_err()
             );
         }
         assert!(orchestration_check("not-a-handle", None).is_err());
