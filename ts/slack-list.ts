@@ -10,6 +10,7 @@ import { $, tag } from "./dom.js";
 import { formatDate, formatDay } from "./format.js";
 import { BOOKMARK_SVG, CHECK_ALL_SVG, CHECK_SVG, CHEVRON_SVG, DOT_SVG, MINUS_CIRCLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { leftCard, leftCardAction } from "./left-card.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { setScreen } from "./nav.js";
 import { closeSlackChannel, openSlackChannel, redrawSlackChannel, revealSlackChannel, selectedChannel } from "./slack-channel.js";
@@ -127,43 +128,22 @@ function drawLeftSlackCards() {
   }
   host.replaceChildren(
     ...unread.map((m) => {
-      const card = tag("div", "left-item-card");
-      const open = tag("button", "left-item-open");
-      open.type = "button";
-      const head = tag("span", "left-item-head");
-      const title = tag("span", "left-item-title", m.channelName || m.name);
-      const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
-      head.append(title, date);
-      const sub = tag("span", "left-item-sub", `${m.name}: ${m.text}`);
-      open.append(head, sub);
-      open.onclick = () =>
-        setScreen("slack", undefined, () => {
-          readRow(m);
-          openSlackThread(m);
-        });
-      const actions = tag("div", "left-item-actions");
+      const actions: HTMLButtonElement[] = [];
       if ((m.unread && canWrite(m.teamId, m.channel)) || (m.unreadReplies?.count ?? 0) > 0) {
-        const readBtn = tag("button", "left-item-act left-slack-read");
-        readBtn.type = "button";
-        readBtn.setAttribute("aria-label", "既読にする");
-        readBtn.innerHTML = CHECK_SVG;
-        readBtn.onclick = (e) => {
-          e.stopPropagation();
-          void readLeftSlackCard(m);
-        };
-        actions.append(readBtn);
+        actions.push(leftCardAction("left-slack-read", "既読にする", CHECK_SVG, () => void readLeftSlackCard(m)));
       }
-      const watchBtn = tag("button", "left-item-act left-slack-watch");
-      watchBtn.type = "button";
-      watchBtn.setAttribute("aria-label", "ウォッチする");
-      watchBtn.innerHTML = BOOKMARK_SVG;
-      watchBtn.onclick = (e) => {
-        e.stopPropagation();
-        void watchThread(m);
-      };
-      actions.append(watchBtn);
-      card.append(open, actions);
-      return card;
+      actions.push(leftCardAction("left-slack-watch", "ウォッチする", BOOKMARK_SVG, () => void watchThread(m)));
+      return leftCard({
+        title: m.channelName || m.name,
+        date: formatDate(slackMs(m.ts)),
+        sub: `${m.name}: ${m.text}`,
+        open: () =>
+          setScreen("slack", undefined, () => {
+            readRow(m);
+            openSlackThread(m);
+          }),
+        actions,
+      }).card;
     }),
   );
 }
