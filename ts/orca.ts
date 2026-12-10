@@ -3210,16 +3210,21 @@ function ensureGroups(sessions: Active[]) {
 async function openPickedProjects(picked: PickedProject[], groupName: string, anchor: Element, popout: boolean) {
   if (picked.length === 0) return;
   if (guardDbForProject(picked[0].key, () => void openPickedProjects(picked, groupName, anchor, popout))) return;
-  if (picked.length === 1) {
+  const makes = picked.some((p) => p.fresh !== null);
+  if (picked.length === 1 && !makes) {
     recordRecentProject(picked[0].environment, picked[0].key);
     selectProject(picked[0].key, picked[0].worktree);
     await launchPicked(picked, anchor);
     if (popout) await popOutPicked(picked[0]);
     return;
   }
+  // The worktrees come first, and any failure opens nothing (a worktree already made stays).
+  const made = await makeWorktrees(picked);
+  if (made === null) return;
+  const placed = picked.map((p, i) => ({ ...p, worktree: made[i] ?? p.worktree }));
   const members: GroupProject[] = [];
-  for (const p of picked) {
-    const path = projectPathOf(p.environment, p.key);
+  for (const [i, p] of placed.entries()) {
+    const path = made[i] ?? projectPathOf(p.environment, p.key);
     if (path === null) {
       showFailure("orca", "プロジェクトのパスが見つかりません");
       return;
@@ -3232,15 +3237,60 @@ async function openPickedProjects(picked: PickedProject[], groupName: string, an
     showFailure("orca", e);
     return;
   }
-  for (const p of picked) recordRecentProject(p.environment, p.key);
-  openProjects = [...openProjects, ...picked.filter((p) => !openProjects.some((o) => sameProject(o, p.key, p.environment))).map((p) => ({ environment: p.environment, projectKey: p.key }))];
-  selectProject(picked[0].key, picked[0].worktree);
-  await launchPicked(picked, anchor);
-  if (popout) await popOutPicked(picked[0]);
+  for (const p of placed) recordRecentProject(p.environment, p.key);
+  const refs = placed.map((p, i): OrcaProjectRef => {
+    const scoped = made[i] === null ? null : scopeWorktree(p.environment, p.key, made[i]);
+    return scoped === null ? { environment: p.environment, projectKey: p.key } : { environment: p.environment, projectKey: p.key, worktree: scoped };
+  });
+  openProjects = [...openProjects, ...refs.filter((r) => !openProjects.some((o) => sameProject(o, r.projectKey, r.environment) && tabIdOfRef(o) === tabIdOfRef(r)))];
+  selectProject(placed[0].key, placed[0].worktree);
+  await launchPicked(placed, anchor);
+  if (popout) await popOutPicked(placed[0], groupTabIdOf(groupName, placed[0].environment, placed[0].key));
 }
 
-async function popOutPicked(first: PickedProject) {
-  const tab = groupTabs().find((t) => t.projects.some((p) => sameProject({ environment: p.environment, projectKey: p.key }, first.key, first.environment)));
+// The worktree of a row that asks for one is made with the project's main worktree as the repository, and the list is read again until it holds the new one, because the lists name the worktrees that a launch and a group start from. `null` is a failure, shown as a card; an entry is null for a row that makes none.
+async function makeWorktrees(picked: PickedProject[]): Promise<(string | null)[] | null> {
+  const made: (string | null)[] = [];
+  for (const p of picked) {
+    if (p.fresh === null) {
+      made.push(null);
+      continue;
+    }
+    const project = projectPathOf(p.environment, p.key);
+    if (project === null) {
+      showFailure("orca", "プロジェクトのパスが見つかりません");
+      return null;
+    }
+    let path: string;
+    try {
+      path = await invoke("orca_worktree_create", { project, branch: p.fresh.branch, base: p.fresh.base, environment: p.environment });
+    } catch (e) {
+      showFailure("orca", e);
+      return null;
+    }
+    made.push(path);
+    if (!(await listsWorktree(p.environment, p.key, path))) {
+      showFailure("orca", `${p.name} の新しいワークツリーが一覧に見つかりません`);
+      return null;
+    }
+  }
+  return made;
+}
+
+// What `reread` asks for, awaited. A streamed saved environment says its change by itself, so it is only waited for.
+async function listsWorktree(environment: string | null, key: string, path: string): Promise<boolean> {
+  const listed = () => mix.worktrees.some((w) => w.path === path && w.projectKey === key && placeOf(w) === environment);
+  for (let n = 0; n < 10 && !listed(); n++) {
+    if (n > 0) await sleep(300);
+    if (!streaming()) await load("full", true);
+    else if (environment === null) await loadHere(true);
+  }
+  return listed();
+}
+
+async function popOutPicked(first: PickedProject, tabId: string | null = null) {
+  const tabs = groupTabs();
+  const tab = tabs.find((t) => t.id === tabId) ?? tabs.find((t) => t.projects.some((p) => sameProject({ environment: p.environment, projectKey: p.key }, first.key, first.environment)));
   if (tab !== undefined) await popOutGroupTab(tab);
 }
 
@@ -3284,28 +3334,30 @@ async function launchPicked(picked: PickedProject[], anchor: Element) {
   }
 }
 
-function focusAwayGroup(key: string): boolean {
+// A worktree that is in a tab of its own is that tab's, so the window that holds the project's main worktree is not its window.
+function focusAwayGroup(key: string, worktree: string | null = null): boolean {
   const place = projectPlace(key);
-  const grp = groupOfProject(place, key);
+  const scoped = scopeWorktree(place, key, worktree);
+  const grp = groupOfProject(place, key, scoped);
   const id = groupTabIdOf(grp?.name ?? null, place, key);
   if (focusPopout(id)) return true;
-  const byProj = awayGroupForProject(place, key);
+  const byProj = scoped === null ? awayGroupForProject(place, key) : null;
   return byProj !== null && focusPopout(byProj);
 }
 
-function guardDbForProject(key: string, run: () => void): boolean {
+function guardDbForProject(key: string, run: () => void, worktree: string | null = null): boolean {
   const dbPane = dbPaneOf();
   if (dbPane === null) return false;
   const place = projectPlace(key);
-  const gtId = groupTabIdOf(groupOfProject(place, key)?.name ?? null, place, key);
+  const gtId = groupTabIdOf(groupOfProject(place, key, scopeWorktree(place, key, worktree))?.name ?? null, place, key);
   const targetPane: GroupPaneId = rightTabIds.includes(gtId) ? "p2" : "p1";
   if (targetPane !== dbPane) return false;
   return confirmCloseDatabase($("nav-orca"), run);
 }
 
 function selectProject(key: string, worktree: string | null = null) {
-  if (focusAwayGroup(key)) return;
-  if (guardDbForProject(key, () => selectProject(key, worktree))) return;
+  if (focusAwayGroup(key, worktree)) return;
+  if (guardDbForProject(key, () => selectProject(key, worktree), worktree)) return;
   const apply = () => {
     selectionSeq++;
     started = null;
@@ -3320,8 +3372,8 @@ function selectProject(key: string, worktree: string | null = null) {
 }
 
 function selectSession(key: string, id: string, worktree: string | null = null) {
-  if (focusAwayGroup(key)) return;
-  if (guardDbForProject(key, () => selectSession(key, id, worktree))) return;
+  if (focusAwayGroup(key, worktree)) return;
+  if (guardDbForProject(key, () => selectSession(key, id, worktree), worktree)) return;
   const apply = () => {
     selectionSeq++;
     started = null;

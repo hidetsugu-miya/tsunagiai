@@ -73,9 +73,17 @@ export function projectButton(project: ProjectRow, re: RegExp | null) {
   return row;
 }
 
+// `base` null is Orca's default branch.
+export interface FreshWorktree {
+  branch: string;
+  base: string | null;
+}
+
+// `fresh` is set when the row asks for a worktree to be made, and then `worktree` is null: the worktree does not exist yet.
 export interface PickedProject extends ProjectRow {
   kinds: string[];
   worktree: string | null;
+  fresh: FreshWorktree | null;
 }
 
 export interface PickerAgent {
@@ -156,6 +164,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   allBar.append(tag("span", "picker-all-label", "すべて"), allKinds);
   const picks = new Map<string, Set<string>>();
   const trees = new Map<string, string>();
+  const fresh = new Map<string, { branch: string; base: string }>();
   const agentsAt = new Map<string, PickerAgent[]>();
   const asked = new Set<string>();
   const group = tag("span", "picker-group");
@@ -224,7 +233,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     return list.find((w) => w.path === chose)?.path ?? list[0]?.path ?? null;
   };
   const on = (p: ProjectRow, kind: string) => picks.get(idOf(p))?.has(kind) === true;
-  const offering = (kind: string) => chosen.filter((p) => treeOf(p) !== null && kindsOf(p).some((k) => k.id === kind));
+  const offering = (kind: string) => chosen.filter((p) => (fresh.has(idOf(p)) || treeOf(p) !== null) && kindsOf(p).some((k) => k.id === kind));
   // The pressed state of every toggle, set in place so that a press keeps the focus.
   const syncKinds = () => {
     for (const row of chosenList.querySelectorAll<HTMLElement>(".picker-chosen-row")) {
@@ -255,6 +264,56 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     }
     syncKinds();
   };
+  // A row that makes a worktree needs its branch, and is not opened without it.
+  const syncOpen = () => {
+    const named = (p: ProjectRow) => {
+      const made = fresh.get(idOf(p));
+      return made === undefined || made.branch.trim() !== "";
+    };
+    const ready = chosen.length > 0 && chosen.every(named);
+    open.disabled = !ready;
+    popout.disabled = !ready;
+  };
+  const rowOfChosen = (p: ProjectRow) => [...chosenList.querySelectorAll<HTMLElement>(".picker-chosen-row")].find((r) => r.dataset.key === p.key && r.dataset.place === placeOf(p));
+  const setFresh = (p: ProjectRow, makes: boolean) => {
+    if (makes === fresh.has(idOf(p))) return;
+    if (makes) fresh.set(idOf(p), { branch: "", base: "" });
+    else fresh.delete(idOf(p));
+    drawChosen();
+    if (makes) rowOfChosen(p)?.querySelector<HTMLInputElement>('.picker-field[data-field="branch"]')?.focus();
+  };
+  const modeSwitch = (project: ProjectRow) => {
+    const bar = tag("div", "picker-kinds picker-mode");
+    for (const [mode, label] of [["existing", "既存の worktree"], ["new", "新しい worktree"]] as const) {
+      const b = tag("button", "picker-mode-btn", label);
+      b.type = "button";
+      b.dataset.mode = mode;
+      b.setAttribute("aria-pressed", String((mode === "new") === fresh.has(idOf(project))));
+      b.onclick = () => setFresh(project, mode === "new");
+      bar.append(b);
+    }
+    return bar;
+  };
+  const freshField = (project: ProjectRow, name: "branch" | "base", label: string) => {
+    const f = tag("input", "picker-worktree picker-field");
+    f.type = "text";
+    f.dataset.field = name;
+    f.placeholder = label;
+    f.autocomplete = "off";
+    f.spellcheck = false;
+    f.setAttribute("aria-label", label);
+    f.value = fresh.get(idOf(project))![name];
+    f.oninput = () => {
+      fresh.get(idOf(project))![name] = f.value;
+      syncOpen();
+    };
+    f.onkeydown = (e) => {
+      if (composing(e) || e.key !== "Enter") return;
+      e.preventDefault();
+      open.click();
+    };
+    return f;
+  };
   const chosenRow = (project: ProjectRow) => {
     const item = tag("div", "picker-chosen-row");
     item.dataset.key = project.key;
@@ -275,6 +334,9 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       item.append(pathEl);
     }
     const list = worktreesOf(project);
+    const makes = fresh.has(idOf(project));
+    if (list.length > 0) item.append(modeSwitch(project));
+    if (makes) item.append(freshField(project, "branch", "ブランチ名"), freshField(project, "base", "元のブランチ"));
     const kinds = tag("div", "picker-kinds");
     for (const kind of kindsOf(project)) {
       const b = kindButton(kind);
@@ -283,7 +345,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       kinds.append(b);
     }
     item.append(kinds);
-    if (list.length >= 2) {
+    if (!makes && list.length >= 2) {
       const select = tag("select", "picker-worktree");
       select.setAttribute("aria-label", "ワークツリー");
       for (const w of list) {
@@ -325,16 +387,18 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     );
     chosenList.replaceChildren(...chosen.map(chosenRow));
     syncKinds();
-    group.hidden = chosen.length < 2;
-    group.textContent = chosen.length < 2 ? "" : `グループ「${groupNameOf(chosen[0])}」`;
-    open.disabled = chosen.length === 0;
-    popout.disabled = chosen.length === 0;
+    // A worktree that is made is in no group, so it makes a group of its own even when it is the only one.
+    const makesGroup = chosen.length >= 2 || chosen.some((p) => fresh.has(idOf(p)));
+    group.hidden = !makesGroup;
+    group.textContent = makesGroup ? `グループ「${groupNameOf(chosen[0])}」` : "";
+    syncOpen();
   };
   const toggle = (project: ProjectRow) => {
     if (isChosen(project)) {
       chosen = chosen.filter((c) => idOf(c) !== idOf(project));
       picks.delete(idOf(project));
       trees.delete(idOf(project));
+      fresh.delete(idOf(project));
     } else {
       chosen = [...chosen, project];
       askAgents(project);
@@ -345,10 +409,17 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   const take = (picked: ProjectRow[], inWindow = false) => {
     closeMenu();
     const handed: PickedProject[] = picked.map((p) => {
-      const worktree = multiple ? treeOf(p) : null;
-      return { ...p, kinds: worktree === null ? [] : kindsOf(p).filter((k) => on(p, k.id)).map((k) => k.id), worktree };
+      const made = multiple ? fresh.get(idOf(p)) : undefined;
+      const worktree = multiple && made === undefined ? treeOf(p) : null;
+      const startable = worktree !== null || made !== undefined;
+      return {
+        ...p,
+        kinds: startable ? kindsOf(p).filter((k) => on(p, k.id)).map((k) => k.id) : [],
+        worktree,
+        fresh: made === undefined ? null : { branch: made.branch.trim(), base: made.base.trim() === "" ? null : made.base.trim() },
+      };
     });
-    pick(handed, handed.length === 1 ? handed[0].name : groupNameOf(handed[0]), inWindow);
+    pick(handed, handed.length === 1 && handed[0].fresh === null ? handed[0].name : groupNameOf(handed[0]), inWindow);
   };
   const recent = (options.recent ?? []).slice(0, 5);
   const matches = (p: ProjectRow, re: RegExp) => re.test(p.name) || (p.path != null && p.path !== "" && (re.test(shortProjectPath(p.path)) || re.test(p.path)));
