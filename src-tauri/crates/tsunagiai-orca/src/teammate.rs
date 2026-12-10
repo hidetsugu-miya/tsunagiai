@@ -1253,13 +1253,11 @@ const NOT_STARTED_SEND_PC: &str =
 const NO_LEADER: &str =
     "あなたはつなぎAIが立ち上げたチームメイトではない（立ち上げを頼んだ端末が分からない）ので、送り先の terminal を指定してください";
 
-/// `worker_done` also tells Orca the work succeeded (`--outcome succeeded`, which Orca asks of it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageType {
     #[default]
     Question,
-    WorkerDone,
     Status,
 }
 
@@ -1267,7 +1265,6 @@ impl MessageType {
     pub fn id(self) -> &'static str {
         match self {
             Self::Question => "question",
-            Self::WorkerDone => "worker_done",
             Self::Status => "status",
         }
     }
@@ -1275,11 +1272,8 @@ impl MessageType {
     pub fn of_id(id: Option<&str>) -> Result<Self, String> {
         match id {
             None | Some("question") => Ok(Self::Question),
-            Some("worker_done") => Ok(Self::WorkerDone),
             Some("status") => Ok(Self::Status),
-            Some(_) => {
-                Err("type は question、worker_done、status のどれかにしてください".to_owned())
-            }
+            Some(_) => Err("type は question か status にしてください".to_owned()),
         }
     }
 }
@@ -3631,12 +3625,12 @@ mod tests {
         );
         assert_eq!(mate.terminal.as_deref(), Some("term_mate"));
         // The leader is not a teammate of the app, and is reached only by the session it started.
-        let (left_out, sent) = sent_by(&book, None, "term_mate", Some("worker_done"));
+        let (left_out, sent) = sent_by(&book, None, "term_mate", Some("status"));
         assert_eq!(left_out, Ok("term_lead".to_owned()));
-        assert_eq!(sent, [row("term_lead", "term_mate", "worker_done")]);
-        let (named, sent) = sent_by(&book, Some("term_lead"), "term_mate", Some("status"));
-        assert_eq!(named, Ok("term_lead".to_owned()));
         assert_eq!(sent, [row("term_lead", "term_mate", "status")]);
+        let (named, sent) = sent_by(&book, Some("term_lead"), "term_mate", Some("question"));
+        assert_eq!(named, Ok("term_lead".to_owned()));
+        assert_eq!(sent, [row("term_lead", "term_mate", "question")]);
         let (stranger, sent) = sent_by(&book, Some("term_lead"), "term_other", None);
         assert_eq!(stranger, Err(NOT_STARTED_SEND.to_owned()));
         assert!(sent.is_empty());
@@ -3679,26 +3673,37 @@ mod tests {
     }
 
     #[test]
-    fn the_type_of_a_message_is_question_by_default_and_one_of_three() {
+    fn the_type_of_a_message_is_question_by_default_and_one_of_two() {
         let book = Started::default();
         book.record("term_agy", None, None);
         for (given, sent_as) in [
             (None, "question"),
             (Some("question"), "question"),
-            (Some("worker_done"), "worker_done"),
             (Some("status"), "status"),
         ] {
             let (result, sent) = sent_by(&book, Some("term_agy"), "term_me", given);
             assert!(result.is_ok(), "{given:?}");
             assert_eq!(sent, [row("term_agy", "term_me", sent_as)]);
         }
-        for bad in ["handoff", "dispatch", "Question", "", "status --x"] {
+        for bad in [
+            "worker_done",
+            "handoff",
+            "dispatch",
+            "Question",
+            "",
+            "status --x",
+        ] {
             let (result, sent) = sent_by(&book, Some("term_agy"), "term_me", Some(bad));
-            assert!(result.unwrap_err().contains("type"), "{bad:?}");
+            let err = result.unwrap_err();
+            assert!(
+                err.contains("question") && err.contains("status"),
+                "{bad:?}: {err}"
+            );
             assert!(sent.is_empty());
         }
         assert_eq!(MessageType::of_id(None), Ok(MessageType::Question));
-        assert_eq!(MessageType::WorkerDone.id(), "worker_done");
+        assert_eq!(MessageType::Status.id(), "status");
+        assert!(MessageType::of_id(Some("worker_done")).is_err());
     }
 
     #[test]
@@ -5945,7 +5950,7 @@ mod tests {
                 "term_pc",
                 "s",
                 "b",
-                Some("worker_done"),
+                Some("status"),
                 send
             ),
             Ok("term_lead_pc".to_owned())

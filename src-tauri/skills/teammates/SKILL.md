@@ -55,7 +55,7 @@ teammate_start(project, prompt, name, agent: "antigravity" or "codex", model, ef
 
 teammate_send and teammate_check reach every teammate that the app started, Claude, Antigravity or Codex, and let a teammate answer the session that started it (its leader). Never use SendMessage or Orca's own CLI for the talk.
 
-1. Call teammate_send(terminal, subject, body, type). terminal is the handle that the start answered. subject is one line of up to 200 characters, and body is the request in full: the receiver sees nothing of this conversation. type is question (left out), worker_done (the work is done and succeeded) or status. It answers {terminal, sent: true, note}.
+1. Call teammate_send(terminal, subject, body, type). terminal is the handle that the start answered. subject is one line of up to 200 characters, and body is the request in full: the receiver sees nothing of this conversation. type is question (left out) or status. It answers {terminal, sent: true, note}.
 2. Orca types a line like "You have 1 orchestration message" into the receiver's session. The receiver calls teammate_check(). It answers {messages: [{id, type, from, subject, body}], note}.
 3. A teammate answers its leader with teammate_send, leaving terminal out: it goes to the session that started the teammate (the leader). The leader sees the same line and calls teammate_check().
 
@@ -106,7 +106,7 @@ The prompt is the same for every teammate: write what all of them share, and giv
 
 Rules:
 
-- A session you start sees nothing of this conversation: write the whole task in prompt. To get the result back, tell the teammate to send it to its leader with teammate_send (type worker_done), and read it with teammate_check.
+- A session you start sees nothing of this conversation: write the whole task in prompt. To get the result back, tell the teammate to send it to its leader with teammate_send (type status), and read it with teammate_check.
 - Start a session only when ListAgents shows none in the project, because every teammate_start makes a new one.
 - A teammate on the same machine as you is reached with teammate_send and no setting. This Mac's session starts a project of this Mac, or of a saved environment (pass environment, and project is a path on that PC). A saved environment is another place, and a teammate that you started there is reached with teammate_send too, as one on this Mac (the answer's note says so). A teammate that another session started there is not reached: hand its work in prompt and read the result from the project's files.
 - On the PC of a saved environment, teammate_start starts a session in a project of that PC through the app (leave environment out). It reaches only that PC's projects, and you reach the session with no setting, with teammate_send.

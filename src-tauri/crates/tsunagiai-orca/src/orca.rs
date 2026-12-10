@@ -1505,9 +1505,9 @@ fn agent_launch_args_with(
     with_environment(args, environment)
 }
 
-const MESSAGE_TYPES: [&str; 3] = ["question", "worker_done", "status"];
+const MESSAGE_TYPES: [&str; 2] = ["question", "status"];
 
-/// `worker_done` adds `--outcome succeeded`, which Orca asks of it. The body is read from standard input (`--body-file -`), so it is in no argument and no shell reads it. The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option. The handles belong to the Orca that issued them (#2051).
+/// The body is read from standard input (`--body-file -`), so it is in no argument and no shell reads it. The subject is joined to its flag (`--subject={subject}`), so one that begins with `-` is not read as an option. The handles belong to the Orca that issued them (#2051).
 /// `from` is left out when the sender's handle belongs to another Orca server than the one that carries the message: this Mac's Orca is not documented to take such a handle (`orca orchestration send --help` says only that `--from` defaults to the current terminal), so the sender is named in the subject instead (#2455).
 /// `environment` runs the whole command in that server's Orca, for a caller of that server. `on` is the other way: the caller is on this Mac, and `--on` mails a terminal of a paired server from this Mac's Orca (#2454). Orca says not to give both (`orca orchestration send --help`: "do not use --environment" with `--on`), and the callers never do.
 fn orchestration_send_args(
@@ -1522,11 +1522,9 @@ fn orchestration_send_args(
     if let Some(from) = from {
         args.extend(["--from".into(), from.into()]);
     }
-    args.extend(["--type".into(), kind.into()]);
-    if kind == "worker_done" {
-        args.extend(["--outcome".into(), "succeeded".into()]);
-    }
     args.extend([
+        "--type".into(),
+        kind.into(),
         format!("--subject={subject}"),
         "--body-file".into(),
         "-".into(),
@@ -2471,9 +2469,7 @@ pub fn orchestration_send(
         check_handle(from)?;
     }
     if !MESSAGE_TYPES.contains(&kind) {
-        return Err(
-            "メッセージの type は question、worker_done、status のどれかにしてください".into(),
-        );
+        return Err("メッセージの type は question か status にしてください".into());
     }
     check_listed(environment)?;
     check_listed(on)?;
@@ -7825,17 +7821,22 @@ mod tests {
         );
         assert_eq!(args[8], "--subject=--json; $(x) 'y'");
         assert_eq!(args.len(), 12);
-        let done =
-            orchestration_send_args("term_to", Some("term_from"), "s", "worker_done", None, None);
-        assert_eq!(
-            done[6..10],
-            ["--type", "worker_done", "--outcome", "succeeded"]
-        );
-        assert_eq!(done.len(), 14);
         let status =
             orchestration_send_args("term_to", Some("term_from"), "s", "status", None, None);
         assert_eq!(status[6..8], ["--type", "status"]);
+        assert_eq!(status.len(), 12);
         assert!(!status.iter().any(|a| a == "--outcome"));
+        let refused = orchestration_send(
+            "term_to",
+            Some("term_from"),
+            "s",
+            "b",
+            "worker_done",
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(refused.contains("question") && refused.contains("status"));
         assert_eq!(
             orchestration_check_args("term_me", None),
             ["orchestration", "check", "--terminal", "term_me", "--json"]
@@ -7865,15 +7866,15 @@ mod tests {
         );
         assert_eq!(sent[sent.len() - 2..], ["--json", "--on=pc"]);
         assert!(!sent.iter().any(|a| a.starts_with("--environment")));
-        let done = orchestration_send_args(
+        let status = orchestration_send_args(
             "term_to",
             Some("term_from"),
             "s",
-            "worker_done",
+            "status",
             None,
             Some("pc"),
         );
-        assert_eq!(done.last().unwrap(), "--on=pc");
+        assert_eq!(status.last().unwrap(), "--on=pc");
         let here =
             orchestration_send_args("term_to", Some("term_from"), "s", "question", None, None);
         assert!(!here.iter().any(|a| a.starts_with("--on")));
@@ -7901,15 +7902,15 @@ mod tests {
         );
         assert_eq!(sent[sent.len() - 2..], ["--json", "--environment=pc"]);
         assert_eq!(sent[8], "--subject=s");
-        let done = orchestration_send_args(
+        let status = orchestration_send_args(
             "term_to",
             Some("term_from"),
             "s",
-            "worker_done",
+            "status",
             Some("pc"),
             None,
         );
-        assert_eq!(done.last().unwrap(), "--environment=pc");
+        assert_eq!(status.last().unwrap(), "--environment=pc");
         assert_eq!(
             orchestration_check_args("term_me", Some("pc")),
             [
