@@ -1,8 +1,9 @@
 import type { SideChannel } from "./bindings/SideChannel";
 import type { SideWorkspace } from "./bindings/SideWorkspace";
 import { $, tag } from "./dom.js";
-import { BOOKMARK_SVG, CHEVRON_SVG, HASH_SVG, LOCK_SVG, MAIL_SVG, MINUS_CIRCLE_SVG, PLUS_SVG } from "./icons.js";
-import { decorateAvatar, loadIcons, workspaceColor } from "./slack-view.js";
+import { BOOKMARK_SVG, CHEVRON_SVG, MAIL_SVG, MINUS_CIRCLE_SVG, PLUS_SVG } from "./icons.js";
+import { channelIcon, focusedKey, restoreFocus, setChannelName } from "./slack-ui.js";
+import { loadIcons, workspaceColor } from "./slack-view.js";
 import { initSplit } from "./split.js";
 
 export type SlackSection = "unread" | "watch";
@@ -39,13 +40,6 @@ function countOf(n: number) {
   return tag("span", "slack-side-n", n > 99 ? "99+" : String(n));
 }
 
-function dmMarkOf(c: SideChannel) {
-  if (c.kind === "mpim") return tag("span", "slack-dm-mpim", String(c.memberCount ?? 2));
-  const av = tag("span", "avatar slack-dm-av");
-  decorateAvatar(av, c.name, c.iconUrl ?? null);
-  return av;
-}
-
 function modeButton(section: SlackSection, state: SideState, actions: SideActions) {
   const button = tag("button", "slack-side-mode");
   button.type = "button";
@@ -68,9 +62,8 @@ function channelNode(state: SideState, w: SideWorkspace, c: SideChannel, actions
   button.dataset.key = `${teamId}/${c.id}`;
   button.setAttribute("aria-pressed", String(state.channel === `${teamId}/${c.id}`));
   button.onclick = () => actions.open(teamId, w.team, c);
-  const name = tag("span", "slack-side-name", c.name);
-  if (c.selfDm) name.append(tag("span", "slack-dm-self", "(自分)"));
-  button.append(dm ? dmMarkOf(c) : iconOf(c.private ? LOCK_SVG : HASH_SVG), name);
+  const name = setChannelName(tag("span", "slack-side-name"), c.name, c.selfDm);
+  button.append(channelIcon(c, "slack-side-ic"), name);
   if (c.unread > 0) button.append(countOf(c.unread));
   const hide = tag("button", "icon-btn slack-side-hide");
   hide.type = "button";
@@ -136,7 +129,7 @@ export function drawSlackSide(state: SideState, actions: SideActions) {
   drawn = key;
   const box = $("slack-side-feed");
   const top = box.scrollTop;
-  const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
+  const focused = focusedKey();
   const groups = state.workspaces.filter((w) => w.channels.length);
   box.replaceChildren(
     modeButton("unread", state, actions),
@@ -146,16 +139,7 @@ export function drawSlackSide(state: SideState, actions: SideActions) {
   );
   loadIcons(groups.flatMap((w) => w.channels.filter((c) => c.kind === "im").map((c) => c.iconUrl ?? null)));
   box.scrollTop = top;
-  const target = focused ? box.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) : null;
-  if (target) {
-    // The button that keeps a channel off the list is `visibility: hidden` until its row has the pointer or the focus, and a hidden element takes no focus: show it until it loses the focus.
-    const item = target.classList.contains("slack-side-hide") ? target.closest(".slack-side-item") : null;
-    if (item) {
-      item.classList.add("keep");
-      target.addEventListener("blur", () => item.classList.remove("keep"), { once: true });
-    }
-    target.focus({ preventScroll: true });
-  }
+  restoreFocus(box, focused, { buttonClass: "slack-side-hide", rowSelector: ".slack-side-item", keepClass: "keep" });
 }
 
 export function initSlackSide() {

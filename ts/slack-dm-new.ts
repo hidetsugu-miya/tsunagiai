@@ -4,7 +4,8 @@ import { tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { closeMenu, showMenu } from "./menu.js";
-import { decorateAvatar, loadIcons } from "./slack-view.js";
+import { channelIcon, setChannelName } from "./slack-ui.js";
+import { loadIcons } from "./slack-view.js";
 
 const MAX_USERS = 8;
 const MAX_SHOWN = 50;
@@ -52,7 +53,7 @@ export function openNewDmMenu(
     chips.replaceChildren(
       ...picked.map((u) => {
         const chip = tag("span", "chip dm-new-chip");
-        chip.append(tag("span", "", u.selfUser ? `${u.name} (自分)` : u.name));
+        chip.append(setChannelName(tag("span"), u.name, u.selfUser));
         const rm = tag("button", "dm-new-rm", "×");
         rm.type = "button";
         rm.setAttribute("aria-label", `${u.name} を外す`);
@@ -79,10 +80,8 @@ export function openNewDmMenu(
         btn.type = "button";
         btn.dataset.uid = u.id;
         btn.setAttribute("aria-pressed", String(selected));
-        const av = tag("span", "avatar slack-dm-av");
-        decorateAvatar(av, u.name, u.iconUrl);
-        const label = tag("span", "slack-side-name", u.name);
-        if (u.selfUser) label.append(tag("span", "slack-dm-self", "(自分)"));
+        const av = channelIcon({ kind: "im", name: u.name, iconUrl: u.iconUrl });
+        const label = setChannelName(tag("span", "slack-side-name"), u.name, u.selfUser);
         btn.append(av, label);
         btn.onclick = () => {
           if (selected) picked = picked.filter((p) => p.id !== u.id);

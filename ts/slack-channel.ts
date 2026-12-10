@@ -4,14 +4,14 @@ import type { SideChannel } from "./bindings/SideChannel";
 import type { TimelineMessage } from "./bindings/TimelineMessage";
 import { $, tag } from "./dom.js";
 import { formatDay } from "./format.js";
-import { HASH_SVG, LOCK_SVG } from "./icons.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { createRichEditor } from "./rich-editor.js";
 import { historyItem, watchedKeys } from "./slack-list.js";
 import { showSlack } from "./slack-show.js";
 import { openSlackThread } from "./slack-thread.js";
-import { applyReactionChange, decorateAvatar, loadIcons, onReactionChange, reactionImages, reactionsNode, slackMs } from "./slack-view.js";
+import { channelIcon, daySeparator, focusedKey, restoreFocus, setChannelName } from "./slack-ui.js";
+import { applyReactionChange, loadIcons, onReactionChange, reactionImages, reactionsNode, slackMs } from "./slack-view.js";
 import { toast } from "./toast.js";
 
 interface Chosen {
@@ -135,9 +135,7 @@ function messageNodes(rows: TimelineMessage[]) {
     const label = formatDay(slackMs(m.ts), today);
     if (label !== day) {
       day = label;
-      const sep = tag("div", "feed-day");
-      sep.append(tag("span", "", label));
-      nodes.push(sep);
+      nodes.push(daySeparator(label));
     }
     const item = historyItem(m, `c/${m.ts}`, openThread);
     const reactions = reactionsNode(m, { teamId: m.teamId, channel: m.channel });
@@ -164,34 +162,15 @@ function draw(end = false) {
   const key = JSON.stringify([chosen, messages, error, watchedKeys(), new Date().toDateString()]);
   if (key === drawn && !end) return;
   drawn = key;
-  const ic = $("sc-ic");
-  if (chosen.kind === "mpim") {
-    ic.replaceChildren(tag("span", "slack-dm-mpim", String(chosen.memberCount ?? 2)));
-  } else if (chosen.kind === "im") {
-    const av = tag("span", "avatar slack-dm-av");
-    decorateAvatar(av, chosen.name, chosen.iconUrl ?? null);
-    ic.replaceChildren(av);
-    loadIcons([chosen.iconUrl ?? null]);
-  } else {
-    ic.innerHTML = chosen.private ? LOCK_SVG : HASH_SVG;
-  }
-  $("sc-name").textContent = chosen.selfDm ? `${chosen.name} (自分)` : chosen.name;
+  channelIcon(chosen, $("sc-ic"));
+  setChannelName($("sc-name"), chosen.name, chosen.selfDm);
   $("sc-team").textContent = chosen.team;
   const box = feed();
   const top = box.scrollTop;
-  const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
+  const focused = focusedKey();
   box.replaceChildren(...stateNodes(), ...messageNodes(messages ?? []));
   box.scrollTop = end ? box.scrollHeight : top;
-  const target = focused ? box.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) : null;
-  if (target) {
-    // The bookmark beside a row is `visibility: hidden` until the pointer or the focus is in its row, and a hidden element takes no focus: show it until it loses the focus.
-    const item = target.classList.contains("feed-watch") ? target.closest(".feed-item") : null;
-    if (item) {
-      item.classList.add("feed-keep");
-      target.addEventListener("blur", () => item.classList.remove("feed-keep"), { once: true });
-    }
-    target.focus({ preventScroll: true });
-  }
+  restoreFocus(box, focused);
   loadIcons((messages ?? []).flatMap((m) => [m.iconUrl, ...m.repliers.map((r) => r.iconUrl)]).concat(reactionImages(messages ?? [])));
 }
 
