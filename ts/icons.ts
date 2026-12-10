@@ -109,7 +109,6 @@ export const SERVER_PC_SVG = icon("server-pc", '<rect x="3" y="4" width="18" hei
 export const CHAIN_SVG = icon("chain", '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>');
 export const MONITOR_SVG = icon("monitor", '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');
 export const FONT_SVG = icon("font", '<path d="M5 19L12 5l7 14M8 14h8"/>');
-export const UPDATE_SVG = icon("update", '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>');
 export const LOG_SVG = icon("log", '<path d="M5 6h14M5 12h14M5 18h9"/>');
 export const FOLDER_PLUS_SVG = icon("folder-plus", '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 10v6M9 13h6"/>');
 export const BELL_SVG = icon("bell", '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>');

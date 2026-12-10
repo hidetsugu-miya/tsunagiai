@@ -4,7 +4,6 @@ export interface TabItem {
   id: string;
   controls: string;
   label: string;
-  dot?: boolean;
 }
 
 export function tabListHtml({
@@ -24,7 +23,7 @@ export function tabListHtml({
   const buttons = tabs
     .map(
       (t, i) =>
-        `<button id="${t.id}" class="${buttonClass}" type="button" role="tab" aria-controls="${t.controls}" aria-selected="${i === 0}"${i === 0 ? "" : ' tabindex="-1"'}>${t.label}${t.dot ? '<span class="tab-dot" hidden></span>' : ""}</button>`,
+        `<button id="${t.id}" class="${buttonClass}" type="button" role="tab" aria-controls="${t.controls}" aria-selected="${i === 0}"${i === 0 ? "" : ' tabindex="-1"'}>${t.label}</button>`,
     )
     .join("\n          ");
   return `<div id="${id}" role="tablist" aria-label="${label}"${orient}>\n          ${buttons}\n        </div>`;
