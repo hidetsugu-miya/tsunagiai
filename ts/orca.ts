@@ -3713,11 +3713,16 @@ function selectBesideGroupTab(gt: GroupTab, shown: GroupTab[], inRight = false) 
 
 function returnGroupTab(entry: PopoutTab, select: boolean) {
   if (entry.content.kind !== "group") return;
-  for (const ref of entry.content.projects) {
-    if (!openProjects.some((p) => sameProject(p, ref.projectKey, ref.environment))) {
-      openProjects.push({ environment: ref.environment, projectKey: ref.projectKey });
-    }
+  const restored = entry.content.projects;
+  const isRestored = (p: OrcaProjectRef) => restored.some((r) => sameProject(p, r.projectKey, r.environment));
+  const kept = openProjects.filter((p) => !isRestored(p));
+  for (const ref of restored) {
+    const existing = openProjects.find((p) => sameProject(p, ref.projectKey, ref.environment));
+    kept.push(existing ?? { environment: ref.environment, projectKey: ref.projectKey });
   }
+  openProjects = kept;
+  const gtId = entry.content.groupId;
+  unifiedTabOrder = [...unifiedTabOrder.filter((id) => id !== gtId), gtId];
   const groupName = entry.content.groupName;
   const first = entry.content.projects[0];
   if (!select) {

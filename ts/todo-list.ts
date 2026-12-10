@@ -585,8 +585,14 @@ function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
   return li;
 }
 
-function projectTarget(el: Element | null | undefined, t: TaskItem) {
-  const proj = el?.closest<HTMLElement>("#todo-projects .proj");
+function projectTarget(el: Element | null | undefined, t: TaskItem, e?: PointerEvent) {
+  let proj = el?.closest<HTMLElement>("#todo-projects .proj");
+  if (!proj && e && el?.closest(".detail-modal-scrim") && !el.closest("#todo-detail .subs")) {
+    for (const hit of document.elementsFromPoint(e.clientX, e.clientY)) {
+      proj = hit.closest<HTMLElement>("#todo-projects .proj");
+      if (proj) break;
+    }
+  }
   if (!proj) return undefined;
   return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
 }
@@ -707,7 +713,9 @@ function startTaskDrag(e: PointerEvent, anchor: HTMLElement, li: HTMLElement, t:
     let last: ListDrop | null = null;
     // The same place gives the same object, so a move that does not change it draws nothing.
     const find = (el: Element | null | undefined, ev: PointerEvent) => {
-      const next = projectTarget(el, t) ?? placeAt(el, ev, t, root);
+      const next: ListDrop | null = root
+        ? (placeAt(el, ev, t, root) ?? projectTarget(el, t, ev) ?? null)
+        : (projectTarget(el, t, ev) ?? placeAt(el, ev, t, root));
       const same = last && next && !(next instanceof HTMLElement) && !(last instanceof HTMLElement) && next.parentId === last.parentId && next.beforeId === last.beforeId && next.top === last.top && next.left === last.left;
       if (!same) last = next;
       return last;
