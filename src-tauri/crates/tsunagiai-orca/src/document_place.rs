@@ -5,7 +5,15 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{formation_server::PushRequest, orca_attach::Rpc, orca_files, orca_link::Connection};
+use tauri::AppHandle;
+
+use crate::{
+    formation_server::PushRequest,
+    orca_attach::Rpc,
+    orca_files,
+    orca_link::Connection,
+    orca_preview::{self, DocumentBinding},
+};
 
 /// The method of the push that a PC's `tsunagiai-mcp` gives the app to place a file of a worktree of that PC in the Documents folder of the app's Mac (A-62).
 pub const PUSH_METHOD: &str = "document.place";
@@ -30,6 +38,12 @@ pub struct PlaceParams {
     pub relative: String,
     pub rules: String,
     pub sub_rules: String,
+    /// Also shows the placed page in a window of the app of its own (A-62, #2457). The file must then be an HTML file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// The terminal of the AI that asks (`ORCA_TERMINAL_HANDLE`), which the page opened with `open` answers to. It is on the PC the AI runs on, so it goes with the environment of the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
 }
 
 fn bad_part(what: &str) -> String {
@@ -65,6 +79,12 @@ pub fn check_place(p: &PlaceParams) -> Result<(), String> {
     orca_files::check_relative(&p.relative, false)?;
     if file_name(&p.relative).len() > MAX_FILE_NAME {
         return Err(FILE_NAME_TOO_LONG.into());
+    }
+    if let Some(terminal) = &p.terminal {
+        orca_preview::check_terminal(terminal)?;
+    }
+    if p.open {
+        orca_preview::check_document_name(file_name(&p.relative))?;
     }
     check_part("rules", &p.rules)?;
     check_part("sub_rules", &p.sub_rules)
@@ -138,6 +158,28 @@ pub async fn place_here(environment: Option<String>, p: PlaceParams) -> Result<S
         .map_err(|_| "保存先の場所が正しくありません".to_owned())
 }
 
+/// `place_here`, and then the window when the request asks for one. A window that cannot be made leaves the file where it is, and the error says where. The terminal is kept only for a page that is opened.
+pub async fn place_and_open(
+    app: &AppHandle,
+    environment: Option<String>,
+    p: PlaceParams,
+) -> Result<String, String> {
+    let binding = DocumentBinding {
+        terminal: p.terminal.clone().filter(|_| p.open),
+        environment: environment.clone(),
+    };
+    let open = p.open;
+    let placed = place_here(environment, p).await?;
+    if open {
+        orca_preview::open_document(app, PathBuf::from(&placed), binding)
+            .await
+            .map_err(|e| {
+                format!("ファイルは {placed} に置きましたが、ウィンドウを開けませんでした: {e}")
+            })?;
+    }
+    Ok(placed)
+}
+
 /// Both are fixed words of ours, never what a request held.
 pub fn place_failed(reason: &str) -> String {
     format!("つなぎAIにファイルを置くよう頼めませんでした: {reason}。何も置いていません")
@@ -157,6 +199,8 @@ mod tests {
             relative: relative.into(),
             rules: rules.into(),
             sub_rules: sub_rules.into(),
+            open: false,
+            terminal: None,
         }
     }
 
@@ -281,6 +325,30 @@ mod tests {
         );
         assert_eq!(PlaceParams::of_push(&push), Some(Ok(p)));
         assert!(params("a.html", "../x", "s").to_push().is_err());
+    }
+
+    #[test]
+    fn open_and_the_calling_terminal_go_with_the_request_and_a_bad_terminal_or_a_page_that_is_not_html_is_refused(
+    ) {
+        let mut p = params("docs/a.html", "review", "ABC-12");
+        p.open = true;
+        p.terminal = Some("term_abc".into());
+        let push = p.to_push().unwrap();
+        assert_eq!(
+            push.params,
+            json!({"path": "/work/app", "relative": "docs/a.html", "rules": "review", "sub_rules": "ABC-12", "open": true, "terminal": "term_abc"})
+        );
+        assert_eq!(PlaceParams::of_push(&push), Some(Ok(p.clone())));
+
+        let mut bad_terminal = p.clone();
+        bad_terminal.terminal = Some("not a handle".into());
+        assert!(check_place(&bad_terminal).is_err());
+
+        let mut not_html = params("docs/a.md", "review", "ABC-12");
+        not_html.open = true;
+        assert!(check_place(&not_html).is_err());
+        not_html.open = false;
+        assert!(check_place(&not_html).is_ok());
     }
 
     #[test]

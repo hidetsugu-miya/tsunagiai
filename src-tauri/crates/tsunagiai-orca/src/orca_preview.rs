@@ -7,12 +7,16 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+    },
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -38,6 +42,10 @@ const HIDDEN_PART: &str = "名前が . で始まるフォルダーやファイ�
 const WORKTREES: &str = ".claude/worktrees/";
 const NOT_OPENED: &str = "ブラウザで開けません";
 const MAX_REMOTE_HTML: usize = 16;
+const MAX_DOCUMENTS: usize = 16;
+const NOT_HTML_DOCUMENT: &str = "HTML のファイルだけをウィンドウで開けます";
+const TOO_MANY_DOCUMENTS: &str = "開いているページが多すぎます。閉じてからもう一度試してください";
+const NOT_DOCUMENT_PLACE: &str = "つなぎAIが置いたファイルではありません";
 const REMOTE_HTML_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `host` is `None` when the request has none, or more than one: two `Host` headers name no one host.
@@ -180,6 +188,10 @@ pub enum Decision {
         bytes: Arc<Vec<u8>>,
         head_only: bool,
     },
+    Document {
+        path: PathBuf,
+        head_only: bool,
+    },
 }
 
 /// A `Host` that is not this server's is refused before anything else is looked at.
@@ -188,6 +200,7 @@ fn decide(
     port: u16,
     tokens: &Tokens,
     remote: &RemoteHtmlStore,
+    documents: &DocumentStore,
 ) -> Result<Decision, u16> {
     if !host_matches(request.host.as_deref(), port) {
         return Err(403);
@@ -208,6 +221,9 @@ fn decide(
     }
     if let Some(bytes) = remote.get(token, &relative) {
         return Ok(Decision::RemoteHtml { bytes, head_only });
+    }
+    if let Some(path) = documents.get(token, &relative) {
+        return Ok(Decision::Document { path, head_only });
     }
     Err(404)
 }
@@ -368,6 +384,76 @@ impl RemoteHtmlStore {
     }
 }
 
+/// Who a page that the app opened in a window of its own answers to: the terminal of the AI that asked for it (`ORCA_TERMINAL_HANDLE`, none when the AI has no terminal of Orca) and the place that terminal is in (`None` is this Mac, else the saved environment). They are the app's own record of the request, never a value the page gives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocumentBinding {
+    pub terminal: Option<String>,
+    pub environment: Option<String>,
+}
+
+struct Document {
+    filename: String,
+    path: PathBuf,
+    binding: DocumentBinding,
+    /// The window the page is shown in, once it is made.
+    label: Option<String>,
+}
+
+/// The pages of Documents that a window shows, each under its own token, held in memory only: a token goes when its window closes, and all of them go when the app ends.
+#[derive(Default)]
+struct DocumentStore(HashMap<String, Document>);
+
+impl DocumentStore {
+    fn put(
+        &mut self,
+        token: String,
+        path: PathBuf,
+        binding: DocumentBinding,
+    ) -> Result<(), String> {
+        if self.0.len() >= MAX_DOCUMENTS {
+            return Err(TOO_MANY_DOCUMENTS.to_owned());
+        }
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(NOT_DOCUMENT_PLACE)?
+            .to_owned();
+        self.0.insert(
+            token,
+            Document {
+                filename,
+                path,
+                binding,
+                label: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// The file is read from the disk at each request, so a file placed again is what a reload shows.
+    fn get(&self, token: &str, relative: &str) -> Option<PathBuf> {
+        self.0
+            .get(token)
+            .filter(|doc| doc.filename == relative)
+            .map(|doc| doc.path.clone())
+    }
+
+    fn token_of(&self, path: &Path) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(_, doc)| doc.path == path)
+            .map(|(token, _)| token.clone())
+    }
+
+    fn binding(&self, token: &str) -> Option<DocumentBinding> {
+        self.0.get(token).map(|doc| doc.binding.clone())
+    }
+
+    fn forget(&mut self, token: &str) -> bool {
+        self.0.remove(token).is_some()
+    }
+}
+
 fn remote_html_filename(path: &str) -> String {
     let candidate = std::path::Path::new(path)
         .file_name()
@@ -384,6 +470,7 @@ struct Preview {
     address: SocketAddr,
     tokens: Mutex<Tokens>,
     remote_html: Mutex<RemoteHtmlStore>,
+    documents: Mutex<DocumentStore>,
 }
 
 impl Preview {
@@ -399,6 +486,29 @@ impl Preview {
         self.remote_html
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn documents(&self) -> std::sync::MutexGuard<'_, DocumentStore> {
+        self.documents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The address of the page of Documents at `path`, under a token that is new for it.
+    fn register_document(
+        &self,
+        path: &Path,
+        binding: DocumentBinding,
+    ) -> Result<(String, String), String> {
+        let token = new_token()?;
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(NOT_DOCUMENT_PLACE)?;
+        let url = self.url(&token, filename);
+        self.documents()
+            .put(token.clone(), path.to_owned(), binding)?;
+        Ok((token, url))
     }
 
     fn register_remote_html(&self, path: &str, bytes: Vec<u8>) -> Result<String, String> {
@@ -484,6 +594,7 @@ async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl
             preview.port(),
             &preview.tokens(),
             &preview.remote_html(),
+            &preview.documents(),
         ),
         None => Err(400),
     };
@@ -496,11 +607,37 @@ async fn connection(mut stream: TcpStream, preview: Arc<Preview>, orca: Arc<impl
                 let _ = stream.write_all(&bytes).await;
             }
         }
+        Ok(Decision::Document { path, head_only }) => {
+            send_document(&mut stream, path, head_only).await;
+        }
         Err(status) => {
             let _ = stream.write_all(refusal(status).as_bytes()).await;
         }
     }
     let _ = stream.shutdown().await;
+}
+
+fn read_document(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    std::fs::read(path)
+}
+
+/// The page is read whole from the disk: it is the owner's own file under Documents, and Orca is not asked.
+async fn send_document(stream: &mut TcpStream, path: PathBuf, head_only: bool) {
+    let kind = content_type(path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
+    let read = tokio::task::spawn_blocking(move || read_document(&path)).await;
+    let Ok(Ok(bytes)) = read else {
+        let _ = stream.write_all(refusal(404).as_bytes()).await;
+        return;
+    };
+    let _ = stream
+        .write_all(file_headers(kind, bytes.len() as u64).as_bytes())
+        .await;
+    if !head_only {
+        let _ = stream.write_all(&bytes).await;
+    }
 }
 
 async fn serve(listener: TcpListener, preview: Arc<Preview>, orca: Arc<impl Orca>) {
@@ -522,6 +659,7 @@ async fn start(orca: impl Orca) -> Result<Arc<Preview>, String> {
         address,
         tokens: Mutex::default(),
         remote_html: Mutex::default(),
+        documents: Mutex::default(),
     });
     tokio::spawn(serve(listener, Arc::clone(&preview), Arc::new(orca)));
     Ok(preview)
@@ -540,9 +678,113 @@ pub fn running_port() -> Option<u16> {
 
 /// The navigation check of the window allows an address of the server only under such a token.
 pub fn is_issued_token(token: &str) -> bool {
-    SERVER
-        .get()
-        .is_some_and(|preview| preview.tokens().worktree_of(token).is_some())
+    SERVER.get().is_some_and(|preview| {
+        preview.tokens().worktree_of(token).is_some() || preview.documents().0.contains_key(token)
+    })
+}
+
+/// Who the page under `token` answers to, for the reply that the page gives (A-62, #2458); none for a token that is gone with its window.
+pub fn document_binding(token: &str) -> Option<DocumentBinding> {
+    SERVER.get()?.documents().binding(token)
+}
+
+/// For a file that is to be opened in a window: an HTML file, which the server serves as a page.
+pub fn check_document_name(name: &str) -> Result<(), String> {
+    check_html(name).map_err(|e| {
+        if e == NOT_HTML {
+            NOT_HTML_DOCUMENT.to_owned()
+        } else {
+            e
+        }
+    })
+}
+
+static DOCUMENT_WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+fn documents_root() -> Result<PathBuf, String> {
+    Ok(dirs::document_dir()
+        .ok_or("この Mac の書類フォルダの場所が分かりません")?
+        .join("tsunagiai"))
+}
+
+/// Shows the page of `path` in a window of the app of its own, in front, and ties the AI that asked for it to the page (A-62). The page is served by the server of A-31 under a token that only the window's address holds; the window may load that place alone (`navigation_of`, `is_issued_token`), and the token is gone when the window closes. The same file asked for again reloads its window and takes the new terminal. The address holds the token, so it is not logged or put in an error.
+pub async fn open_document(
+    app: &AppHandle,
+    path: PathBuf,
+    binding: DocumentBinding,
+) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(NOT_DOCUMENT_PLACE)?;
+    check_document_name(name)?;
+    if !path.starts_with(documents_root()?) {
+        return Err(NOT_DOCUMENT_PLACE.to_owned());
+    }
+    let preview = server().await?;
+    let title = name.to_owned();
+    let shown = {
+        let mut documents = preview.documents();
+        documents.token_of(&path).and_then(|token| {
+            let doc = documents.0.get_mut(&token)?;
+            let window = doc
+                .label
+                .as_deref()
+                .and_then(|label| app.get_webview_window(label))?;
+            doc.binding = binding.clone();
+            Some(window)
+        })
+    };
+    if let Some(window) = shown {
+        let _ = window.eval("window.location.reload()");
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    // A record whose window is gone is dropped, and the page gets a token of its own.
+    let stale = preview.documents().token_of(&path);
+    if let Some(stale) = stale {
+        preview.documents().forget(&stale);
+    }
+    let (token, url) = preview.register_document(&path, binding)?;
+    let made = (|| {
+        let url = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+        let label = format!(
+            "document-{}",
+            DOCUMENT_WINDOWS.fetch_add(1, Ordering::Relaxed)
+        );
+        let builder =
+            tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::External(url))
+                .title(&title)
+                .inner_size(1100.0, 840.0)
+                .min_inner_size(360.0, 240.0);
+        // The E2E build shows no window (`e2e.md`).
+        #[cfg(feature = "e2e")]
+        let builder = builder.visible(false);
+        let window = builder.build().map_err(|e| e.to_string())?;
+        Ok::<_, String>((label, window))
+    })();
+    let (label, window) = match made {
+        Ok(made) => made,
+        Err(_) => {
+            preview.documents().forget(&token);
+            return Err("ウィンドウを開けませんでした".to_owned());
+        }
+    };
+    if let Some(doc) = preview.documents().0.get_mut(&token) {
+        doc.label = Some(label);
+    }
+    let closed = token.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            if let Some(preview) = SERVER.get() {
+                preview.documents().forget(&closed);
+            }
+        }
+    });
+    let _ = window.set_focus();
+    Ok(())
 }
 
 /// A part starting with `.` is refused here too, because the server would answer it 404 (`HIDDEN_PART`); `has_hidden_part` leaves out a worktree under `.claude/worktrees/`.
@@ -1071,7 +1313,13 @@ mod tests {
         let remote = RemoteHtmlStore::default();
         let host = Some("127.0.0.1:4100");
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", host), 4100, &tokens, &remote),
+            decide(
+                &request("GET", "/tok/a.html", host),
+                4100,
+                &tokens,
+                &remote,
+                &DocumentStore::default()
+            ),
             Ok(Decision::Worktree(Wanted {
                 environment: None,
                 path: "/w/app".into(),
@@ -1084,7 +1332,8 @@ mod tests {
                 &request("HEAD", "/tok/img/a.png", host),
                 4100,
                 &tokens,
-                &remote
+                &remote,
+                &DocumentStore::default()
             ),
             Ok(Decision::Worktree(Wanted {
                 head_only: true,
@@ -1097,12 +1346,19 @@ mod tests {
                 &request("POST", "/no/a.html", Some("evil:4100")),
                 4100,
                 &tokens,
-                &remote
+                &remote,
+                &DocumentStore::default()
             ),
             Err(403)
         );
         assert_eq!(
-            decide(&request("GET", "/tok/a.html", None), 4100, &tokens, &remote),
+            decide(
+                &request("GET", "/tok/a.html", None),
+                4100,
+                &tokens,
+                &remote,
+                &DocumentStore::default()
+            ),
             Err(403)
         );
         for method in ["POST", "PUT", "DELETE", "OPTIONS", "get"] {
@@ -1111,7 +1367,8 @@ mod tests {
                     &request(method, "/tok/a.html", host),
                     4100,
                     &tokens,
-                    &remote
+                    &remote,
+                    &DocumentStore::default()
                 ),
                 Err(405),
                 "{method}"
@@ -1126,7 +1383,13 @@ mod tests {
             "/tok/.git/config",
         ] {
             assert_eq!(
-                decide(&request("GET", target, host), 4100, &tokens, &remote),
+                decide(
+                    &request("GET", target, host),
+                    4100,
+                    &tokens,
+                    &remote,
+                    &DocumentStore::default()
+                ),
                 Err(404),
                 "{target}"
             );
@@ -1450,6 +1713,7 @@ mod tests {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 4100)),
             tokens: Mutex::default(),
             remote_html: Mutex::default(),
+            documents: Mutex::default(),
         };
         assert_eq!(
             preview.url("tok", "docs/a b.html"),
@@ -1965,5 +2229,166 @@ mod tests {
         assert_eq!(status, "HTTP/1.1 405 Method Not Allowed");
 
         assert!(asked.lock().unwrap().is_empty());
+    }
+
+    fn bound(terminal: Option<&str>, environment: Option<&str>) -> DocumentBinding {
+        DocumentBinding {
+            terminal: terminal.map(str::to_owned),
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_document_token_keeps_the_terminal_and_the_place_it_was_opened_for_until_it_is_forgotten() {
+        let mut store = DocumentStore::default();
+        let path = PathBuf::from("/Users/a/Documents/tsunagiai/skill/ABC-1/a.html");
+        store
+            .put(
+                "tok".into(),
+                path.clone(),
+                bound(Some("term_1"), Some("pc-1")),
+            )
+            .unwrap();
+        store
+            .put("other".into(), "/d/b.html".into(), bound(None, None))
+            .unwrap();
+        assert_eq!(
+            store.binding("tok"),
+            Some(bound(Some("term_1"), Some("pc-1")))
+        );
+        assert_eq!(store.binding("other"), Some(bound(None, None)));
+        assert_eq!(store.binding("nope"), None);
+        assert_eq!(store.get("tok", "a.html"), Some(path.clone()));
+        assert_eq!(store.get("tok", "b.html"), None);
+        assert_eq!(store.token_of(&path), Some("tok".into()));
+
+        // What the closing of the window does.
+        assert!(store.forget("tok"));
+        assert_eq!(store.binding("tok"), None);
+        assert_eq!(store.get("tok", "a.html"), None);
+        assert_eq!(store.token_of(&path), None);
+        assert!(!store.forget("tok"));
+        assert_eq!(store.binding("other"), Some(bound(None, None)));
+    }
+
+    #[test]
+    fn no_more_than_the_limit_of_pages_are_open_at_once() {
+        let mut store = DocumentStore::default();
+        for n in 0..MAX_DOCUMENTS {
+            store
+                .put(
+                    format!("t{n}"),
+                    format!("/d/{n}.html").into(),
+                    bound(None, None),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            store.put("more".into(), "/d/more.html".into(), bound(None, None)),
+            Err(TOO_MANY_DOCUMENTS.to_owned())
+        );
+        assert!(store.forget("t0"));
+        assert!(store
+            .put("more".into(), "/d/more.html".into(), bound(None, None))
+            .is_ok());
+    }
+
+    #[test]
+    fn only_an_html_file_is_opened_in_a_window() {
+        assert!(check_document_name("report.html").is_ok());
+        assert!(
+            check_document_name("REPORT.HTM").is_ok() || check_document_name("REPORT.HTML").is_ok()
+        );
+        for bad in ["a.md", "a.txt", "a", ".hidden.html", ""] {
+            assert!(check_document_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_document_is_decided_only_at_its_token_and_its_file_name() {
+        let mut documents = DocumentStore::default();
+        documents
+            .put("doc".into(), "/d/a.html".into(), bound(None, None))
+            .unwrap();
+        let (tokens, remote) = (Tokens::default(), RemoteHtmlStore::default());
+        let ask = |target: &str, method: &str| {
+            decide(
+                &request(method, target, Some("127.0.0.1:4100")),
+                4100,
+                &tokens,
+                &remote,
+                &documents,
+            )
+        };
+        assert_eq!(
+            ask("/doc/a.html", "GET"),
+            Ok(Decision::Document {
+                path: "/d/a.html".into(),
+                head_only: false
+            })
+        );
+        assert_eq!(
+            ask("/doc/a.html", "HEAD"),
+            Ok(Decision::Document {
+                path: "/d/a.html".into(),
+                head_only: true
+            })
+        );
+        assert_eq!(ask("/doc/b.html", "GET"), Err(404));
+        assert_eq!(ask("/other/a.html", "GET"), Err(404));
+    }
+
+    #[tokio::test]
+    async fn a_page_of_documents_is_read_from_the_disk_at_its_token_and_is_gone_when_forgotten() {
+        let dir = std::env::temp_dir().join(format!("tsunagiai-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("my report.html");
+        std::fs::write(&file, b"<h1>one</h1>").unwrap();
+        let orca = orca();
+        let asked = Arc::clone(&orca.asked);
+        let preview = serving(orca).await;
+        let (token, url) = preview
+            .register_document(&file, bound(Some("term_1"), None))
+            .unwrap();
+        let target = url
+            .strip_prefix(&format!("http://127.0.0.1:{}", preview.port()))
+            .unwrap()
+            .to_owned();
+        assert_eq!(target, format!("/{token}/my%20report.html"));
+
+        let (status, headers, body) = exchange(&preview, &get(&target)).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert_eq!(body, b"<h1>one</h1>");
+        assert!(headers.contains("Content-Type: text/html; charset=utf-8\r\n"));
+        assert!(headers.contains(COMMON_HEADERS));
+
+        // A page placed again is what the next load shows.
+        std::fs::write(&file, b"<h1>two</h1>").unwrap();
+        let (_, _, body) = exchange(&preview, &get(&target)).await;
+        assert_eq!(body, b"<h1>two</h1>");
+
+        let head_req = format!("HEAD {target} HTTP/1.1\r\nHost: 127.0.0.1:{{port}}\r\n\r\n");
+        let (status, headers, body) = exchange(&preview, &head_req).await;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("Content-Length: 12\r\n"));
+        assert!(body.is_empty());
+
+        assert!(preview.documents().forget(&token));
+        let (status, _, _) = exchange(&preview, &get(&target)).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert_eq!(preview.documents().binding(&token), None);
+
+        // The file gone while the window is open is a plain 404.
+        let (token, url) = preview.register_document(&file, bound(None, None)).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let target = url
+            .strip_prefix(&format!("http://127.0.0.1:{}", preview.port()))
+            .unwrap();
+        let (status, _, _) = exchange(&preview, &get(target)).await;
+        assert_eq!(status, "HTTP/1.1 404 Not Found");
+        assert!(preview.documents().forget(&token));
+        assert!(asked.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

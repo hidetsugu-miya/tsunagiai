@@ -149,12 +149,7 @@ pub enum Request {
         delete_branch_if_merged_into: Option<String>,
     },
     /// Places a file of a worktree in the Documents folder of this Mac (A-62): no screen is asked, Rust does it (`document_place::place_here`); the answer's one field `result` is the absolute path of the placed file.
-    DocumentPlace {
-        path: String,
-        relative: String,
-        rules: String,
-        sub_rules: String,
-    },
+    DocumentPlace(crate::document_place::PlaceParams),
 }
 
 /// `error` is Japanese text for the owner or the tool's caller.
@@ -313,17 +308,7 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::teammate::check_folder_name(name)?;
             crate::teammate::check_merged_into(delete_branch_if_merged_into.as_deref()).map(|_| ())
         }
-        Request::DocumentPlace {
-            path,
-            relative,
-            rules,
-            sub_rules,
-        } => crate::document_place::check_place(&crate::document_place::PlaceParams {
-            path: path.clone(),
-            relative: relative.clone(),
-            rules: rules.clone(),
-            sub_rules: sub_rules.clone(),
-        }),
+        Request::DocumentPlace(params) => crate::document_place::check_place(params),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             // Only the app names the environment of a request to open a preview or terminal: it knows it from the connection a push came through (A-45, A-60).
@@ -473,7 +458,7 @@ pub async fn handle(
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
         | Request::TeammateFolderRemove { .. }
-        | Request::DocumentPlace { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        | Request::DocumentPlace(_) => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -956,24 +941,12 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         .await,
                     );
                 }
-                if let Request::DocumentPlace {
-                    path,
-                    relative,
-                    rules,
-                    sub_rules,
-                } = &request
-                {
+                if let Request::DocumentPlace(params) = &request {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
                     return db_answer(
-                        crate::document_place::place_here(
-                            None,
-                            crate::document_place::PlaceParams {
-                                path: path.clone(),
-                                relative: relative.clone(),
-                                rules: rules.clone(),
-                                sub_rules: sub_rules.clone(),
-                            },
-                        )
-                        .await,
+                        crate::document_place::place_and_open(&app, None, params.clone()).await,
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1849,12 +1822,27 @@ mod tests {
     }
 
     fn place(relative: &str, rules: &str) -> Request {
-        Request::DocumentPlace {
+        Request::DocumentPlace(crate::document_place::PlaceParams {
             path: "/w/app".into(),
             relative: relative.into(),
             rules: rules.into(),
             sub_rules: "ABC-1".into(),
-        }
+            open: false,
+            terminal: None,
+        })
+    }
+
+    #[test]
+    fn a_document_place_that_opens_a_window_names_the_terminal_in_the_line() {
+        let line = r#"{"op":"document_place","path":"/w/app","relative":"a.html","rules":"skill","sub_rules":"ABC-1","open":true,"terminal":"term_a"}"#;
+        let request = serde_json::from_str::<Request>(line).unwrap();
+        assert_eq!(serde_json::to_string(&request).unwrap(), line);
+        assert!(check(&request, &LISTED).is_ok());
+        let Request::DocumentPlace(mut params) = request else {
+            panic!("not a document place")
+        };
+        params.relative = "a.md".into();
+        assert!(check(&Request::DocumentPlace(params), &LISTED).is_err());
     }
 
     #[tokio::test]

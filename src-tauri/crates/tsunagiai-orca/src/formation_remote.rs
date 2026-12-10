@@ -1245,7 +1245,7 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(Some);
             }
             if let Some(parsed) = crate::document_place::PlaceParams::of_push(&request) {
-                return crate::document_place::place_here(Some(environment), parsed?)
+                return crate::document_place::place_and_open(&app, Some(environment), parsed?)
                     .await
                     .map(|path| Some(serde_json::json!(path)));
             }

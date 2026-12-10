@@ -563,6 +563,9 @@ struct DocumentPlaceArgs {
     rules: String,
     /// The key of the ticket the file is for. One folder name, as `rules`. For a file made outside a skill (`rules` is `session`), the date as `YYYY-MM-DD`.
     sub_rules: String,
+    /// Also open the placed page in a window of the app of its own, in front, so the owner sees it at once. The file must be an HTML file. The page is linked to this terminal (`ORCA_TERMINAL_HANDLE`, never an argument). Leave it out to only place the file.
+    #[serde(default)]
+    open: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1394,6 +1397,41 @@ impl Tsunagiai {
         Ok(format!("画面に {} 件の候補を描きました", slots.len()))
     }
 
+    /// `ORCA_TERMINAL_HANDLE` is read from the environment by `document_place`, never from tool arguments.
+    async fn document_place_with_terminal(
+        &self,
+        a: DocumentPlaceArgs,
+        terminal: Option<String>,
+    ) -> Result<String, String> {
+        let params = document_place::PlaceParams {
+            path: a.worktree,
+            relative: a.file,
+            rules: a.rules,
+            sub_rules: a.sub_rules,
+            open: a.open,
+            // The same filter as `preview_open`: a value that is not a handle is left out, not an error.
+            terminal: terminal.filter(|v| orca_preview::check_terminal(v).is_ok()),
+        };
+        document_place::check_place(&params)?;
+        // Never the socket of this PC: a saved environment's PC has no app to answer on it.
+        if formation_server::is_remote_pc(&self.dir) {
+            return match formation_server::push_to_daemon_result(&self.dir, &params.to_push()?)
+                .await
+            {
+                Ok(Some(serde_json::Value::String(path))) => Ok(path),
+                Ok(_) => Err(document_place::place_failed(
+                    "つなぎAIが場所を返しませんでした",
+                )),
+                Err(reason) => Err(document_place::place_failed(&reason)),
+            };
+        }
+        let mut fields =
+            screen_bridge::request_app(&self.dir, &ScreenRequest::DocumentPlace(params)).await?;
+        fields
+            .remove(screen_bridge::RESULT_FIELD)
+            .ok_or_else(|| "つなぎAIの答えに場所がありませんでした".to_owned())
+    }
+
     /// The `ORCA_TERMINAL_HANDLE` value is read from the environment by `preview_open`, never from tool arguments.
     async fn preview_open_with_terminal(
         &self,
@@ -1432,45 +1470,15 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Place a file of a worktree in the Documents folder of the Mac that runs the app (つなぎAI), at `~/Documents/tsunagiai/{rules}/{sub_rules}/{the file's name}`, so that the owner finds it there. Give the absolute path of the worktree (the folder you are working in), the path of the file from it, `rules` (the name of the skill that made the file; `session` outside a skill) and `sub_rules` (the key of the ticket; the date `YYYY-MM-DD` outside a skill). `rules` and `sub_rules` are each one folder name: no `/`, no control character, no leading `.`, at most 100 bytes. A file of the same name there is replaced. The file is read through Orca, so there is no size limit of the editor, and the worktree must be one that Orca lists for the project; any other is refused by the app. The app writes the file, also when this Claude Code runs on another PC that the app is connected to, and the file is placed on the Mac of the app, not on this PC. Answers the absolute path of the placed file on that Mac. It fails, in Japanese, when a value breaks a rule above, or when the app is not running, is not connected to this PC, cannot read the file or cannot write to Documents; nothing is placed then.",
+        description = "Place a file of a worktree in the Documents folder of the Mac that runs the app (つなぎAI), at `~/Documents/tsunagiai/{rules}/{sub_rules}/{the file's name}`, so that the owner finds it there. Give the absolute path of the worktree (the folder you are working in), the path of the file from it, `rules` (the name of the skill that made the file; `session` outside a skill) and `sub_rules` (the key of the ticket; the date `YYYY-MM-DD` outside a skill). `rules` and `sub_rules` are each one folder name: no `/`, no control character, no leading `.`, at most 100 bytes. A file of the same name there is replaced. Set `open` to true to also have the app open the placed HTML page in a window of its own, in front, which is linked to this terminal; a window that cannot be opened leaves the file placed and says so. The file is read through Orca, so there is no size limit of the editor, and the worktree must be one that Orca lists for the project; any other is refused by the app. The app writes the file, also when this Claude Code runs on another PC that the app is connected to, and the file is placed on the Mac of the app, not on this PC. Answers the absolute path of the placed file on that Mac. It fails, in Japanese, when a value breaks a rule above, or when the app is not running, is not connected to this PC, cannot read the file or cannot write to Documents; nothing is placed then.",
         annotations(destructive_hint = true)
     )]
     async fn document_place(
         &self,
         Parameters(a): Parameters<DocumentPlaceArgs>,
     ) -> Result<String, String> {
-        let params = document_place::PlaceParams {
-            path: a.worktree,
-            relative: a.file,
-            rules: a.rules,
-            sub_rules: a.sub_rules,
-        };
-        document_place::check_place(&params)?;
-        // Never the socket of this PC: a saved environment's PC has no app to answer on it.
-        if formation_server::is_remote_pc(&self.dir) {
-            return match formation_server::push_to_daemon_result(&self.dir, &params.to_push()?)
-                .await
-            {
-                Ok(Some(serde_json::Value::String(path))) => Ok(path),
-                Ok(_) => Err(document_place::place_failed(
-                    "つなぎAIが場所を返しませんでした",
-                )),
-                Err(reason) => Err(document_place::place_failed(&reason)),
-            };
-        }
-        let mut fields = screen_bridge::request_app(
-            &self.dir,
-            &ScreenRequest::DocumentPlace {
-                path: params.path,
-                relative: params.relative,
-                rules: params.rules,
-                sub_rules: params.sub_rules,
-            },
-        )
-        .await?;
-        fields
-            .remove(screen_bridge::RESULT_FIELD)
-            .ok_or_else(|| "つなぎAIの答えに場所がありませんでした".to_owned())
+        let terminal = std::env::var("ORCA_TERMINAL_HANDLE").ok();
+        self.document_place_with_terminal(a, terminal).await
     }
 
     #[tool(
@@ -2781,9 +2789,13 @@ mod tests {
             assert!(text.contains(must), "{must}");
         }
         let properties = place.input_schema.get("properties").unwrap();
-        for name in ["worktree", "file", "rules", "sub_rules"] {
+        for name in ["worktree", "file", "rules", "sub_rules", "open"] {
             assert!(properties.get(name).is_some(), "{name}: {properties}");
         }
+        // `open` is optional, and the terminal is never an argument.
+        let required = place.input_schema.get("required").unwrap().to_string();
+        assert!(!required.contains("open"), "{required}");
+        assert!(properties.get("terminal").is_none());
         // A file is written and replaced, so it is not marked as one that only reads.
         assert!(place
             .annotations
@@ -6535,7 +6547,7 @@ mod tests {
 
         fn server(name: &str) -> Tsunagiai {
             let dir =
-                std::path::PathBuf::from("/tmp").join(format!("dp-{}-{name}", std::process::id()));
+                std::path::PathBuf::from("/tmp").join(format!("dpl-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Tsunagiai {
@@ -6552,6 +6564,7 @@ mod tests {
                 file: file.into(),
                 rules: rules.into(),
                 sub_rules: sub_rules.into(),
+                open: false,
             })
         }
 
@@ -6567,7 +6580,7 @@ mod tests {
             ] {
                 assert!(
                     server
-                        .document_place(args(file, rules, sub_rules))
+                        .document_place_with_terminal(args(file, rules, sub_rules).0, None)
                         .await
                         .is_err(),
                     "{file} {rules} {sub_rules}"
@@ -6578,7 +6591,7 @@ mod tests {
         #[tokio::test]
         async fn with_no_app_the_error_says_it_is_not_running() {
             let error = server("none")
-                .document_place(args("a.html", "skill", "ABC-1"))
+                .document_place_with_terminal(args("a.html", "skill", "ABC-1").0, None)
                 .await
                 .unwrap_err();
             assert!(error.contains("つなぎAIが動いていません"), "{error}");
@@ -6608,18 +6621,72 @@ mod tests {
                 }
             }));
             let answer = server
-                .document_place(args("docs/a.html", "skill", "ABC-1"))
+                .document_place_with_terminal(args("docs/a.html", "skill", "ABC-1").0, None)
                 .await
                 .unwrap();
             assert_eq!(answer, "/Users/a/Documents/tsunagiai/skill/ABC-1/a.html");
             assert_eq!(
                 *seen.lock().unwrap(),
-                [ScreenRequest::DocumentPlace {
-                    path: "/w/app".into(),
-                    relative: "docs/a.html".into(),
-                    rules: "skill".into(),
-                    sub_rules: "ABC-1".into(),
-                }]
+                [ScreenRequest::DocumentPlace(
+                    tsunagiai_orca::document_place::PlaceParams {
+                        path: "/w/app".into(),
+                        relative: "docs/a.html".into(),
+                        rules: "skill".into(),
+                        sub_rules: "ABC-1".into(),
+                        open: false,
+                        terminal: None,
+                    }
+                )]
+            );
+        }
+
+        #[tokio::test]
+        async fn open_and_the_terminal_of_the_environment_go_to_the_app_and_a_value_that_is_no_handle_is_left_out(
+        ) {
+            let server = server("open");
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    ScreenAnswer {
+                        ok: true,
+                        fields: Some(
+                            [(
+                                screen_bridge::RESULT_FIELD.to_owned(),
+                                "/d/a.html".to_owned(),
+                            )]
+                            .into(),
+                        ),
+                        error: None,
+                    }
+                }
+            }));
+            let mut a = args("docs/a.html", "skill", "ABC-1").0;
+            a.open = true;
+            server
+                .document_place_with_terminal(a, Some("term_me".into()))
+                .await
+                .unwrap();
+            let mut b = args("docs/a.html", "skill", "ABC-1").0;
+            b.open = true;
+            server
+                .document_place_with_terminal(b, Some("bad handle".into()))
+                .await
+                .unwrap();
+            let seen = seen.lock().unwrap();
+            let terminals: Vec<_> = seen
+                .iter()
+                .map(|r| match r {
+                    ScreenRequest::DocumentPlace(p) => (p.open, p.terminal.clone()),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(
+                terminals,
+                [(true, Some("term_me".to_owned())), (true, None)]
             );
         }
 
@@ -6641,7 +6708,7 @@ mod tests {
                 text
             });
             let answer = server
-                .document_place(args("docs/a.html", "session", "2026-12-10"))
+                .document_place_with_terminal(args("docs/a.html", "session", "2026-12-10").0, None)
                 .await
                 .unwrap();
             assert_eq!(
@@ -6680,7 +6747,7 @@ mod tests {
                     .unwrap();
             });
             let error = server
-                .document_place(args("a.html", "skill", "ABC-1"))
+                .document_place_with_terminal(args("a.html", "skill", "ABC-1").0, None)
                 .await
                 .unwrap_err();
             assert!(error.contains("ファイルを読めません"), "{error}");
