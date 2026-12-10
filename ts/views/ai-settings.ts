@@ -1,4 +1,4 @@
-import { AGENT_SVG, CLAUDE_SVG, CLOSE_SVG, RELOAD_SVG } from "../icons.js";
+import { AGENT_SVG, CLAUDE_SVG, CLOSE_SVG, DEVELOP_SVG, RELOAD_SVG } from "../icons.js";
 import { cardHeadHtml, tabListHtml } from "./settings-shared.js";
 
 const aiSettingsTabsHtml = tabListHtml({
@@ -101,6 +101,14 @@ export const aiSettingsHtml = `    <aside id="ai-settings-pane" aria-label="AI �
           <section class="card">
             ${cardHeadHtml({ title: "プロンプト" })}
             <div id="claude-prompt"></div>
+          </section>
+          <section class="card">
+            ${cardHeadHtml({
+              title: "Orca のアカウント",
+              logo: { kind: "orca", content: DEVELOP_SVG },
+              extra: `<button id="orca-accounts-reload" class="icon-btn" type="button" aria-label="Orca のアカウントを読み直す">${RELOAD_SVG}</button>`,
+            })}
+            <div id="orca-accounts-items"></div>
           </section>
         </div>
         <div id="settings-panel-antigravity" role="tabpanel" aria-labelledby="ai-settings-tab-antigravity" hidden>

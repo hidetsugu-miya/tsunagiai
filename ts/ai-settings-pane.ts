@@ -7,6 +7,7 @@ import { $, span } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { closeHint } from "./hint.js";
 import { invoke } from "./ipc.js";
+import { initOrcaAccounts, loadOrcaAccounts } from "./orca-accounts.js";
 import { createTabController } from "./settings-ui.js";
 import { loadPromptState } from "./todo-prompt.js";
 
@@ -54,6 +55,7 @@ const aiSettingsTabs = createTabController({
     } else if (name === "claude") {
       showClaudeTab();
       void loadPromptState();
+      void loadOrcaAccounts();
       if (!claudeDataLoaded) {
         claudeDataLoaded = true;
         void loadModelSettings();
@@ -260,6 +262,7 @@ export function initAiSettingsPane() {
   mountAiUsageSettings($("ai-usage-launchd-list"), "ai-usage");
   drawUsageForm(draft);
   bindSlider();
+  initOrcaAccounts();
 
   const bindNum = (id: string, key: keyof AiUsageSettings, min: number, max: number) => {
     const input = $<HTMLInputElement>(id);
