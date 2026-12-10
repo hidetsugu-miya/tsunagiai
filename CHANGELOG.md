@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.3
+
+開発の仕組み: このリポジトリの push 前の検査が、別のリポジトリへの commit と push を止めないようにした（#2536）。アプリの動作や画面の変更はない。
+
 ## v0.119.2
 
 U-1: リリースのビルドと署名を、アプリのある Mac でオーナーが `scripts/release-local.sh` を実行して行う形にした。署名の値は、環境変数になければスクリプトが `op` で読み、ビルドの前に `node_modules` を `package-lock.json` に揃える（#2540, #2541）。アプリの動作や画面の変更はない。
