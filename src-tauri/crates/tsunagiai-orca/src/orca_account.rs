@@ -1,17 +1,22 @@
 //! The Claude accounts that this Mac's Orca holds (A-63): read with `orca account list --json` and chosen with `orca account select`.
 //! Only the id and the address leave this module: the other fields of a row (`home` and the like) are never carried.
 
-use serde::Serialize;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
 use ts_rs::TS;
 
+use crate::formation_remote::connect_pinned_within;
 use crate::orca::{blocking, call, message_of, READ_TIMEOUT, WRITE_TIMEOUT};
+
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The account that Claude itself is signed in with, which `orca account select` takes in place of an id.
 const SYSTEM: &str = "system";
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +27,7 @@ pub struct OrcaAccount {
 
 /// `active_account_id` is `None` while the system's own sign-in is the chosen one.
 /// `reachable` is false when the PC of a saved environment could not be reached; `accounts` is empty then.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -59,11 +64,17 @@ fn list_args() -> Vec<String> {
     ["account", "list", "--json"].map(String::from).into()
 }
 
-/// `account` must be an id of `listed`, the list read just before, or `system`; a value that starts with `-` is never an id.
-fn select_args(account: &str, listed: &OrcaAccounts) -> Result<Vec<String>, String> {
+/// A value that is empty or starts with `-` is never an id, and is refused before `orca` is run.
+pub(crate) fn check_account(account: &str) -> Result<(), String> {
     if account.starts_with('-') || account.is_empty() {
         return Err("アカウントを選べません".into());
     }
+    Ok(())
+}
+
+/// `account` must be an id of `listed`, the list read just before, or `system`.
+fn select_args(account: &str, listed: &OrcaAccounts) -> Result<Vec<String>, String> {
+    check_account(account)?;
     if account != SYSTEM && !listed.accounts.iter().any(|a| a.id == account) {
         return Err("Orca に登録されていないアカウントです".into());
     }
@@ -80,42 +91,77 @@ fn select_args(account: &str, listed: &OrcaAccounts) -> Result<Vec<String>, Stri
     .into())
 }
 
-fn list_here() -> Result<OrcaAccounts, String> {
+pub(crate) fn list_here() -> Result<OrcaAccounts, String> {
     call(&list_args(), READ_TIMEOUT)
         .map(|result| parse_accounts(&result))
         .map_err(message_of)
 }
 
+/// `run` is not called when the id is refused.
+fn select_with(
+    account: &str,
+    list: impl Fn() -> Result<OrcaAccounts, String>,
+    run: impl FnOnce(&[String]) -> Result<(), String>,
+) -> Result<OrcaAccounts, String> {
+    run(&select_args(account, &list()?)?)?;
+    list()
+}
+
 /// Never run twice.
-fn select_here(account: &str) -> Result<OrcaAccounts, String> {
-    let args = select_args(account, &list_here()?)?;
-    call(&args, WRITE_TIMEOUT).map_err(message_of)?;
-    list_here()
+pub(crate) fn select_here(account: &str) -> Result<OrcaAccounts, String> {
+    select_with(account, list_here, |args| {
+        call(args, WRITE_TIMEOUT).map(|_| ()).map_err(message_of)
+    })
 }
 
-fn not_supported_yet() -> String {
-    "保存済み環境の PC にはまだ対応していません".into()
-}
-
-/// `environment` is `None` for this Mac.
-#[tauri::command]
-pub async fn orca_account_list(environment: Option<String>) -> Result<OrcaAccounts, String> {
-    if environment.is_some() {
-        return Err(not_supported_yet());
+/// Raised only when the PC could not be reached, never for a PC that answered with no account.
+fn unreachable() -> OrcaAccounts {
+    OrcaAccounts {
+        reachable: false,
+        accounts: Vec::new(),
+        active_account_id: None,
     }
-    blocking(list_here).await?
+}
+
+/// Never starts or places the server (it is a read the screen makes at every look).
+async fn connect(
+    app: &tauri::AppHandle,
+    environment: &str,
+) -> Result<crate::formation_server::Client, String> {
+    let config = crate::auth::config_dir(app)?;
+    connect_pinned_within(&config, environment, REMOTE_CONNECT_TIMEOUT).await
+}
+
+/// `environment` is `None` for this Mac; a saved environment's PC that cannot be reached gives `reachable: false`, not an error.
+#[tauri::command]
+pub async fn orca_account_list(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+) -> Result<OrcaAccounts, String> {
+    let Some(environment) = environment else {
+        return blocking(list_here).await?;
+    };
+    match connect(&app, &environment).await {
+        Ok(mut client) => client.orca_account_list().await,
+        Err(_) => Ok(unreachable()),
+    }
 }
 
 /// `account` is an id of a list just read, or `system`. Never run twice.
 #[tauri::command]
 pub async fn orca_account_select(
+    app: tauri::AppHandle,
     environment: Option<String>,
     account: String,
 ) -> Result<OrcaAccounts, String> {
-    if environment.is_some() {
-        return Err(not_supported_yet());
-    }
-    blocking(move || select_here(&account)).await?
+    check_account(&account)?;
+    let Some(environment) = environment else {
+        return blocking(move || select_here(&account)).await?;
+    };
+    connect(&app, &environment)
+        .await?
+        .orca_account_select(&account)
+        .await
 }
 
 #[cfg(test)]
@@ -212,14 +258,67 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_environment_is_not_served_yet() {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let env = Some("pc".to_owned());
-        assert!(rt.block_on(orca_account_list(env.clone())).is_err());
-        assert!(rt
-            .block_on(orca_account_select(env, "system".into()))
-            .is_err());
+    fn a_listed_id_is_selected_and_the_list_is_read_again() {
+        let reads = std::cell::Cell::new(0);
+        let ran = std::cell::RefCell::new(Vec::new());
+        let result = select_with(
+            "a2",
+            || {
+                reads.set(reads.get() + 1);
+                let mut accounts = listed(&["a1", "a2"]);
+                if reads.get() > 1 {
+                    accounts.active_account_id = Some("a2".into());
+                }
+                Ok(accounts)
+            },
+            |args| {
+                ran.borrow_mut().push(args.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(reads.get(), 2);
+        assert_eq!(ran.borrow().len(), 1);
+        assert_eq!(ran.borrow()[0][5], "a2");
+        assert_eq!(result.active_account_id.as_deref(), Some("a2"));
+    }
+
+    #[test]
+    fn an_id_the_fresh_list_lacks_runs_nothing() {
+        let ran = std::cell::Cell::new(false);
+        let result = select_with(
+            "gone",
+            || Ok(listed(&["a1"])),
+            |_| {
+                ran.set(true);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert!(!ran.get());
+    }
+
+    #[test]
+    fn a_failed_list_runs_nothing() {
+        let ran = std::cell::Cell::new(false);
+        let result = select_with(
+            "system",
+            || Err("Orca が動いていません".to_owned()),
+            |_| {
+                ran.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("Orca が動いていません".to_owned()));
+        assert!(!ran.get());
+    }
+
+    #[test]
+    fn a_pc_that_could_not_be_reached_has_no_account_and_is_marked() {
+        let sent = serde_json::to_value(unreachable()).unwrap();
+        assert_eq!(
+            sent,
+            json!({"reachable": false, "accounts": [], "activeAccountId": null})
+        );
     }
 }

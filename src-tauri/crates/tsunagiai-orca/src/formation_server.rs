@@ -130,6 +130,8 @@ pub const IMAGE_LIMIT: usize = crate::formation_image::FILE_LIMIT as usize;
 const HTML_CHUNK: usize = 512 * 1024;
 const UNKNOWN_METHOD: &str = "その要求はありません";
 const UPDATE_MCP_FOR_READ: &str = "接続先の tsunagiai-mcp がこの機能に対応していません。接続先 PC の tsunagiai-mcp を更新してください";
+const ORCA_ACCOUNT_LIST_TIMEOUT: Duration = Duration::from_secs(20);
+const ORCA_ACCOUNT_SELECT_TIMEOUT: Duration = Duration::from_secs(95);
 const NOT_CONNECTED: &str = "アプリがつながっていません";
 
 const REMOTE_DIR: &str = "remote";
@@ -586,6 +588,13 @@ struct AiUsageLaunchdSetParams {
     interval_secs: Option<u32>,
 }
 
+/// `orca_account.select` (A-63): the id is checked against a fresh list on this PC, and `system` is the sign-in of Claude itself.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OrcaAccountSelectParams {
+    account: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SessionsManifestParams {
@@ -629,6 +638,14 @@ impl Reply {
     }
 }
 
+fn orca_account_reply(answer: Result<crate::orca_account::OrcaAccounts, String>) -> Reply {
+    match answer.map(|accounts| serde_json::to_value(&accounts)) {
+        Ok(Ok(val)) => Reply::ok(val),
+        Ok(Err(e)) => Reply::error(&e.to_string()),
+        Err(e) => Reply::error(&e),
+    }
+}
+
 fn dispatch(version: &str, request: &[u8]) -> Reply {
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
         return Reply::error("要求の形式が正しくありません");
@@ -664,6 +681,17 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
                 Ok(enabled) => Reply::ok(json!({"enabled": enabled})),
                 Err(e) => Reply::error(&e),
             }
+        }
+        "orca_account.list" => orca_account_reply(crate::orca_account::list_here()),
+        "orca_account.select" => {
+            let Ok(params) = serde_json::from_value::<OrcaAccountSelectParams>(request.params)
+            else {
+                return bad_params();
+            };
+            if let Err(e) = crate::orca_account::check_account(&params.account) {
+                return Reply::error(&e);
+            }
+            orca_account_reply(crate::orca_account::select_here(&params.account))
         }
         "sessions.manifest" => {
             let params = if request.params.is_null() {
@@ -1366,6 +1394,35 @@ impl Client {
         result["enabled"]
             .as_bool()
             .ok_or_else(|| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// The Claude accounts of this PC's Orca (A-63): only the id and the address of each row.
+    pub async fn orca_account_list(&mut self) -> Result<crate::orca_account::OrcaAccounts, String> {
+        // The daemon runs `orca account list` for up to 15 seconds.
+        let result = self
+            .call_within("orca_account.list", Value::Null, ORCA_ACCOUNT_LIST_TIMEOUT)
+            .await
+            .map_err(map_read_error)?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
+    }
+
+    /// `account` is an id from a fresh list, or `system`; the daemon refuses any other and answers the list read again.
+    pub async fn orca_account_select(
+        &mut self,
+        account: &str,
+    ) -> Result<crate::orca_account::OrcaAccounts, String> {
+        // The daemon reads the list, runs `orca account select` (up to 60 seconds) and reads the list again.
+        let result = self
+            .call_within(
+                "orca_account.select",
+                json!({"account": account}),
+                ORCA_ACCOUNT_SELECT_TIMEOUT,
+            )
+            .await
+            .map_err(map_read_error)?;
+        serde_json::from_value(result)
+            .map_err(|_| "サーバーの答えの形式が正しくありません".to_owned())
     }
 
     pub async fn sessions_manifest(
@@ -3089,6 +3146,49 @@ mod tests {
         client.stop().await.unwrap();
         server.await.unwrap();
         std::fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn orca_account_requests_refuse_what_the_daemon_must_not_run() {
+        for bad in [
+            json!({"method": "orca_account.select"}),
+            json!({"method": "orca_account.select", "params": {}}),
+            json!({"method": "orca_account.select", "params": {"account": 1}}),
+            json!({"method": "orca_account.select", "params": {"account": "a1", "agent": "codex"}}),
+        ] {
+            let reply = dispatch("9.9.9", &serde_json::to_vec(&bad).unwrap());
+            assert_eq!(reply.body["ok"], false, "{bad}");
+            assert_eq!(reply.body["error"], "引数が正しくありません", "{bad}");
+        }
+        for value in ["", "-x", "--agent"] {
+            let bad = json!({"method": "orca_account.select", "params": {"account": value}});
+            let reply = dispatch("9.9.9", &serde_json::to_vec(&bad).unwrap());
+            assert_eq!(reply.body["ok"], false, "{value}");
+            assert_eq!(reply.body["error"], "アカウントを選べません", "{value}");
+        }
+    }
+
+    #[tokio::test]
+    async fn orca_account_select_over_the_connection_is_refused_for_a_dash_value() {
+        let (client_secret, client_public) = pair(21);
+        let (server_secret, server_public) = pair(22);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let setup = Setup {
+            secret: server_secret,
+            client_public,
+            version: "9.9.9".to_owned(),
+        };
+        let server = tokio::spawn(serve(listener, setup));
+        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
+            .await
+            .unwrap();
+        assert_eq!(
+            client.orca_account_select("-x").await,
+            Err("アカウントを選べません".to_owned())
+        );
+        client.stop().await.unwrap();
+        server.await.unwrap();
     }
 
     #[test]
