@@ -185,47 +185,125 @@ pub struct SlackState {
     images: SlackFileCache,
     sockets: socket::SocketHub,
     /// Which full read of `slack_timeline` runs or ran last, so that the main window and a window of the Slack tab (S-5) do not both read Slack.
-    reads: Mutex<ReadGate>,
+    reads: Reads,
 }
 
 /// The state of the full reads of `slack_timeline`.
-/// A read is not left to one window (a hidden window's clock stops, so nobody would read): every window may ask, and the asks that come while a read runs or before its `refreshSecs` have passed are answered from the cache.
+/// A read is not left to one window (a hidden window's clock stops, so nobody would read): every window may ask, and the asks that come before the last clean read's `refreshSecs` have passed are answered from the cache, those that come while a read runs once it has ended.
 #[derive(Default)]
 struct ReadGate {
-    running: bool,
+    /// The epoch the running read began in.
+    running: Option<u64>,
     /// When the last full read that failed nowhere ended, its `refreshSecs` and the workspaces it read.
     done: Option<(Instant, u32, Vec<String>)>,
+    /// Raised by `invalidate`: a read that began in an older epoch is not an answer to a call made after it, and it records nothing.
+    epoch: u64,
+}
+
+/// What a call of `slack_timeline` does by the state of the gate.
+#[derive(Debug, PartialEq)]
+enum Ask {
+    /// The caller reads, in this epoch, and now holds the read.
+    Read(u64),
+    /// A read runs: wait for its end. `stale` when it began before the last `invalidate`, so its result is not the answer and the caller asks again.
+    Wait { stale: bool },
+    /// The cache answers.
+    Cache,
 }
 
 impl ReadGate {
-    /// True when the caller may read (and now holds the read); false when the cache answers.
     /// A change of the workspaces or a read that failed in a workspace is read again at once.
-    fn try_start(&mut self, now: Instant, teams: &[String]) -> bool {
-        if self.running {
-            return false;
+    fn ask(&mut self, now: Instant, teams: &[String]) -> Ask {
+        if let Some(began) = self.running {
+            return Ask::Wait {
+                stale: began != self.epoch,
+            };
         }
         let fresh = self.done.as_ref().is_some_and(|(at, secs, read)| {
             read == teams
                 && now.saturating_duration_since(*at) < Duration::from_secs(u64::from(*secs))
         });
         if fresh {
-            return false;
+            return Ask::Cache;
         }
-        self.running = true;
-        true
+        self.running = Some(self.epoch);
+        Ask::Read(self.epoch)
     }
 
-    fn record(&mut self, at: Instant, refresh_secs: u32, teams: Vec<String>) {
-        self.done = Some((at, refresh_secs, teams));
+    fn record(&mut self, epoch: u64, at: Instant, refresh_secs: u32, teams: Vec<String>) {
+        if epoch == self.epoch {
+            self.done = Some((at, refresh_secs, teams));
+        }
+    }
+
+    /// For a moment after which what the cache holds is not enough (a connection that was made, S-16): the next call reads whatever the time, and no read that began before answers it.
+    fn invalidate(&mut self) {
+        self.epoch += 1;
+        self.done = None;
+    }
+}
+
+/// The gate and the wake-up of the calls that wait for a read to end.
+#[derive(Default)]
+struct Reads {
+    gate: Mutex<ReadGate>,
+    ended: tokio::sync::Notify,
+}
+
+enum Entry<'a> {
+    Read(ReadHeld<'a>),
+    Answer,
+}
+
+impl Reads {
+    /// Reads when the gate says so, answers from the cache when it says so, and waits for the end of the read that runs (an answer from the cache after it, so a call made during the first read after a start gets what that read found).
+    async fn enter(&self, teams: &[String]) -> Entry<'_> {
+        loop {
+            let (ask, ended) = {
+                let mut gate = self.gate.lock().unwrap();
+                let ask = gate.ask(Instant::now(), teams);
+                // Made under the lock, so that an end between the lock and the wait is not missed (`notify_waiters` reaches every `Notified` made before it).
+                (ask, self.ended.notified())
+            };
+            match ask {
+                Ask::Read(epoch) => return Entry::Read(ReadHeld { reads: self, epoch }),
+                Ask::Cache => return Entry::Answer,
+                Ask::Wait { stale } => {
+                    ended.await;
+                    if !stale {
+                        return Entry::Answer;
+                    }
+                }
+            }
+        }
+    }
+
+    fn invalidate(&self) {
+        self.gate.lock().unwrap().invalidate();
     }
 }
 
 /// Lets the next read start when the read ends by any way, an error included.
-struct ReadHeld<'a>(&'a Mutex<ReadGate>);
+struct ReadHeld<'a> {
+    reads: &'a Reads,
+    epoch: u64,
+}
+
+impl ReadHeld<'_> {
+    fn record(&self, at: Instant, refresh_secs: u32, teams: Vec<String>) {
+        self.reads
+            .gate
+            .lock()
+            .unwrap()
+            .record(self.epoch, at, refresh_secs, teams);
+    }
+}
 
 impl Drop for ReadHeld<'_> {
     fn drop(&mut self) {
-        self.0.lock().unwrap().running = false;
+        let mut gate = self.reads.gate.lock().unwrap();
+        gate.running = None;
+        self.reads.ended.notify_waiters();
     }
 }
 
@@ -5372,13 +5450,14 @@ pub async fn slack_timeline(
         .await
         .map_err(|e| log_failure(command, "-", e))?;
     let read_teams = sorted_teams(&workspaces);
-    let may_read = cached != Some(true)
-        && state
-            .reads
-            .lock()
-            .unwrap()
-            .try_start(Instant::now(), &read_teams);
-    if !may_read {
+    let held = match cached {
+        Some(true) => None,
+        _ => match state.reads.enter(&read_teams).await {
+            Entry::Read(held) => Some(held),
+            Entry::Answer => None,
+        },
+    };
+    let Some(held) = held else {
         let hidden = load_hidden(&dir).await;
         let watched = load_watched(&dir).await;
         let seen = load_thread_seen(&dir).await;
@@ -5395,8 +5474,7 @@ pub async fn slack_timeline(
             state.sockets.all_connected(&workspaces),
         );
         return Ok(timeline);
-    }
-    let _held = ReadHeld(&state.reads);
+    };
     let http = auth.http().clone();
     let hidden = load_hidden(&dir).await;
     let jobs = workspaces.iter().cloned().map(|w| {
@@ -5618,11 +5696,7 @@ pub async fn slack_timeline(
     let live = state.sockets.all_connected(&workspaces);
     let refresh = live_refresh_secs(refresh_secs(pending, largest, unchecked), live);
     if failed.is_empty() {
-        state
-            .reads
-            .lock()
-            .unwrap()
-            .record(Instant::now(), refresh, read_teams);
+        held.record(Instant::now(), refresh, read_teams);
     }
     Ok(Timeline {
         messages,
@@ -8361,50 +8435,127 @@ mod tests {
     }
 
     #[test]
-    fn a_full_read_is_refused_while_another_runs() {
+    fn a_call_while_a_read_runs_waits_for_it() {
         let mut gate = ReadGate::default();
         let now = Instant::now();
-        assert!(gate.try_start(now, &teams(&["T1"])));
-        assert!(!gate.try_start(now, &teams(&["T1"])));
-        assert!(!gate.try_start(now + Duration::from_secs(1000), &teams(&["T2"])));
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Read(0));
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Wait { stale: false });
+        assert_eq!(
+            gate.ask(now + Duration::from_secs(1000), &teams(&["T2"])),
+            Ask::Wait { stale: false }
+        );
     }
 
     #[test]
-    fn a_full_read_is_refused_until_the_refresh_time_of_the_last_one_has_passed() {
+    fn a_full_read_is_answered_from_the_cache_until_the_refresh_time_of_the_last_one_has_passed() {
         let mut gate = ReadGate::default();
         let now = Instant::now();
-        assert!(gate.try_start(now, &teams(&["T1"])));
-        gate.running = false;
-        gate.record(now, 120, teams(&["T1"]));
-        assert!(!gate.try_start(now + Duration::from_secs(119), &teams(&["T1"])));
-        assert!(gate.try_start(now + Duration::from_secs(120), &teams(&["T1"])));
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Read(0));
+        gate.running = None;
+        gate.record(0, now, 120, teams(&["T1"]));
+        assert_eq!(
+            gate.ask(now + Duration::from_secs(119), &teams(&["T1"])),
+            Ask::Cache
+        );
+        assert_eq!(
+            gate.ask(now + Duration::from_secs(120), &teams(&["T1"])),
+            Ask::Read(0)
+        );
     }
 
     #[test]
     fn a_full_read_is_made_at_once_when_the_workspaces_changed_or_no_read_was_recorded() {
         let mut gate = ReadGate::default();
         let now = Instant::now();
-        gate.record(now, 120, teams(&["T1"]));
-        assert!(gate.try_start(now, &teams(&["T1", "T2"])));
-        gate.running = false;
+        gate.record(0, now, 120, teams(&["T1"]));
+        assert_eq!(gate.ask(now, &teams(&["T1", "T2"])), Ask::Read(0));
+        gate.running = None;
         let mut failed = ReadGate::default();
-        assert!(failed.try_start(now, &teams(&["T1"])));
-        failed.running = false;
-        assert!(failed.try_start(now, &teams(&["T1"])));
+        assert_eq!(failed.ask(now, &teams(&["T1"])), Ask::Read(0));
+        failed.running = None;
+        assert_eq!(failed.ask(now, &teams(&["T1"])), Ask::Read(0));
+    }
+
+    #[test]
+    fn a_call_after_an_invalidation_reads_whatever_the_time_window() {
+        let mut gate = ReadGate::default();
+        let now = Instant::now();
+        gate.record(0, now, 300, teams(&["T1"]));
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Cache);
+        gate.invalidate();
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Read(1));
+    }
+
+    #[test]
+    fn a_read_that_began_before_an_invalidation_records_nothing_and_is_not_the_answer() {
+        let mut gate = ReadGate::default();
+        let now = Instant::now();
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Read(0));
+        gate.invalidate();
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Wait { stale: true });
+        gate.running = None;
+        gate.record(0, now, 120, teams(&["T1"]));
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Read(1));
+        gate.record(1, now, 120, teams(&["T1"]));
+        gate.running = None;
+        assert_eq!(gate.ask(now, &teams(&["T1"])), Ask::Cache);
     }
 
     #[test]
     fn a_held_read_lets_the_next_one_start_when_it_ends() {
-        let gate = Mutex::new(ReadGate::default());
-        assert!(gate
-            .lock()
-            .unwrap()
-            .try_start(Instant::now(), &teams(&["T1"])));
-        drop(ReadHeld(&gate));
-        assert!(gate
-            .lock()
-            .unwrap()
-            .try_start(Instant::now(), &teams(&["T1"])));
+        let reads = Reads::default();
+        let t = teams(&["T1"]);
+        let first = reads.gate.lock().unwrap().ask(Instant::now(), &t);
+        assert_eq!(first, Ask::Read(0));
+        drop(ReadHeld {
+            reads: &reads,
+            epoch: 0,
+        });
+        assert_eq!(
+            reads.gate.lock().unwrap().ask(Instant::now(), &t),
+            Ask::Read(0)
+        );
+    }
+
+    async fn pending_for(task: &tokio::task::JoinHandle<bool>) {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!task.is_finished(), "the call did not wait");
+    }
+
+    #[tokio::test]
+    async fn a_call_during_a_read_is_answered_from_the_cache_after_the_read_ended() {
+        let reads = Arc::new(Reads::default());
+        let t = teams(&["T1"]);
+        let Entry::Read(held) = reads.enter(&t).await else {
+            panic!("the first call must read");
+        };
+        let waiter = {
+            let (reads, t) = (Arc::clone(&reads), t.clone());
+            tokio::spawn(async move { matches!(reads.enter(&t).await, Entry::Answer) })
+        };
+        pending_for(&waiter).await;
+        held.record(Instant::now(), 120, t.clone());
+        drop(held);
+        assert!(waiter.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_call_after_an_invalidation_waits_for_the_old_read_and_then_reads_itself() {
+        let reads = Arc::new(Reads::default());
+        let t = teams(&["T1"]);
+        let Entry::Read(old) = reads.enter(&t).await else {
+            panic!("the first call must read");
+        };
+        reads.invalidate();
+        let waiter = {
+            let (reads, t) = (Arc::clone(&reads), t.clone());
+            tokio::spawn(async move { matches!(reads.enter(&t).await, Entry::Read(_)) })
+        };
+        pending_for(&waiter).await;
+        old.record(Instant::now(), 120, t.clone());
+        drop(old);
+        assert!(waiter.await.unwrap());
+        assert_eq!(reads.gate.lock().unwrap().done, None);
     }
 
     #[test]
