@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # pre-git.sh の自己確認: 一時ディレクトリの git リポジトリ（リモート、main の checkout、worktree）に hook 入力を流し、止める（exit 2）・通す（exit 0）を確かめる（#310）。
 # 本物のリモート、キーチェーン、記録は使わない。この script 自身の checkout の pre-git.sh を検査する（pre-git.sh は、自身に触れる push でこれを走らせる）。
+# pre-git.sh は自身と同じリポジトリだけを検査する（#2536）ので、一時の main の checkout に複写して、その複写を走らせる。
 set -uo pipefail
 tools="$(cd "$(dirname "$0")" && pwd)"
-hook="$tools/../hooks/pre-git.sh"
 fail=0
 
 tmp=$(mktemp -d) || exit 2
@@ -18,6 +18,10 @@ main="$tmp/main"
 mkdir -p "$main/src-tauri" "$main/.agents/tools"
 printf '[package]\nname = "x"\nversion = "0.0.0"\n' > "$main/src-tauri/Cargo.toml"
 cp "$tools/check-ci.sh" "$tools/check-e2e.sh" "$tools/check-records.sh" "$tools/release-only-diff.sh" "$main/.agents/tools/"
+mkdir -p "$main/.agents/hooks"
+cp "$tools/../hooks/pre-git.sh" "$tools/../hooks/hook-log.sh" "$tools/../hooks/guard-public.sh" "$tools/../hooks/public-words" "$main/.agents/hooks/" || exit 2
+echo .agents/hooks/public-words > "$main/.gitignore"
+hook="$main/.agents/hooks/pre-git.sh"
 git -C "$main" checkout -q -b main
 git -C "$main" add -A
 git -C "$main" commit -q -m init
@@ -219,6 +223,25 @@ for mode in "" "--untested"; do
   (cd "$work" && "$rod" $mode HEAD no-such-commit >/dev/null 2>&1); got=$?
   [ "$got" -eq 2 ] && echo "ok   解決できない B は exit 2（${mode:-既定}）" || { echo "FAIL 解決できない B は exit 2（${mode:-既定}）(結果 ${got})"; fail=1; }
 done
+
+# 別のリポジトリ（共通の git ディレクトリを持たない）へのコマンドは、記録が無くても検査せずに通す（#2536）
+git init -q --bare "$tmp/other.git" || exit 2
+git clone -q "$tmp/other.git" "$tmp/other" 2>/dev/null || exit 2
+other="$tmp/other"
+git -C "$other" checkout -q -b main
+echo a > "$other/a.txt"
+git -C "$other" add -A
+git -C "$other" commit -q -m init
+git -C "$other" push -q origin main 2>/dev/null || exit 2
+echo b > "$other/b.txt"
+git -C "$other" add -A
+git -C "$other" commit -q -m "b"
+echo dirty > "$other/dirty.txt"
+check 0 "main で起動し git -C で別のリポジトリを push（記録なし、未コミットの変更あり）" "$main" "git -C $other push origin main"
+check 0 "main で起動し cd で別のリポジトリに移って commit と push" "$main" "cd $other && git commit -m x && git push origin main"
+rm -rf "$tmp/hook-logs"
+check 0 "別のリポジトリで起動して push" "$other" "git push origin main"
+if ls "$tmp"/hook-logs/hooks-*.log >/dev/null 2>&1; then echo "FAIL 別のリポジトリへの push はログに残らない"; fail=1; else echo "ok   別のリポジトリへの push はログに残らない"; fi
 
 # main の checkout の HEAD に記録が無ければ、従来どおり止まる
 echo main-change > "$main/main-change.txt"
