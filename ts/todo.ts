@@ -12,6 +12,7 @@ import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
 import { onScreenChanged } from "./screen-bridge.js";
 import { initSplit } from "./split.js";
+import { placeAdd } from "./todo-add.js";
 import { renderDetail } from "./todo-detail.js";
 import { clearDrafts, discardDraft, draftElement, draftSaving, dropDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices } from "./todo-comments.js";
@@ -66,7 +67,7 @@ export function todoMode(mode: "token" | "list") {
   if (nav) nav.hidden = mode === "token";
   const navSplit = $("todo-nav-split");
   if (navSplit) navSplit.hidden = mode === "token";
-  $("todo-add").hidden = mode !== "list";
+  placeAdd(mode === "list");
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
   $("todo-search").hidden = mode === "token";

@@ -1053,7 +1053,7 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await count("#todo-side, #todo-tabs, #todo-split")).toBe(0);
       expect(await count("#todo-detail")).toBe(1);
       await expect($("#todo-search")).toBeDisplayed();
-      await expect($("#todo-add")).toBeDisplayed();
+      await expect($("#todo-add-open")).toBeDisplayed();
       await waitForCount("#todo-list li.task", 1);
       expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
 
@@ -1089,6 +1089,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await browser.waitUntil(async () => JSON.stringify(await textsOf("#todo-list li.task .tname")) === JSON.stringify(["Write report"]));
 
       // Add
+      await $("#todo-add-open").click();
       await $("#todo-add-input").setValue("Buy milk");
       await $("#todo-add-button").click();
       expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: null, due: isoDate(new Date()) }]);

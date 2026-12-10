@@ -10,7 +10,7 @@ import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { currentScreen, setScreen } from "./nav.js";
-import { updateAddMode } from "./todo-add.js";
+import { addFormOpen, closeAddForm, openAddForm, placeAdd, updateAddMode } from "./todo-add.js";
 import { openDuePop, openProjectMenu } from "./todo-detail.js";
 import { canMoveUnder, dueLabel, duePassedTodayTasks, editingField, inboxOf, inlineMarkdownHtml, isDueToday, isTaskWindow, moveTargets, type Place, placesAt, PRIORITY_COLORS, projectName, projectOf, searching, setTodoCount, subRows, TODO_GROUPS, todoState, viewProjectId, viewTasks } from "./todo-data.js";
 import { clearSearch } from "./todo-search.js";
@@ -18,12 +18,10 @@ import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProjec
 import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
 import { showFailure } from "./error-card.js";
 
-let inboxAddOpen = false;
-
 function openView(view: string) {
   const open = () => {
     todoState.view = view;
-    inboxAddOpen = false;
+    closeAddForm();
     // The tabs stay (T-10).
     clearSearch();
     renderTodo();
@@ -820,7 +818,7 @@ function editRowName(name: HTMLElement, t: TaskItem) {
 // A row is drawn from the task as it is now, so a change made on the screen shows before the search is made again;
 // a task that is no longer there (completed or deleted here) has no row, and is not counted.
 function renderResults() {
-  $("todo-add").hidden = true;
+  placeAdd(false);
   const list = tag("ul");
   const rows = todoState.hits.flatMap((h) => {
     const t = todoState.taskById.get(h.taskId);
@@ -839,8 +837,8 @@ export function renderList() {
   const tasks = viewTasks(view);
   updateAddMode();
   if (view === "inbox" && tasks.length === 0) {
-    if (!inboxAddOpen) {
-      $("todo-add").hidden = true;
+    if (!addFormOpen()) {
+      placeAdd(false);
       const box = tag("div", "inbox-empty-add");
       const icon = tag("div", "inbox-empty-icon");
       icon.innerHTML = INBOX_SVG;
@@ -850,7 +848,7 @@ export function renderList() {
       btn.innerHTML = PLUS_SVG;
       btn.append("タスクを追加");
       btn.onclick = () => {
-        inboxAddOpen = true;
+        openAddForm();
         renderList();
         $("todo-add-input").focus();
       };
@@ -861,7 +859,6 @@ export function renderList() {
     $("todo-list").replaceChildren();
     return;
   }
-  if (tasks.length > 0) inboxAddOpen = false;
   const parts: HTMLElement[] = [];
   for (const [bucket, label] of TODO_GROUPS) {
     const items = tasks.filter((t) => t.bucket === bucket);
