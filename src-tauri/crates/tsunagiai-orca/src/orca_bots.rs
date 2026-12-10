@@ -1,8 +1,11 @@
 //! The Orca bots that the app made or gave an image to (A-64): listed, made and given an image over the pairing connection to this Mac's Orca.
 //! Not over the CLI's route: Orca refuses `bots.create` from a caller that names itself `caller.orca-cli.v1`, and this connection does not (#2526).
-//! The files of a bot are Orca's: nothing here writes under `~/.orca/bots/`.
+//! The files of a bot are Orca's: the one thing written under `~/.orca/bots/` is the first line of `SOUL.md` (the role), as Orca's `--purpose` does, because `bots.create` takes no role.
 
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -14,6 +17,8 @@ use crate::orca_link::{reason_of, WsLink};
 use crate::orca_pairing::connect_local;
 
 const RECORD_FILE: &str = "tsunagiai-bots.json";
+const SOUL_FILE: &str = "SOUL.md";
+const LOG_SOURCE: &str = "orca-bots";
 const NAME_MAX: usize = 40;
 const PURPOSE_MAX: usize = 500;
 const ID_MAX: usize = 128;
@@ -105,6 +110,85 @@ fn created_id(answer: &Value) -> Option<String> {
         .iter()
         .find_map(|at| answer.pointer(at).and_then(Value::as_str))
         .map(str::to_owned)
+}
+
+/// The folder of the bot under `~/.orca/bots/`, which `bots.create` answers beside the id.
+fn created_folder(answer: &Value) -> Option<String> {
+    ["/bot/folder", "/folder", "/result/bot/folder"]
+        .iter()
+        .find_map(|at| answer.pointer(at).and_then(Value::as_str))
+        .map(str::to_owned)
+}
+
+/// A name of one folder: Orca's answer is not trusted to stay inside `~/.orca/bots/`.
+fn check_folder(folder: &str) -> Result<&str, String> {
+    let bad = folder.is_empty()
+        || folder.starts_with('.')
+        || folder.contains("..")
+        || folder.contains(['/', '\\'])
+        || folder.chars().any(char::is_control);
+    if bad {
+        return Err("Orca の答えのフォルダ名が正しくありません".into());
+    }
+    Ok(folder)
+}
+
+/// `existing` with the role as its first line (the role on one line), the rest kept as it is.
+fn with_role(existing: &str, role: &str) -> String {
+    let line = role
+        .lines()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if existing.is_empty() {
+        format!("{line}\n")
+    } else {
+        format!("{line}\n{existing}")
+    }
+}
+
+fn bot_dir_in(home: &Path, folder: &str) -> Result<PathBuf, String> {
+    Ok(home.join(".orca").join("bots").join(check_folder(folder)?))
+}
+
+/// Never makes the folder: a bot whose folder is not there is not the one that was made.
+fn write_role_in(home: &Path, folder: &str, role: &str) -> Result<(), String> {
+    let dir = bot_dir_in(home, folder)?;
+    if !dir.is_dir() {
+        return Err("ボットのフォルダがありません".into());
+    }
+    let existing = match std::fs::read_to_string(dir.join(SOUL_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{SOUL_FILE} を読めません: {e}")),
+    };
+    tsunagiai_core::fs::write_atomic(&dir, SOUL_FILE, &with_role(&existing, role))
+}
+
+fn log_warn(config: &Path, message: &str) {
+    let _ = crate::app_log::write(config, crate::app_log::LogLevel::Warn, LOG_SOURCE, message);
+}
+
+/// The bot exists once Orca answered, so a failure here is logged and never returned: the screen would let the owner make the same bot again.
+fn after_create(config: &Path, home: Option<&Path>, id: &str, folder: Option<&str>, role: &str) {
+    if let Err(e) = record_in(config, id) {
+        log_warn(config, &format!("ボットの id を記録できませんでした: {e}"));
+    }
+    if role.is_empty() {
+        return;
+    }
+    let written = match (home, folder) {
+        (Some(home), Some(folder)) => write_role_in(home, folder, role),
+        (None, _) => Err("ホームフォルダが分かりません".to_owned()),
+        (_, None) => Err("Orca の答えにボットのフォルダがありません".to_owned()),
+    };
+    if let Err(e) = written {
+        log_warn(
+            config,
+            &format!("ボットの役割を {SOUL_FILE} に書けませんでした: {e}"),
+        );
+    }
 }
 
 fn created_name(answer: &Value) -> Option<String> {
@@ -243,17 +327,27 @@ pub async fn orca_bot_create(
     let name = check_name(&name)?;
     let purpose = check_purpose(&purpose)?;
     let config = config_of(&app)?;
-    let mut params = json!({ "name": name });
-    if !purpose.is_empty() {
-        params["purpose"] = Value::String(purpose);
-    }
     let mut link = open().await?;
-    let answer = ask(&mut link, "bots.create", params).await?;
+    let answer = ask(&mut link, "bots.create", json!({ "name": name })).await?;
     let id = created_id(&answer).ok_or("Orca の答えにボットの id がありません")?;
-    let record_id = id.clone();
-    tokio::task::spawn_blocking(move || record_in(&config, &record_id))
-        .await
-        .map_err(|e| e.to_string())??;
+    let folder = created_folder(&answer);
+    let (record_id, log_config) = (id.clone(), config.clone());
+    let after = tokio::task::spawn_blocking(move || {
+        after_create(
+            &config,
+            dirs::home_dir().as_deref(),
+            &record_id,
+            folder.as_deref(),
+            &purpose,
+        );
+    })
+    .await;
+    if let Err(e) = after {
+        log_warn(
+            &log_config,
+            &format!("ボットの後始末が終わりませんでした: {e}"),
+        );
+    }
     Ok(OrcaBot {
         id,
         name: created_name(&answer).unwrap_or(name),
@@ -338,6 +432,105 @@ mod tests {
     fn a_purpose_is_kept_to_five_hundred_characters() {
         assert!(check_purpose(&"あ".repeat(500)).is_ok());
         assert!(check_purpose(&"あ".repeat(501)).is_err());
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-bots-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_role_becomes_the_first_line_and_the_rest_of_the_file_is_kept() {
+        assert_eq!(with_role("", "レビュー係"), "レビュー係\n");
+        assert_eq!(
+            with_role("# SOUL\nbody\n", "レビュー係"),
+            "レビュー係\n# SOUL\nbody\n"
+        );
+        assert_eq!(
+            with_role("x\n", "一行目\n  二行目 \n\n"),
+            "一行目 二行目\nx\n"
+        );
+    }
+
+    #[test]
+    fn a_folder_name_must_be_one_plain_name() {
+        assert_eq!(check_folder("tsunagiai-probe"), Ok("tsunagiai-probe"));
+        for bad in ["", ".hidden", "..", "a/b", "a\\b", "a..b", "a\nb", "/abs"] {
+            assert!(check_folder(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_folder_is_read_from_the_places_orca_may_put_it() {
+        assert_eq!(
+            created_folder(&json!({"bot": {"folder": "f1"}})).as_deref(),
+            Some("f1")
+        );
+        assert_eq!(
+            created_folder(&json!({"folder": "f2"})).as_deref(),
+            Some("f2")
+        );
+        assert_eq!(created_folder(&json!({"bot": {"id": "x"}})), None);
+    }
+
+    #[test]
+    fn the_role_is_written_in_front_of_an_existing_soul_and_a_missing_one_is_made() {
+        let home = temp("soul");
+        let bot = home.join(".orca/bots/b1");
+        std::fs::create_dir_all(&bot).unwrap();
+        write_role_in(&home, "b1", "役割").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(bot.join("SOUL.md")).unwrap(),
+            "役割\n"
+        );
+        std::fs::write(bot.join("SOUL.md"), "own words\n").unwrap();
+        write_role_in(&home, "b1", "役割").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(bot.join("SOUL.md")).unwrap(),
+            "役割\nown words\n"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_folder_that_is_missing_or_escapes_is_refused_and_nothing_is_made() {
+        let home = temp("escape");
+        assert!(write_role_in(&home, "gone", "r").is_err());
+        assert!(!home.join(".orca").exists());
+        assert!(write_role_in(&home, "../x", "r").is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_failed_record_or_role_does_not_stop_the_rest_of_the_work_after_the_create() {
+        let home = temp("after");
+        std::fs::create_dir_all(home.join(".orca/bots/b1")).unwrap();
+        let blocked = home.join("config-is-a-file");
+        std::fs::write(&blocked, "x").unwrap();
+        after_create(&blocked, Some(&home), "b1", Some("b1"), "秘密の指示");
+        assert_eq!(
+            std::fs::read_to_string(home.join(".orca/bots/b1/SOUL.md")).unwrap(),
+            "秘密の指示\n"
+        );
+        let config = home.join("config");
+        after_create(&config, Some(&home), "b2", Some("../b1"), "秘密の指示");
+        assert_eq!(read_record_in(&config), vec!["b2"]);
+        let logged = crate::app_log::read(&config).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert!(!logged[0].message.contains("秘密の指示"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_empty_role_writes_no_soul() {
+        let home = temp("empty");
+        std::fs::create_dir_all(home.join(".orca/bots/b1")).unwrap();
+        after_create(&home.join("config"), Some(&home), "b1", Some("b1"), "");
+        assert!(!home.join(".orca/bots/b1/SOUL.md").exists());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
