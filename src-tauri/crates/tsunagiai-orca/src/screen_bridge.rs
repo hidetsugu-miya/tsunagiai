@@ -1732,7 +1732,7 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
-        let leader = r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me","type":"worker_done"}"#;
+        let leader = r#"{"op":"teammate_send","subject":"s","body":"b","caller_terminal":"term_me","type":"status"}"#;
         let parsed = parse(leader).unwrap();
         assert_eq!(
             parsed,
@@ -1741,12 +1741,12 @@ mod tests {
                 subject: "s".into(),
                 body: "b".into(),
                 caller_terminal: "term_me".into(),
-                kind: Some("worker_done".into()),
+                kind: Some("status".into()),
             }
         );
         assert_eq!(serde_json::to_string(&parsed).unwrap(), leader);
         assert!(check(&parsed, &LISTED).is_ok());
-        for bad_type in ["handoff", "", "Question"] {
+        for bad_type in ["worker_done", "handoff", "", "Question"] {
             let bad = Request::TeammateSend {
                 terminal: Some("term_a".into()),
                 subject: "s".into(),

@@ -1,6 +1,8 @@
 import { CLOSE_SVG, SEARCH_SVG } from "../icons.js";
 
-export const todoHtml = `    <section id="todo" class="split-main side-off" hidden>
+const todoDetailSection = (hidden: boolean) => `<section id="todo-detail"${hidden ? " hidden" : ""}></section>`;
+
+const todoSection = (hidden: boolean) => `    <section id="todo" class="split-main"${hidden ? " hidden" : ""}>
       <aside id="todo-nav" aria-label="プロジェクト">
         <div id="todo-nav-head" data-tauri-drag-region="deep">
           <div id="todo-search" role="search" hidden>
@@ -36,14 +38,10 @@ export const todoHtml = `    <section id="todo" class="split-main side-off" hidd
             <div id="todo-list"></div>
           </div>
         </div>
-        <div id="todo-split" class="split-bar" role="separator" aria-orientation="horizontal" aria-label="詳細の高さ" aria-valuemin="35" aria-valuemax="65" aria-valuenow="50" tabindex="0" hidden><span></span></div>
-        <div id="todo-side" hidden>
-          <div id="todo-tools" data-tauri-drag-region="deep">
-            <div id="todo-tabs" role="tablist" aria-label="開いているタスク"></div>
-          </div>
-          <div id="todo-pane">
-            <section id="todo-detail" hidden></section>
-          </div>
-        </div>
+        ${todoDetailSection(true)}
       </div>
     </section>`;
+
+export const todoDetailHtml = todoDetailSection(false);
+export const todoHtml = todoSection(true);
+export const todoWindowHtml = todoSection(false);

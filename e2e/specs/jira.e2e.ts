@@ -917,7 +917,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     expect((await logged()).some((l) => l.level === "error" && l.source === "jira")).toBe(true);
     expect(await count(".orca-jira-side")).toBe(0);
     await mock("jira_issue", detailOf["EX-1"]);
-    await $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]').click();
+    await $('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]').click();
     await expect($(".orca-jira-tab .orca-jira-title")).toHaveText("Write the page");
     await waitForCount(CARDS, 0);
     // `mock` cleared the record: this is the read of the button.
@@ -1003,7 +1003,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     await waitForCalls("jira_transition");
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveText("Done");
     for (const field of Object.values(FIELD)) await expect(editButton(field)).toBeDisabled();
-    await expect($('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]')).toBeDisabled();
+    await expect($('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]')).toBeDisabled();
     await release("jira_transition", rejects("Jira が 400 を返しました: resolution is required"));
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveText("In Progress");
     await expect($(".orca-jira-side-row:nth-child(1) .orca-jira-pill")).toHaveAttribute("data-category", "indeterminate");
@@ -1165,12 +1165,12 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     expect(await count(".orca-jira-desc-edit")).toBe(0);
     await expect($(".orca-jira-save")).toHaveText("保存");
     await expect($(".orca-jira-cancel")).toHaveText("キャンセル");
-    await expect($('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]')).toBeDisabled();
+    await expect($('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]')).toBeDisabled();
     expect(await count(".orca-jira-tab [placeholder]")).toBe(0);
     await $(".orca-jira-cancel").click();
     expect(await count("#jira-desc-input")).toBe(0);
     expect(await descText()).toContain("Show the ticket.");
-    await expect($('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]')).toBeEnabled();
+    await expect($('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]')).toBeEnabled();
     expect(await callsOf("jira_set_description")).toEqual([]);
   });
 
@@ -1198,7 +1198,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
 
   it("drops the answer of a read that was on its way when a description or a comment was saved, so that it does not put the old ticket back (J-2, #873)", async () => {
     await openEditable();
-    const reload = $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]');
+    const reload = $('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]');
     await mock("jira_issue", holds);
     await reload.click();
     await waitForCalls("jira_issue");
@@ -1481,7 +1481,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     expect(await waitForCalls("jira_create_issue")).toEqual([{ ...here, projectId: "10000", issueTypeId: "10001", summary: "Brand new", markdown: expect.any(String), sprintId: null }]);
     await plus().click();
     await mock("jira_sprints", [sprint12, sprint13]);
-    await $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]').click();
+    await $('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]').click();
     await waitForCalls("jira_sprints");
     await waitForCount(WARN_CARDS, 0);
     expect(await newOptions("スプリント")).toEqual([["", "バックログ"], ["12", "Sprint 12"], ["13", "Sprint 13"]]);
@@ -1536,7 +1536,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     expect((await logged()).some((l) => l.level === "error" && l.source === "jira")).toBe(true);
     expect(await count(".orca-jira-new")).toBe(0);
     await mock("jira_projects", projectsOf);
-    await $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]').click();
+    await $('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]').click();
     await expect($(".orca-jira-new")).toBeDisplayed();
     expect(await newOptions("プロジェクト")).toEqual([["10000", "Example (EX)"], ["10001", "Alpha (AB)"]]);
     await waitForCount(CARDS, 0);
@@ -1551,7 +1551,7 @@ describe("jira: the 2-pane screen and feat:jira group tab (J-1, J-2)", () => {
     expect(await textsOf(".orca-jira-tab-body .orca-file-note")).toEqual(["作れるプロジェクトがありません"]);
     await mock("jira_projects", projectsOf);
     await mock("jira_issue_types", rejects("Jira が 404 を返しました: no project"));
-    await $('.orca-jira-tab-head .icon-btn[aria-label="読み直す"]').click();
+    await $('.orca-jira-tab-head .icon-btn[aria-label="再読み込み"]').click();
     await waitForCard("Jira が 404 を返しました: no project");
     expect(await textsOf(CARD)).toEqual(["Jira が 404 を返しました: no project"]);
   });

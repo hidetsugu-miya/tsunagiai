@@ -26,6 +26,7 @@ export interface GroupOf {
 }
 
 let groups: ProjectGroup[] = [];
+let groupsLoaded = false;
 // Raised at each change, so that `indexOf` keeps its last answer for the same worktrees and version, and a read that was on its way before a save does not overwrite the saved groups.
 let version = 0;
 let memo: { worktrees: readonly OrcaWorktree[]; version: number; index: GroupIndex } | null = null;
@@ -35,11 +36,12 @@ export function onProjectGroupsChange(listener: () => void) {
   listeners.push(listener);
 }
 
-function applyGroups(next: ProjectGroup[]) {
-  if (JSON.stringify(next) === JSON.stringify(groups)) return;
+function applyGroups(next: ProjectGroup[]): boolean {
+  if (JSON.stringify(next) === JSON.stringify(groups)) return false;
   groups = next;
   version++;
   for (const listener of listeners) listener();
+  return true;
 }
 
 // Must match `auto_color` of `project_groups.rs`.
@@ -58,11 +60,16 @@ export async function loadProjectGroups() {
     return;
   }
   if (at !== version) return;
-  applyGroups(read);
+  const firstLoad = !groupsLoaded;
+  groupsLoaded = true;
+  if (!applyGroups(read) && firstLoad) {
+    for (const listener of listeners) listener();
+  }
 }
 
 export async function updateProjectGroup(name: string, newName: string, color: string) {
   const saved = await invoke("project_group_update", { name, newName, color });
+  groupsLoaded = true;
   version++;
   groups = saved;
   for (const listener of listeners) listener();
@@ -70,6 +77,7 @@ export async function updateProjectGroup(name: string, newName: string, color: s
 
 export async function deleteProjectGroup(name: string) {
   const saved = await invoke("project_group_delete", { name });
+  groupsLoaded = true;
   version++;
   groups = saved;
   for (const listener of listeners) listener();
@@ -77,6 +85,7 @@ export async function deleteProjectGroup(name: string) {
 
 export async function createProjectGroup(name: string, color: string | null, projects: GroupProject[]) {
   const saved = await invoke("project_group_create", { name, color, projects });
+  groupsLoaded = true;
   version++;
   groups = saved;
   for (const listener of listeners) listener();
@@ -84,6 +93,7 @@ export async function createProjectGroup(name: string, color: string | null, pro
 
 export async function addProjectToGroup(name: string, project: GroupProject) {
   const saved = await invoke("project_group_add_project", { name, project });
+  groupsLoaded = true;
   version++;
   groups = saved;
   for (const listener of listeners) listener();
@@ -91,6 +101,7 @@ export async function addProjectToGroup(name: string, project: GroupProject) {
 
 export async function removeProjectFromGroup(name: string, project: GroupProject) {
   const saved = await invoke("project_group_remove_project", { name, project });
+  groupsLoaded = true;
   version++;
   groups = saved;
   for (const listener of listeners) listener();
@@ -100,6 +111,8 @@ export function initProjectGroups() {
   onScreenChanged("project-groups", () => void loadProjectGroups());
   void loadProjectGroups();
 }
+
+export const projectGroupsLoaded = () => groupsLoaded;
 
 export const projectGroups = (): readonly ProjectGroup[] => groups.map((g) => ({ ...g, projects: g.projects.map((p) => ({ ...p })) }));
 

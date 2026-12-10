@@ -101,6 +101,26 @@ export function row(icon: string, content: Node) {
   return r;
 }
 
+export function calPop(opts: { className?: string; label: string; title: Node[]; onClose: () => void; bar?: HTMLElement }) {
+  const pop = tag("div", opts.className ? `pop cal-pop ${opts.className}` : "pop cal-pop");
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", opts.label);
+  pop.tabIndex = -1;
+  const close = tag("button", "icon-btn");
+  close.type = "button";
+  close.innerHTML = CLOSE_SVG;
+  close.setAttribute("aria-label", "閉じる");
+  close.onclick = opts.onClose;
+  const title = tag("div", "cal-pop-title");
+  title.append(...opts.title);
+  const head = tag("div", "cal-pop-head");
+  head.append(tag("span", "cal-pop-dot"), title);
+  if (opts.bar) opts.bar.append(close);
+  else head.append(close);
+  const foot = tag("div", "cal-pop-foot");
+  return { pop, head, foot, close };
+}
+
 function meetBlock(url: string) {
   const join = tag("a", "text-btn primary meet-join");
   join.href = url;
@@ -176,21 +196,15 @@ function confirmDelete(pop: HTMLElement, i: Info) {
 }
 
 function build({ info: i, color, node }: Target) {
-  const pop = tag("div", "pop cal-pop");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", i.summary || "(件名なし)");
-  pop.tabIndex = -1;
+  const summary = i.summary || "(件名なし)";
+  const titleNodes: Node[] = [tag("h2", "", summary)];
+  if (i.whenText) titleNodes.push(tag("div", "cal-pop-when", i.whenText));
+  const { pop, head, foot, close } = calPop({
+    label: summary,
+    title: titleNodes,
+    onClose: () => closeDetail(true),
+  });
   pop.style.setProperty("--c", color);
-  const close = tag("button", "icon-btn");
-  close.type = "button";
-  close.innerHTML = CLOSE_SVG;
-  close.setAttribute("aria-label", "閉じる");
-  close.onclick = () => closeDetail(true);
-  const title = tag("div", "cal-pop-title");
-  title.append(tag("h2", "", i.summary || "(件名なし)"));
-  if (i.whenText) title.append(tag("div", "cal-pop-when", i.whenText));
-  const head = tag("div", "cal-pop-head");
-  head.append(tag("span", "cal-pop-dot"), title);
   if (i.editable) {
     const edit = tag("button", "icon-btn");
     edit.type = "button";
@@ -207,15 +221,13 @@ function build({ info: i, color, node }: Target) {
     del.innerHTML = TRASH_SVG;
     del.setAttribute("aria-label", "削除");
     del.onclick = () => confirmDelete(pop, i);
-    head.append(edit, del);
+    close.before(edit, del);
   }
-  head.append(close);
   pop.append(head);
   if (i.meetUrl) pop.append(meetBlock(i.meetUrl));
   if (i.location) pop.append(row(PIN_SVG, tag("span", "", i.location)));
   if (i.description) pop.append(row(LINES_SVG, descriptionBlock(i.description)));
   if (i.attendees > 0) pop.append(row(PEOPLE_SVG, tag("div", "", `参加者 ${i.attendees}人（承諾 ${i.accepted}）`)));
-  const foot = tag("div", "cal-pop-foot");
   foot.append(tag("span", "cal-pop-cal", [i.calendar, i.account].filter(Boolean).join(" ・ ")));
   const label = RESPONSE_LABEL[i.response];
   if (label) foot.append(tag("span", `status ${label[0]}`, label[1]));

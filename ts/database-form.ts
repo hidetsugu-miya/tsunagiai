@@ -3,24 +3,17 @@
 import type { DatabaseProfile } from "./bindings/DatabaseProfile";
 import type { DatabaseProfileView } from "./bindings/DatabaseProfileView";
 import { isDatabaseTerminalOpen, toggleDatabaseTerminal } from "./database-terminal.js";
-import { $, composing, tag } from "./dom.js";
+import { $, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { closeHint } from "./hint.js";
 import { CLOSE_SVG, TERMINAL_SVG } from "./icons.js";
 import { closeMenu } from "./menu.js";
+import { openModal } from "./pane.js";
 
-let opened: { opener: HTMLElement | null; sync: ((profiles: DatabaseProfileView[]) => void) | null } | null = null;
+let opened: { close: () => void; sync: ((profiles: DatabaseProfileView[]) => void) | null } | null = null;
 
 export function closeDatabaseForm() {
-  if (!opened) return;
-  const { opener } = opened;
-  opened = null;
-  const edit = $("database-edit");
-  edit.replaceChildren();
-  edit.classList.remove("scrim", "database-edit-scrim");
-  edit.onpointerdown = null;
-  edit.hidden = true;
-  if (opener?.isConnected) opener.focus();
+  opened?.close();
 }
 
 function input(id: string, name: string, value: string, type = "text") {
@@ -124,16 +117,13 @@ export function openDatabaseForm(
   cancel.type = "button";
   cancel.onclick = closeDatabaseForm;
 
-  // The window of the database tab (A-57) has no terminal pane to open.
-  const terminal = document.getElementById("database-terminal-toggle") === null ? null : tag("button", "icon-btn");
-  if (terminal !== null) {
-    terminal.type = "button";
-    terminal.id = "database-edit-terminal";
-    terminal.setAttribute("aria-label", "ターミナル");
-    terminal.setAttribute("aria-pressed", String(isDatabaseTerminalOpen()));
-    terminal.innerHTML = TERMINAL_SVG;
-    terminal.onclick = toggleDatabaseTerminal;
-  }
+  const terminal = tag("button", "icon-btn");
+  terminal.type = "button";
+  terminal.id = "database-edit-terminal";
+  terminal.setAttribute("aria-label", "ターミナル");
+  terminal.setAttribute("aria-pressed", String(isDatabaseTerminalOpen()));
+  terminal.innerHTML = TERMINAL_SVG;
+  terminal.onclick = toggleDatabaseTerminal;
 
   const close = tag("button", "icon-btn database-edit-close");
   close.type = "button";
@@ -142,7 +132,7 @@ export function openDatabaseForm(
   close.onclick = closeDatabaseForm;
 
   const head = tag("header", "database-edit-head");
-  head.append(tag("h1", "", title), ...(terminal === null ? [] : [terminal]), close);
+  head.append(tag("h1", "", title), terminal, close);
   const actions = tag("div", "database-edit-actions");
   actions.append(cancel, submit);
   const foot = tag("div", "database-edit-foot");
@@ -186,21 +176,21 @@ export function openDatabaseForm(
       submit.disabled = false;
     }
   };
-  form.onkeydown = (e) => {
-    if (e.key === "Escape" && !composing(e)) closeDatabaseForm();
-  };
-
-  const mine: NonNullable<typeof opened> = { opener: document.activeElement as HTMLElement | null, sync: null };
-  opened = mine;
   const edit = $("database-edit");
   edit.classList.add("scrim", "database-edit-scrim");
-  edit.onpointerdown = (e) => {
-    if (e.target !== edit) return;
-    e.preventDefault();
-    closeDatabaseForm();
-  };
   edit.append(form);
-  edit.hidden = false;
+  // D-1: #database-edit lives inside #content and #database-terminal stays usable beside it, so nothing is inert.
+  const modal = openModal({
+    scrim: edit,
+    inert: false,
+    onClose: () => {
+      opened = null;
+      edit.replaceChildren();
+      edit.classList.remove("scrim", "database-edit-scrim");
+    },
+  });
+  const mine: NonNullable<typeof opened> = { close: modal.close, sync: null };
+  opened = mine;
   name.focus();
 
   if (initial === null) return;

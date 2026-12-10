@@ -35,17 +35,14 @@ function addressesOf(text: string) {
   return found.map((a) => a.trim()).filter(Boolean);
 }
 
-export function recipientRows(prefix: string) {
-  const people: Record<Kind, Recipient[]> = { to: [], cc: [], bcc: [] };
-  // The label of each address that a chip showed (the name of the person), kept so that a write that replaced the chips can be taken back with the same labels.
-  const labels = new Map<string, string>();
-  const opened = { cc: false, bcc: false };
-  const input = (kind: Kind) => $<HTMLInputElement>(`${prefix}-${kind}-input`);
+export function addressChips(field: () => HTMLElement, input: () => HTMLInputElement, initial: Recipient[] = []) {
+  let items = initial.map((p) => ({ ...p }));
 
-  function drawChips(kind: Kind) {
-    const field = $(`${prefix}-${kind}-field`);
-    for (const chip of field.querySelectorAll(".mail-reply-chip")) chip.remove();
-    for (const [i, p] of people[kind].entries()) {
+  function draw() {
+    const container = field();
+    const el = input();
+    for (const chip of container.querySelectorAll(".mail-reply-chip")) chip.remove();
+    for (const [i, p] of items.entries()) {
       const chip = tag("span", "mail-reply-chip");
       chip.title = p.mailbox;
       const remove = tag("button", "icon-btn mail-reply-chip-x");
@@ -53,36 +50,85 @@ export function recipientRows(prefix: string) {
       remove.setAttribute("aria-label", `${p.label} を外す`);
       remove.innerHTML = CLOSE_SVG;
       remove.onclick = () => {
-        people[kind].splice(i, 1);
-        drawChips(kind);
+        items.splice(i, 1);
+        draw();
       };
       chip.append(tag("span", "", p.label), remove);
-      field.insertBefore(chip, input(kind));
+      container.insertBefore(chip, el);
     }
   }
 
+  function commit() {
+    const el = input();
+    const text = el.value.replace(/[,;]+$/, "").trim();
+    el.value = "";
+    if (!text || items.some((p) => p.mailbox.toLowerCase() === text.toLowerCase())) return;
+    items.push({ label: text, mailbox: text });
+    draw();
+  }
+
+  function bind() {
+    const el = input();
+    el.onkeydown = (e) => {
+      if (e.key === "Enter" && !composing(e)) {
+        e.preventDefault();
+        commit();
+      }
+    };
+    // A comma ends the address whichever way it came into the field (typed, pasted or inserted by an input method), so it is read from the text, not from the key.
+    el.oninput = (e) => {
+      if (!(e as InputEvent).isComposing && el.value.endsWith(",")) commit();
+    };
+    el.onblur = commit;
+  }
+
+  return {
+    draw,
+    commit,
+    bind,
+    replace(next: Recipient[]) {
+      items = next.map((p) => ({ ...p }));
+      draw();
+    },
+    list: () => items.map((p) => ({ ...p })),
+    mailboxes: () => items.map((p) => p.mailbox),
+    count: () => items.length,
+  };
+}
+
+export function recipientRows(prefix: string) {
+  // The label of each address that a chip showed (the name of the person), kept so that a write that replaced the chips can be taken back with the same labels.
+  const labels = new Map<string, string>();
+  const opened = { cc: false, bcc: false };
+  const input = (kind: Kind) => $<HTMLInputElement>(`${prefix}-${kind}-input`);
+  const chips: Record<Kind, ReturnType<typeof addressChips>> = {
+    to: addressChips(
+      () => $(`${prefix}-to-field`),
+      () => input("to"),
+    ),
+    cc: addressChips(
+      () => $(`${prefix}-cc-field`),
+      () => input("cc"),
+    ),
+    bcc: addressChips(
+      () => $(`${prefix}-bcc-field`),
+      () => input("bcc"),
+    ),
+  };
+
   function syncRows() {
     for (const kind of ["cc", "bcc"] as const) {
-      if (people[kind].length) opened[kind] = true;
+      if (chips[kind].count()) opened[kind] = true;
       $(`${prefix}-${kind}-row`).hidden = !opened[kind];
       $(`${prefix}-${kind}-open`).hidden = opened[kind];
     }
   }
 
-  function commit(kind: Kind) {
-    const field = input(kind);
-    const text = field.value.replace(/[,;]+$/, "").trim();
-    field.value = "";
-    if (!text) return;
-    people[kind].push({ label: text, mailbox: text });
-    drawChips(kind);
-  }
-
   function fill(to: Recipient[], cc: Recipient[]) {
     for (const p of [...to, ...cc]) labels.set(p.mailbox, p.label);
-    people.to = [...to];
-    people.cc = [...cc];
-    for (const kind of KINDS) drawChips(kind);
+    chips.to.replace(to);
+    chips.cc.replace(cc);
+    chips.bcc.draw();
     syncRows();
   }
 
@@ -90,21 +136,20 @@ export function recipientRows(prefix: string) {
     fill,
     // An address that a chip showed keeps its label (so the way back of a write finds the chips as they were). The address typed in the field stays.
     set(kind: Kind, text: string) {
-      people[kind] = addressesOf(text).map((a) => ({ label: labels.get(a) ?? a, mailbox: a }));
-      drawChips(kind);
+      chips[kind].replace(addressesOf(text).map((a) => ({ label: labels.get(a) ?? a, mailbox: a })));
       syncRows();
     },
     reset(to: Recipient[], cc: Recipient[]) {
-      people.bcc = [];
       opened.cc = opened.bcc = false;
       for (const kind of KINDS) input(kind).value = "";
+      chips.bcc.replace([]);
       fill(to, cc);
     },
     snapshot(): RecipientsSnapshot {
       return {
-        to: people.to.map((p) => ({ ...p })),
-        cc: people.cc.map((p) => ({ ...p })),
-        bcc: people.bcc.map((p) => ({ ...p })),
+        to: chips.to.list(),
+        cc: chips.cc.list(),
+        bcc: chips.bcc.list(),
         openCc: opened.cc,
         openBcc: opened.bcc,
         inputTo: input("to").value,
@@ -114,36 +159,22 @@ export function recipientRows(prefix: string) {
     },
     restore(snap: RecipientsSnapshot) {
       for (const p of [...snap.to, ...snap.cc, ...snap.bcc]) labels.set(p.mailbox, p.label);
-      people.to = snap.to.map((p) => ({ ...p }));
-      people.cc = snap.cc.map((p) => ({ ...p }));
-      people.bcc = snap.bcc.map((p) => ({ ...p }));
       opened.cc = snap.openCc;
       opened.bcc = snap.openBcc;
       input("to").value = snap.inputTo;
       input("cc").value = snap.inputCc;
       input("bcc").value = snap.inputBcc;
-      for (const kind of KINDS) drawChips(kind);
+      chips.to.replace(snap.to);
+      chips.cc.replace(snap.cc);
+      chips.bcc.replace(snap.bcc);
       syncRows();
     },
     commitAll() {
-      for (const kind of KINDS) commit(kind);
+      for (const kind of KINDS) chips[kind].commit();
     },
-    mailboxes: (kind: Kind) => people[kind].map((p) => p.mailbox),
+    mailboxes: (kind: Kind) => chips[kind].mailboxes(),
     init() {
-      for (const kind of KINDS) {
-        const field = input(kind);
-        field.onkeydown = (e) => {
-          if (e.key === "Enter" && !composing(e)) {
-            e.preventDefault();
-            commit(kind);
-          }
-        };
-        // A comma ends the address whichever way it came into the field (typed, pasted or inserted by an input method), so it is read from the text, not from the key.
-        field.oninput = (e) => {
-          if (!(e as InputEvent).isComposing && field.value.endsWith(",")) commit(kind);
-        };
-        field.onblur = () => commit(kind);
-      }
+      for (const kind of KINDS) chips[kind].bind();
       for (const kind of ["cc", "bcc"] as const) {
         $(`${prefix}-${kind}-open`).onclick = () => {
           opened[kind] = true;

@@ -9,6 +9,7 @@ import { card, logError } from "./error-card.js";
 import { addDays, hhmm, isoDate } from "./format.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { leftCard, leftCardAction } from "./left-card.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { setNavCount } from "./view.js";
 
@@ -92,35 +93,27 @@ function makeCard(key: string, n: EventNotice): Shown {
   return { root, when, n, at: "float" };
 }
 
-// A button never holds a button, so the join link and the close button sit beside the one that opens the event, as in the cards of the mail and Slack.
 function makeLeftCard(key: string, n: EventNotice): Shown {
   const e = n.event;
-  const root = tag("div", "left-item-card");
-  root.setAttribute("role", "status");
-  const shown: Shown = { root, when: tag("span", "left-item-date event-notice-left", leftText(n)), n, at: "left" };
-  const open = tag("button", "left-item-open");
-  open.type = "button";
-  const head = tag("span", "left-item-head");
-  head.append(tag("span", "left-item-title", e.summary || "(件名なし)"), shown.when);
-  open.append(head, tag("span", "left-item-sub", `${hhmm(e.startMin)}–${hhmm(e.endMin)}`));
-  open.onclick = () => openNoticeEvent(shown.n);
-  root.append(open);
+  let extra: HTMLDivElement | null = null;
   if (e.meetUrl) {
     const join = tag("a", "text-btn primary event-notice-join", "参加");
     join.href = e.meetUrl;
     join.onclick = () => press(key, e.end);
-    const row = tag("div", "event-notice-join-row");
-    row.append(join);
-    root.append(row);
+    extra = tag("div", "event-notice-join-row");
+    extra.append(join);
   }
-  const close = tag("button", "left-item-act event-notice-close");
-  close.type = "button";
-  close.setAttribute("aria-label", "閉じる");
-  close.innerHTML = CLOSE_SVG;
-  close.onclick = () => press(key, e.end);
-  const actions = tag("div", "left-item-actions");
-  actions.append(close);
-  root.append(actions);
+  const { card: root, date: when } = leftCard({
+    title: e.summary || "(件名なし)",
+    date: leftText(n),
+    dateClass: "event-notice-left",
+    sub: `${hhmm(e.startMin)}–${hhmm(e.endMin)}`,
+    open: () => openNoticeEvent(shown.n),
+    extra,
+    role: "status",
+    actions: [leftCardAction("event-notice-close", "閉じる", CLOSE_SVG, () => press(key, e.end))],
+  });
+  const shown: Shown = { root, when, n, at: "left" };
   $("left-calendar-cards").prepend(root);
   return shown;
 }

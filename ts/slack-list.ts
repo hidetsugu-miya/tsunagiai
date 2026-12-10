@@ -8,8 +8,9 @@ import type { UnreadChannel } from "./bindings/UnreadChannel";
 import type { Workspace } from "./bindings/Workspace";
 import { $, tag } from "./dom.js";
 import { formatDate, formatDay } from "./format.js";
-import { BOOKMARK_SVG, CHECK_ALL_SVG, CHECK_SVG, CHEVRON_SVG, DOT_SVG, HASH_SVG, LOCK_SVG, MINUS_CIRCLE_SVG } from "./icons.js";
+import { BOOKMARK_SVG, CHECK_ALL_SVG, CHECK_SVG, CHEVRON_SVG, DOT_SVG, MINUS_CIRCLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { leftCard, leftCardAction } from "./left-card.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { setScreen } from "./nav.js";
 import { closeSlackChannel, openSlackChannel, redrawSlackChannel, revealSlackChannel, selectedChannel } from "./slack-channel.js";
@@ -19,6 +20,7 @@ import { attachmentNode, blocksNode, slackLinkNode } from "./slack-blocks.js";
 import { richNodes } from "./slack-rich.js";
 import { getSlackWorkspaces, setSlackWorkspaces, slackListVersion } from "./slack-workspaces.js";
 import { openSlackThread } from "./slack-thread.js";
+import { channelIcon, daySeparator, focusedKey, restoreFocus } from "./slack-ui.js";
 import { decorateAvatar, loadIcons, slackMs, workspaceColor } from "./slack-view.js";
 import { toast } from "./toast.js";
 import { type Notice, setNotice, showFailure } from "./error-card.js";
@@ -60,7 +62,9 @@ const foldedTeams = new Set<string>();
 
 const feed = () => $("slack-feed");
 
-const openSettings = () => setScreen("settings", "slack");
+const openSettings = () => {
+  if (document.getElementById("settings") !== null) setScreen("settings", "slack");
+};
 
 const everyFailed = () => timeline !== null && workspaces !== null && timeline.failed.length > 0 && timeline.failed.length >= workspaces.length;
 
@@ -69,7 +73,7 @@ const readFailed = () => loadError !== null || everyFailed();
 function drawNotice() {
   const notices = new Map<string, Notice>();
   if (!$("slack-screen").hidden) {
-    const settings = inSlackWindow() ? [] : [{ label: "設定を開く", run: openSettings }];
+    const settings = [{ label: "設定を開く", run: openSettings }];
     const retry = { label: "再読み込み", run: () => load() };
     if (loadError !== null) notices.set("slack-list:load", { text: `読み込めませんでした: ${loadError}`, actions: [retry, ...settings] });
     for (const f of timeline?.failed ?? []) notices.set(`slack-list:failed/${f.teamId}`, { text: `${f.team} を読み込めませんでした: ${f.error}`, actions: everyFailed() ? [retry, ...settings] : settings });
@@ -124,43 +128,22 @@ function drawLeftSlackCards() {
   }
   host.replaceChildren(
     ...unread.map((m) => {
-      const card = tag("div", "left-item-card");
-      const open = tag("button", "left-item-open");
-      open.type = "button";
-      const head = tag("span", "left-item-head");
-      const title = tag("span", "left-item-title", m.channelName || m.name);
-      const date = tag("span", "left-item-date", formatDate(slackMs(m.ts)));
-      head.append(title, date);
-      const sub = tag("span", "left-item-sub", `${m.name}: ${m.text}`);
-      open.append(head, sub);
-      open.onclick = () =>
-        setScreen("slack", undefined, () => {
-          readRow(m);
-          openSlackThread(m);
-        });
-      const actions = tag("div", "left-item-actions");
+      const actions: HTMLButtonElement[] = [];
       if ((m.unread && canWrite(m.teamId, m.channel)) || (m.unreadReplies?.count ?? 0) > 0) {
-        const readBtn = tag("button", "left-item-act left-slack-read");
-        readBtn.type = "button";
-        readBtn.setAttribute("aria-label", "既読にする");
-        readBtn.innerHTML = CHECK_SVG;
-        readBtn.onclick = (e) => {
-          e.stopPropagation();
-          void readLeftSlackCard(m);
-        };
-        actions.append(readBtn);
+        actions.push(leftCardAction("left-slack-read", "既読にする", CHECK_SVG, () => void readLeftSlackCard(m)));
       }
-      const watchBtn = tag("button", "left-item-act left-slack-watch");
-      watchBtn.type = "button";
-      watchBtn.setAttribute("aria-label", "ウォッチする");
-      watchBtn.innerHTML = BOOKMARK_SVG;
-      watchBtn.onclick = (e) => {
-        e.stopPropagation();
-        void watchThread(m);
-      };
-      actions.append(watchBtn);
-      card.append(open, actions);
-      return card;
+      actions.push(leftCardAction("left-slack-watch", "ウォッチする", BOOKMARK_SVG, () => void watchThread(m)));
+      return leftCard({
+        title: m.channelName || m.name,
+        date: formatDate(slackMs(m.ts)),
+        sub: `${m.name}: ${m.text}`,
+        open: () =>
+          setScreen("slack", undefined, () => {
+            readRow(m);
+            openSlackThread(m);
+          }),
+        actions,
+      }).card;
     }),
   );
 }
@@ -660,11 +643,9 @@ function emptyNode() {
   // With no workspace no timeline is ever read, so this must come before the wait for the timeline.
   if (workspaces.length === 0 && loadError === null) {
     const box = tag("div", "feed-empty", "Slack のワークスペースが接続されていません");
-    if (!inSlackWindow()) {
-      const open = tag("button", "text-btn", "設定を開く");
-      open.onclick = openSettings;
-      box.append(open);
-    }
+    const open = tag("button", "text-btn", "設定を開く");
+    open.onclick = openSettings;
+    box.append(open);
     return box;
   }
   if (timeline === null && loadError === null) return loadingRow();
@@ -687,17 +668,16 @@ function groupsOf(messages: TimelineMessage[]) {
 // Pressing the button reads the channel's info held at that moment, so that a heading that is kept stays right.
 function channelHead(first: TimelineMessage, info: UnreadChannel | undefined, priv: boolean) {
   const head = tag("div", "feed-chan");
-  const mark = tag("span", "feed-chan-ic");
-  if (first.channelKind === "mpim") {
-    mark.append(tag("span", "slack-dm-mpim", String(first.channelMemberCount ?? 2)));
-  } else if (first.channelKind === "im") {
-    const av = tag("span", "avatar slack-dm-av");
-    decorateAvatar(av, first.channelName, first.channelIconUrl ?? null);
-    mark.append(av);
-    loadIcons([first.channelIconUrl ?? null]);
-  } else {
-    mark.innerHTML = priv ? LOCK_SVG : HASH_SVG;
-  }
+  const mark = channelIcon(
+    {
+      kind: first.channelKind,
+      private: priv,
+      name: first.channelName,
+      iconUrl: first.channelIconUrl,
+      memberCount: first.channelMemberCount,
+    },
+    tag("span", "feed-chan-ic"),
+  );
   const dot = tag("i", "feed-ws feed-chan-ws");
   dot.style.background = workspaceColor(first.team);
   head.append(mark, tag("b", "feed-chan-name", first.channelName), dot, tag("span", "feed-chan-team", first.team));
@@ -758,13 +738,7 @@ function unreadNodes(messages: TimelineMessage[], privates: Set<string>, day0: s
       const label = formatDay(slackMs(m.ts), today);
       if (label !== day) {
         day = label;
-        nodes.push(
-          kept(`d/${key}/${label}`, "", () => {
-            const sep = tag("div", "feed-day");
-            sep.append(tag("span", "", label));
-            return sep;
-          }),
-        );
+        nodes.push(kept(`d/${key}/${label}`, "", () => daySeparator(label)));
       }
       nodes.push(keptItem(m, threadKeyOf(m), true, day0));
     }
@@ -785,7 +759,7 @@ function drawFeed() {
   const day = new Date().toDateString();
   const box = feed();
   const top = box.scrollTop;
-  const focused = (document.activeElement as HTMLElement | null)?.dataset?.key;
+  const focused = focusedKey();
   used = new Set();
   fresh = new Set();
   // The key of a watched row has a prefix: the same message may be in both sections for a moment.
@@ -802,16 +776,7 @@ function drawFeed() {
   );
   for (const key of drawn.keys()) if (!used.has(key)) drawn.delete(key);
   box.scrollTop = top;
-  const target = focused ? box.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) : null;
-  if (target) {
-    // The bookmark beside a row is `visibility: hidden` until the pointer or the focus is in its row, and a hidden element takes no focus: show it until it loses the focus.
-    const item = target.classList.contains("feed-watch") ? target.closest(".feed-item") : null;
-    if (item) {
-      item.classList.add("feed-keep");
-      target.addEventListener("blur", () => item.classList.remove("feed-keep"), { once: true });
-    }
-    target.focus({ preventScroll: true });
-  }
+  restoreFocus(box, focused);
   if (fresh.size) loadIcons([...messages, ...watched].filter((m) => fresh.has(m)).flatMap((m) => [m.iconUrl, ...m.repliers.map((r) => r.iconUrl), ...(m.unreadReplies?.replies ?? []).map((r) => r.iconUrl)]));
 }
 
@@ -979,8 +944,6 @@ export function initSlackList() {
     if (!$("slack-list").hidden) listScroll = feed().scrollTop;
   });
   new MutationObserver(drawNotice).observe($("slack-screen"), { attributes: true, attributeFilter: ["hidden"] });
-  if (!inSlackWindow()) {
-    $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
-    $("slack-hidden-open").onclick = openSettings;
-  }
+  $("slack-hidden-open").innerHTML = MINUS_CIRCLE_SVG;
+  $("slack-hidden-open").onclick = openSettings;
 }

@@ -5,6 +5,7 @@ import type { SentryButton } from "./bindings/SentryButton";
 import type { SentryIssue } from "./bindings/SentryIssue";
 import { tag } from "./dom.js";
 import { invoke } from "./ipc.js";
+import { openModal } from "./pane.js";
 import { toast } from "./toast.js";
 
 interface Choice {
@@ -52,33 +53,14 @@ function openDialog(kind: { title: string; name: string; choices: Choice[] }, an
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-label", kind.title);
   dialog.append(tag("h2", "", kind.title), row, foot);
-  const scrim = tag("div", "scrim sentry-scrim");
-  scrim.append(dialog);
 
-  const behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
-  const close = () => {
-    scrim.remove();
-    for (const el of behind) el.inert = false;
-    document.removeEventListener("keydown", onKey);
-    anchor.focus();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-  cancel.onclick = close;
-  scrim.onpointerdown = (e) => {
-    if (e.target !== scrim) return;
-    e.preventDefault();
-    close();
-  };
+  const modal = openModal({ scrimClass: "sentry-scrim", content: dialog, restoreFocus: anchor });
+  cancel.onclick = modal.close;
   go.onclick = () => {
     const value = select.value;
-    close();
+    modal.close();
     send(value);
   };
-  for (const el of behind) el.inert = true;
-  document.addEventListener("keydown", onKey);
-  document.body.append(scrim);
   select.focus();
 }
 

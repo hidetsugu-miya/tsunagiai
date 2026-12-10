@@ -34,7 +34,7 @@ function render() {
 
 // `cached` is the read after the screen's (the notice): it takes what the screen's read kept and asks Todoist nothing, and it never ends a read of the page's own that is on its way.
 // `quiet` is that read too: it reads nothing while a field is typed in or a change is on its way, and draws nothing when nothing changed. True when a token is needed.
-async function load(quiet: boolean, withDone: boolean, cached = false) {
+export async function loadTodoWindow(draw: () => void | Promise<void>, fail: (e: unknown) => void, quiet: boolean, withDone: boolean, cached = false): Promise<boolean> {
   if (quiet && (editingField() || todoState.writes)) return false;
   const seq = cached ? todoState.seq : ++todoState.seq;
   try {
@@ -46,7 +46,7 @@ async function load(quiet: boolean, withDone: boolean, cached = false) {
     if (data === null) {
       // Nothing kept is no news; a missing token is.
       if (cached) return false;
-      page?.fail("Todoist のトークンがありません");
+      fail("Todoist のトークンがありません");
       return true;
     }
     const text = quiet ? JSON.stringify(data) : null;
@@ -63,12 +63,14 @@ async function load(quiet: boolean, withDone: boolean, cached = false) {
       return false;
     }
     if (quiet && same && !todoState.undrawn) return false;
-    render();
+    await draw();
   } catch (e) {
-    if (!quiet || ++quietFails === 3) page?.fail(e);
+    if (!quiet || ++quietFails === 3) fail(e);
   }
   return false;
 }
+
+const load = (quiet: boolean, withDone: boolean, cached = false) => loadTodoWindow(render, (e) => page?.fail(e), quiet, withDone, cached);
 
 function start(shown: TodoWindowPage) {
   page = shown;

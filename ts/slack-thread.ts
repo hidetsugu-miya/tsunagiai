@@ -5,7 +5,7 @@ import type { SlackThread } from "./bindings/SlackThread";
 import type { ThreadFile } from "./bindings/ThreadFile";
 import type { ThreadMessage } from "./bindings/ThreadMessage";
 import type { TimelineMessage } from "./bindings/TimelineMessage";
-import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
+import { createClaudePane } from "./claude-pane.js";
 import { $, tag } from "./dom.js";
 import { formatDetailDate } from "./format.js";
 import { FILE_SVG } from "./icons.js";
@@ -330,7 +330,7 @@ export function openSlackThread(m: TimelineMessage) {
     blockImages.clear();
     closeMenu();
     endPending = false;
-    closeClaudeCode(ID, OWNER);
+    closeThreadClaude();
     claudeOpen = false;
     drawThreadClaude();
   }
@@ -378,10 +378,6 @@ async function reply() {
   refreshSlackThread();
 }
 
-// Rust names the process by it.
-const ID = "slack-thread";
-const OWNER = "slack-thread";
-
 // The first instruction of Claude Code: that this is the work of replying in a Slack thread, and the tools it has. Nothing that comes from outside is in it (the thread and the reply are read through the tools), and it says that the thread is data.
 function firstPrompt() {
   return [
@@ -393,25 +389,24 @@ function firstPrompt() {
   ].join("\n");
 }
 
-// The window of the Slack tab (A-57) has no Claude pane, so it is made without the button and the pane.
-const hasClaude = () => document.getElementById("st-claude") !== null;
-
 function drawThreadClaude() {
-  if (!hasClaude()) return;
   $("reply-chat").hidden = !claudeOpen;
   $("reply-split").hidden = !claudeOpen;
   $("slack-thread").classList.toggle("claude-open", claudeOpen);
   $("st-claude").setAttribute("aria-pressed", String(claudeOpen));
 }
 
-export function syncThreadClaude() {
-  if (!claudeOpen) return;
-  const host = $("reply-term");
-  if (document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
-  if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
-}
+const claudePane = createClaudePane({
+  id: "slack-thread",
+  termId: "reply-term",
+  restartId: "reply-restart",
+  prompt: firstPrompt,
+  isOpen: () => claudeOpen,
+});
 
-export const hideThreadClaude = () => hideClaudeCode(OWNER);
+export const syncThreadClaude = claudePane.sync;
+export const hideThreadClaude = claudePane.hide;
+export const closeThreadClaude = claudePane.close;
 
 const refusal = (e: string): never => {
   throw new Error(e);
@@ -445,16 +440,13 @@ const PANE_START = 0.3;
 const DIVIDER = 1;
 
 export function initSlackThread() {
-  const claude = hasClaude();
   // Pressed again, the pane only closes: the process goes on hidden, and the button brings back the same talk.
-  if (claude) {
-    $("st-claude").onclick = () => {
-      claudeOpen = !claudeOpen;
-      drawThreadClaude();
-      if (claudeOpen) syncThreadClaude();
-      else hideThreadClaude();
-    };
-  }
+  $("st-claude").onclick = () => {
+    claudeOpen = !claudeOpen;
+    drawThreadClaude();
+    if (claudeOpen) syncThreadClaude();
+    else hideThreadClaude();
+  };
   $("st-back").onclick = () => {
     closeMenu();
     hideThreadClaude();
@@ -466,17 +458,7 @@ export function initSlackThread() {
   onReactionChange((target, ts, change, done) => {
     if (thread?.teamId === target.teamId && thread.channel === target.channel) applyReactionChange(thread.messages, ts, change, done);
   });
-  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  if (claude) {
-    const restart = $<HTMLButtonElement>("reply-restart");
-    restart.onclick = () => {
-      restart.disabled = true;
-      closeClaudeCode(ID, OWNER);
-      syncThreadClaude();
-      void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-    };
-  }
-  document.addEventListener("visibilitychange", syncThreadClaude);
+  claudePane.init();
   $("st-undo").onclick = () => {
     const d = draft();
     const last = d?.undos.pop();
@@ -507,7 +489,7 @@ export function initSlackThread() {
   }, true);
   // The rich field is read later than the thread, so the box's own height changes then: a box that follows the end stays at it.
   new ResizeObserver(follow).observe(box);
-  const replySplit = claude ? initSplit($("slack-thread"), $("reply-split"), { lying: { min: 1 / 3, max: 1 / 2 } }) : null;
+  const replySplit = initSplit($("slack-thread"), $("reply-split"), { lying: { min: 1 / 3, max: 1 / 2 } });
   // The place follows the width of the screen and of the list of channels only, never the pane's own width, so that the two places cannot flip each other.
   let below = false;
   const layout = () => {
@@ -518,7 +500,6 @@ export function initSlackThread() {
     if (next === below) return;
     below = next;
     $("slack-screen").classList.toggle("below", below);
-    if (replySplit === null) return;
     replySplit.lie(below);
     $("reply-split").setAttribute("aria-label", below ? "Claude の高さ" : "Claude の幅");
   };

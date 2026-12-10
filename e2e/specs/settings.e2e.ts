@@ -413,6 +413,13 @@ describe("settings: Slack", () => {
     await expect(pane).toHaveText(expect.stringContaining("im:history、mpim:history がありません"));
     const scopes = await $$(".pane .scopes code").map((code) => code.getText());
     expect(scopes).toEqual(["im:history", "mpim:history"]);
+    await browser.execute(() => {
+      document.querySelector(".pane")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await expect(pane).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect(pane).not.toExist();
+    expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(false);
   });
 
   it("says which optional scopes the token lacks without calling the workspace short of permission", async () => {

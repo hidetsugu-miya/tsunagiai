@@ -1,6 +1,5 @@
-import { accountList } from "./accounts.js";
 import { $, tag } from "./dom.js";
-import { applySync } from "./inbox.js";
+import { applySync, hasMainNav, hasNoAccount, inboxAccounts, showMailView } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { initMailClaude, setMailKey } from "./mail-claude.js";
 import { addDraftSide, clearUndo, type DraftSide, refreshUndo } from "./mail-draft.js";
@@ -41,7 +40,7 @@ function drawFrom(accounts: string[]) {
 async function openCompose() {
   let accounts: string[];
   try {
-    accounts = [...accountList(), ...(await invoke("icloud_accounts")).map((a) => a.address)];
+    accounts = [...inboxAccounts(), ...(await invoke("icloud_accounts")).map((a) => a.address)];
   } catch (e) {
     return showFailure("mail-compose", e);
   }
@@ -55,7 +54,8 @@ async function openCompose() {
   attachments.clear();
   recipients.reset([], []);
   syncSend();
-  showNewMailScreen();
+  if (hasMainNav()) showNewMailScreen();
+  else showMailView("new-mail");
   $("new-mail-to-input").focus();
 }
 
@@ -67,7 +67,8 @@ function clearCompose() {
 
 function leave() {
   clearCompose();
-  setScreen("mail");
+  if (hasMainNav()) setScreen("mail");
+  else showMailView(hasNoAccount() ? "login" : "list");
 }
 
 async function send() {
@@ -94,7 +95,7 @@ async function send() {
     if (done === null) return applySync(sender, { kind: "needsLogin" });
     toast("送信しました");
     if (seq === openCount && !$("mail-screen").hidden && !$("new-mail").hidden) {
-      if (currentScreen() === "new-mail") leave();
+      if (!hasMainNav() || currentScreen() === "new-mail") leave();
       else {
         clearCompose();
         show("list");

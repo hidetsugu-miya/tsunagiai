@@ -1,9 +1,10 @@
 import type { AiUsageLaunchdTarget } from "./bindings/AiUsageLaunchdTarget";
-import { el, tag } from "./dom.js";
+import { el } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
 import { refreshAiUsage } from "./ai-usage-tiles.js";
 import { itemRow } from "./settings.js";
+import { switchButton } from "./settings-ui.js";
 
 interface Mounted {
   container: HTMLElement;
@@ -28,14 +29,13 @@ function drawOne({ container, source }: Mounted) {
     const who = el("who");
     who.append(el("item-name", t.name));
     if (t.error !== null) who.append(el("item-meta warn", t.error));
-    const sw = tag("button", "switch");
-    sw.type = "button";
-    sw.setAttribute("role", "switch");
-    sw.setAttribute("aria-checked", String(t.enabled));
-    sw.setAttribute("aria-label", `${t.name} の AI 使用量の定期取得`);
+    const sw = switchButton({
+      checked: t.enabled,
+      label: `${t.name} の AI 使用量の定期取得`,
+      disabled: savingKeys.has(key) || t.error !== null,
+      onClick: () => void toggleTarget(t, source, container),
+    });
     sw.dataset.aiUsageEnv = key;
-    sw.disabled = savingKeys.has(key) || t.error !== null;
-    sw.onclick = () => void toggleTarget(t, source, container);
     row.append(who, sw);
     return row;
   });

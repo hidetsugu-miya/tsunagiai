@@ -2005,8 +2005,23 @@ describe("slack thread: a Sentry notification (S-30)", () => {
     await expect(dialog().$("h2")).toHaveText("Archive Issue");
     expect(await choices()).toEqual(["Until escalating", "Until 10 events", "Until 100 events", "Until 1000 events", "Forever"]);
     await expect($(".sentry-select")).toHaveValue("ignored:archived_until_escalating");
+    expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(true);
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector(".sentry-select")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    }, onceId());
+    expect(await count(".sentry-dialog")).toBe(1);
     await browser.keys("Escape");
     expect(await count(".sentry-dialog")).toBe(0);
+    expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(false);
+    await button("Archive").click();
+    await expect(dialog()).toBeDisplayed();
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector(".sentry-scrim")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    }, onceId());
+    expect(await count(".sentry-dialog")).toBe(0);
+    expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(false);
     expect(await callsOf(send)).toEqual([]);
   });
 

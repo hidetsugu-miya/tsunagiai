@@ -69,14 +69,7 @@ export const orcaFilesHtml = `      <div id="orca-files-split" class="split-bar"
         <div id="orca-rail-bottom" class="orca-rail-zone" data-zone="bottom"></div>
       </aside>`;
 
-export const orcaHtml = `    <section id="orca" class="split-main" hidden>
-      <div id="orca-body">
-      <div id="orca-session" class="split-main">
-        <div id="orca-gpanes-row">
-          <div id="orca-gpanes"></div>
-        </div>
-        <div id="orca-stash" hidden></div>
-        <div id="orca-session-modal" class="orca-session-scrim" role="dialog" aria-modal="true" hidden>
+export const orcaSessionModalHtml = `        <div id="orca-session-modal" class="orca-session-scrim" role="dialog" aria-modal="true" hidden>
           <div id="orca-session-modal-box" class="orca-session-modal-box">
             <header id="orca-session-modal-head">
               <div id="orca-session-modal-tabs" role="tablist"></div>
@@ -84,7 +77,16 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
             </header>
             <div id="orca-session-modal-body"></div>
           </div>
+        </div>`;
+
+export const orcaHtml = `    <section id="orca" class="split-main" hidden>
+      <div id="orca-body">
+      <div id="orca-session" class="split-main">
+        <div id="orca-gpanes-row">
+          <div id="orca-gpanes"></div>
         </div>
+        <div id="orca-stash" hidden></div>
+${orcaSessionModalHtml}
 ${orcaFilesHtml}
       </div>
       </div>

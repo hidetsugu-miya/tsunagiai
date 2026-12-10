@@ -38,12 +38,14 @@ export function showFailure(source: string, e: unknown) {
   close.onclick = () => root.remove();
 }
 
-// None on a page that has no settings screen (the window of a task, T-11).
+// Opens the log tab in the main window, or the log folder from a popout window that has no settings screen (#2480).
 function logButton() {
-  if (document.getElementById("settings") === null) return null;
   const log = tag("button", "text-btn error-card-log", "ログを見る");
   log.type = "button";
-  log.onclick = () => setScreen("settings", "log");
+  log.onclick = () => {
+    if (document.getElementById("settings") !== null) setScreen("settings", "log");
+    else void invoke("log_open_folder").catch((e) => showFailure("log-settings", e));
+  };
   return log;
 }
 

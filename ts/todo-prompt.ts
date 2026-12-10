@@ -1,6 +1,6 @@
 import { closeAiSettingsPane, openAiSettingsPane } from "./ai-settings-pane.js";
 import type { TodoPrompt } from "./bindings/TodoPrompt";
-import { claudeCodeStarted, closeClaudeCode, hideClaudeCode, isClaudeCodeShowing, showClaudeCode } from "./claude-code.js";
+import { createClaudePane } from "./claude-pane.js";
 import { redrawPromptRow } from "./claude.js";
 import { $, tag } from "./dom.js";
 import { invoke } from "./ipc.js";
@@ -17,10 +17,6 @@ let draft: string | null = null;
 let busy = false;
 let resetTimer = 0;
 let returnScreen: Screen = "orca";
-
-// The id of the pane (Rust names the process by it) and its owner in ts/orca-terminal.ts.
-const ID = "todo-prompt";
-const OWNER = "todo-prompt";
 
 const undos: { before: string; after: string }[] = [];
 
@@ -103,17 +99,19 @@ async function openPrompt() {
     $("prompt-fixed-after").textContent = saved.fixedAfter;
   }
   refreshPrompt();
-  syncPromptClaude();
+  pane.sync();
 }
 
 // The process goes on while the terminal is hidden; the first show starts Claude Code.
-function syncPromptClaude() {
-  const host = $("prompt-term");
-  if (draft === null || document.hidden || host.getClientRects().length === 0) return hideClaudeCode(OWNER);
-  if (!isClaudeCodeShowing(host, ID, OWNER)) showClaudeCode(host, { id: ID, prompt: firstPrompt() }, OWNER);
-}
+const pane = createClaudePane({
+  id: "todo-prompt",
+  termId: "prompt-term",
+  restartId: "prompt-restart",
+  prompt: firstPrompt,
+  shouldHide: () => draft === null,
+});
 
-export const hidePromptClaude = () => hideClaudeCode(OWNER);
+export const hidePromptClaude = pane.hide;
 
 const refusal = (e: string): never => {
   throw new Error(e);
@@ -169,14 +167,7 @@ export function initPrompt() {
     refreshPrompt();
   };
   $("prompt-reset").onblur = disarmReset;
-  const restart = $<HTMLButtonElement>("prompt-restart");
-  // The button waits until the start has answered, because a restart pressed before would end the one that is starting.
-  restart.onclick = () => {
-    restart.disabled = true;
-    closeClaudeCode(ID, OWNER);
-    syncPromptClaude();
-    void claudeCodeStarted(ID).then(() => (restart.disabled = false));
-  };
+  pane.init();
   $("prompt-undo").onclick = () => {
     const last = undos[undos.length - 1];
     if (draft === null || busy || !last) return;
@@ -191,5 +182,4 @@ export function initPrompt() {
     read: () => ({ body: draft! }),
     write: writeFields,
   });
-  document.addEventListener("visibilitychange", syncPromptClaude);
 }

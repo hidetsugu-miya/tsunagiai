@@ -40,9 +40,15 @@ async function answerOf(ask: ScreenAsk): Promise<ScreenAnswer> {
   return { ok: true };
 }
 
-export function initScreenBridge() {
+export function initScreenBridge(isOwnedElsewhere?: (target: string) => boolean) {
   const { listen } = window.__TAURI__.event;
+  const isPopout = document.body.id === "popout";
   listen<ScreenAsk>("screen-bridge-ask", ({ payload }) => {
+    if (isPopout) {
+      if (!targets.has(payload.target)) return;
+    } else if (isOwnedElsewhere?.(payload.target)) {
+      return;
+    }
     answerOf(payload)
       .catch((e) => failed(String(e instanceof Error ? e.message : e)))
       .then((answer) => invoke("screen_bridge_answer", { id: payload.id, answer }))

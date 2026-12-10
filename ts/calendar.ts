@@ -430,7 +430,7 @@ export async function loadCalendar(refresh = false, follow = false, ahead = true
   }
 }
 
-// The window of the calendar tab (A-57) draws the week with no screen to show and no Claude pane.
+// The window of the calendar tab (A-57) draws the week with no screen to show.
 export function showCalendarFeature() {
   calScrolled = false;
   closeMonthPop();
@@ -479,14 +479,13 @@ const moveWeek = (date: string) => {
 };
 
 export function initCalendar() {
-  const inPopout = document.body.id === "popout";
   new MutationObserver(() => {
     drawWeekNotices();
     drawGuestNotices();
   }).observe($("calendar"), { attributes: true, attributeFilter: ["hidden"] });
   initCalendarSide(choiceChanged, guestsChanged);
   initCalendarMonth(moveWeek);
-  if (!inPopout) initCalendarClaude();
+  initCalendarClaude();
   onScreenChanged("calendar", eventChangedByClaude);
   onScreenChanged("calendar-shown", shownChangedByClaude);
   initCalendarCreate(() => loadCalendar());

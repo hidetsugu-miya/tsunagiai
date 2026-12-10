@@ -1,8 +1,10 @@
 import { tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
-import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG, RELOAD_SVG } from "./icons.js";
+import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import type { DefinitionQuery } from "./orca-definition.js";
+import { orcaDocHead } from "./orca-doc-head.js";
+import { openConfirmModal } from "./pane.js";
 import { loadCodeMirror, loadMilkdown, loadPele } from "./vendor-load.js";
 
 type Save = "idle" | "pending" | "saving" | "saved" | "changed" | "missing" | "not-utf8" | "error";
@@ -605,7 +607,6 @@ async function reread(f: EditorFile, again = false) {
 function create(id: string, target: string | null, project: string, path: string, relative: string, outside: boolean, server: string | null): EditorFile {
   const el = tag("div", "orca-edit");
   el.dataset.file = id;
-  const head = tag("div", "orca-edit-head");
   const state = tag("span", "orca-edit-state");
   state.setAttribute("role", "status");
   const sourceButton = tag("button", "icon-btn orca-edit-mode");
@@ -620,24 +621,25 @@ function create(id: string, target: string | null, project: string, path: string
   previewButton.type = "button";
   previewButton.setAttribute("aria-label", "プレビュー");
   previewButton.innerHTML = EYE_SVG;
-  const reloadButton = tag("button", "icon-btn orca-edit-mode");
-  reloadButton.type = "button";
-  reloadButton.setAttribute("aria-label", "再読み込み");
-  reloadButton.innerHTML = RELOAD_SVG;
-  reloadButton.hidden = true;
   const modes = tag("span", "orca-edit-modes");
   modes.hidden = true;
-  modes.append(sourceButton, richButton, previewButton, reloadButton);
-  const where = tag("span", "orca-edit-path", relative);
+  const before: HTMLElement[] = [];
   if (outside) {
     const lock = tag("span", "orca-edit-lock");
     lock.setAttribute("role", "img");
     lock.setAttribute("aria-label", "読み取り専用");
     lock.innerHTML = LOCK_SVG;
-    head.append(lock);
+    before.push(lock);
     state.dataset.state = "outside";
   }
-  head.append(where, state, modes);
+  const { head, path: where, reload: reloadButton } = orcaDocHead({
+    path: relative,
+    reloadClass: "orca-edit-mode",
+    before,
+    after: [state, modes],
+  });
+  reloadButton.hidden = true;
+  modes.append(sourceButton, richButton, previewButton, reloadButton);
   const link = tag("div", "orca-edit-link");
   link.hidden = true;
   const body = tag("div", "orca-edit-body");
@@ -858,47 +860,25 @@ export function showEditors(placements: { id: string; host: HTMLElement }[]) {
 
 // Prevents untrusted or prompt-injected HTML from auto-sending commands or repeatedly posting without explicit owner approval.
 function confirmPreviewReply(f: EditorFile, terminal: string, environment: string | null, text: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const backdrop = tag("div", "preview-reply-modal");
-    const pop = tag("div", "pop pop-confirm preview-reply-dialog");
-    pop.setAttribute("role", "alertdialog");
-    pop.setAttribute("aria-label", "ターミナルへの返信確認");
-    const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
-    const pre = tag("pre", "preview-reply-text", text);
-    const yes = tag("button", "text-btn primary preview-reply-send", "送る");
-    const no = tag("button", "text-btn preview-reply-cancel", "キャンセル");
-    yes.type = no.type = "button";
-    const actions = tag("div", "popup-actions");
-    actions.append(yes, no);
-    pop.append(tag("h3", "", "ターミナルに返信を送りますか？"), targetLine, pre, actions);
-    backdrop.append(pop);
-
-    let done = false;
-    const finish = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      document.removeEventListener("keydown", onKey, true);
-      backdrop.remove();
-      if (f.cancelReplyConfirm === cancel) f.cancelReplyConfirm = null;
-      resolve(ok);
-    };
-    const cancel = () => finish(false);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        finish(false);
-      }
-    };
-    yes.onclick = () => finish(true);
-    no.onclick = cancel;
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) cancel();
-    };
-    f.cancelReplyConfirm = cancel;
-    document.addEventListener("keydown", onKey, true);
-    document.body.append(backdrop);
-    no.focus();
+  const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
+  const pre = tag("pre", "preview-reply-text", text);
+  let myCancel: (() => void) | null = null;
+  return openConfirmModal<boolean>({
+    ariaLabel: "ターミナルへの返信確認",
+    title: "ターミナルに返信を送りますか？",
+    body: [targetLine, pre],
+    buttons: [
+      { label: "送る", className: "text-btn primary preview-reply-send", value: true },
+      { label: "キャンセル", className: "text-btn preview-reply-cancel", value: false, focus: true },
+    ],
+    cancelValue: false,
+    onCancelHandle: (cancel) => {
+      myCancel = cancel;
+      f.cancelReplyConfirm = cancel;
+    },
+    onClose: () => {
+      if (f.cancelReplyConfirm === myCancel) f.cancelReplyConfirm = null;
+    },
   });
 }
 

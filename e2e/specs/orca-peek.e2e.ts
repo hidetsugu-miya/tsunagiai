@@ -151,8 +151,13 @@ describe("orca: peek at a session in a modal (A-40)", () => {
     await peekViaMenu("example-api");
     await expect($("#orca-peek")).toBeDisplayed();
     await browser.waitUntil(async () => (await callsOf("orca_terminal_read")).some((c) => (c as { handle: string }).handle === "term_example-api"), { timeoutMsg: "the terminal of the modal was never read" });
+    await browser.execute(() => {
+      document.getElementById("orca-peek-box")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await expect($("#orca-peek")).toBeDisplayed();
     await browser.keys(["Escape"]);
     await expect($("#orca-peek")).not.toBeDisplayed();
+    expect(await browser.execute(() => document.getElementById("content")!.inert)).toBe(false);
     expect(await browser.execute(() => (document.activeElement as HTMLElement).dataset.key)).toBe(`tab:${claudeTab("example-api")}`);
     expect(await callsOf(input)).toEqual([]);
     await expect(projectTabOf("example-app")).toHaveAttribute("aria-selected", "true");

@@ -4,6 +4,7 @@ import type { LspPlace } from "./bindings/LspPlace";
 import { tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import { invoke } from "./ipc.js";
+import { orcaDocHead } from "./orca-doc-head.js";
 
 // `line` is from 0 and `character` in UTF-16 units, as the server counts.
 export interface DefinitionQuery {
@@ -193,7 +194,7 @@ async function ask(d: DefinitionTab) {
 function create(id: string, q: DefinitionQuery): DefinitionTab {
   const el = tag("div", "orca-definition");
   el.dataset.definition = id;
-  const head = tag("div", "orca-edit-head orca-definition-head");
+  const { head } = orcaDocHead({ className: "orca-definition-head" });
   const list = tag("div", "orca-definition-list");
   el.append(head, list);
   const d: DefinitionTab = { id, target: q.target, project: q.project, query: q, phase: "loading", rows: [], seq: 0, scroll: 0, el, head, list };

@@ -14,7 +14,7 @@ The failures of the week's read (#1485, A-28). The screen draws no band or line 
 
 Off in the menu (A-50, #680). While the calendar is off in the menu its button is not in the sidebar and the two clocks of the screen (the reload of the week and the clock of the now line and the month) do not run; turning it on starts them again. The calendar screen reads only while it is shown, so nothing else of it stops.
 
-The calendar feature tab of the development screen (A-57) can be shown in a window of its own (#2303) with the week, the detail of an event and creating, editing and deleting one (C-1, C-2, C-5, C-7), and without the Claude pane (C-6). The window is described in A-57.
+The calendar feature tab of the development screen (A-57) can be shown in a window of its own (#2303, #2474) with the week, the detail of an event, creating, editing and deleting one, and the Claude pane (C-1, C-2, C-5, C-6, C-7). The window is described in A-57.
 
 ## C-2 Event detail
 

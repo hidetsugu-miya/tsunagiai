@@ -197,6 +197,7 @@ const answers = {
   orca_popout_end: null,
   orca_popout_update: null,
   orca_popout_reload_preview: null,
+  orca_popout_open_preview: null,
   orca_popout_todo_read: null,
   orca_popout_pin: null,
   orca_popout_pinned: false,

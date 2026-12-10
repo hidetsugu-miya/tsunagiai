@@ -3,6 +3,7 @@ import { composing, partMatcher, tag } from "./dom.js";
 import { CHEVRON_SVG, CLOSE_SVG, FOLDER_SVG, HOME_SVG, UP_FOLDER_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setNotice, showFailure } from "./error-card.js";
+import { openModal } from "./pane.js";
 
 const NOTICE_LIST = "orca-browse:list";
 
@@ -55,8 +56,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-label", `${environment} のフォルダを選ぶ`);
   dialog.append(head, crumbs, filter, list, foot);
-  const scrim = tag("div", "scrim orca-browse-scrim");
-  scrim.append(dialog);
 
   let dir = "";
   let folders: string[] = [];
@@ -171,28 +170,19 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     drawState();
   };
 
-  const behind = [...document.querySelectorAll<HTMLElement>("#orca-list, #content, #orca-footer")];
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    setNotice(NOTICE_LIST, null);
-    scrim.remove();
-    for (const el of behind) el.inert = false;
-    document.removeEventListener("keydown", onKey);
-    (anchor as HTMLElement).focus?.();
-  };
-  // An Escape that cancels IME conversion is the field's.
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !composing(e)) close();
-  };
+  const modal = openModal({
+    scrimClass: "orca-browse-scrim",
+    content: dialog,
+    restoreFocus: anchor,
+    onClose: () => {
+      closed = true;
+      setNotice(NOTICE_LIST, null);
+    },
+  });
+  const close = modal.close;
 
   closeButton.onclick = close;
   cancel.onclick = close;
-  scrim.onpointerdown = (e) => {
-    if (e.target !== scrim) return;
-    e.preventDefault();
-    close();
-  };
   up.onclick = () => void load(parentOf(dir));
   home.onclick = () => void load("");
   filter.oninput = () => {
@@ -227,9 +217,6 @@ export function openBrowseDialog(environment: string, anchor: Element, added: ()
     }
   };
 
-  for (const el of behind) el.inert = true;
-  document.addEventListener("keydown", onKey);
-  document.body.append(scrim);
   draw();
   filter.focus();
   void load("");

@@ -2,12 +2,13 @@
 import type { Info } from "./bindings/Info";
 import type { NewEvent } from "./bindings/NewEvent";
 import { reloginAccount } from "./calendar-login.js";
-import { closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
+import { calPop, closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
 import { $, composing, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { addDays, avatarColor, hhmm, isoDate, pad2, WEEKDAYS } from "./format.js";
 import { CLOCK_SVG, CLOSE_SVG, DATE_SVG, GRIP_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { addressChips } from "./mail-recipients.js";
 import type { Fields as BridgeFields } from "./screen-bridge.js";
 
 // Keep in step with MIN_EVENT_MIN in calendar.ts.
@@ -340,21 +341,11 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   closeDetail();
   closeCreate();
 
-  const pop = tag("div", "pop cal-pop cal-create");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", edit ? "予定を編集" : "新しい予定");
-  pop.tabIndex = -1;
-
   const grip = tag("span", "cal-create-grip");
   grip.innerHTML = GRIP_SVG;
   grip.setAttribute("aria-hidden", "true");
-  const close = tag("button", "icon-btn");
-  close.type = "button";
-  close.innerHTML = CLOSE_SVG;
-  close.setAttribute("aria-label", "閉じる");
-  close.onclick = () => closeCreate();
   const bar = tag("div", "cal-create-bar");
-  bar.append(grip, close);
+  bar.append(grip);
 
   const title = tag("input", "cal-create-title");
   title.type = "text";
@@ -362,11 +353,14 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   title.placeholder = "タイトルを追加";
   title.setAttribute("aria-label", "タイトル");
   title.autocomplete = "off";
-  const dot = tag("span", "cal-pop-dot");
-  const titleBox = tag("div", "cal-pop-title");
-  titleBox.append(title);
-  const head = tag("div", "cal-pop-head");
-  head.append(dot, titleBox);
+
+  const { pop, head, foot } = calPop({
+    className: "cal-create",
+    label: edit ? "予定を編集" : "新しい予定",
+    title: [title],
+    onClose: () => closeCreate(),
+    bar,
+  });
 
   const startDate = dateField("開始日", init.startDate);
   const startTime = timeField("開始時刻", init.startTime);
@@ -466,7 +460,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   };
 
   // Rust checks the addresses when the event is saved.
-  const guests = [...init.guests];
   const guestInput = tag("input", "");
   guestInput.type = "text";
   guestInput.placeholder = "ゲストを追加";
@@ -474,41 +467,12 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   guestInput.autocomplete = "off";
   const guestField = tag("div", "cal-create-guests");
   guestField.append(guestInput);
-  const drawGuests = () => {
-    for (const chip of guestField.querySelectorAll(".mail-reply-chip")) chip.remove();
-    for (const [i, address] of guests.entries()) {
-      const chip = tag("span", "mail-reply-chip");
-      chip.title = address;
-      const remove = tag("button", "icon-btn mail-reply-chip-x");
-      remove.type = "button";
-      remove.setAttribute("aria-label", `${address} を外す`);
-      remove.innerHTML = CLOSE_SVG;
-      remove.onclick = () => {
-        guests.splice(i, 1);
-        drawGuests();
-      };
-      chip.append(tag("span", "", address), remove);
-      guestField.insertBefore(chip, guestInput);
-    }
-  };
-  const commitGuest = () => {
-    const text = guestInput.value.replace(/[,;]+$/, "").trim();
-    guestInput.value = "";
-    if (!text || guests.some((g) => g.toLowerCase() === text.toLowerCase())) return;
-    guests.push(text);
-    drawGuests();
-  };
-  guestInput.onkeydown = (e) => {
-    if (e.key === "Enter" && !composing(e)) {
-      e.preventDefault();
-      commitGuest();
-    }
-  };
-  // A comma ends the address whichever way it came into the field (typed, pasted or inserted by an input method), so it is read from the text, not from the key.
-  guestInput.oninput = (e) => {
-    if (!(e as InputEvent).isComposing && guestInput.value.endsWith(",")) commitGuest();
-  };
-  guestInput.onblur = commitGuest;
+  const guests = addressChips(
+    () => guestField,
+    () => guestInput,
+    init.guests.map((address) => ({ label: address, mailbox: address })),
+  );
+  guests.bind();
 
   let meet = init.meet;
   const meetBox = tag("div", "cal-create-meet");
@@ -566,7 +530,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const save = tag("button", "text-btn primary", "保存");
   save.type = "button";
   save.disabled = true;
-  const foot = tag("div", "cal-pop-foot");
   foot.append(save);
 
   const body = tag("div", "cal-create-body");
@@ -658,7 +621,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   let saving = false;
   const source = edit ? "calendar-edit" : "calendar-create";
   save.onclick = async () => {
-    commitGuest();
+    guests.commit();
     const c = edit ? { account: edit.info.account, id: edit.info.calendarId } : chosen();
     if (saving || !c) return;
     const f = fields();
@@ -669,7 +632,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
       allDay: f.allDay,
       start: f.allDay ? f.startDate : rfc3339(f.startDate, f.startTime),
       end: f.allDay ? f.endDate : rfc3339(f.endDate, f.endTime),
-      guests: [...guests],
+      guests: guests.mailboxes(),
       meet,
       description: description.value,
     };
@@ -695,7 +658,7 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   };
 
   pop.style.setProperty("--c", color());
-  drawGuests();
+  guests.draw();
   if (edit) {
     select.replaceChildren(new Option([edit.info.calendar || edit.info.calendarId, edit.info.account].filter(Boolean).join(" ・ ")));
     save.disabled = false;

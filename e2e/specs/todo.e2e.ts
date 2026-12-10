@@ -19,7 +19,7 @@ const subtaskOf = (t: Pick<Subtask, "id" | "content" | "due">, more: Partial<Sub
   ...more,
 });
 
-const closeSelectedTab = () => $('#todo-tabs [aria-selected="true"] + .orca-tab-close').click();
+const closeSelectedTab = () => $(".detail-modal-close").click();
 
 // Runs `run` in a window of `width`px and puts the window back. The E2E window is 1200px, where the side (50% of the screen) leaves the detail under 556px, so its side pane is under its body (T-10); a spec that needs the detail wide takes a wider window, and one that needs a narrow detail a narrower one.
 async function inWindow(width: number, run: () => Promise<void>) {
@@ -121,27 +121,21 @@ describe("todo", () => {
     expect(await callsOf(addFromSlack)).toEqual([]);
   });
 
-  it("opens the draft as a tab in the right pane while keeping the list on the left, with no popout menu or task buttons", async () => {
+  it("opens the draft in a modal with context 下書き, no nav or more button, and keeps it open on Escape and scrim click", async () => {
     await openSummaryCard();
-    await expect($("#todo-pane > #todo-draft")).toBeDisplayed();
-    await expect($("#todo-draft")).not.toHaveAttribute("role");
-    await expect($("#todo-draft")).not.toHaveAttribute("aria-modal");
-    expect(await count(".scrim")).toBe(0);
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($(".detail-modal")).toHaveAttribute("role", "dialog");
+    await expect($(".detail-modal")).toHaveAttribute("aria-modal", "true");
+    await expect($(".detail-modal-context")).toHaveText("下書き");
+    await expect($(".detail-modal-body > #todo-draft")).toBeDisplayed();
+    expect(await count(".detail-modal-prev, .detail-modal-next, .detail-modal-more, #todo-more")).toBe(0);
     await expect($("#todo-list")).toBeDisplayed();
-    await expect($("#todo-add")).toBeDisplayed();
-    await expect($("#todo-search")).toBeDisplayed();
-    await expect($("#todo")).toBeDisplayed();
-    await expect($("#orca-list")).toBeDisplayed();
     await expect($("#todo-title")).toHaveText("今日");
-    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-title")).toHaveText("案: Reply to the vendor");
-    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn")).toHaveAttribute("aria-selected", "true");
-    expect(await count("#todo-more")).toBe(0);
-    expect(await browser.execute(() => document.getElementById("orca-list")!.inert || document.getElementById("content")!.inert || document.getElementById("left-todo-cards")!.inert)).toBe(false);
-    await browser.execute(() => {
-      document.querySelector("#todo-tabs .orca-tab.todo-tab-draft")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
-    });
-    expect(await textsOf('.menu[role="menu"] button')).toEqual(["現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
+    // Pressing Escape or clicking the scrim does not close the draft modal.
     await browser.keys("Escape");
+    await expect($("#todo-draft")).toBeDisplayed();
+    await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-scrim")!.click());
+    await expect($("#todo-draft")).toBeDisplayed();
   });
 
   it("puts 220px of details with the name and the description, and has no Claude pane", async () => {
@@ -202,7 +196,7 @@ describe("todo", () => {
     expect(await count("#todo-draft .draft-quote")).toBe(0);
   });
 
-  it("keeps the draft over a background refresh of the Todo data and across switching tabs", async () => {
+  it("keeps the draft over a background refresh of the Todo data", async () => {
     await openSummaryCard();
     await $("#todo-draft .draft-name").setValue("My own name");
     const data = todoData();
@@ -214,11 +208,6 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
     await expect($("#todo-list")).toBeDisplayed();
     await waitForText("#todo-list", "Write report v2");
-    await $("#todo-list li.task").click();
-    await expect($("#todo-detail")).toBeDisplayed();
-    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-btn").click();
-    await expect($("#todo-draft")).toBeDisplayed();
-    await expect($("#todo-draft .draft-name")).toHaveValue("My own name");
   });
 
   it("puts the project, date and labels beside the body when wide and under it when narrow, with 破棄 and 追加 right-aligned in the foot", async () => {
@@ -233,7 +222,7 @@ describe("todo", () => {
     expect(drop.right).toBeLessThan(add.left);
     expect(drop.left).toBeGreaterThan(foot.left + foot.width / 2);
     expect(drop.top).toBeGreaterThan(wideName.bottom);
-    await inWindow(800, async () => {
+    await inWindow(580, async () => {
       await browser.waitUntil(async () => (await place("#todo-draft .draft-body")).width < 596, { timeoutMsg: "the draft body did not narrow with the window" });
       const [main, name, side] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
       expect(main.width).toBeGreaterThanOrEqual(200);
@@ -250,23 +239,25 @@ describe("todo", () => {
     expect(await count("#todo-draft .draft-add svg")).toBe(0);
   });
 
-  it("keeps the draft open on Escape and discards it with the tab's × without calling the add command", async () => {
+  it("keeps the draft open on Escape and scrim click, and discards it with the modal × without calling the add command", async () => {
     const { addFromSlack } = await openSummaryCard();
     await $("#todo-draft .draft-name").click();
     await browser.keys("Escape");
     await expect($("#todo-draft")).toExist();
+    await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-scrim")!.click());
+    await expect($("#todo-draft")).toExist();
     expect(await count("#todo-draft .draft-close, #todo-draft .icon-btn[aria-label=閉じる]")).toBe(0);
-    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
     expect(await callsOf(addFromSlack)).toEqual([]);
-    await expect($("#todo-side")).not.toBeDisplayed();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await expect($("#todo-list")).toBeDisplayed();
     await expect($("#todo-add")).toBeDisplayed();
     await expect($("#todo-title")).toHaveText("今日");
     await expect($("#todo-add-input")).toBeEnabled();
   });
 
-  it("opens a draft as a new tab beside an open task tab, and closing it selects the neighbour", async () => {
+  it("replaces an open task modal when a draft arrives, and closing the draft closes the modal", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", holds);
     await $("#todo-add-input").setValue(slackMessageUrl);
@@ -277,19 +268,15 @@ describe("todo", () => {
     await release(summarize, slackSummary);
     await $("#todo-draft").waitForExist();
     await expect($("#todo-draft .draft-name")).toHaveValue("Reply to the vendor");
+    await expect($(".detail-modal-context")).toHaveText("下書き");
     expect(await count("#todo-pending .pending")).toBe(0);
-    await expect($("#todo-side")).toBeDisplayed();
     await expect($("#todo-list")).toBeDisplayed();
-    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report", "案: Reply to the vendor"]);
-    await $("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await $("#todo-draft").waitForExist({ reverse: true });
-    await expect($("#todo-side")).toBeDisplayed();
-    await expect($("#todo-detail .name")).toHaveValue("Write report");
-    await expect($("#todo-detail .detail-actions")).toBeDisplayed();
-    expect(await count("#todo-tabs .orca-tab")).toBe(1);
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
-  it("opens multiple summaries as separate draft tabs with no waiting row, also when ready on another screen", async () => {
+  it("replaces an open draft when another draft arrives, and dropping it closes the modal", async () => {
     await openTodo();
     const summarize = await mock("todoist_summarize_slack", holds);
     await mock("todoist_add_from_slack", "Reply to the vendor");
@@ -300,15 +287,13 @@ describe("todo", () => {
     await waitForCalls(summarize, 2);
     await release(summarize, { ...slackSummary, content: "First draft" });
     await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
-    await $("#nav-settings").click();
     await release(summarize, { ...slackSummary, content: "Second draft" });
-    await $("#nav-todo").click();
     await expect($("#todo-draft .draft-name")).toHaveValue("Second draft");
-    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft", "案: Second draft"]);
+    expect(await count(".detail-modal-scrim")).toBe(1);
     expect(await count("#todo-pending .pending")).toBe(0);
     await $("#todo-draft .draft-drop").click();
-    await expect($("#todo-draft .draft-name")).toHaveValue("First draft");
-    expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["案: First draft"]);
+    await $("#todo-draft").waitForExist({ reverse: true });
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
   it("summarizes a Slack link while an API key is in use", async () => {
@@ -663,7 +648,7 @@ describe("todo", () => {
     await expect($("#todo-add-input")).toHaveValue("Buy milk");
   });
 
-  it("shows a spinner on the draft's add button while the Slack task is being added, and 破棄 and the tab's × stay disabled", async () => {
+  it("shows a spinner on the draft's add button while the Slack task is being added, and 破棄 and the modal × stay disabled", async () => {
     const { addFromSlack } = await openSummaryCard();
     await mock("todoist_add_from_slack", holds);
     await $("#todo-draft .draft-add").click();
@@ -673,10 +658,10 @@ describe("todo", () => {
     await expect($("#todo-draft .draft-add .spin")).toExist();
     await expect($("#todo-draft .draft-add")).toBeDisabled();
     await expect($("#todo-draft .draft-drop")).toBeDisabled();
-    await expect($("#todo-tabs .orca-tab.todo-tab-draft .orca-tab-close")).toBeDisabled();
+    await expect($(".detail-modal-close")).toBeDisabled();
     await release(addFromSlack, "Reply to the vendor");
     await $("#todo-draft").waitForExist({ reverse: true });
-    await expect($("#todo-side")).not.toBeDisplayed();
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
   it("keeps the button as 追加 and hints at the Claude login while Claude is missing", async () => {
@@ -905,7 +890,7 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     expect(await count("#left-todo-cards h3")).toBe(0);
   });
 
-  it("shows only due-passed today tasks in the global left menu and opens a tab from another screen", async () => {
+  it("shows only due-passed today tasks in the global left menu and opens the Todo screen and modal from another screen", async () => {
     const data = todoData();
     data.tasks = [
       dueToday(task("k-past", "Past due task", "p1", "today"), "12:00"),
@@ -921,8 +906,9 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await expect($("#todo")).not.toBeDisplayed();
     await $("#left-todo-cards .left-todo-card").click();
     await expect($("#todo")).toBeDisplayed();
-    await expect($("#todo-side")).toBeDisplayed();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Past due task");
+    await closeSelectedTab();
     const done = await mock("todoist_set_done", true);
     const afterDone = todoData();
     afterDone.tasks = data.tasks.filter((t) => t.id !== "k-past");
@@ -1357,16 +1343,16 @@ describe("todo detail", () => {
         const s = getComputedStyle(document.querySelector("#todo-detail .detail-side")!);
         return { borderLeftWidth: s.borderLeftWidth, borderTopWidth: s.borderTopWidth, borderRadius: s.borderRadius };
       });
-    await inWindow(1800, async () => {
+    await inWindow(1200, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width >= 556, { timeoutMsg: "the detail did not widen with the window" });
-      const [pane, main, side] = [await place("#todo-pane"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
+      const [pane, main, side] = [await place(".detail-modal-body"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(side.top).toBeLessThan(main.bottom);
       expect(side.width).toBe(220);
       expect(side.height).toBeGreaterThanOrEqual(pane.height - 1);
       expect(await sideStyle()).toEqual({ borderLeftWidth: "1px", borderTopWidth: "0px", borderRadius: "0px" });
     });
-    // In an 800px window `#todo-work` leaves `#todo-detail` less than 556px.
-    await inWindow(800, async () => {
+    // In a 580px window the modal (`100% - 64px` = 516px) leaves `#todo-detail` under 556px.
+    await inWindow(580, async () => {
       await browser.waitUntil(async () => (await place("#todo-detail")).width < 556, { timeoutMsg: "the detail did not narrow with the window" });
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
@@ -1797,12 +1783,9 @@ describe("todo detail side actions (#2213)", () => {
     expect(await count("#todo-more, #todo-reload, #todo-disconnect, #todo-delete")).toBe(0);
     await $(ROWS).click();
     await expect($(actions)).toBeDisplayed();
-    const sizes = await browser.execute(() => {
-      const h = (q: string) => document.querySelector(q)!.getBoundingClientRect().height;
-      return [h("#todo-body > header"), h("#todo-tools")];
-    });
-    expect(sizes[0]).toBeLessThanOrEqual(46);
-    expect(sizes[1]).toBe(sizes[0]);
+    const headerHeight = await browser.execute(() => document.querySelector("#todo-body > header")!.getBoundingClientRect().height);
+    expect(headerHeight).toBeLessThanOrEqual(46);
+    await expect($(".detail-modal-head")).toBeDisplayed();
     await closeSelectedTab();
     await expect($("#todo-detail")).not.toBeDisplayed();
   });
@@ -2019,12 +2002,12 @@ describe("todo detail description copy", () => {
     await expect($(desc)).toBeDisplayed();
   });
 
-  it("does not start the editor when the tab is closed within the delay after the press", async () => {
+  it("does not start the editor when the modal is closed within the delay after the press", async () => {
     await openReport();
     await browser.execute((id) => {
       if (!window.__e2e_once__(id)) return;
       document.querySelector<HTMLElement>("#todo-detail .desc")!.click();
-      document.querySelector<HTMLElement>("#todo-tabs .orca-tab-close")!.click();
+      document.querySelector<HTMLElement>(".detail-modal-close")!.click();
     }, onceId());
     // Past the delay before a press starts the editor: it would find the hidden detail and no textarea.
     await browser.pause(500);
@@ -2425,10 +2408,11 @@ describe("todo detail: moving a subtask", () => {
       name,
       button,
     );
-  async function openTrip() {
+  async function openTrip(collapseList = false) {
     await boot({ inbox: inbox(), todoist_load: tripWithBag(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await waitForCount(ROWS, 1);
+    if (collapseList) await $("#orca-list-toggle").click();
     await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").click();
@@ -2495,7 +2479,7 @@ describe("todo detail: moving a subtask", () => {
   });
 
   it("moves a subtask to the project it is dropped on in the side list, marking that project and switching to it", async () => {
-    await openTrip();
+    await openTrip(true);
     const move = await mock("todoist_move", true);
     await mock("todoist_load", bagOut("p2"));
     await watchDrops();
@@ -2509,7 +2493,7 @@ describe("todo detail: moving a subtask", () => {
   });
 
   it("makes a subtask stand alone when it is dropped on the project it is in", async () => {
-    await openTrip();
+    await openTrip(true);
     const move = await mock("todoist_move", true);
     await mock("todoist_load", bagOut("p1"));
     await dragSub("Pack bag", projectOf("p1"));
@@ -3717,18 +3701,24 @@ describe("todo: search (T-9)", () => {
     await expect($(clear)).not.toBeDisplayed();
   });
 
-  it("opens a result in a tab while the results and the text stay, and keeps the tab when typing", async () => {
+  it("opens a result in the modal while the results and the text stay, and navigates between results with prev/next", async () => {
     const hits = await openSearch();
     await searchFor("report", hits);
     await waitForCount("#todo-list li.task", 2);
     await $("#todo-list li.task:first-child .tname").click();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await expect($("#todo-detail")).toBeDisplayed();
+    await expect($("#todo-detail .name")).toHaveValue("Write report");
+    await expect($(".detail-modal-prev")).toBeDisabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
+    await $(".detail-modal-next").click();
+    await expect($("#todo-detail .name")).toHaveValue("Pay report fee");
+    await expect($(".detail-modal-prev")).toBeEnabled();
+    await expect($(".detail-modal-next")).toBeDisabled();
+    await closeSelectedTab();
     await expect($("#todo-search")).toBeDisplayed();
     await expect($("#todo-list .group")).toHaveText("全プロジェクトで 2 件");
     await expect($(input)).toHaveValue("report");
-    await $(input).addValue("s");
-    await expect($("#todo-detail")).toBeDisplayed();
-    expect(await count("#todo-tabs .orca-tab")).toBe(1);
     await waitForCount("#todo-list li.task", 2);
   });
 
@@ -3809,14 +3799,8 @@ describe("todo: search (T-9)", () => {
   });
 });
 
-describe("todo: tabs of task details (T-10)", () => {
-  const rect = (selector: string) => browser.execute((s) => document.querySelector(s)!.getBoundingClientRect().toJSON(), selector);
-  const tabs = "#todo-tabs .orca-tab";
-  const tabTitles = () => textsOf("#todo-tabs .orca-tab-title");
-  const selectedTitle = () => browser.execute(() => document.querySelector('#todo-tabs [aria-selected="true"] .orca-tab-title')?.textContent ?? null);
+describe("todo: task detail modal (T-10)", () => {
   const nameOfDetail = () => browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
-  const tabButton = (title: string) => $(`//div[@id="todo-tabs"]//button[@role="tab"][contains(., "${title}")]`);
-  const closeOf = (title: string) => $(`//div[@id="todo-tabs"]//button[@role="tab"][contains(., "${title}")]/following-sibling::button`);
   async function openWork(data = todoData()) {
     await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
@@ -3825,31 +3809,11 @@ describe("todo: tabs of task details (T-10)", () => {
   }
   // Runs the timed refresh now: the page's visibilitychange makes it load again.
   const refreshNow = () => browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
-  const key = (name: string, times: number, id = "todo-split") =>
-    browser.execute((k, n, target) => {
-      for (let i = 0; i < n; i++) document.getElementById(target)!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-    }, name, times, id);
 
-  it("hides the side and divider with no tab, and shows them when a task is opened with the row of tabs at the height of the header", async () => {
-    await openTodo();
-    await expect($("#todo-side")).not.toBeDisplayed();
-    await expect($("#todo-split")).not.toBeDisplayed();
-    await expect($("#todo")).toHaveElementClass("side-off");
-    expect(Math.abs((await rect("#todo-body")).right - (await rect("#todo")).right)).toBeLessThanOrEqual(1);
-    await expect($("#todo-tabs")).toHaveAttribute("role", "tablist");
-    expect(await count(tabs)).toBe(0);
-    await expect($("#todo-detail")).not.toBeDisplayed();
-    expect(await count("#todo-more")).toBe(0);
-    expect(await count("#todo-tool-claude, #todo-claude, #todo-back")).toBe(0);
-    await rowOf("Write report").click();
-    await expect($("#todo-side")).toBeDisplayed();
-    await expect($("#todo-split")).toBeDisplayed();
-    await expect($("#todo")).not.toHaveElementClass("side-off");
-    expect((await rect("#todo-tools")).height).toBe((await rect("#todo-body > header")).height);
-  });
-
-  it("centres the add field and the list in 60% of the tasks' column while no tab is open, and gives them the whole width back while a tab is open", async () => {
+  it("keeps the list centred at 60% width with no side pane or tabs, and opens a task in the modal when its row is pressed", async () => {
     await openWork();
+    expect(await count("#todo-side, #todo-split, #todo-tabs, #todo-more, #todo-tool-claude, #todo-claude, #todo-back, .detail-modal-scrim")).toBe(0);
+    await expect($("#todo-detail")).not.toBeDisplayed();
     const place = () =>
       browser.execute(() => {
         const main = document.getElementById("todo-main")!;
@@ -3862,382 +3826,224 @@ describe("todo: tabs of task details (T-10)", () => {
         };
         return { width, add: lay("todo-add"), list: lay("todo-list") };
       });
-    await expect($("#todo")).toHaveElementClass("side-off");
-    const off = await place();
-    for (const part of [off.add, off.list]) {
-      expect(Math.abs(part.width / off.width - 0.6)).toBeLessThanOrEqual(0.01);
+    const before = await place();
+    for (const part of [before.add, before.list]) {
+      expect(Math.abs(part.width / before.width - 0.6)).toBeLessThanOrEqual(0.01);
       expect(Math.abs(part.start - part.end)).toBeLessThanOrEqual(1);
     }
-    await expect($("#todo-title")).toBeDisplayed();
     await rowOf("Write report").click();
-    await expect($("#todo")).not.toHaveElementClass("side-off");
-    const on = await place();
-    for (const part of [on.add, on.list]) {
-      expect(Math.abs(part.width - on.width)).toBeLessThanOrEqual(1);
-      expect(Math.abs(part.start)).toBeLessThanOrEqual(1);
-    }
-    await closeOf("Write report").click();
-    await expect($("#todo")).toHaveElementClass("side-off");
-    expect(Math.abs((await place()).list.width / off.width - 0.6)).toBeLessThanOrEqual(0.01);
-  });
-
-  it("keeps the description being edited of each task by its ID: selecting another tab does not drop it, and closing the tab does", async () => {
-    const data = todoData();
-    await openWork({ ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, description: "Report text" } : t)) });
-    await rowOf("Write report").click();
-    await $("#todo-detail .desc").click();
-    await expect($("#todo-detail .desc-edit")).toBeDisplayed();
-    await $("#todo-detail .desc-edit").addValue(" more");
-    await rowOf("Plan trip").click();
-    expect(await nameOfDetail()).toBe("Plan trip");
-    expect(await count("#todo-detail .desc-edit")).toBe(0);
-    await tabButton("Write report").click();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($(".detail-modal")).toHaveAttribute("role", "dialog");
+    await expect($(".detail-modal")).toHaveAttribute("aria-modal", "true");
+    await expect($(".detail-modal-context")).toHaveText("Work");
+    await expect($(".detail-modal-body > #todo-detail")).toBeDisplayed();
     expect(await nameOfDetail()).toBe("Write report");
-    await expect($("#todo-detail .desc-edit")).toHaveValue("Report text more");
-    await closeOf("Write report").click();
-    await rowOf("Write report").click();
-    expect(await nameOfDetail()).toBe("Write report");
-    await expect($("#todo-detail .desc")).toBeDisplayed();
-    expect(await count("#todo-detail .desc-edit")).toBe(0);
-  });
-
-  it("opens a task in a tab when its row is pressed, keeps the list, and selects the tab it has instead of opening a second", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    expect(await tabTitles()).toEqual(["Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
-    expect(await nameOfDetail()).toBe("Write report");
-    await expect($("#todo-list")).toBeDisplayed();
-    expect(await count(ROWS)).toBe(2);
-    expect(await count("#todo-back")).toBe(0);
-    await rowOf("Plan trip").click();
-    expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
-    expect(await selectedTitle()).toBe("Plan trip");
-    expect(await nameOfDetail()).toBe("Plan trip");
-    await rowOf("Write report").click();
-    expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
-    expect(await selectedTitle()).toBe("Write report");
-    expect(await nameOfDetail()).toBe("Write report");
-    await expect($("#todo-detail .detail-actions")).toBeDisplayed();
-  });
-
-  it("has no #todo-more button in the tab bar and no way to hand the task to Orca", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    expect(await count('#todo-more, #todo-orca-open, #todo-handoff, #todo-side [aria-label="Orca に渡す"]')).toBe(0);
-  });
-
-  it("selects a tab when it is pressed, and draws its detail", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    await tabButton("Write report").click();
-    expect(await selectedTitle()).toBe("Write report");
-    expect(await nameOfDetail()).toBe("Write report");
-    await expect(tabButton("Write report")).toHaveAttribute("aria-selected", "true");
-    await expect(tabButton("Plan trip")).toHaveAttribute("aria-selected", "false");
-    await tabButton("Plan trip").click();
-    expect(await nameOfDetail()).toBe("Plan trip");
-  });
-
-  it("shows the name of a row that has a tab in bold, and in the normal weight again when the tab is closed", async () => {
-    await openWork();
-    const weight = (name: string) => browser.execute((n) => parseInt(getComputedStyle([...document.querySelectorAll("#todo-list li.task")].find((li) => li.textContent!.includes(n))!.querySelector(".tname")!).fontWeight, 10), name);
-    expect(await weight("Write report")).toBeLessThan(600);
-    await rowOf("Write report").click();
-    expect(await weight("Write report")).toBeGreaterThanOrEqual(600);
-    expect(await weight("Plan trip")).toBeLessThan(600);
-    await closeOf("Write report").click();
-    expect(await weight("Write report")).toBeLessThan(600);
-  });
-
-  it("closes a tab with its ×, and selects its neighbour: the next, else the one before, else none", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    await subRowOf("Book flights").click();
-    expect(await tabTitles()).toEqual(["Write report", "Plan trip", "Book flights"]);
-    expect(await selectedTitle()).toBe("Book flights");
-    await closeOf("Book flights").click();
-    expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
-    expect(await selectedTitle()).toBe("Plan trip");
-    expect(await nameOfDetail()).toBe("Plan trip");
-    await subRowOf("Book flights").click();
-    await closeOf("Write report").click();
-    expect(await tabTitles()).toEqual(["Plan trip", "Book flights"]);
-    expect(await selectedTitle()).toBe("Book flights");
-    await tabButton("Plan trip").click();
-    await rowOf("Write report").click();
-    await tabButton("Plan trip").click();
-    await closeOf("Plan trip").click();
-    expect(await tabTitles()).toEqual(["Book flights", "Write report"]);
-    expect(await selectedTitle()).toBe("Book flights");
-    await closeOf("Book flights").click();
-    await closeOf("Write report").click();
-    expect(await count(tabs)).toBe(0);
-    await expect($("#todo-side")).not.toBeDisplayed();
-    await expect($("#todo-split")).not.toBeDisplayed();
-    await expect($("#todo")).toHaveElementClass("side-off");
-    await expect($("#todo-detail")).not.toBeDisplayed();
-    expect(await count(ROWS)).toBe(2);
-  });
-
-  it("closes the tab of a task that is completed, and selects its neighbour", async () => {
-    await openWork();
-    const done = await mock("todoist_set_done", true);
-    const after = todoData();
-    after.tasks = after.tasks.filter((t) => t.id !== "k2" && t.parent?.id !== "k2" && t.id !== "k3" && t.id !== "k4");
-    await mock("todoist_load", after);
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    await $("#todo-detail .head .check").click();
-    expect(await waitForCalls(done)).toEqual([{ id: "k2", done: true }]);
-    expect(await tabTitles()).toEqual(["Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
+    // The list stays centred at 60% behind the modal, and the open row is .selected without .tabbed bold.
+    const during = await place();
+    expect(Math.abs(during.list.width / during.width - 0.6)).toBeLessThanOrEqual(0.01);
+    await expect(rowOf("Write report")).toHaveElementClass("selected");
+    await expect(rowOf("Write report")).not.toHaveElementClass("tabbed");
+    const weight = await browser.execute(() => parseInt(getComputedStyle(document.querySelector("#todo-list li.task.selected .tname")!).fontWeight, 10));
+    expect(weight).toBeLessThan(600);
+    // Opening the same task again keeps a single modal.
+    await browser.execute(() => document.querySelector<HTMLElement>('#todo-list li.task[data-id="k1"]')!.click());
+    expect(await count(".detail-modal-scrim")).toBe(1);
     expect(await nameOfDetail()).toBe("Write report");
   });
 
-  it("closes the tab of a task that is deleted from the menu of the selected tab", async () => {
-    await openWork();
-    const del = await mock("todoist_delete", true);
-    const after = todoData();
-    after.tasks = after.tasks.filter((t) => t.id === "k1");
-    await mock("todoist_load", after);
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    await tabButton("Write report").click();
-    await tabButton("Plan trip").click();
-    await $("#todo-detail .detail-actions button.danger").click();
-    await $("#todo-detail .detail-actions button.danger").click();
-    expect(await waitForCalls(del)).toEqual([{ id: "k2" }]);
-    expect(await tabTitles()).toEqual(["Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
-  });
-
-  it("closes the tab of a task that a reload no longer has, and keeps the others with the selected one", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    const after = todoData();
-    after.tasks = after.tasks.filter((t) => t.id === "k1");
-    await mock("todoist_load", after);
-    await refreshNow();
-    await $(`${tabs}:nth-child(2)`).waitForExist({ reverse: true });
-    expect(await tabTitles()).toEqual(["Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
-    expect(await nameOfDetail()).toBe("Write report");
-  });
-
-  it("keeps the tabs over a reload that changes a name, and shows the new name in the tab", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    const after = todoData();
-    after.tasks[0].content = "Write report v2";
-    await mock("todoist_load", after);
-    await refreshNow();
-    await browser.waitUntil(async () => (await tabTitles()).includes("Write report v2"));
-    expect(await tabTitles()).toEqual(["Write report v2", "Plan trip"]);
-    expect(await selectedTitle()).toBe("Plan trip");
-  });
-
-  it("opens a subtask from its row in the detail in a tab, and selects the tab of the parent when its chip is pressed", async () => {
-    await openWork();
-    await rowOf("Plan trip").click();
-    await subRowOf("Book flights").click();
-    expect(await tabTitles()).toEqual(["Plan trip", "Book flights"]);
-    expect(await nameOfDetail()).toBe("Book flights");
-    await $("#todo-detail .parent-link").click();
-    expect(await tabTitles()).toEqual(["Plan trip", "Book flights"]);
-    expect(await selectedTitle()).toBe("Plan trip");
-    expect(await nameOfDetail()).toBe("Plan trip");
-  });
-
-  it("keeps the tabs when another project is picked, and opens a task of the new list in a new tab", async () => {
-    await openWork();
-    await rowOf("Write report").click();
-    await $('#todo-projects .proj[data-view="p4"]').click();
-    await expect($("#todo-title")).toHaveText("Home");
-    expect(await tabTitles()).toEqual(["Write report"]);
-    expect(await nameOfDetail()).toBe("Write report");
-    await $('#todo-projects .proj[data-view="today"]').click();
-    await rowOf("Write report").click();
-    expect(await count(tabs)).toBe(1);
-  });
-
-  it("draws only the selected tab's detail, and the comments of a task are fetched when its tab is selected", async () => {
+  it("moves to the previous and next tasks in the list and disables the button at each end", async () => {
     await openWork();
     await rowOf("Write report").click();
     expect(await waitForCalls("todoist_comments")).toEqual([{ taskId: "k1", projectId: "p1" }]);
-    await rowOf("Plan trip").click();
+    await expect($(".detail-modal-prev")).toBeDisabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
+    await $(".detail-modal-next").click();
+    expect(await nameOfDetail()).toBe("Plan trip");
     expect(await waitForCalls("todoist_comments", 2)).toEqual([
       { taskId: "k1", projectId: "p1" },
       { taskId: "k2", projectId: "p1" },
     ]);
-    expect(await count("#todo-detail .name")).toBe(1);
+    await expect($(".detail-modal-prev")).toBeEnabled();
+    await expect($(".detail-modal-next")).toBeDisabled();
+    await expect(rowOf("Plan trip")).toHaveElementClass("selected");
+    await $(".detail-modal-prev").click();
+    expect(await nameOfDetail()).toBe("Write report");
+    await expect($(".detail-modal-prev")).toBeDisabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
   });
 
-  it("stacks the detail pane under the tasks at 1:1 with the horizontal divider between 35% and 65%, and moves it with the arrow keys and drag", async () => {
-    const places = () =>
-      browser.execute(() => {
-        const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
-        const [body, split, side] = ["#todo-body", "#todo-split", "#todo-side"].map(r);
-        return {
-          under: Math.abs(body.bottom - split.top) <= 1 && Math.abs(split.bottom - side.top) <= 1 && Math.abs(side.left - body.left) <= 1 && Math.abs(side.width - body.width) <= 1,
-          splitHeight: split.height,
-          tools: document.querySelector("#todo-side > #todo-tools") !== null,
-        };
-      });
-    await inWindow(1600, async () => {
-      await openTodo();
-      await rowOf("Write report").click();
-      expect(await nameOfDetail()).toBe("Write report");
-      expect(await places()).toMatchObject({ under: true, splitHeight: 1, tools: true });
-      const split = $("#todo-split");
-      await expect(split).toBeDisplayed();
-      await expect(split).toHaveAttribute("aria-orientation", "horizontal");
-      await expect(split).toHaveAttribute("aria-label", "詳細の高さ");
-      await expect(split).toHaveAttribute("aria-valuemin", "35");
-      await expect(split).toHaveAttribute("aria-valuemax", "65");
-      await expect(split).toHaveAttribute("aria-valuenow", "50");
-      const heightShare = async () => {
-        const [body, side] = await Promise.all([rect("#todo-body"), rect("#todo-side")]);
-        return side.height / (body.height + side.height);
-      };
-      expect(await heightShare()).toBeCloseTo(0.5, 2);
-      await key("ArrowUp", 20);
-      await expect(split).toHaveAttribute("aria-valuenow", "65");
-      expect(await heightShare()).toBeCloseTo(0.65, 2);
-      await key("ArrowDown", 30);
-      await expect(split).toHaveAttribute("aria-valuenow", "35");
-      expect(await heightShare()).toBeCloseTo(0.35, 2);
-      const work = await rect("#todo-work");
-      await browser.action("pointer").move({ origin: split }).down().move({ origin: "viewport", x: Math.round(work.left + work.width * 0.5), y: Math.round(work.top + work.height * 0.45) }).up().perform();
-      await expect(split).toHaveAttribute("aria-valuenow", "55");
+  it("closes the modal with ×, Escape (closing an open menu first), and clicking the scrim, dropping unsaved description edits", async () => {
+    const data = todoData();
+    await openWork({ ...data, tasks: data.tasks.map((t) => (t.id === "k1" ? { ...t, description: "Report text" } : t)) });
+    await rowOf("Write report").click();
+    await $("#todo-detail .desc").click();
+    await $("#todo-detail .desc-edit").addValue(" more");
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    await expect($("#todo-detail")).not.toBeDisplayed();
+    await expect(rowOf("Write report")).not.toHaveElementClass("selected");
+    // Reopening starts fresh: the unsaved description edit was dropped.
+    await rowOf("Write report").click();
+    await expect($("#todo-detail .desc")).toBeDisplayed();
+    expect(await count("#todo-detail .desc-edit")).toBe(0);
+    // When a menu is open inside the modal, the first Escape closes only the menu, and the second closes the modal.
+    await $(".detail-modal-more").click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($('.menu[role="menu"]')).not.toExist();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($(".detail-modal-scrim")).not.toExist();
+    // Clicking the scrim closes the modal.
+    await rowOf("Write report").click();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-scrim")!.click());
+    await expect($(".detail-modal-scrim")).not.toExist();
+  });
+
+  it("closes the modal when the task is completed, deleted, or gone after a reload", async () => {
+    await openWork();
+    const done = await mock("todoist_set_done", true);
+    const afterDone = todoData();
+    afterDone.tasks = afterDone.tasks.filter((t) => t.id !== "k2" && t.parent?.id !== "k2" && t.id !== "k3" && t.id !== "k4");
+    await mock("todoist_load", afterDone);
+    await rowOf("Plan trip").click();
+    await $("#todo-detail .head .check").click();
+    expect(await waitForCalls(done)).toEqual([{ id: "k2", done: true }]);
+    await expect($(".detail-modal-scrim")).not.toExist();
+
+    await openWork();
+    const del = await mock("todoist_delete", true);
+    const afterDel = todoData();
+    afterDel.tasks = afterDel.tasks.filter((t) => t.id === "k1");
+    await mock("todoist_load", afterDel);
+    await rowOf("Plan trip").click();
+    await $("#todo-detail .detail-actions button.danger").click();
+    await $("#todo-detail .detail-actions button.danger").click();
+    expect(await waitForCalls(del)).toEqual([{ id: "k2" }]);
+    await expect($(".detail-modal-scrim")).not.toExist();
+
+    await openWork();
+    await rowOf("Plan trip").click();
+    const afterGone = todoData();
+    afterGone.tasks = afterGone.tasks.filter((t) => t.id === "k1");
+    await mock("todoist_load", afterGone);
+    await refreshNow();
+    await $(".detail-modal-scrim").waitForExist({ reverse: true });
+  });
+
+  it("keeps the modal open over a background reload, preserving scroll and updating the task", async () => {
+    const data = todoData();
+    data.tasks[0].description = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join("\n");
+    await openWork(data);
+    await rowOf("Write report").click();
+    await $("#todo-detail .desc-fold").waitForDisplayed();
+    await $("#todo-detail .desc-fold").click();
+    await browser.execute(() => {
+      const body = document.querySelector<HTMLElement>(".detail-modal-body")!;
+      body.scrollTop = 120;
     });
+    const scrolled = await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-body")!.scrollTop);
+    expect(scrolled).toBe(120);
+    const after = todoData();
+    after.tasks[0].content = "Write report v2";
+    after.tasks[0].description = data.tasks[0].description;
+    await mock("todoist_load", after);
+    await refreshNow();
+    await browser.waitUntil(async () => (await nameOfDetail()) === "Write report v2");
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    expect(await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-body")!.scrollTop)).toBe(scrolled);
+  });
+
+  it("opens a subtask from its row in the detail and switches back to the parent via its chip", async () => {
+    await openWork();
+    await rowOf("Plan trip").click();
+    await subRowOf("Book flights").click();
+    expect(await nameOfDetail()).toBe("Book flights");
+    await $("#todo-detail .parent-link").click();
+    expect(await nameOfDetail()).toBe("Plan trip");
   });
 });
 
-describe("todo: a task's tab in a window of its own (T-11)", () => {
-  const tabTitles = () => textsOf("#todo-tabs .orca-tab-title");
-  const selectedTitle = () => browser.execute(() => document.querySelector('#todo-tabs [aria-selected="true"] .orca-tab-title')?.textContent ?? null);
+describe("todo: a task in a window of its own (T-11)", () => {
   const windowOf = (id: string, title: string) => ({ tab: `todo:${id}`, project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
-  const rightClick = (id: string) =>
-    browser.execute(
-      (tab, once) => {
-        if (!window.__e2e_once__(once)) return;
-        document.querySelector(`#todo-tabs [data-tab="${tab}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
-      },
-      id,
-      onceId(),
-    );
-  async function openTabs() {
+  async function openTask(name = "Write report") {
     await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    expect(await tabTitles()).toEqual(["Write report", "Plan trip"]);
+    await rowOf(name).click();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
   }
-  async function popOut(id: string) {
-    await rightClick(id);
+  async function popOutCurrent() {
+    await $(".detail-modal-more").click();
     await pickItem("別ウィンドウで開く");
   }
 
-  it("opens a menu with popout and close actions on the right button of a tab (#2212)", async () => {
-    await openTabs();
-    await rightClick("k1");
-    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く", "", "現在のタブを閉じる", "他のタブを閉じる", "全部のタブを閉じる"]);
-    expect(await count('.menu[role="menu"] svg')).toBe(4);
-    await pickItem("他のタブを閉じる");
-    expect(await tabTitles()).toEqual(["Write report"]);
-    await rightClick("k1");
-    expect(await browser.execute(() => [...document.querySelectorAll<HTMLButtonElement>('.menu[role="menu"] button')].map((b) => [b.textContent, b.disabled]))).toEqual([
-      ["別ウィンドウで開く", false],
-      ["現在のタブを閉じる", false],
-      ["他のタブを閉じる", true],
-      ["全部のタブを閉じる", false],
-    ]);
-    await pickItem("現在のタブを閉じる");
-    expect(await tabTitles()).toEqual([]);
-    await expect($("#todo-side")).not.toBeDisplayed();
-    await rowOf("Write report").click();
-    await rowOf("Plan trip").click();
-    await rightClick("k1");
-    await pickItem("全部のタブを閉じる");
-    expect(await tabTitles()).toEqual([]);
-    await expect($("#todo-side")).not.toBeDisplayed();
-  });
-
-  it("asks orca_popout_open for the task, takes the tab out of the strip, and selects its neighbour", async () => {
-    await openTabs();
-    await rowOf("Write report").click();
-    expect(await selectedTitle()).toBe("Write report");
-    await popOut("k1");
+  it("opens a menu from ••• with 別ウィンドウで開く, closes the modal, and asks orca_popout_open", async () => {
+    await openTask("Write report");
+    await $(".detail-modal-more").click();
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
+    await pickItem("別ウィンドウで開く");
     expect(await waitForCalls("orca_popout_open")).toEqual([{ tab: windowOf("k1", "Write report") }]);
-    expect(await tabTitles()).toEqual(["Plan trip"]);
-    expect(await selectedTitle()).toBe("Plan trip");
-    await expect($("#todo-detail .name")).toHaveValue("Plan trip");
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
-  it("gives the tab back at the end of the strip, selected, with the message, when the window cannot be made", async () => {
-    await openTabs();
+  it("reopens the modal with the failure card when the window cannot be made", async () => {
+    await openTask("Write report");
     const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
-    await popOut("k1");
+    await popOutCurrent();
     await waitForCalls(opened);
     await expect($(CARD)).toHaveText("別ウィンドウを開けませんでした: test");
-    expect(await tabTitles()).toEqual(["Plan trip", "Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($("#todo-detail .name")).toHaveValue("Write report");
   });
 
-  it("brings the window to the front, and makes no tab, when the row of its task is pressed", async () => {
-    await openTabs();
-    await popOut("k1");
+  it("brings the window to the front, and opens no modal, when the row of its task is pressed", async () => {
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const focused = await mock("orca_popout_focus", null);
     await rowOf("Write report").click();
     expect(await waitForCalls(focused)).toEqual([{ tab: "todo:k1" }]);
-    expect(await tabTitles()).toEqual(["Plan trip"]);
-    expect(await selectedTitle()).toBe("Plan trip");
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
   it("asks for the window of a task again with the same one: the second press of its row is no new window", async () => {
-    await openTabs();
-    await popOut("k1");
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const opened = await mock("orca_popout_open", "tab-1");
     await rowOf("Write report").click();
     expect(await callsOf(opened)).toEqual([]);
   });
 
-  it("puts the tab back at the end of the strip, selected, and ends the window, when the window's button at the right end is pressed", async () => {
-    await openTabs();
-    await popOut("k1");
+  it("reopens the modal and ends the window when the window's restore button is pressed", async () => {
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const ended = await mock("orca_popout_end", null);
     await sendPopout({ kind: "restore", tab: "todo:k1" });
     expect(await waitForCalls(ended)).toEqual([{ tab: "todo:k1" }]);
-    expect(await tabTitles()).toEqual(["Plan trip", "Write report"]);
-    expect(await selectedTitle()).toBe("Write report");
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await expect($("#todo-detail .name")).toHaveValue("Write report");
   });
 
-  it("ends the window and leaves no tab when the red button of the window is pressed", async () => {
-    await openTabs();
-    await popOut("k1");
+  it("ends the window and leaves no modal when the red button of the window is pressed", async () => {
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const ended = await mock("orca_popout_end", null);
     await sendPopout({ kind: "close", tab: "todo:k1" });
     expect(await waitForCalls(ended)).toEqual([{ tab: "todo:k1" }]);
-    expect(await tabTitles()).toEqual(["Plan trip"]);
+    await expect($(".detail-modal-scrim")).not.toExist();
     await rowOf("Write report").click();
-    expect(await tabTitles()).toEqual(["Plan trip", "Write report"]);
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
   });
 
   it("ends the window of a task that a reload no longer has", async () => {
-    await openTabs();
-    await popOut("k1");
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const ended = await mock("orca_popout_end", null);
     const data = todoData();
@@ -4247,8 +4053,8 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   });
 
   it("tells the window the new name of its task as the data says it", async () => {
-    await openTabs();
-    await popOut("k1");
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const updated = await mock("orca_popout_update", null);
     const data = todoData();
@@ -4259,8 +4065,8 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   });
 
   it("tells the windows once after each read of the tasks, with no tab, so that a window reads what was kept and calls Todoist no more", async () => {
-    await openTabs();
-    await popOut("k1");
+    await openTask("Write report");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
     const [updated, notice, loaded] = await mocks({ orca_popout_update: null, orca_popout_todo_read: null, todoist_load: todoData() });
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
@@ -4270,7 +4076,7 @@ describe("todo: a task's tab in a window of its own (T-11)", () => {
   });
 
   it("does not tell the windows when no window of a task is open", async () => {
-    await openTabs();
+    await openTask("Write report");
     const notice = await mock("orca_popout_todo_read", null);
     const loaded = await mock("todoist_load", todoData());
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());

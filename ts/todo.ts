@@ -2,20 +2,20 @@ import type { Offline } from "./bindings/Offline";
 import type { PopoutTab } from "./bindings/PopoutTab";
 import type { Todo } from "./bindings/Todo";
 import type { TodoProvider } from "./bindings/TodoProvider";
+import { closeDetailModal, openDetailModal } from "./detail-modal.js";
 import { $, tag } from "./dom.js";
 import { pad2 } from "./format.js";
-import { CLOSE_SVG, POPOUT_SVG } from "./icons.js";
+import { POPOUT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { type MenuItem, openMenu } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
 import { onScreenChanged } from "./screen-bridge.js";
-import { initSplit, type SplitHandle } from "./split.js";
+import { initSplit } from "./split.js";
 import { renderDetail } from "./todo-detail.js";
-import { clearDrafts, discardDraft, draftSaving, draftTitle, mountDraft, unmountDraft } from "./todo-draft.js";
+import { clearDrafts, discardDraft, draftElement, draftSaving, dropDraft, unmountDraft } from "./todo-draft.js";
 import { clearCommentNotices } from "./todo-comments.js";
-import { closeTab, editingField, isDraftTab, onTodoRecount, openTab, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
+import { closeTab, editingField, isDraftTab, onTodoRecount, openTab, projectName, projectOf, pruneTabs, recountTodo, searching, setTodoCount, todoState } from "./todo-data.js";
 import { renderLeftTodoCards, renderList, renderProjects } from "./todo-list.js";
 import { clearSearch, initTodoSearch, searchTodo } from "./todo-search.js";
 import { cancelTodoReload, scheduleTodoReload } from "./todo-write.js";
@@ -36,9 +36,6 @@ export function ownTodo(page: TodoOwner) {
 
 const windowOf = (id: string) => `todo:${id}`;
 
-// The pane that hands the selected task to Orca (A-9) is in the side too, under the detail.
-let sideUsable = false;
-
 let tokenForm = false;
 let tokenFormProvider: TodoProvider = "todoist";
 let tokenFormSeq = 0;
@@ -53,17 +50,13 @@ function applyTokenFormProvider(provider: TodoProvider) {
   tokenInput.setAttribute("aria-label", isCustom ? "カスタム API の API キー" : "Todoist の API トークン");
 }
 
-// The detail pane (T-10) is always stacked under the task list, with a horizontal divider between 35% and 65%.
-const LYING_LEAST = 0.35;
-const LYING_MOST = 0.65;
-const SPLIT_INITIAL = 0.5;
-let split: SplitHandle | undefined;
-
-function layoutPanes() {
-  const show = sideUsable && todoState.tabs.length > 0;
-  $("todo-side").hidden = !show;
-  $("todo-split").hidden = !show;
-  $("todo").classList.toggle("side-off", !show);
+function stashDetail() {
+  const detail = $("todo-detail");
+  detail.hidden = true;
+  detail.replaceChildren();
+  delete detail.dataset.task;
+  const work = $("todo-work");
+  if (work && detail.parentElement !== work) work.append(detail);
 }
 
 export function todoMode(mode: "token" | "list") {
@@ -77,11 +70,9 @@ export function todoMode(mode: "token" | "list") {
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
   $("todo-search").hidden = mode === "token";
-  sideUsable = mode === "list";
-  layoutPanes();
   if (mode !== "list") {
-    // The side is away: its detail is drawn as new when it comes back (its comments are fetched again), and the comments' card goes.
-    $("todo-detail").hidden = true;
+    stashDetail();
+    closeDetailModal("todo-detail-modal");
     unmountDraft();
     clearCommentNotices();
   }
@@ -108,11 +99,8 @@ export function clearTodoForSwitch() {
   $("left-todo-cards")?.replaceChildren();
   $("todo-projects")?.replaceChildren();
   $("todo-list").replaceChildren();
-  $("todo-tabs").replaceChildren();
-  $("todo-detail").hidden = true;
-  $("todo-detail").replaceChildren();
-  delete $("todo-detail").dataset.task;
-  layoutPanes();
+  stashDetail();
+  closeDetailModal("todo-detail-modal");
 }
 
 export function showTokenForm(provider?: TodoProvider) {
@@ -140,112 +128,109 @@ export function showTokenForm(provider?: TodoProvider) {
   }
 }
 
-// A task that is in a window has no tab: the window is brought to the front instead (T-11).
+export function selectTodoTab(id: string) {
+  if (todoState.selected === id && todoState.tabs.length === 1 && todoState.tabs[0] === id) return;
+  if (todoState.selected !== null && isDraftTab(todoState.selected) && draftSaving(todoState.selected)) return;
+  for (const old of [...todoState.tabs]) {
+    if (old === id) continue;
+    if (isDraftTab(old)) {
+      if (!draftSaving(old)) dropDraft(old);
+    } else {
+      closeTab(old);
+    }
+  }
+  openTab(id);
+}
+
+// A task that is in a window has no modal: the window is brought to the front instead (T-11).
 export function openTodoTab(id: string) {
   if (owner) return owner.open(id);
   if (focusPopout(windowOf(id))) return;
-  openTab(id);
+  selectTodoTab(id);
   renderTodo();
 }
 
-function closeOneTab(id: string) {
-  if (isDraftTab(id)) {
-    if (!draftSaving(id)) discardDraft(id);
+function listedTaskIds(): string[] {
+  return [...document.querySelectorAll<HTMLElement>("#todo-list li.task[data-id]")].map((li) => li.dataset.id!);
+}
+
+export function renderTodoModal() {
+  const id = todoState.selected;
+  if (tokenForm || id === null) {
+    stashDetail();
+    closeDetailModal("todo-detail-modal");
+    unmountDraft();
+    clearCommentNotices();
     return;
   }
-  closeTab(id);
-  renderTodo();
-}
-
-function closeOtherTabs(keepId: string) {
-  for (const id of [...todoState.tabs]) {
-    if (id === keepId) continue;
-    if (isDraftTab(id)) {
-      if (!draftSaving(id)) discardDraft(id);
-    } else closeTab(id);
-  }
-  renderTodo();
-}
-
-function closeAllTabs() {
-  for (const id of [...todoState.tabs]) {
-    if (isDraftTab(id)) {
-      if (!draftSaving(id)) discardDraft(id);
-    } else closeTab(id);
-  }
-  renderTodo();
-}
-
-function drawTabs() {
-  const focused = document.activeElement?.closest<HTMLElement>("#todo-tabs [data-tab]")?.dataset.tab;
-  const nodes = todoState.tabs.map((id) => {
-    const draft = isDraftTab(id);
-    const wrap = tag("div", draft ? "orca-tab todo-tab-draft" : "orca-tab");
-    wrap.dataset.tab = id;
-    wrap.setAttribute("role", "presentation");
-    const select = tag("button", "orca-tab-btn");
-    select.type = "button";
-    select.setAttribute("role", "tab");
-    select.setAttribute("aria-selected", String(id === todoState.selected));
-    select.append(tag("span", "orca-tab-title", draft ? draftTitle(id) : (todoState.taskById.get(id)?.content ?? "")));
-    select.onclick = () => {
-      todoState.selected = id;
-      renderTodo();
-    };
-    // The close button is beside the tab, not in it, so that pressing it never selects the tab.
-    const close = tag("button", "icon-btn orca-tab-close");
-    close.type = "button";
-    close.setAttribute("aria-label", "閉じる");
-    close.innerHTML = CLOSE_SVG;
-    if (draft) close.disabled = draftSaving(id);
-    close.onclick = () => closeOneTab(id);
-    wrap.append(select, close);
-    wrap.oncontextmenu = (e) => {
-      e.preventDefault();
-      const canClose = (tabId: string) => !isDraftTab(tabId) || !draftSaving(tabId);
-      const inPopout = document.body.id === "popout";
-      const items: MenuItem[] = [];
-      if (!draft && !inPopout) items.push({ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) });
-      items.push(
-        { label: "現在のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !canClose(id), divider: !draft && !inPopout, pick: () => closeOneTab(id) },
-        { label: "他のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some((other) => other !== id && canClose(other)), pick: () => closeOtherTabs(id) },
-        { label: "全部のタブを閉じる", color: "var(--accent)", icon: CLOSE_SVG, current: false, disabled: !todoState.tabs.some(canClose), pick: () => closeAllTabs() },
-      );
-      openMenu(select, items);
-    };
-    return wrap;
-  });
-  $("todo-tabs").replaceChildren(...nodes);
-  if (focused) $("todo-tabs").querySelector<HTMLElement>(`[data-tab="${CSS.escape(focused)}"] .orca-tab-btn`)?.focus({ preventScroll: true });
-  $("todo-tabs").querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
-
-export function renderTodoSide() {
-  layoutPanes();
-  const id = todoState.selected;
-  const draft = id !== null && isDraftTab(id);
-  const isTask = id !== null && !draft;
-  drawTabs();
-  const detail = $("todo-detail");
-  if (isTask) {
-    unmountDraft();
-    renderDetail(detail, id);
-  } else {
-    detail.hidden = true;
-    detail.replaceChildren();
-    delete detail.dataset.task;
+  if (isDraftTab(id)) {
+    stashDetail();
     clearCommentNotices();
-    if (draft) mountDraft($("todo-pane"), id);
-    else unmountDraft();
+    const page = draftElement(id);
+    if (!page) {
+      closeDetailModal("todo-detail-modal");
+      return;
+    }
+    openDetailModal({
+      body: page,
+      context: "下書き",
+      ariaLabel: "Todo の案",
+      className: "todo-detail-modal",
+      dismissable: false,
+      closeDisabled: draftSaving(id),
+      onClose: () => {
+        if (!draftSaving(id)) discardDraft(id);
+      },
+    });
+    return;
   }
+  const task = todoState.taskById.get(id);
+  if (!task) {
+    stashDetail();
+    closeDetailModal("todo-detail-modal");
+    clearCommentNotices();
+    return;
+  }
+  unmountDraft();
+  const detail = $("todo-detail");
+  const switched = Boolean(detail.hidden) || detail.dataset.task !== id;
+  const p = projectOf(task.projectId);
+  const ctx = tag("span", "detail-modal-project");
+  if (p) {
+    const dot = tag("span", "pdot");
+    dot.style.background = p.color;
+    ctx.append(dot);
+  }
+  ctx.append(projectName(p));
+  const ids = listedTaskIds();
+  const idx = ids.indexOf(id);
+  const prevId = idx > 0 ? ids[idx - 1] : null;
+  const nextId = idx >= 0 && idx < ids.length - 1 ? ids[idx + 1] : null;
+  openDetailModal({
+    body: detail,
+    context: ctx,
+    ariaLabel: task.content,
+    className: "todo-detail-modal",
+    nav: {
+      prev: prevId ? () => openTodoTab(prevId) : null,
+      next: nextId ? () => openTodoTab(nextId) : null,
+    },
+    more: document.body.id === "popout" ? undefined : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }],
+    resetScroll: switched,
+    onClose: () => {
+      closeTab(id);
+      renderTodo();
+    },
+  });
+  renderDetail(detail, id);
 }
 
 const popoutOf = (id: string, title: string): PopoutTab => ({ tab: windowOf(id), project: "todo", title, status: "done", label: "", environment: null, files: null, content: { kind: "todo", id } });
 
-// Puts the tab of the task `id` in a window: it leaves the strip at once (its neighbour is selected, and what was typed in its description is dropped), and comes back when the window could not be made.
+// Puts the task `id` in a window: it closes the modal at once (and what was typed in its description is dropped), and comes back when the window could not be made.
 async function popOutTask(id: string) {
   const task = todoState.taskById.get(id);
-  if (!task || !todoState.tabs.includes(id)) return;
+  if (!task || todoState.selected !== id) return;
   closeTab(id);
   renderTodo();
   await popOut(popoutOf(id, task.content));
@@ -274,7 +259,7 @@ export function renderTodo() {
   renderProjects();
   renderLeftTodoCards();
   renderList();
-  renderTodoSide();
+  renderTodoModal();
   syncTodoPopouts(lookTask);
 }
 
@@ -445,16 +430,11 @@ async function refreshTodo() {
   }
 }
 
-export function initTodoWorkSplit() {
-  split = initSplit($("todo-work"), $("todo-split"), { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL, plain: true, lying: { min: LYING_LEAST, max: LYING_MOST, initial: SPLIT_INITIAL } });
-  split.lie(true);
-}
-
 export function initTodo() {
   initTodoPopout({
     restore: (id) => {
       if (!todoState.todo || !todoState.taskById.has(id)) return;
-      openTab(id);
+      selectTodoTab(id);
       renderTodo();
     },
     closed: (id) => {
@@ -467,8 +447,6 @@ export function initTodo() {
   // A task that Claude Code adds through the tools of tsunagiai-mcp (A-36): the list is read again as after any change of a task.
   onScreenChanged("todo", () => scheduleTodoReload(false));
   initSplit($("todo"), $("todo-nav-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
-  // Always stacked vertically under the task list: height between 35% and 65%, starting at 50%.
-  initTodoWorkSplit();
   $("todo-token").onsubmit = async (e) => {
     e.preventDefault();
     const input = $<HTMLInputElement>("todo-token-input");

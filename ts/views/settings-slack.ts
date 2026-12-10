@@ -1,15 +1,9 @@
-import { HELP_SVG, SLACK_SVG } from "../icons.js";
+import { SLACK_SVG } from "../icons.js";
+import { cardHeadHtml } from "./settings-shared.js";
 
 export const settingsSlackHtml = `      <div id="settings-panel-slack" role="tabpanel" aria-labelledby="settings-tab-slack" hidden>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo slack">${SLACK_SVG}</span>Slack
-          </h2>
-          <button id="slack-help" class="icon-btn" data-hint aria-label="Slack の設定方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "Slack", logo: { kind: "slack", content: SLACK_SVG }, help: { id: "slack-help", label: "Slack の設定方法" } })}
         <div id="slack-workspaces"></div>
         <form id="slack-token" class="card-add">
           <input id="slack-token-input" type="password" autocomplete="off" aria-label="Slack の User OAuth Token" placeholder="User OAuth Token">
@@ -17,19 +11,11 @@ export const settingsSlackHtml = `      <div id="settings-panel-slack" role="tab
         </form>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>一覧に出さないチャンネル</h2>
-          <span id="slack-hidden-count" class="header-sub"></span>
-        </div>
+        ${cardHeadHtml({ title: "一覧に出さないチャンネル", extra: `<span id="slack-hidden-count" class="header-sub"></span>` })}
         <div id="slack-hidden"></div>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>リアルタイム更新</h2>
-          <button id="slack-socket-help" class="icon-btn" data-hint aria-label="リアルタイム更新の設定方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "リアルタイム更新", help: { id: "slack-socket-help", label: "リアルタイム更新の設定方法" } })}
         <div id="slack-socket-items"></div>
         <form id="slack-socket-form" class="card-add">
           <select id="slack-socket-team" aria-label="ワークスペース"></select>
@@ -38,14 +24,7 @@ export const settingsSlackHtml = `      <div id="settings-panel-slack" role="tab
         </form>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo sentry">S</span>Sentry
-          </h2>
-          <button id="sentry-help" class="icon-btn" data-hint aria-label="Sentry の設定方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "Sentry", logo: { kind: "sentry", content: "S" }, help: { id: "sentry-help", label: "Sentry の設定方法" } })}
         <div id="sentry-items"></div>
         <form id="sentry-form" class="card-add">
           <select id="sentry-team" aria-label="ワークスペース"></select>

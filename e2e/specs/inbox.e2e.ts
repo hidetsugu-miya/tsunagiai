@@ -82,7 +82,7 @@ describe("inbox", () => {
     await expect($(".toast")).toHaveText(expect.stringContaining("ゴミ箱へ移動しました"));
   });
 
-  it("shows a header with the title only on the list, with the unread operation at the right end of the 未読 heading, no reload button while nothing failed, and keeps the list header while a thread tab is open", async () => {
+  it("shows a header with the title only on the list, with the unread operation at the right end of the 未読 heading, no reload button while nothing failed, and keeps the list header while a thread modal is open", async () => {
     await expect($("#title")).not.toExist();
     await expect($("#reload")).not.toExist();
     await expect($("#inbox-state button")).not.toExist();
@@ -94,11 +94,11 @@ describe("inbox", () => {
     await expect($("#mail-header")).not.toExist();
     await mock("thread", threadDetail("Already read", "Old news", false));
     await rowOf("read-threads", "Already read").$(".subject").click();
-    await expect($("#mail-tabbar")).toBeDisplayed();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await expect($("#inbox-header")).toBeDisplayed();
     await expect($("#thread-label")).toHaveText("受信トレイ");
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-tabbar")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await expect($("#inbox-header")).toBeDisplayed();
   });
 

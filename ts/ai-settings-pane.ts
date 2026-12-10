@@ -7,6 +7,7 @@ import { $, span } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { closeHint } from "./hint.js";
 import { invoke } from "./ipc.js";
+import { createTabController } from "./settings-ui.js";
 import { loadPromptState } from "./todo-prompt.js";
 
 export const DEFAULT_AI_USAGE_SETTINGS: AiUsageSettings = {
@@ -28,7 +29,6 @@ const PANEL_IDS: Record<AiSettingsTab, string> = {
   antigravity: "settings-panel-antigravity",
 };
 
-let activeTab: AiSettingsTab = "usage";
 let saved: AiUsageSettings = { ...DEFAULT_AI_USAGE_SETTINGS };
 let draft: AiUsageSettings = { ...DEFAULT_AI_USAGE_SETTINGS };
 let saving = false;
@@ -38,31 +38,33 @@ let claudeDataLoaded = false;
 
 export const aiSettingsPaneOpen = () => !$("ai-settings-pane").hidden;
 
-export function selectAiSettingsTab(name: AiSettingsTab) {
-  activeTab = name;
-  for (const t of AI_SETTINGS_TABS) {
-    const btn = $(`ai-settings-tab-${t}`);
-    btn.setAttribute("aria-selected", String(t === name));
-    btn.tabIndex = t === name ? 0 : -1;
-    $(PANEL_IDS[t]).hidden = t !== name;
-  }
-  closeHint();
-  $("ai-settings-body").scrollTop = 0;
-  if (name === "usage") {
-    drawUsageForm(draft);
-    if (!loadedOnce) void loadAiUsageSettings();
-    void loadAiUsageLaunchd("ai-usage");
-  } else if (name === "claude") {
-    showClaudeTab();
-    void loadPromptState();
-    if (!claudeDataLoaded) {
-      claudeDataLoaded = true;
-      void loadModelSettings();
+const aiSettingsTabs = createTabController({
+  tabs: AI_SETTINGS_TABS,
+  initial: "usage",
+  tablistId: "ai-settings-tabs",
+  scrollId: "ai-settings-body",
+  orientation: "horizontal",
+  tabId: (t) => `ai-settings-tab-${t}`,
+  panelId: (t) => PANEL_IDS[t],
+  onSelect: (name) => {
+    if (name === "usage") {
+      drawUsageForm(draft);
+      if (!loadedOnce) void loadAiUsageSettings();
+      void loadAiUsageLaunchd("ai-usage");
+    } else if (name === "claude") {
+      showClaudeTab();
+      void loadPromptState();
+      if (!claudeDataLoaded) {
+        claudeDataLoaded = true;
+        void loadModelSettings();
+      }
+    } else if (name === "antigravity") {
+      showAntigravityTab();
     }
-  } else if (name === "antigravity") {
-    showAntigravityTab();
-  }
-}
+  },
+});
+
+export const selectAiSettingsTab = aiSettingsTabs.select;
 
 function clampInt(v: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(v)) return fallback;
@@ -288,21 +290,7 @@ export function initAiSettingsPane() {
     void flushSave(draft);
   };
 
-  for (const t of AI_SETTINGS_TABS) {
-    $(`ai-settings-tab-${t}`).onclick = () => selectAiSettingsTab(t);
-  }
-  $("ai-settings-tabs").onkeydown = (e) => {
-    const idx = AI_SETTINGS_TABS.indexOf(activeTab);
-    let next: AiSettingsTab | null = null;
-    if (e.key === "ArrowRight") next = AI_SETTINGS_TABS[(idx + 1) % AI_SETTINGS_TABS.length];
-    else if (e.key === "ArrowLeft") next = AI_SETTINGS_TABS[(idx + AI_SETTINGS_TABS.length - 1) % AI_SETTINGS_TABS.length];
-    else if (e.key === "Home") next = AI_SETTINGS_TABS[0];
-    else if (e.key === "End") next = AI_SETTINGS_TABS[AI_SETTINGS_TABS.length - 1];
-    if (!next) return;
-    e.preventDefault();
-    selectAiSettingsTab(next);
-    $(`ai-settings-tab-${next}`).focus();
-  };
+  aiSettingsTabs.bind();
 
   $("ai-settings-pane-close").onclick = closeAiSettingsPane;
   document.addEventListener("pointerdown", (e) => {

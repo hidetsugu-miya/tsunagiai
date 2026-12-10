@@ -1,4 +1,5 @@
-import { BACK_SVG, CLAUDE_SVG, LOCK_SVG } from "../icons.js";
+import { BACK_SVG, LOCK_SVG } from "../icons.js";
+import { claudePaneHtml } from "./claude-pane.js";
 
 export const promptHtml = `    <section id="prompt" hidden>
       <header data-tauri-drag-region="deep">
@@ -27,13 +28,11 @@ export const promptHtml = `    <section id="prompt" hidden>
             <pre id="prompt-fixed-after"></pre>
           </div>
         </div>
-        <aside id="prompt-chat" class="chat-pane" aria-label="Claude と編集">
-          <div class="chat-head">
-            ${CLAUDE_SVG}
-            Claude と編集
-            <button id="prompt-restart" type="button" class="text-btn chat-clear">やり直す</button>
-          </div>
-          <div id="prompt-term"></div>
-        </aside>
+        ${claudePaneHtml({
+          id: "prompt-chat",
+          restart: { id: "prompt-restart" },
+          term: { id: "prompt-term" },
+          label: "Claude と編集",
+        })}
       </div>
     </section>`;

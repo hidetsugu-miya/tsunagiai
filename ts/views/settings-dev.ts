@@ -1,48 +1,21 @@
-import { FILE_SVG, HELP_SVG, MONITOR_SVG, PALETTE_SVG, SERVER_PC_SVG } from "../icons.js";
+import { FILE_SVG, MONITOR_SVG, PALETTE_SVG, SERVER_PC_SVG } from "../icons.js";
+import { cardHeadHtml } from "./settings-shared.js";
 
 export const settingsDevHtml = `      <div id="settings-panel-orca" role="tabpanel" aria-labelledby="settings-tab-orca" hidden>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo orca">${PALETTE_SVG}</span>ターミナルの配色
-          </h2>
-          <button id="terminal-theme-help" class="icon-btn" data-hint aria-label="ターミナルの配色の説明" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "ターミナルの配色", logo: { kind: "orca", content: PALETTE_SVG }, help: { id: "terminal-theme-help", label: "ターミナルの配色の説明" } })}
         <div id="terminal-theme-items"></div>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo orca">${FILE_SVG}</span>エディタ
-          </h2>
-          <button id="editor-help" class="icon-btn" data-hint aria-label="エディタの説明" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "エディタ", logo: { kind: "orca", content: FILE_SVG }, help: { id: "editor-help", label: "エディタの説明" } })}
         <div id="editor-items"></div>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo orca">${SERVER_PC_SVG}</span>サーバーを置いた PC
-          </h2>
-          <button id="formation-consent-help" class="icon-btn" data-hint aria-label="サーバーを置いた PC の説明" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "サーバーを置いた PC", logo: { kind: "orca", content: SERVER_PC_SVG }, help: { id: "formation-consent-help", label: "サーバーを置いた PC の説明" } })}
         <div id="formation-consent-items"></div>
       </section>
       <section class="card">
-        <div class="card-head">
-          <h2>
-            <span class="logo orca">${MONITOR_SVG}</span>このマシンの Orca
-          </h2>
-          <button id="orca-pairing-help" class="icon-btn" data-hint aria-label="このマシンの Orca の説明" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "このマシンの Orca", logo: { kind: "orca", content: MONITOR_SVG }, help: { id: "orca-pairing-help", label: "このマシンの Orca の説明" } })}
         <div id="orca-pairing-items"></div>
         <form id="orca-pairing-form" class="card-add">
           <input id="orca-pairing-link" type="password" aria-label="ペアリングリンク" placeholder="ペアリングリンク" autocomplete="off" spellcheck="false">

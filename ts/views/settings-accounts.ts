@@ -1,28 +1,15 @@
-import { CALENDAR_SVG, CHECK_SVG, HELP_SVG, ICLOUD_SVG } from "../icons.js";
+import { CALENDAR_SVG, CHECK_SVG, ICLOUD_SVG } from "../icons.js";
+import { cardHeadHtml } from "./settings-shared.js";
 
 export const settingsAccountsHtml = `      <section id="settings-panel-google" class="card" role="tabpanel" aria-labelledby="settings-tab-google">
-        <div class="card-head">
-          <h2>
-            <span class="logo google">G</span>Google
-          </h2>
-          <button id="google-help" class="icon-btn" data-hint aria-label="Google アカウントの追加方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "Google", logo: { kind: "google", content: "G" }, help: { id: "google-help", label: "Google アカウントの追加方法" } })}
         <div id="google-accounts"></div>
         <div class="card-add">
           <button id="google-add" class="text-btn primary">アカウントを追加</button>
         </div>
       </section>
       <section id="settings-panel-icloud" class="card" role="tabpanel" aria-labelledby="settings-tab-icloud" hidden>
-        <div class="card-head">
-          <h2>
-            <span class="logo icloud">${ICLOUD_SVG}</span>iCloud
-          </h2>
-          <button id="icloud-help" class="icon-btn" data-hint aria-label="iCloud アカウントの追加方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "iCloud", logo: { kind: "icloud", content: ICLOUD_SVG }, help: { id: "icloud-help", label: "iCloud アカウントの追加方法" } })}
         <div id="icloud-accounts"></div>
         <form id="icloud-add" class="card-add">
           <input id="icloud-address" type="email" autocomplete="off" aria-label="iCloud のメールアドレス" placeholder="メールアドレス">
@@ -31,22 +18,11 @@ export const settingsAccountsHtml = `      <section id="settings-panel-google" c
         </form>
       </section>
       <section id="settings-panel-calendar" class="card" role="tabpanel" aria-labelledby="settings-tab-calendar" hidden>
-        <div class="card-head">
-          <h2>
-            <span class="logo calendar">${CALENDAR_SVG}</span>カレンダー
-          </h2>
-        </div>
+        ${cardHeadHtml({ title: "カレンダー", logo: { kind: "calendar", content: CALENDAR_SVG } })}
         <div id="calendar-items"></div>
       </section>
       <section id="settings-panel-todoist" class="card" role="tabpanel" aria-labelledby="settings-tab-todoist" hidden>
-        <div class="card-head">
-          <h2>
-            <span class="logo todoist">${CHECK_SVG}</span>Todo
-          </h2>
-          <button id="todoist-help" class="icon-btn" type="button" data-hint aria-label="Todo の接続方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "Todo", logo: { kind: "todoist", content: CHECK_SVG }, help: { id: "todoist-help", label: "Todo の接続方法" } })}
         <div class="item">
           <div class="who">
             <div class="item-name">接続先</div>
@@ -69,14 +45,7 @@ export const settingsAccountsHtml = `      <section id="settings-panel-google" c
       </section>`;
 
 export const settingsNotionHtml = `      <section id="settings-panel-notion" class="card" role="tabpanel" aria-labelledby="settings-tab-notion" hidden>
-        <div class="card-head">
-          <h2>
-            <span class="logo notion">N</span>Notion
-          </h2>
-          <button id="notion-help" class="icon-btn" data-hint aria-label="Notion のワークスペースの追加方法" aria-expanded="false">
-            ${HELP_SVG}
-          </button>
-        </div>
+        ${cardHeadHtml({ title: "Notion", logo: { kind: "notion", content: "N" }, help: { id: "notion-help", label: "Notion のワークスペースの追加方法" } })}
         <div id="notion-accounts"></div>
         <div class="card-add">
           <button id="notion-add" class="text-btn primary">追加</button>

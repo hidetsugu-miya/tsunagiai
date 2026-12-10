@@ -690,8 +690,8 @@ describe("orca", () => {
     await plus("example-app", CLAUDE);
     const pop = $(".orca-dest-pop");
     await expect(pop).toBeDisplayed();
-    expect(await textsOf(".orca-dest-pop button b")).toEqual(["example-app", "example-app"]);
-    expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a", "feat/b"]);
+    expect(await textsOf(".orca-dest-pop .orca-branch-row > span:first-child")).toEqual(["example-app", "example-app"]);
+    expect(await textsOf(".orca-dest-pop .orca-wt-branch")).toEqual(["feat/a", "feat/b"]);
     expect(await callsOf(start)).toHaveLength(0);
     await $('.orca-dest-pop button[data-path="/work/example-app-b"]').click();
     await expect(pop).not.toExist();
@@ -701,19 +701,19 @@ describe("orca", () => {
     expect(await waitForCalls(create)).toEqual([{ path: "/work/example-app", environment: null }]);
   });
 
-  it("narrows the worktrees of the plus with a filter, in two-line rows", async () => {
+  it("narrows the worktrees of the plus with a filter", async () => {
     await openOrca(orcaOverview(sample(), twoWorktrees()));
     await plus("example-app", CLAUDE);
     const pop = $(".orca-dest-pop");
     await expect(pop).toHaveAttribute("role", "dialog");
     const filter = $('.orca-dest-pop input[aria-label="worktree を絞り込む"]');
     await expect(filter).toBeFocused();
-    expect(await textsOf(".orca-dest-pop button b")).toEqual(["example-app", "example-app"]);
-    expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a", "feat/b"]);
+    expect(await textsOf(".orca-dest-pop .orca-branch-row > span:first-child")).toEqual(["example-app", "example-app"]);
+    expect(await textsOf(".orca-dest-pop .orca-wt-branch")).toEqual(["feat/a", "feat/b"]);
     await filter.setValue("B");
-    expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/b"]);
+    expect(await textsOf(".orca-dest-pop .orca-wt-branch")).toEqual(["feat/b"]);
     await filter.setValue("app ・ FEAT/A");
-    expect(await textsOf(".orca-dest-pop button span")).toEqual(["feat/a"]);
+    expect(await textsOf(".orca-dest-pop .orca-wt-branch")).toEqual(["feat/a"]);
     await filter.setValue("zzz");
     await expect(pop).toHaveText(expect.stringContaining("該当する worktree がありません"));
     expect(await textsOf(".orca-dest-pop button")).toEqual([]);
