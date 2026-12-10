@@ -818,12 +818,13 @@ fn trimmed(path: &str) -> &str {
     }
 }
 
-/// The project that has the worktree at `path`, as the project groups name it (A-59, #2441): the paths of its live worktrees with the main one first, and its name. The worktrees of an SSH host and the archived ones make no project (`live_worktrees`).
+/// The project that has the worktree at `path`, as the project groups name it (A-59, #2441, #2461): the worktree itself, the paths of its project's live worktrees with the main one first, and its name. The worktrees of an SSH host and the archived ones make no project (`live_worktrees`).
 pub fn located_at(ps: &Value, path: &str) -> Option<Located> {
     let worktrees: Vec<(&Value, String)> = live_worktrees(ps).collect();
     let (_, key) = worktrees
         .iter()
         .find(|(w, _)| text_of(w, "path").is_some_and(|p| trimmed(p) == trimmed(path)))?;
+    let worktree = trimmed(path).to_owned();
     let mut members: Vec<&Value> = worktrees
         .iter()
         .filter(|(_, k)| k == key)
@@ -838,6 +839,7 @@ pub fn located_at(ps: &Value, path: &str) -> Option<Located> {
             .iter()
             .filter_map(|w| text_of(w, "path").map(|p| trimmed(p).to_owned()))
             .collect(),
+        worktree,
     })
 }
 
@@ -9313,9 +9315,17 @@ mod tests {
             environment: None,
             name: "app".into(),
             paths: vec!["/work/app".into(), "/work/app-feat".into()],
+            worktree: "/work/app-feat".into(),
         };
         assert_eq!(located_at(&doc, "/work/app-feat"), Some(expected.clone()));
-        assert_eq!(located_at(&doc, "/work/app"), Some(expected));
+        // The worktree asked for is kept, whichever the main one is, and a trailing slash is cut.
+        assert_eq!(
+            located_at(&doc, "/work/app/"),
+            Some(Located {
+                worktree: "/work/app".into(),
+                ..expected
+            })
+        );
         assert_eq!(
             located_at(&doc, "/work/lib").map(|l| l.paths),
             Some(vec!["/work/lib".to_owned()])
