@@ -2,7 +2,7 @@
 import type { Info } from "./bindings/Info";
 import type { NewEvent } from "./bindings/NewEvent";
 import { reloginAccount } from "./calendar-login.js";
-import { closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
+import { calPop, closeDetail, eventNode, eventTarget, place, row } from "./calendar-detail.js";
 import { $, composing, tag } from "./dom.js";
 import { setNotice, showFailure } from "./error-card.js";
 import { addDays, avatarColor, hhmm, isoDate, pad2, WEEKDAYS } from "./format.js";
@@ -340,21 +340,11 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   closeDetail();
   closeCreate();
 
-  const pop = tag("div", "pop cal-pop cal-create");
-  pop.setAttribute("role", "dialog");
-  pop.setAttribute("aria-label", edit ? "予定を編集" : "新しい予定");
-  pop.tabIndex = -1;
-
   const grip = tag("span", "cal-create-grip");
   grip.innerHTML = GRIP_SVG;
   grip.setAttribute("aria-hidden", "true");
-  const close = tag("button", "icon-btn");
-  close.type = "button";
-  close.innerHTML = CLOSE_SVG;
-  close.setAttribute("aria-label", "閉じる");
-  close.onclick = () => closeCreate();
   const bar = tag("div", "cal-create-bar");
-  bar.append(grip, close);
+  bar.append(grip);
 
   const title = tag("input", "cal-create-title");
   title.type = "text";
@@ -362,11 +352,14 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   title.placeholder = "タイトルを追加";
   title.setAttribute("aria-label", "タイトル");
   title.autocomplete = "off";
-  const dot = tag("span", "cal-pop-dot");
-  const titleBox = tag("div", "cal-pop-title");
-  titleBox.append(title);
-  const head = tag("div", "cal-pop-head");
-  head.append(dot, titleBox);
+
+  const { pop, head, foot } = calPop({
+    className: "cal-create",
+    label: edit ? "予定を編集" : "新しい予定",
+    title: [title],
+    onClose: () => closeCreate(),
+    bar,
+  });
 
   const startDate = dateField("開始日", init.startDate);
   const startTime = timeField("開始時刻", init.startTime);
@@ -566,7 +559,6 @@ function openForm(init: Initial, edit: Editing | null, calendar: { account: stri
   const save = tag("button", "text-btn primary", "保存");
   save.type = "button";
   save.disabled = true;
-  const foot = tag("div", "cal-pop-foot");
   foot.append(save);
 
   const body = tag("div", "cal-create-body");
