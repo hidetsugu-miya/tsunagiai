@@ -117,10 +117,12 @@ const PUSH_QUEUE: usize = 8;
 const PUSH_IN_FLIGHT: usize = 4;
 
 pub const HTML_LIMIT: usize = 10 * 1024 * 1024;
+/// The same limit as the file of an image that the editor reads (`formation_image::FILE_LIMIT`), and `formation_image::prepare` makes it smaller on the app's side (#2414).
+pub const IMAGE_LIMIT: usize = crate::formation_image::FILE_LIMIT as usize;
 /// One reply carries it as base64 in a frame of 1 MiB.
 const HTML_CHUNK: usize = 512 * 1024;
 const UNKNOWN_METHOD: &str = "その要求はありません";
-const UPDATE_MCP_FOR_HTML: &str = "接続先の tsunagiai-mcp がこの機能に対応していません。接続先 PC の tsunagiai-mcp を更新してください";
+const UPDATE_MCP_FOR_READ: &str = "接続先の tsunagiai-mcp がこの機能に対応していません。接続先 PC の tsunagiai-mcp を更新してください";
 const NOT_CONNECTED: &str = "アプリがつながっていません";
 
 const REMOTE_DIR: &str = "remote";
@@ -380,33 +382,77 @@ struct Request {
 
 const SERVED_MAX: usize = 4;
 
-/// Only a regular HTML file (`.html` / `.htm`, also after symlink resolution) is read (A-31, #1795).
+/// What `html.read` and `image.read` take: the file is read in chunks from `offset` (A-31, #1795, #2414).
 #[derive(Deserialize)]
-struct HtmlParams {
+struct ReadParams {
     path: String,
     #[serde(default)]
     offset: usize,
 }
 
-#[derive(Default)]
-struct HeldHtml(Vec<(String, Arc<Vec<u8>>)>);
+/// A regular file of one kind (HTML, or an image), also after symlink resolution.
+#[derive(Clone, Copy)]
+struct Kind {
+    named_so: fn(&Path) -> bool,
+    only: &'static str,
+    limit: usize,
+    too_large: fn() -> String,
+}
 
-impl HeldHtml {
+const HTML: Kind = Kind {
+    named_so: crate::orca::has_html_name,
+    only: "HTML のファイルだけを読めます",
+    limit: HTML_LIMIT,
+    too_large: html_too_large,
+};
+
+const IMAGE: Kind = Kind {
+    named_so: has_image_name,
+    only: "画像のファイルだけを読めます",
+    limit: IMAGE_LIMIT,
+    too_large: image_too_large,
+};
+
+/// `.svg` is no image here, as in `orca_files::image_mime`; `/tmp/.png` has no extension, as `has_html_name` reads `/tmp/.html`.
+fn has_image_name(name: &Path) -> bool {
+    name.extension().is_some()
+        && name
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(crate::orca_files::image_mime)
+            .is_some()
+}
+
+/// The bytes a file served in chunks was read as, so that the next chunk is cut from the same bytes.
+struct HeldFiles {
+    files: Vec<(String, Arc<Vec<u8>>)>,
+    max: usize,
+}
+
+impl HeldFiles {
     fn get(&self, path: &str) -> Option<Arc<Vec<u8>>> {
-        self.0
+        self.files
             .iter()
             .find(|(held, _)| held == path)
             .map(|(_, bytes)| bytes.clone())
     }
 
     fn put(&mut self, path: String, bytes: Arc<Vec<u8>>) {
-        self.0.retain(|(held, _)| *held != path);
-        self.0.insert(0, (path, bytes));
-        self.0.truncate(SERVED_MAX);
+        self.files.retain(|(held, _)| *held != path);
+        self.files.insert(0, (path, bytes));
+        self.files.truncate(self.max);
     }
 }
 
-static SERVED_HTML: Mutex<HeldHtml> = Mutex::new(HeldHtml(Vec::new()));
+static SERVED_HTML: Mutex<HeldFiles> = Mutex::new(HeldFiles {
+    files: Vec::new(),
+    max: SERVED_MAX,
+});
+/// An image is up to 64 MiB, so fewer are held than pages.
+static SERVED_IMAGE: Mutex<HeldFiles> = Mutex::new(HeldFiles {
+    files: Vec::new(),
+    max: 2,
+});
 
 fn html_too_large() -> String {
     format!(
@@ -415,7 +461,14 @@ fn html_too_large() -> String {
     )
 }
 
-pub fn check_html_path(path: &str) -> Result<(), String> {
+fn image_too_large() -> String {
+    format!(
+        "画像が大きすぎます（{} MiB までです）",
+        IMAGE_LIMIT / (1024 * 1024)
+    )
+}
+
+fn check_path(path: &str, kind: Kind) -> Result<(), String> {
     if path.len() > crate::orca_files::MAX_PATH
         || path.chars().any(char::is_control)
         || path.contains('\u{FFFD}')
@@ -426,16 +479,24 @@ pub fn check_html_path(path: &str) -> Result<(), String> {
         .strip_prefix('/')
         .ok_or_else(|| "ファイルの場所が正しくありません".to_owned())?;
     crate::orca_files::check_relative(below_root, false)?;
-    if !crate::orca::has_html_name(Path::new(path)) {
-        return Err("HTML のファイルだけを読めます".to_owned());
+    if !(kind.named_so)(Path::new(path)) {
+        return Err(kind.only.to_owned());
     }
     Ok(())
 }
 
+pub fn check_html_path(path: &str) -> Result<(), String> {
+    check_path(path, HTML)
+}
+
+pub fn check_image_path(path: &str) -> Result<(), String> {
+    check_path(path, IMAGE)
+}
+
 /// Never logs the path or body.
-fn read_html_file(path: &str) -> Result<Vec<u8>, String> {
+fn read_file(path: &str, kind: Kind) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    check_html_path(path)?;
+    check_path(path, kind)?;
     let real = std::fs::canonicalize(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "ファイルが見つかりません".to_owned()
@@ -443,8 +504,8 @@ fn read_html_file(path: &str) -> Result<Vec<u8>, String> {
             "ファイルを読めません".to_owned()
         }
     })?;
-    if !crate::orca::has_html_name(&real) {
-        return Err("HTML のファイルだけを読めます".to_owned());
+    if !(kind.named_so)(&real) {
+        return Err(kind.only.to_owned());
     }
     let file = std::fs::File::open(&real).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -457,25 +518,29 @@ fn read_html_file(path: &str) -> Result<Vec<u8>, String> {
         .metadata()
         .map_err(|_| "ファイルを読めません".to_owned())?;
     if !meta.is_file() {
-        return Err("HTML のファイルだけを読めます".to_owned());
+        return Err(kind.only.to_owned());
     }
-    if meta.len() > HTML_LIMIT as u64 {
-        return Err(html_too_large());
+    if meta.len() > kind.limit as u64 {
+        return Err((kind.too_large)());
     }
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
-    file.take(HTML_LIMIT as u64 + 1)
+    file.take(kind.limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "ファイルを読めません".to_owned())?;
-    if bytes.len() > HTML_LIMIT {
-        return Err(html_too_large());
+    if bytes.len() > kind.limit {
+        return Err((kind.too_large)());
     }
     Ok(bytes)
 }
 
-fn served_html(params: &HtmlParams) -> Result<Arc<Vec<u8>>, String> {
-    check_html_path(&params.path)?;
+fn served(
+    params: &ReadParams,
+    kind: Kind,
+    held: &Mutex<HeldFiles>,
+) -> Result<Arc<Vec<u8>>, String> {
+    check_path(&params.path, kind)?;
     if params.offset > 0 {
-        if let Some(bytes) = SERVED_HTML
+        if let Some(bytes) = held
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&params.path)
@@ -483,17 +548,34 @@ fn served_html(params: &HtmlParams) -> Result<Arc<Vec<u8>>, String> {
             return Ok(bytes);
         }
     }
-    let bytes = Arc::new(read_html_file(&params.path)?);
-    SERVED_HTML
-        .lock()
+    let bytes = Arc::new(read_file(&params.path, kind)?);
+    held.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .put(params.path.clone(), bytes.clone());
     Ok(bytes)
 }
 
-fn map_html_read_error(error: String) -> String {
+/// One chunk of the served file, as the answer of `html.read` and `image.read`.
+fn read_reply(request: Value, kind: Kind, held: &Mutex<HeldFiles>) -> Reply {
+    let Ok(params) = serde_json::from_value::<ReadParams>(request) else {
+        return Reply::error("引数が正しくありません");
+    };
+    match served(&params, kind, held) {
+        Ok(bytes) => {
+            let start = params.offset.min(bytes.len());
+            let end = start.saturating_add(HTML_CHUNK).min(bytes.len());
+            Reply::ok(json!({
+                "total": bytes.len(),
+                "data": STANDARD.encode(&bytes[start..end]),
+            }))
+        }
+        Err(e) => Reply::error(&e),
+    }
+}
+
+fn map_read_error(error: String) -> String {
     if error == UNKNOWN_METHOD {
-        UPDATE_MCP_FOR_HTML.to_owned()
+        UPDATE_MCP_FOR_READ.to_owned()
     } else {
         error
     }
@@ -557,22 +639,8 @@ fn dispatch(version: &str, request: &[u8]) -> Reply {
     let bad_params = || Reply::error("引数が正しくありません");
     match request.method.as_str() {
         "version" => Reply::ok(json!({"version": version})),
-        "html.read" => {
-            let Ok(params) = serde_json::from_value::<HtmlParams>(request.params) else {
-                return bad_params();
-            };
-            match served_html(&params) {
-                Ok(bytes) => {
-                    let start = params.offset.min(bytes.len());
-                    let end = start.saturating_add(HTML_CHUNK).min(bytes.len());
-                    Reply::ok(json!({
-                        "total": bytes.len(),
-                        "data": STANDARD.encode(&bytes[start..end]),
-                    }))
-                }
-                Err(e) => Reply::error(&e),
-            }
-        }
+        "html.read" => read_reply(request.params, HTML, &SERVED_HTML),
+        "image.read" => read_reply(request.params, IMAGE, &SERVED_IMAGE),
         "ai_usage.read" => match crate::ai_usage::read_ai_usage() {
             Ok(usage) => match serde_json::to_value(&usage) {
                 Ok(val) => Reply::ok(val),
@@ -1224,20 +1292,35 @@ impl Client {
     /// When the remote `tsunagiai-mcp` does not support `html.read` yet, it returns a Japanese error prompting an update (A-31, #1795).
     pub async fn html_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
         check_html_path(path)?;
+        self.read_chunks("html.read", path, HTML).await
+    }
+
+    /// The same for `image.read`, which the app puts through `formation_image::prepare` (A-8, #2414).
+    pub async fn image_read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        check_image_path(path)?;
+        self.read_chunks("image.read", path, IMAGE).await
+    }
+
+    async fn read_chunks(
+        &mut self,
+        method: &str,
+        path: &str,
+        kind: Kind,
+    ) -> Result<Vec<u8>, String> {
         let bad = || "サーバーの答えの形式が正しくありません".to_owned();
         let mut bytes: Vec<u8> = Vec::new();
         let mut first_total: Option<u64> = None;
         loop {
             let result = self
-                .call("html.read", json!({"path": path, "offset": bytes.len()}))
+                .call(method, json!({"path": path, "offset": bytes.len()}))
                 .await
-                .map_err(map_html_read_error)?;
+                .map_err(map_read_error)?;
             let total = result["total"].as_u64().ok_or_else(bad)?;
-            if total > HTML_LIMIT as u64 {
+            if total > kind.limit as u64 {
                 return Err(bad());
             }
             if *first_total.get_or_insert(total) != total {
-                return Err("HTML ファイルが読んでいる間に差し替わりました".to_owned());
+                return Err("ファイルが読んでいる間に差し替わりました".to_owned());
             }
             let part = STANDARD
                 .decode(result["data"].as_str().ok_or_else(bad)?)
@@ -2217,6 +2300,7 @@ mod tests {
         assert!(!unknown.stop);
         assert_eq!(dispatch("1", b"not json").body["ok"], false);
         assert_eq!(call("html.read", json!({"x": 1})).body["ok"], false);
+        assert_eq!(call("image.read", json!({"x": 1})).body["ok"], false);
     }
 
     #[tokio::test]
@@ -3046,7 +3130,7 @@ mod tests {
     }
 
     #[test]
-    fn read_html_file_enforces_regular_html_symlink_and_size_limit() {
+    fn read_file_enforces_regular_html_symlink_and_size_limit() {
         let dir = temp_dir("html-read");
         std::fs::create_dir_all(dir.join("bundle.html")).unwrap();
         let page = dir.join("page.html");
@@ -3063,11 +3147,11 @@ mod tests {
         std::fs::write(&huge, vec![b'a'; HTML_LIMIT + 1]).unwrap();
 
         assert_eq!(
-            read_html_file(page.to_str().unwrap()),
+            read_file(page.to_str().unwrap(), HTML),
             Ok(b"<!doctype html><h1>ok</h1>".to_vec())
         );
         assert_eq!(
-            read_html_file(alias.to_str().unwrap()),
+            read_file(alias.to_str().unwrap(), HTML),
             Ok(b"<!doctype html><h1>ok</h1>".to_vec())
         );
         for (path, expected) in [
@@ -3082,11 +3166,11 @@ mod tests {
                 "ファイルが見つかりません",
             ),
         ] {
-            let err = read_html_file(path).unwrap_err();
+            let err = read_file(path, HTML).unwrap_err();
             assert_eq!(err, expected, "{path}");
             assert!(!err.contains(path), "error must not leak path: {err}");
         }
-        let err = read_html_file(huge.to_str().unwrap()).unwrap_err();
+        let err = read_file(huge.to_str().unwrap(), HTML).unwrap_err();
         assert_eq!(err, html_too_large());
         assert!(!err.contains(huge.to_str().unwrap()));
 
@@ -3094,15 +3178,168 @@ mod tests {
     }
 
     #[test]
-    fn map_html_read_error_prompts_update_on_unknown_method() {
+    fn map_read_error_prompts_update_on_unknown_method() {
         assert_eq!(
-            map_html_read_error(UNKNOWN_METHOD.to_owned()),
-            UPDATE_MCP_FOR_HTML
+            map_read_error(UNKNOWN_METHOD.to_owned()),
+            UPDATE_MCP_FOR_READ
         );
         assert_eq!(
-            map_html_read_error("ファイルが見つかりません".to_owned()),
+            map_read_error("ファイルが見つかりません".to_owned()),
             "ファイルが見つかりません"
         );
+    }
+
+    #[test]
+    fn check_image_path_validates_absolute_image_paths() {
+        for good in [
+            "/tmp/a.png",
+            "/Users/me/Desktop/Shot.PNG",
+            "/tmp/a.jpg",
+            "/tmp/a.jpeg",
+            "/tmp/a.gif",
+            "/tmp/a.webp",
+            "/tmp/a b/あ.png",
+        ] {
+            assert_eq!(check_image_path(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "tmp/a.png",
+            "./a.png",
+            "/tmp/../a.png",
+            "/tmp/./a.png",
+            "/tmp//a.png",
+            "/tmp/a.png/",
+            "/tmp/a\0b.png",
+            "/tmp/a\nb.png",
+            "/tmp/a\u{FFFD}b.png",
+        ] {
+            assert!(check_image_path(bad).is_err(), "{bad:?}");
+        }
+        for non_image in [
+            "/tmp/a.svg",
+            "/tmp/a.html",
+            "/tmp/a.png.txt",
+            "/tmp/.png",
+            "/tmp/png",
+            "/tmp/a.",
+        ] {
+            assert_eq!(
+                check_image_path(non_image),
+                Err("画像のファイルだけを読めます".to_owned()),
+                "{non_image}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_file_enforces_regular_image_symlink_and_size_limit() {
+        let dir = temp_dir("image-read");
+        std::fs::create_dir_all(dir.join("bundle.png")).unwrap();
+        let shot = dir.join("shot.png");
+        let alias = dir.join("alias.png");
+        let fake = dir.join("fake.png");
+        let text = dir.join("text.txt");
+        let to_dir = dir.join("dir_link.png");
+        let huge = dir.join("huge.png");
+        std::fs::write(&shot, b"\x89PNG").unwrap();
+        std::os::unix::fs::symlink(&shot, &alias).unwrap();
+        std::fs::write(&text, b"not an image").unwrap();
+        std::os::unix::fs::symlink(&text, &fake).unwrap();
+        std::os::unix::fs::symlink(dir.join("bundle.png"), &to_dir).unwrap();
+        std::fs::write(&huge, vec![b'a'; IMAGE_LIMIT + 1]).unwrap();
+
+        assert_eq!(
+            read_file(shot.to_str().unwrap(), IMAGE),
+            Ok(b"\x89PNG".to_vec())
+        );
+        assert_eq!(
+            read_file(alias.to_str().unwrap(), IMAGE),
+            Ok(b"\x89PNG".to_vec())
+        );
+        for (path, message) in [
+            (fake.to_str().unwrap(), "画像のファイルだけを読めます"),
+            (
+                dir.join("bundle.png").to_str().unwrap(),
+                "画像のファイルだけを読めます",
+            ),
+            (to_dir.to_str().unwrap(), "画像のファイルだけを読めます"),
+            (
+                dir.join("missing.png").to_str().unwrap(),
+                "ファイルが見つかりません",
+            ),
+        ] {
+            let err = read_file(path, IMAGE).unwrap_err();
+            assert_eq!(err, message, "{path}");
+        }
+        assert_eq!(
+            read_file(huge.to_str().unwrap(), IMAGE).unwrap_err(),
+            image_too_large()
+        );
+        // An HTML file is not an image and the other way round.
+        assert!(read_file(shot.to_str().unwrap(), HTML).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn image_read_rpc_serves_small_empty_and_multichunk_files() {
+        let dir = temp_dir("image-rpc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("small.png");
+        let empty = dir.join("empty.webp");
+        let large = dir.join("large.JPG");
+        let page = dir.join("page.html");
+        let large_body: Vec<u8> = (0..(HTML_CHUNK * 2 + 123))
+            .map(|i| b'a' + (i % 26) as u8)
+            .collect();
+        std::fs::write(&small, b"\x89PNG small").unwrap();
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&large, &large_body).unwrap();
+        std::fs::write(&page, b"<p>hi</p>").unwrap();
+
+        let (client_secret, client_public) = pair(23);
+        let (server_secret, server_public) = pair(24);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let setup = Setup {
+            secret: server_secret,
+            client_public,
+            version: "9.9.9".to_owned(),
+        };
+        let server = tokio::spawn(serve(listener, setup));
+        let mut client = Client::connect("127.0.0.1", port, client_secret, server_public)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            client.image_read(small.to_str().unwrap()).await,
+            Ok(b"\x89PNG small".to_vec())
+        );
+        assert_eq!(client.image_read(empty.to_str().unwrap()).await, Ok(vec![]));
+        assert_eq!(
+            client.image_read(large.to_str().unwrap()).await,
+            Ok(large_body)
+        );
+        assert_eq!(
+            client
+                .image_read(dir.join("missing.png").to_str().unwrap())
+                .await,
+            Err("ファイルが見つかりません".to_owned())
+        );
+        assert_eq!(
+            client.image_read(page.to_str().unwrap()).await,
+            Err("画像のファイルだけを読めます".to_owned())
+        );
+        // The server refuses a page asked as an image even from a client that skips its own check.
+        assert_eq!(
+            client
+                .call("image.read", json!({"path": page.to_str().unwrap()}))
+                .await,
+            Err("画像のファイルだけを読めます".to_owned())
+        );
+
+        client.stop().await.unwrap();
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
