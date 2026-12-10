@@ -429,6 +429,8 @@ export interface Commands {
   orca_agents_installed: { args: { environment: string | null }; result: OrcaAgent[] };
   // A-16: starts the AI CLI `agent` (an `OrcaAgent.id`; never `claude`, which `orca_start` starts) in a terminal of the worktree at `path`. The answer names its `handle` and `paneKey` (null when the reply lacks them). Never run twice.
   orca_agent_launch: { args: { path: string; agent: string; environment: string | null }; result: OrcaStarted };
+  // A-57: makes a worktree for the new branch `branch` (from `base`, or Orca's default when null) of the project whose worktree is at `project`, and answers the path of the worktree made. `environment` null is this machine, else a saved environment's name. Never run twice.
+  orca_worktree_create: { args: { project: string; branch: string; base: string | null; environment: string | null }; result: string };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

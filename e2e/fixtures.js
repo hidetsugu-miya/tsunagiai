@@ -129,6 +129,7 @@ const answers = {
   orca_open_url: null,
   orca_term_path: [],
   orca_agents_installed: [{ id: "claude", name: "Claude", default: true }],
+  orca_worktree_create: "/work/example-app-new",
   mail_attach_check: null,
   mail_attach_pick: [],
   orca_attach_file: { text: "/work/example/.orca/drops/image.png ", bracketed: true },

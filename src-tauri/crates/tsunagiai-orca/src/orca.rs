@@ -3426,6 +3426,20 @@ pub async fn orca_agents_installed(environment: Option<String>) -> Result<Vec<Or
     blocking(move || installed_agents(environment.as_deref())).await?
 }
 
+/// A-57 (#2462): the worktree that the plus of the development screen makes for a new branch. `project` is a worktree of the project as Orca lists it, and the answer is the path of the worktree made. The branch and the base are checked again, and nothing is made for a project that Orca's list of the place does not hold. Never run twice.
+#[tauri::command]
+pub async fn orca_worktree_create(
+    project: String,
+    branch: String,
+    base: Option<String>,
+    environment: Option<String>,
+) -> Result<String, String> {
+    blocking(move || {
+        create_teammate_worktree(&project, &branch, base.as_deref(), environment.as_deref())
+    })
+    .await?
+}
+
 /// Never run twice.
 #[tauri::command]
 pub async fn orca_agent_launch(
@@ -8776,6 +8790,39 @@ mod tests {
         assert!(claude_command(None, None, None, None, Some("high; id")).is_err());
         assert!(claude_command(None, None, None, Some("opus; id"), None).is_err());
         assert!(claude_command(None, None, None, Some("-bad"), None).is_err());
+    }
+
+    #[test]
+    fn the_worktree_of_the_screen_is_refused_before_orca_is_asked() {
+        for (branch, base) in [
+            ("", None),
+            ("  ", None),
+            ("-x", None),
+            ("a..b", None),
+            ("feat x", None),
+            ("feat/", None),
+            ("feat/x", Some("-y")),
+            ("feat/x", Some("a b")),
+            ("feat/x", Some("main.lock")),
+        ] {
+            assert!(
+                create_teammate_worktree("/w/repo", branch, base, None).is_err(),
+                "{branch:?} {base:?}"
+            );
+        }
+        // A project that is no absolute path is no project of the list.
+        assert_eq!(
+            create_teammate_worktree("repo", "feat/x", None, None).unwrap_err(),
+            "worktree の場所が正しくありません"
+        );
+        assert_eq!(
+            create_teammate_worktree("/w/repo", "", None, None).unwrap_err(),
+            "ブランチ名を入力してください"
+        );
+        assert_eq!(
+            check_worktree(&[], "/w/repo").unwrap_err(),
+            "起動先の worktree が見つかりません。一覧を読み直してください"
+        );
     }
 
     #[test]
