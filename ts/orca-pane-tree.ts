@@ -3,12 +3,12 @@ import type { Direction } from "./bindings/Direction";
 import type { Edge } from "./bindings/Edge";
 import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { tag } from "./dom.js";
-import { PLUS_SVG, POPOUT_SVG } from "./icons.js";
+import { PLUS_SVG } from "./icons.js";
 import { MIN_SHARE } from "./orca-panes.js";
 import { renderPaneSessionBar } from "./orca-sessions.js";
+import { cancelTabDrag, reorderSlot, startTabDrag, type TabDragResult } from "./tab-drag.js";
 
 const EDGE_SHARE = 0.25;
-const DRAG_PX = 5;
 // Times this, so that rounding never leaves a share under 1, which would leave room unused.
 const GROW = 100;
 
@@ -84,58 +84,8 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
   const paneEls = new Map<string, PaneEl>();
   const root = host;
   let shape = "";
-  let hint: HTMLElement | null = null;
-  let ghost: HTMLElement | null = null;
-  let shiftedTab: HTMLElement | null = null;
   let lastPoppedId: string | null = null;
   let stopResize: (() => void) | null = null;
-
-  function clearShift() {
-    if (shiftedTab !== null) {
-      shiftedTab.classList.remove("shift-right");
-      shiftedTab = null;
-    }
-  }
-
-  function outsideWindow(e: PointerEvent) {
-    return e.clientX < 0 || e.clientX >= window.innerWidth || e.clientY < 0 || e.clientY >= window.innerHeight;
-  }
-
-  function showGhost(title: string | null, e?: PointerEvent, allowPopout = false) {
-    if (title === null || !e) {
-      ghost?.remove();
-      ghost = null;
-      return;
-    }
-    if (!ghost) {
-      ghost = tag("div", "orca-tab-ghost");
-      ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", title));
-      document.body.append(ghost);
-    }
-    const out = allowPopout && outsideWindow(e);
-    const icon = ghost.firstElementChild as HTMLElement;
-    if (out && icon.innerHTML === "") icon.innerHTML = POPOUT_SVG;
-    if (!out) icon.replaceChildren();
-    ghost.dataset.out = String(out);
-    const { width, height } = ghost.getBoundingClientRect();
-    const left = Math.min(Math.max(e.clientX + 8, 0), Math.max(0, window.innerWidth - width));
-    const top = Math.min(Math.max(e.clientY + 8, 0), Math.max(0, window.innerHeight - height));
-    Object.assign(ghost.style, { left: `${left}px`, top: `${top}px` });
-  }
-
-  function showHint(rect: DOMRect | null, line = false) {
-    if (!rect) {
-      hint?.remove();
-      hint = null;
-      return;
-    }
-    if (!hint) {
-      hint = tag("div", "orca-drop");
-      document.body.append(hint);
-    }
-    hint.className = line ? "orca-drop orca-drop-line" : "orca-drop";
-    Object.assign(hint.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-  }
 
   function newPane(id: string): PaneEl {
     const el = tag("div", "orca-pane");
@@ -221,20 +171,8 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const items = [...p.strip.querySelectorAll<HTMLElement>("[data-tab]")];
     const fromIndex = items.findIndex((el) => el.dataset.tab === tab);
     if (items.length < 2 || fromIndex < 0) return null;
-    const rects = items.map((el) => el.getBoundingClientRect());
-    let slot = items.length;
-    for (let i = 0; i < rects.length; i++) {
-      if (x < rects[i].left + rects[i].width / 2) {
-        slot = i;
-        break;
-      }
-    }
-    if (slot === fromIndex || slot === fromIndex + 1) return null;
-    const before = slot < items.length ? items[slot].dataset.tab! : null;
-    const shiftEl = slot < items.length && items[slot].dataset.tab !== tab ? items[slot] : null;
-    const ref = rects[Math.min(slot, rects.length - 1)];
-    const lx = slot === 0 ? rects[0].left - 1 : slot === items.length ? rects[items.length - 1].right - 1 : (rects[slot - 1].right + rects[slot].left) / 2 - 1;
-    return { before, rect: new DOMRect(lx, ref.top + 3, 3, Math.max(8, ref.height - 6)), shiftEl };
+    const hit = reorderSlot(items, x, fromIndex);
+    return hit === null ? null : { before: hit.before?.dataset.tab ?? null, rect: hit.rect, shiftEl: hit.shiftEl };
   }
 
   function dropAt(x: number, y: number, from: string, tab: string): DropTarget | null {
@@ -270,73 +208,41 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     const wrap = (down.target as Element).closest<HTMLElement>("[data-tab]");
     if (down.button !== 0 || !wrap || (down.target as Element).closest(".orca-tab-close")) return;
     const tab = wrap.dataset.tab!;
-    let dragging = false;
-    const end = () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", up);
-      document.removeEventListener("pointercancel", cancel);
-      document.removeEventListener("keydown", key);
-      window.removeEventListener("blur", cancel);
-      document.body.classList.remove("orca-dragging");
-      wrap.classList.remove("dragging");
-      clearShift();
-      showHint(null);
-      showGhost(null);
-    };
-    const move = (e: PointerEvent) => {
-      // Not `end()` alone once dragging: macOS WebKit fills `buttons` from the hardware state when it converts the event, so a drag event queued before the release arrives with `buttons=0` just before the `pointerup`, and the drop would be lost (#2363). Not `isTrusted` here, so that E2E can drive it.
-      if ((e.buttons & 1) === 0) {
-        if (dragging) return release(e);
-        if (e.isTrusted) return end();
-      }
-      if (!dragging) {
-        if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_PX) return;
-        dragging = true;
-        document.body.classList.add("orca-dragging");
-        wrap.classList.add("dragging");
-      }
-      const label = wrap.querySelector(".orca-tab-name, .orca-tab-proj, .orca-tab-title")?.textContent ?? "";
-      const allowPopout = handlers.popoutAt !== undefined && (handlers.canPopout === undefined || handlers.canPopout(tab));
-      showGhost(label, e, allowPopout);
-      clearShift();
-      if (outsideWindow(e)) {
-        showHint(null);
-        return;
-      }
-      const target = dropAt(e.clientX, e.clientY, from, tab);
-      if (target?.kind === "reorder" && target.shiftEl) {
-        shiftedTab = target.shiftEl;
-        shiftedTab.classList.add("shift-right");
-      }
-      showHint(target?.rect ?? null, target?.kind === "reorder" || (target?.kind === "group" && target.line));
-    };
-    const release = (e: PointerEvent) => {
-      end();
-      if (!dragging) return;
-      // The click that follows the release would select the tab.
-      const swallow = (c: Event) => c.stopPropagation();
-      window.addEventListener("click", swallow, { capture: true, once: true });
-      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
-      if (outsideWindow(e)) {
-        const allowPopout = handlers.popoutAt !== undefined && (handlers.canPopout === undefined || handlers.canPopout(tab));
-        if (allowPopout) handlers.popoutAt?.(tab, { x: e.screenX, y: e.screenY });
-        return;
-      }
-      const target = dropAt(e.clientX, e.clientY, from, tab);
-      if (!target) return;
-      lastPoppedId = tab;
-      if (target.kind === "move") handlers.move(tab, target.pane, target.edge);
-      else if (target.kind === "reorder") handlers.reorder(tab, target.pane, target.before);
-      else target.run();
-    };
-    const up = release;
-    const cancel = () => end();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && end();
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", up);
-    document.addEventListener("pointercancel", cancel);
-    document.addEventListener("keydown", key);
-    window.addEventListener("blur", cancel);
+    const tabsAtDown = paneEls.get(from)?.tabCount ?? 0;
+    const allowPopout = () => handlers.popoutAt !== undefined && (handlers.canPopout === undefined || handlers.canPopout(tab));
+    startTabDrag<DropTarget>(down, wrap, {
+      title: () => wrap.querySelector(".orca-tab-name, .orca-tab-proj, .orca-tab-title")?.textContent ?? "",
+      allowPopout,
+      targetAt: (x, y): TabDragResult<DropTarget> => {
+        const target = dropAt(x, y, from, tab);
+        if (target === null) return null;
+        return {
+          kind: target.kind,
+          rect: target.rect,
+          hint: target.kind === "reorder" || (target.kind === "group" && target.line) ? "line" : "box",
+          shiftEl: target.kind === "reorder" ? target.shiftEl : null,
+          data: target,
+        };
+      },
+      onDrop: (target) => {
+        lastPoppedId = tab;
+        if (target.kind === "move") handlers.move(tab, target.pane, target.edge);
+        else if (target.kind === "reorder") handlers.reorder(tab, target.pane, target.before);
+        else target.run();
+        return undefined;
+      },
+      onPopout: (at) => handlers.popoutAt?.(tab, at),
+      logSnapshot: () => [
+        ["panes", paneEls.size],
+        ["from", from],
+        ["tabs", tabsAtDown],
+        ["kind", "pane"],
+      ],
+      logAfter: () => {
+        const shown = [...paneEls.values()].some((p) => p.strip.querySelector(`[data-tab="${CSS.escape(tab)}"]`) !== null);
+        return [["shown", shown ? 1 : 0]];
+      },
+    });
   }
 
   function divider(direction: Direction, before: string, after: string): HTMLElement {
@@ -447,7 +353,7 @@ export function createPaneTree(host: HTMLElement, handlers: TreeHandlers): PaneT
     },
     destroy() {
       stopResize?.();
-      showHint(null);
+      cancelTabDrag();
       paneEls.clear();
       shape = "";
       root.replaceChildren();
