@@ -50,6 +50,7 @@ export function popoutTabIcon(tab: PopoutTab) {
   const { content } = tab;
   if (content.kind === "todo") return todoIcon();
   if (content.kind === "mail") return mailIcon();
+  if (content.kind === "calendarEvent") return featureIcon("calendar");
   if (content.kind === "feature") return featureIcon(content.feature);
   return workTabIcon({
     kind: content.kind === "terminal" || content.kind === "group" ? "plain" : content.kind,

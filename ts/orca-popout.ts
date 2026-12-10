@@ -106,7 +106,9 @@ export async function popOut(tab: PopoutTab, at: PopoutPosition | null = null) {
   windows.set(tab.tab, tab);
   const task = tab.content.kind === "todo" ? tab.content.id : null;
   const mail = tab.content.kind === "mail" ? tab.content : null;
-  if (task === null && mail === null) host.changed();
+  // The window of an event has no tab in a pane, so the screens have nothing to redraw for it.
+  const event = tab.content.kind === "calendarEvent";
+  if (task === null && mail === null && !event) host.changed();
   try {
     await invoke("orca_popout_open", at === null ? { tab } : { tab, position: at });
   } catch (e) {
@@ -116,6 +118,8 @@ export async function popOut(tab: PopoutTab, at: PopoutPosition | null = null) {
         todoHost.restore(task);
       } else if (mail !== null) {
         mailHost.restore(mail.account, mail.id, tab.title);
+      } else if (event) {
+        // The event was never in a pane: the failure card is all there is to show.
       } else if (tab.content.kind === "group") {
         host.returnGroup?.(tab, true);
         host.changed();
@@ -172,6 +176,13 @@ async function act(action: PopoutAction) {
     await invoke("orca_popout_end", { tab: action.tab }).catch(mailHost.failed);
     if (action.kind === "restore") mailHost.restore(account, id, entry.title);
     else mailHost.closed(account, id);
+    return;
+  }
+  // The event has no tab to put back, so the red button and the restore both end the window.
+  if (entry?.content.kind === "calendarEvent") {
+    if (action.kind !== "close" && action.kind !== "restore") return;
+    windows.delete(action.tab);
+    await invoke("orca_popout_end", { tab: action.tab }).catch(host.failed);
     return;
   }
   if (entry?.content.kind === "group") {
@@ -280,6 +291,12 @@ export function noticeTodoPopouts() {
   invoke("orca_popout_todo_read").catch(todoHost.failed);
 }
 
+// One call that sends no tab, made only when a window of an event exists: the page reads the week from what the screen's read kept (`calendar_week` with no refresh), so Google is called once a period whatever the number of windows.
+export function noticeCalendarPopouts() {
+  if (![...windows.values()].some((entry) => entry.content.kind === "calendarEvent")) return;
+  invoke("orca_popout_calendar_read").catch(host.failed);
+}
+
 export function endMailPopout(account: string, id: string) {
   if (answering) {
     afterAnswer.push(() => endMailPopout(account, id));
@@ -304,7 +321,7 @@ export function endAccountMailPopouts(account: string) {
 
 function sync(todo: boolean, look: (entry: PopoutTab) => PopoutTab | null | undefined) {
   for (const [id, entry] of [...windows]) {
-    if (entry.content.kind === "mail") continue;
+    if (entry.content.kind === "mail" || entry.content.kind === "calendarEvent") continue;
     if ((entry.content.kind === "todo") !== todo) continue;
     const now = look(entry);
     if (now === undefined) continue;

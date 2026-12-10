@@ -20,6 +20,7 @@ import { invoke } from "./ipc.js";
 import { everyWhileOn } from "./menu-state.js";
 import { currentScreen, setScreen } from "./nav.js";
 import { logError, setNotice, setRelogin } from "./error-card.js";
+import { noticeCalendarPopouts } from "./orca-popout.js";
 import { onScreenChanged } from "./screen-bridge.js";
 import { show } from "./view.js";
 
@@ -100,17 +101,17 @@ export async function setCalendarFirstDay(day: number) {
 
 export const calendarNeedsLogin = (account: string) => calShown?.needsLogin.includes(account);
 
-const eventColor = (e: { color: string | null; account: string }) => e.color || avatarColor(e.account);
+export const eventColor = (e: { color: string | null; account: string }) => e.color || avatarColor(e.account);
 const CAL_NAME_MAX = 20;
 
 const RESPONSE_CLASS: Record<string, string> = { declined: " declined", tentative: " tentative", needsAction: " needs-action" };
 const responseClass = (response: string) => RESPONSE_CLASS[response] ?? "";
 
-function eventButton(className: string, e: AllDayItem | TimedItem) {
+function eventButton(className: string, e: AllDayItem | TimedItem, weekStart: string) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = className;
-  bindEvent(b, e, eventColor(e), e.day);
+  bindEvent(b, e, eventColor(e), e.day, weekStart);
   return b;
 }
 
@@ -129,7 +130,7 @@ function cutName(name: string) {
 }
 
 function eventBox(e: TimedItem, weekStart: string) {
-  const box = eventButton(`cal-event${responseClass(e.response)}`, e);
+  const box = eventButton(`cal-event${responseClass(e.response)}`, e, weekStart);
   const share = shownGuests().length > 0 ? OWN_SHARE : 1;
   box.dataset.endAt = String(timedEndAt(weekStart, e));
   box.style.top = `${(e.startMin / 60) * HOUR_PX}px`;
@@ -178,7 +179,7 @@ function guestChip(guest: DirectoryPerson, e: AllDayItem, weekStart: string) {
 }
 
 function allDayChip(e: AllDayItem, weekStart: string) {
-  const c = eventButton(`cal-chip${responseClass(e.response)}`, e);
+  const c = eventButton(`cal-chip${responseClass(e.response)}`, e, weekStart);
   c.dataset.endAt = String(allDayEndAt(weekStart, e));
   c.textContent = e.summary || "(件名なし)";
   c.style.setProperty("--c", eventColor(e));
@@ -366,6 +367,7 @@ async function fetchWeek(date: string, first: number, refresh: boolean) {
   refresh ||= calRefresh;
   calRefresh = false;
   const week = await invoke("calendar_week", { date, firstDay: first, refresh });
+  noticeCalendarPopouts();
   if (epoch === calEpoch) {
     calCache.delete(week.weekStart);
     calCache.set(week.weekStart, week);

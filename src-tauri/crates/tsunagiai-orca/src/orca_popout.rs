@@ -107,6 +107,18 @@ pub struct PopoutMail {
     pub id: String,
 }
 
+/// The event that an event's tab (C-2, A-46) shows: the account, the calendar's id, the event's id, and a day (`YYYY-MM-DD`) of the week that holds it, which the window reads to find the event. The tab's id is `cal:{account}/{calendarId}/{eventId}`, its project is `calendar` and it has no environment or right pane.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct PopoutCalendarEvent {
+    pub account: String,
+    pub calendar_id: String,
+    pub event_id: String,
+    pub date: String,
+}
+
 /// The project group (or ungrouped single-project group tab, A-46, A-57, A-58) that a group popout window shows.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
@@ -170,6 +182,7 @@ pub enum PopoutContent {
     Definition(PopoutDefinition),
     Todo(PopoutTodo),
     Mail(PopoutMail),
+    CalendarEvent(PopoutCalendarEvent),
     Group(PopoutGroup),
     Feature(PopoutFeature),
 }
@@ -321,6 +334,8 @@ pub enum PopoutPage {
         reply_terminal: Option<String>,
     },
     TodoRead,
+    /// The calendar screen has read the week (C-2, A-46): the windows of an event read it again.
+    CalendarRead,
     Close,
 }
 
@@ -388,6 +403,10 @@ fn check_task_id(id: &str) -> Result<(), String> {
 const MAIL_PROJECT: &str = "mail";
 /// A feature tab is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
 const FEATURE_PROJECT: &str = "__feature__";
+/// The calendar screen is no Orca project, so the key is a fixed one that no Orca project has (those begin `proj_`).
+const CALENDAR_PROJECT: &str = "calendar";
+/// Matches `CALENDAR_ID_MAX` of `calendar.rs`, which holds the longest id of a calendar or of an event that Google gives.
+const MAX_CALENDAR_ID: usize = 1024;
 const MAX_MAIL_ACCOUNT: usize = 320;
 /// The most that the id of a mail thread holds (an iCloud hex thread id can reach 1,996 bytes).
 const MAX_MAIL_ID: usize = MAX_TEXT;
@@ -408,6 +427,24 @@ fn check_mail_account(account: &str) -> Result<(), String> {
 fn check_mail_id(id: &str) -> Result<(), String> {
     if id.is_empty() || id.len() > MAX_MAIL_ID || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("メールが正しくありません".into());
+    }
+    Ok(())
+}
+
+/// A calendar's or an event's id is one segment of the tab's id, so it holds no `/`.
+fn check_calendar_id(what: &str, id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > MAX_CALENDAR_ID || id.chars().any(|c| c.is_control() || c == '/')
+    {
+        return Err(format!("{what}が正しくありません"));
+    }
+    Ok(())
+}
+
+fn check_calendar_date(date: &str) -> Result<(), String> {
+    let day = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
+    // `%m` and `%d` take one digit too, and the screen writes two.
+    if day.is_none_or(|d| d.format("%Y-%m-%d").to_string() != date) {
+        return Err("日付が正しくありません".into());
     }
     Ok(())
 }
@@ -502,6 +539,19 @@ fn check(tab: &PopoutTab) -> Result<(), String> {
                 || tab.files.is_some()
             {
                 return Err("メールのタブが正しくありません".into());
+            }
+        }
+        PopoutContent::CalendarEvent(c) => {
+            check_mail_account(&c.account)?;
+            check_calendar_id("カレンダー", &c.calendar_id)?;
+            check_calendar_id("予定", &c.event_id)?;
+            check_calendar_date(&c.date)?;
+            if tab.tab != format!("cal:{}/{}/{}", c.account, c.calendar_id, c.event_id)
+                || tab.project != CALENDAR_PROJECT
+                || tab.environment.is_some()
+                || tab.files.is_some()
+            {
+                return Err("予定のタブが正しくありません".into());
             }
         }
         PopoutContent::Group(g) => {
@@ -646,6 +696,15 @@ impl Table {
             .collect()
     }
 
+    /// The channels of the pages of the windows of an event (C-2).
+    fn calendar_pages(&self) -> Vec<Channel<PopoutPage>> {
+        self.slots
+            .values()
+            .filter(|slot| reads_calendar(&slot.tab))
+            .filter_map(|slot| slot.page.clone())
+            .collect()
+    }
+
     fn group_preview_slot(
         &self,
         tab: &str,
@@ -704,7 +763,10 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::Feature(_)
+            PopoutContent::Todo(_)
+                | PopoutContent::Mail(_)
+                | PopoutContent::CalendarEvent(_)
+                | PopoutContent::Feature(_)
         ) {
             return Err("このウィンドウには右ペインがありません".into());
         }
@@ -718,7 +780,10 @@ impl Table {
             .ok_or("このウィンドウにタブがありません")?;
         if matches!(
             slot.tab.content,
-            PopoutContent::Todo(_) | PopoutContent::Mail(_) | PopoutContent::Feature(_)
+            PopoutContent::Todo(_)
+                | PopoutContent::Mail(_)
+                | PopoutContent::CalendarEvent(_)
+                | PopoutContent::Feature(_)
         ) || slot.tab.files.is_none()
         {
             return Err("このウィンドウにはファイル欄がありません".into());
@@ -1276,6 +1341,24 @@ pub fn orca_popout_todo_read(webview: Webview, state: State<'_, Popouts>) -> Res
     let pages = state.table().todo_pages();
     for page in pages {
         let _ = page.send(PopoutPage::TodoRead);
+    }
+    Ok(())
+}
+
+fn reads_calendar(tab: &PopoutTab) -> bool {
+    matches!(tab.content, PopoutContent::CalendarEvent(_))
+}
+
+/// Tells the windows of an event that the calendar screen has read the week, so they read it from what that read kept (C-2).
+#[tauri::command]
+pub fn orca_popout_calendar_read(
+    webview: Webview,
+    state: State<'_, Popouts>,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    let pages = state.table().calendar_pages();
+    for page in pages {
+        let _ = page.send(PopoutPage::CalendarRead);
     }
     Ok(())
 }
@@ -2305,6 +2388,128 @@ mod tests {
         assert!(table
             .file_moved_of("tab-1", "/work/a".into(), "a.rs".into(), "".into())
             .is_err());
+    }
+
+    fn calendar_tab(account: &str, calendar_id: &str, event_id: &str, date: &str) -> PopoutTab {
+        PopoutTab {
+            tab: format!("cal:{account}/{calendar_id}/{event_id}"),
+            project: CALENDAR_PROJECT.into(),
+            title: "定例".into(),
+            status: OrcaStatus::Done,
+            label: "".into(),
+            environment: None,
+            files: None,
+            content: PopoutContent::CalendarEvent(PopoutCalendarEvent {
+                account: account.into(),
+                calendar_id: calendar_id.into(),
+                event_id: event_id.into(),
+                date: date.into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn an_event_tab_names_an_event_of_a_calendar_and_belongs_to_no_orca_project() {
+        let tab = calendar_tab("alice@example.com", "work", "ev1", "2026-12-10");
+        assert!(check(&tab).is_ok());
+        assert!(!has_document(&tab.content));
+        let holiday = calendar_tab(
+            "alice@example.com",
+            "en.japanese#holiday@group.v.calendar.google.com",
+            "ev1_20261210T010000Z",
+            "2026-02-28",
+        );
+        assert!(check(&holiday).is_ok());
+        let json = serde_json::json!({
+            "tab": "cal:alice@example.com/work/ev1",
+            "project": "calendar",
+            "title": "定例",
+            "status": "done",
+            "label": "",
+            "environment": null,
+            "files": null,
+            "content": { "kind": "calendarEvent", "account": "alice@example.com", "calendarId": "work", "eventId": "ev1", "date": "2026-12-10" }
+        });
+        let decoded: PopoutTab = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded, tab);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+    }
+
+    #[test]
+    fn an_event_tab_with_a_value_that_is_no_event_is_refused() {
+        for account in ["", "no-at-sign", "a/b@example.com", "a b@example.com"] {
+            let t = calendar_tab(account, "work", "ev1", "2026-12-10");
+            assert!(check(&t).is_err(), "account: {account:?}");
+        }
+        for bad in ["", "a/b", "a\nb", &"a".repeat(MAX_CALENDAR_ID + 1)] {
+            assert!(
+                check(&calendar_tab("a@example.com", bad, "ev1", "2026-12-10")).is_err(),
+                "calendar: {bad:?}"
+            );
+            assert!(
+                check(&calendar_tab("a@example.com", "work", bad, "2026-12-10")).is_err(),
+                "event: {bad:?}"
+            );
+        }
+        for date in [
+            "",
+            "2026-12-1",
+            "2026-1-10",
+            "2026-13-01",
+            "2026-02-30",
+            "2026/12/10",
+            "2026-12-10T00:00",
+            "tomorrow",
+        ] {
+            assert!(
+                check(&calendar_tab("a@example.com", "work", "ev1", date)).is_err(),
+                "date: {date:?}"
+            );
+        }
+        let mut other = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        other.tab = "cal:a@example.com/work/ev2".into();
+        assert!(check(&other).is_err());
+        let mut project = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        project.project = "proj_example-app".into();
+        assert!(check(&project).is_err());
+        let mut env = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        env.environment = Some("Studio".into());
+        assert!(check(&env).is_err());
+        let mut with_files = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        with_files.files = Some(files());
+        assert!(check(&with_files).is_err());
+    }
+
+    #[test]
+    fn only_an_events_window_is_told_that_the_week_was_read() {
+        let event = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        assert!(reads_calendar(&event));
+        assert!(!reads_calendar(&todo_tab("k1")));
+        assert!(!reads_calendar(&mail_tab("a@example.com", "t1")));
+        assert!(!reads_calendar(&tab("orca:t1", "t1")));
+        assert!(!reads_calendar(&feature_tab(PopoutFeatureKind::Calendar)));
+        assert!(!reads_todo(&event));
+        assert_eq!(
+            serde_json::to_string(&PopoutPage::CalendarRead).unwrap(),
+            r#"{"kind":"calendarRead"}"#
+        );
+    }
+
+    #[test]
+    fn the_same_event_opens_one_window() {
+        let mut table = Table::default();
+        let ev1 = calendar_tab("a@example.com", "work", "ev1", "2026-12-10");
+        assert_eq!(table.open(ev1.clone()), Ok(("tab-1".into(), true)));
+        assert_eq!(table.open(ev1), Ok(("tab-1".into(), false)));
+        assert_eq!(
+            table.open(calendar_tab("a@example.com", "work", "ev2", "2026-12-10")),
+            Ok(("tab-2".into(), true))
+        );
+        let (label, _) = table
+            .open(calendar_tab("a@example.com", "work", "ev1", "2026-12-10"))
+            .unwrap();
+        assert!(table.dev_slot(&label).is_err());
+        assert!(table.files_slot(&label).is_err());
     }
 
     fn mail_tab(account: &str, id: &str) -> PopoutTab {

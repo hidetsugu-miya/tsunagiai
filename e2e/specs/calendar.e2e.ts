@@ -1,7 +1,7 @@
 import type { DirectoryPeople } from "../../ts/bindings/DirectoryPeople";
 import type { PersonWeek } from "../../ts/bindings/PersonWeek";
 import type { Week } from "../../ts/bindings/Week";
-import { account, boot, calendarChoices, callsOf, copiedTexts, count, holds, inbox, isoDate, meetUrl, mock, ownedCalendars, rejects, release, rfc, setClock, stubClipboard, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, weekOfToday, CARD, CARDS, WARN_CARDS } from "../support";
+import { account, boot, calendarChoices, callsOf, copiedTexts, count, holds, inbox, isoDate, meetUrl, mock, mocks, ownedCalendars, rejects, release, rfc, setClock, stubClipboard, textsOf, waitForCalls, waitForCard, waitForCount, waitForText, weekOfToday, CARD, CARDS, WARN_CARDS } from "../support";
 
 const eventButton = (title: string) => $(`//button[contains(@class, "cal-event") or contains(@class, "cal-chip")][contains(., "${title}")]`);
 
@@ -1298,5 +1298,110 @@ describe("calendar: guests", () => {
     await search("yama");
     await choose("山田 太郎");
     await waitForCard(`${account} はユーザーを探すため再ログインが必要です`);
+  });
+});
+
+describe("calendar: open an event in a window (C-2, #2513)", () => {
+  const withIds = (): Week => {
+    const week = weekOfToday();
+    week.timed[0] = { ...week.timed[0], calendarId: "work", eventId: "ev1" };
+    return week;
+  };
+  const tabOfEvent = `cal:${account}/work/ev1`;
+
+  async function openWith(week: Week) {
+    await boot({ inbox: inbox(), calendar_week: week });
+    await $("#nav-calendar").click();
+    await waitForText("#cal-body .cal-name", "Team sync");
+  }
+
+  // Whether the contextmenu was taken (its default was prevented).
+  const rightClick = (title: string) =>
+    browser.execute((t) => {
+      const node = [...document.querySelectorAll<HTMLElement>("#cal-body .cal-event, #cal-allday .cal-chip")].find((n) => n.textContent?.includes(t))!;
+      return !node.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 200 }));
+    }, title);
+
+  const pickMenu = () => $('.menu[role="menu"] button').click();
+
+  it("opens a menu of 別ウィンドウで開く from a right click on an event, and closes the popover that is open", async () => {
+    await openWith(withIds());
+    await eventButton("Team sync").click();
+    await expect($(".cal-pop")).toBeDisplayed();
+    expect(await rightClick("Team sync")).toBe(true);
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
+    expect(await count('.menu[role="menu"] svg')).toBe(1);
+    expect(await count(".cal-pop")).toBe(0);
+  });
+
+  it("still opens the popover from a press on the event", async () => {
+    await openWith(withIds());
+    await eventButton("Team sync").click();
+    await expect($(".cal-pop h2")).toHaveText("Team sync");
+    expect(await count('.menu[role="menu"]')).toBe(0);
+  });
+
+  it("asks orca_popout_open for the tab of the event, with the day of the item", async () => {
+    await openWith(withIds());
+    const opened = await mock("orca_popout_open", "tab-1");
+    await rightClick("Team sync");
+    await pickMenu();
+    expect(await waitForCalls(opened)).toEqual([
+      {
+        tab: {
+          tab: tabOfEvent,
+          project: "calendar",
+          title: "Team sync",
+          status: "done",
+          label: "",
+          environment: null,
+          files: null,
+          content: { kind: "calendarEvent", account, calendarId: "work", eventId: "ev1", date: isoDate(new Date()) },
+        },
+      },
+    ]);
+    expect(await count('.menu[role="menu"]')).toBe(0);
+  });
+
+  it("only brings the window of an event that has one to the front", async () => {
+    await openWith(withIds());
+    const opened = await mock("orca_popout_open", "tab-1");
+    await rightClick("Team sync");
+    await pickMenu();
+    await waitForCalls(opened);
+    const focused = await mock("orca_popout_focus", null);
+    await rightClick("Team sync");
+    await pickMenu();
+    expect(await waitForCalls(focused)).toEqual([{ tab: tabOfEvent }]);
+    expect(await callsOf(opened)).toHaveLength(1);
+  });
+
+  it("shows the failure of the window that could not be made as a card", async () => {
+    await openWith(withIds());
+    const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
+    await rightClick("Team sync");
+    await pickMenu();
+    await waitForCalls(opened);
+    await waitForCard("別ウィンドウを開けませんでした: test");
+  });
+
+  it("offers no menu for an event that has no ids, which a week kept by an older version holds", async () => {
+    await openWith(weekOfToday());
+    expect(await rightClick("Team sync")).toBe(false);
+    expect(await count('.menu[role="menu"]')).toBe(0);
+  });
+
+  it("tells the windows of an event that the week was read, and tells none while there is no window", async () => {
+    await openWith(withIds());
+    const [read, weeks, opened] = await mocks({ orca_popout_calendar_read: null, calendar_week: withIds(), orca_popout_open: "tab-1" });
+    await $("#cal-today").click();
+    await waitForCalls(weeks);
+    expect(await callsOf(read)).toEqual([]);
+    await rightClick("Team sync");
+    await pickMenu();
+    await waitForCalls(opened);
+    await mock("calendar_week", withIds());
+    await $("#cal-today").click();
+    expect((await waitForCalls(read)).length).toBeGreaterThan(0);
   });
 });

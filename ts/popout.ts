@@ -34,6 +34,7 @@ import { renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
 import { showMail } from "./mail-window.js";
 import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { mountCalendarEvent, rereadCalendarEvent, showCalendarEvent } from "./popout-calendar-event.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
@@ -98,6 +99,19 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
       gone: () => void invoke("orca_popout_close").catch(fail),
     });
   },
+  calendarEvent: (tab) => {
+    showBody("calendarEvent");
+    // The event has no tab in a pane to put back.
+    $("popout-restore").hidden = true;
+    showCalendarEvent(tab.content, {
+      fail,
+      named: (name) => {
+        $("popout-name").textContent = name;
+        document.title = name;
+      },
+      gone: () => void invoke("orca_popout_close").catch(fail),
+    });
+  },
   group: (tab) => {
     showBody("group");
     showGroup(tab, {
@@ -129,12 +143,13 @@ function showDocument(tab: PopoutTab, open: () => string, close: (id: string) =>
   show([{ id: opened.id, host: $("popout-file") }]);
 }
 
-function showBody(shown: "term" | "file" | "todo" | "mail" | "group" | "feature") {
+function showBody(shown: "term" | "file" | "todo" | "mail" | "calendarEvent" | "group" | "feature") {
   $("popout-term").hidden = shown !== "term";
   if (shown !== "term") renderPaneSessionBar($("popout-sbar"), null);
   $("popout-file").hidden = shown !== "file";
   $("popout-todo").hidden = shown !== "todo";
   $("popout-mail").hidden = shown !== "mail";
+  $("popout-calendar-event").hidden = shown !== "calendarEvent";
   $("popout-group").hidden = shown !== "group";
   $("popout-feature").hidden = shown !== "feature";
 }
@@ -159,7 +174,7 @@ const terminalOpenHandlers = {
   openFile: (path: string, relative: string) => invoke("orca_popout_open_file", { path, relative }),
 };
 
-const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "feature";
+const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind !== "todo" && tab.content.kind !== "mail" && tab.content.kind !== "calendarEvent" && tab.content.kind !== "feature";
 
 const needsSessionPolling = () => current !== null && (current.content.kind === "claude" || current.content.kind === "terminal" || current.content.kind === "group");
 
@@ -281,6 +296,7 @@ async function restore() {
 async function init() {
   $("popout-todo").insertAdjacentHTML("beforeend", todoDetailHtml);
   $("popout-mail").insertAdjacentHTML("beforeend", threadHtml);
+  mountCalendarEvent();
   $("popout-body").insertAdjacentHTML("beforeend", orcaFilesHtml);
   document.body.insertAdjacentHTML("beforeend", orcaSessionModalHtml);
   fillIcons();
@@ -473,6 +489,10 @@ async function init() {
     if (page.kind === "todoRead") {
       if (current?.content.kind === "todo") rereadTodo();
       else if (current?.content.kind === "feature" && current.content.feature === "todo") rereadTodoFeature();
+      return;
+    }
+    if (page.kind === "calendarRead") {
+      if (current?.content.kind === "calendarEvent") rereadCalendarEvent();
       return;
     }
     if (JSON.stringify(page.tab) === JSON.stringify(current)) return;

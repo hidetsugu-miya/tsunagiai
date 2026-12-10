@@ -1,9 +1,13 @@
 // The same event is told by its title, time text and account, so an event whose time or title changed is a different one and the popover closes.
 import type { Info } from "./bindings/Info";
 import { $, composing, tag } from "./dom.js";
-import { CHECK_SVG, CLOSE_SVG, COPY_SVG, EDIT_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG, PIN_SVG, TRASH_SVG } from "./icons.js";
+import type { PopoutTab } from "./bindings/PopoutTab";
+import { CHECK_SVG, CLOSE_SVG, COPY_SVG, EDIT_SVG, LINES_SVG, MEET_SVG, PEOPLE_SVG, PIN_SVG, POPOUT_SVG, TRASH_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { addDays, isoDate } from "./format.js";
 import { htmlText, linkify } from "./mail-text.js";
+import { openMenu } from "./menu.js";
+import { focusPopout, popOut } from "./orca-popout.js";
 import { closeCreate, eventChanged, openEdit, writeRelogin } from "./calendar-create.js";
 import { consumeDragged } from "./calendar-drag.js";
 import { showFailure } from "./error-card.js";
@@ -23,6 +27,8 @@ interface Target {
   color: string;
   node: HTMLElement;
   day: number;
+  // A day of the week that holds the event: the window of the event reads that week (A-46).
+  date: string;
 }
 
 let targets: Target[] = [];
@@ -36,12 +42,32 @@ export function startEvents() {
   targets = [];
 }
 
-export function bindEvent(node: HTMLElement, info: Info, color: string, day: number) {
-  const target = { info, color, node, day };
+export const eventWindowOf = (i: Pick<Info, "account" | "calendarId" | "eventId">) => `cal:${i.account}/${i.calendarId}/${i.eventId}`;
+
+// An event that a cache of an older version kept has no ids, and a window could not find it again.
+const hasIds = (i: Info) => i.calendarId !== "" && i.eventId !== "";
+
+function popOutEvent({ info: i, date }: Target) {
+  closeDetail();
+  const tab = eventWindowOf(i);
+  if (focusPopout(tab)) return;
+  const entry: PopoutTab = { tab, project: "calendar", title: i.summary || "(件名なし)", status: "done", label: "", environment: null, files: null, content: { kind: "calendarEvent", account: i.account, calendarId: i.calendarId, eventId: i.eventId, date } };
+  void popOut(entry);
+}
+
+export function bindEvent(node: HTMLElement, info: Info, color: string, day: number, weekStart: string) {
+  const target = { info, color, node, day, date: isoDate(addDays(weekStart, day)) };
   targets.push(target);
   node.onclick = () => {
     if (consumeDragged()) return;
     open?.target.node === node ? closeDetail(true) : show(target);
+  };
+  // The windows are made from the main window's screens only (the windows of a tab have no table of windows).
+  if (document.body.id === "popout" || !hasIds(info)) return;
+  node.oncontextmenu = (e) => {
+    e.preventDefault();
+    closeDetail();
+    openMenu(node, [{ label: "別ウィンドウで開く", color: "", icon: POPOUT_SVG, current: false, pick: () => popOutEvent(target) }], { at: { x: e.clientX, y: e.clientY } });
   };
 }
 
@@ -195,13 +221,31 @@ function confirmDelete(pop: HTMLElement, i: Info) {
   no.focus({ preventScroll: true });
 }
 
+export function detailTitle(i: Info) {
+  const nodes: Node[] = [tag("h2", "", i.summary || "(件名なし)")];
+  if (i.whenText) nodes.push(tag("div", "cal-pop-when", i.whenText));
+  return nodes;
+}
+
+// What the popover and the window of an event (C-2, A-46) show under the title: the Meet link, the place, the description, the guests, and the foot with the calendar and the answer.
+export function detailRows(i: Info) {
+  const rows: HTMLElement[] = [];
+  if (i.meetUrl) rows.push(meetBlock(i.meetUrl));
+  if (i.location) rows.push(row(PIN_SVG, tag("span", "", i.location)));
+  if (i.description) rows.push(row(LINES_SVG, descriptionBlock(i.description)));
+  if (i.attendees > 0) rows.push(row(PEOPLE_SVG, tag("div", "", `参加者 ${i.attendees}人（承諾 ${i.accepted}）`)));
+  const foot = tag("div", "cal-pop-foot");
+  foot.append(tag("span", "cal-pop-cal", [i.calendar, i.account].filter(Boolean).join(" ・ ")));
+  const label = RESPONSE_LABEL[i.response];
+  if (label) foot.append(tag("span", `status ${label[0]}`, label[1]));
+  rows.push(foot);
+  return rows;
+}
+
 function build({ info: i, color, node }: Target) {
-  const summary = i.summary || "(件名なし)";
-  const titleNodes: Node[] = [tag("h2", "", summary)];
-  if (i.whenText) titleNodes.push(tag("div", "cal-pop-when", i.whenText));
-  const { pop, head, foot, close } = calPop({
-    label: summary,
-    title: titleNodes,
+  const { pop, head, close } = calPop({
+    label: i.summary || "(件名なし)",
+    title: detailTitle(i),
     onClose: () => closeDetail(true),
   });
   pop.style.setProperty("--c", color);
@@ -223,15 +267,7 @@ function build({ info: i, color, node }: Target) {
     del.onclick = () => confirmDelete(pop, i);
     close.before(edit, del);
   }
-  pop.append(head);
-  if (i.meetUrl) pop.append(meetBlock(i.meetUrl));
-  if (i.location) pop.append(row(PIN_SVG, tag("span", "", i.location)));
-  if (i.description) pop.append(row(LINES_SVG, descriptionBlock(i.description)));
-  if (i.attendees > 0) pop.append(row(PEOPLE_SVG, tag("div", "", `参加者 ${i.attendees}人（承諾 ${i.accepted}）`)));
-  foot.append(tag("span", "cal-pop-cal", [i.calendar, i.account].filter(Boolean).join(" ・ ")));
-  const label = RESPONSE_LABEL[i.response];
-  if (label) foot.append(tag("span", `status ${label[0]}`, label[1]));
-  pop.append(foot);
+  pop.append(head, ...detailRows(i));
   return pop;
 }
 
