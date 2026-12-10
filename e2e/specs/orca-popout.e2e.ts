@@ -216,6 +216,19 @@ describe("orca: the window of a tab (A-46)", () => {
     expect((await callsOf(input)).every((c) => (c as { handle: string }).handle === "term_a")).toBe(true);
   });
 
+  it("answers no terminal-open or preview-open request of the screen, which only the main window takes (#2510)", async () => {
+    const label = await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    // `tab-*` windows have `core:event:allow-listen` only, so Tauri events are emitted from `main`.
+    await browser.switchToWindow("main");
+    await emitEvent("screen-bridge-ask", { id: 2001, op: "write", target: "terminal-open", fields: { path: "/work/example-app", command: "aws login --profile example --remote" } });
+    await emitEvent("screen-bridge-ask", { id: 2002, op: "write", target: "preview-open", fields: { path: "/work/example-app", relative: "tmp/report.html" } });
+    await browser.switchToWindow(label);
+    await settle();
+    await settle();
+    expect(((await callsOf("screen_bridge_answer")) as { id: number }[]).map((c) => c.id)).toEqual([]);
+  });
+
   it("streams the terminal of a saved environment, draws what it sends, and stops the stream when the tab is put back", async () => {
     const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } });
     await openWindow(streamed);

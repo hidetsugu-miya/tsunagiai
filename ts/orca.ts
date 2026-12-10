@@ -1883,14 +1883,6 @@ const terminalOpenHandlers = {
   openPreview: (path: string, relative: string, environment: string | null) => openCheckedPreview(path, relative, environment, true),
 };
 
-registerDraftTarget("preview-open", {
-  names: ["path", "relative", "terminal", "environment"],
-  isOpen: () => true,
-  // The target only takes a request: a read holds nothing.
-  read: () => ({ path: "", relative: "", terminal: "", environment: "" }),
-  write: openPreview,
-});
-
 const TERMINAL_COMMAND = /^aws login --profile [A-Za-z0-9_][A-Za-z0-9_-]* --remote$/;
 const TERMINAL_PATH_MAX = 4096;
 const TERMINAL_WAIT_MS = 10_000;
@@ -1966,13 +1958,6 @@ async function openCheckedTerminal(path: string, command: string, environment: s
     }
   }
 }
-
-registerDraftTarget("terminal-open", {
-  names: ["path", "command", "environment"],
-  isOpen: () => true,
-  read: () => ({ path: "", command: "", environment: "" }),
-  write: openTerminal,
-});
 
 function openDiff(relative: string, commit: DiffCommit | null = null, here?: FilesContext) {
   const worktree = here !== undefined ? { environment: here.target, project: here.project, path: here.path } : projectKey === null ? null : filesWorktree(activeTabs());
@@ -4009,6 +3994,20 @@ function toggleList() {
 }
 
 export function initOrca() {
+  // Not at the top of the module: a popout window imports this module too, and a window that holds a target answers every request first, here with 「一覧をまだ読めていません」 (#2510).
+  registerDraftTarget("preview-open", {
+    names: ["path", "relative", "terminal", "environment"],
+    isOpen: () => true,
+    // The target only takes a request: a read holds nothing.
+    read: () => ({ path: "", relative: "", terminal: "", environment: "" }),
+    write: openPreview,
+  });
+  registerDraftTarget("terminal-open", {
+    names: ["path", "command", "environment"],
+    isOpen: () => true,
+    read: () => ({ path: "", command: "", environment: "" }),
+    write: openTerminal,
+  });
   initStartMenu({
     places: () => (view === null || view.state === "missing" ? [] : [null, ...(view.target !== null && view.environments.includes(view.target) ? [view.target] : [])]),
     listShown,
