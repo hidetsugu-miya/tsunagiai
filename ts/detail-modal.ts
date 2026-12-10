@@ -194,7 +194,7 @@ export function openDetailModal(options: DetailModalOptions) {
   tools.push(active.closeBtn);
   syncToolOrder(active, tools);
 
-  if (options.body.parentElement !== active.bodyEl) {
+  if (active.bodyEl.childElementCount !== 1 || active.bodyEl.firstElementChild !== options.body) {
     active.bodyEl.replaceChildren(options.body);
     active.bodyEl.scrollTop = 0;
   } else if (options.resetScroll) {

@@ -773,6 +773,8 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   // The comments are fetched when this task was not the one shown: another task, or no detail at all.
   const fresh = !!box.hidden || box.dataset.task !== t.id;
   if (fresh) clearArmedDelete();
+  const scrollBox = box.parentElement;
+  const scrollTop = fresh ? 0 : (scrollBox?.scrollTop ?? 0);
   // What was typed into the subtask field of this task is not lost to the redraw.
   const typed = box.dataset.task === t.id ? box.querySelector<HTMLInputElement>('[data-field="sub"]')?.value ?? "" : "";
   box.hidden = false;
@@ -873,6 +875,7 @@ export function renderDetail(box: HTMLElement, id: string, at: DetailHost = SCRE
   const area = box.querySelector<HTMLTextAreaElement>(".desc-edit");
   if (area) growDesc(area);
   fitCommentInput();
+  if (!fresh && scrollBox) scrollBox.scrollTop = scrollTop;
   if (field) {
     const again = box.querySelector<HTMLInputElement>(`[data-field="${field}"]`);
     again?.focus();

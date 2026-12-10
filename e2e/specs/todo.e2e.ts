@@ -2408,10 +2408,11 @@ describe("todo detail: moving a subtask", () => {
       name,
       button,
     );
-  async function openTrip() {
+  async function openTrip(collapseList = false) {
     await boot({ inbox: inbox(), todoist_load: tripWithBag(), slack_load: slackLoad, claude_status: claudeReady });
     await $("#nav-todo").click();
     await waitForCount(ROWS, 1);
+    if (collapseList) await $("#orca-list-toggle").click();
     await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount(ROWS, 2);
     await rowOf("Plan trip").click();
@@ -2478,7 +2479,7 @@ describe("todo detail: moving a subtask", () => {
   });
 
   it("moves a subtask to the project it is dropped on in the side list, marking that project and switching to it", async () => {
-    await openTrip();
+    await openTrip(true);
     const move = await mock("todoist_move", true);
     await mock("todoist_load", bagOut("p2"));
     await watchDrops();
@@ -2492,7 +2493,7 @@ describe("todo detail: moving a subtask", () => {
   });
 
   it("makes a subtask stand alone when it is dropped on the project it is in", async () => {
-    await openTrip();
+    await openTrip(true);
     const move = await mock("todoist_move", true);
     await mock("todoist_load", bagOut("p1"));
     await dragSub("Pack bag", projectOf("p1"));
@@ -3936,11 +3937,14 @@ describe("todo: task detail modal (T-10)", () => {
     data.tasks[0].description = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`).join("\n");
     await openWork(data);
     await rowOf("Write report").click();
+    await $("#todo-detail .desc-fold").waitForDisplayed();
+    await $("#todo-detail .desc-fold").click();
     await browser.execute(() => {
       const body = document.querySelector<HTMLElement>(".detail-modal-body")!;
       body.scrollTop = 120;
     });
     const scrolled = await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-body")!.scrollTop);
+    expect(scrolled).toBe(120);
     const after = todoData();
     after.tasks[0].content = "Write report v2";
     after.tasks[0].description = data.tasks[0].description;

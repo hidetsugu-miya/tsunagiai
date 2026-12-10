@@ -587,7 +587,7 @@ function taskRow(t: TaskItem, showProject: boolean, hit?: TaskHit) {
 
 function projectTarget(el: Element | null | undefined, t: TaskItem, e?: PointerEvent) {
   let proj = el?.closest<HTMLElement>("#todo-projects .proj");
-  if (!proj && e && el?.closest(".detail-modal-scrim") && !el.closest("#todo-detail .subs")) {
+  if (!proj && e && el?.closest(".detail-modal-scrim") && !el.closest(".detail-modal")) {
     for (const hit of document.elementsFromPoint(e.clientX, e.clientY)) {
       proj = hit.closest<HTMLElement>("#todo-projects .proj");
       if (proj) break;
