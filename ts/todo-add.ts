@@ -1,7 +1,7 @@
 import { getClaude } from "./claude.js";
 import type { Summary } from "./bindings/Summary";
 import { $, composing, isMac, tag } from "./dom.js";
-import { hostOf } from "./format.js";
+import { hostOf, isoDate } from "./format.js";
 import { CLAUDE_SVG, DATE_SVG, FOLDER_SVG, SLACK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
@@ -282,7 +282,8 @@ export function initTodoAdd() {
     const projectId = inToday ? null : viewProjectId(todoState.view);
     adding = true;
     updateAddMode();
-    const added = await todoCall("todoist_add", { text, projectId, today: inToday }, input);
+    // In 今日 a task Quick Add gave no date gets today's.
+    const added = await todoCall("todoist_add", { text, projectId, due: inToday ? isoDate(new Date()) : null }, input);
     adding = false;
     if (added !== null) {
       input.value = "";

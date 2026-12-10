@@ -1228,6 +1228,25 @@ fn task_without_due(created: &Value) -> Option<String> {
         .then(|| id.to_owned())
 }
 
+const PLAIN_DUE_FORM: &str = "日付は YYYY-MM-DD か YYYY-MM-DD HH:MM の形で指定してください";
+
+/// The `due` of an add in its plain form, `None` for none (a blank one too); another form is refused, because Todoist would read it as words and could make the task recur.
+fn plain_due(due: Option<&str>) -> Result<Option<&str>, String> {
+    let Some(due) = due.map(str::trim).filter(|d| !d.is_empty()) else {
+        return Ok(None);
+    };
+    if !is_plain_due(due) {
+        return Err(PLAIN_DUE_FORM.into());
+    }
+    Ok(Some(due))
+}
+
+/// The ID of the created task when `due` is to be set on it: Quick Add found no date of its own in the text.
+fn task_to_date(created: &Value, due: Option<&str>) -> Option<String> {
+    due?;
+    task_without_due(created)
+}
+
 /// Whether the model's `due` is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`. Anything else (`every day`) would be read by Todoist as words, and could make the task recur.
 pub(crate) fn is_plain_due(due: &str) -> bool {
     match due.len() {
@@ -1322,7 +1341,7 @@ fn proposal_task_body(draft: &TaskDraft, projects: &[(String, String)]) -> Resul
         .filter(|d| !d.is_empty())
     {
         if !is_plain_due(due) {
-            return Err("日付は YYYY-MM-DD か YYYY-MM-DD HH:MM の形で指定してください".into());
+            return Err(PLAIN_DUE_FORM.into());
         }
         body["due_string"] = due.into();
     }
@@ -2616,6 +2635,7 @@ pub async fn todoist_disconnect(
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
 
+/// `due` is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`, checked before anything is sent, and is set only when Quick Add found no date in the text.
 /// `Some(false)` means the task was created but the move or the due date failed (logged, a rejected token included), so it stays as Quick Add left it;
 /// the caller must not retry. `None` means a token is needed and nothing was created.
 #[tauri::command]
@@ -2624,7 +2644,7 @@ pub async fn todoist_add(
     state: State<'_, TodoistState>,
     text: String,
     project_id: Option<String>,
-    today: bool,
+    due: Option<String>,
 ) -> Result<Option<bool>, String> {
     let command = "todoist_add";
     let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
@@ -2632,6 +2652,7 @@ pub async fn todoist_add(
     if text.is_empty() {
         return Err("タスクの内容を入力してください".into());
     }
+    let due = plain_due(due.as_deref()).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = json!({ "text": text });
     let Some(created) = request(
         &dir,
@@ -2645,25 +2666,27 @@ pub async fn todoist_add(
     else {
         return Ok(None);
     };
+    let mut done = true;
     if let Some(id) = task_to_move(&created, project_id.as_deref()) {
         let result = move_task(&dir, &state, command, &id, project_id.as_deref()).await;
-        return Ok(Some(moved(result)));
+        done = moved(result);
     }
-    if let Some(id) = task_without_due(&created).filter(|_| today) {
-        let result = set_due_today(&dir, &state, command, &id).await;
-        return Ok(Some(moved(result)));
+    if let Some(id) = task_to_date(&created, due) {
+        let result = set_due(&dir, &state, command, &id, due.unwrap_or_default()).await;
+        done &= moved(result);
     }
-    Ok(Some(true))
+    Ok(Some(done))
 }
 
-async fn set_due_today(
+async fn set_due(
     dir: &Path,
     state: &TodoistState,
     command: &str,
     id: &str,
+    due: &str,
 ) -> Result<Option<bool>, String> {
     let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let body = update_body(None, None, Some("today"), None, None)
+    let body = update_body(None, None, Some(due), None, None)
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let done = request(dir, state, command, Method::POST, &url, Some(body)).await?;
     Ok(done.map(|_| true))
@@ -4862,6 +4885,39 @@ mod tests {
         );
         assert_eq!(task_without_due(&json!({"id": "T1", "due": due})), None);
         assert_eq!(task_without_due(&json!({"due": null})), None);
+    }
+
+    #[test]
+    fn an_add_due_is_kept_only_in_a_plain_form() {
+        assert_eq!(plain_due(None), Ok(None));
+        assert_eq!(plain_due(Some("  ")), Ok(None));
+        assert_eq!(plain_due(Some("2026-12-10")), Ok(Some("2026-12-10")));
+        assert_eq!(
+            plain_due(Some(" 2026-12-10 09:30 ")),
+            Ok(Some("2026-12-10 09:30"))
+        );
+        for bad in [
+            "today",
+            "every day",
+            "2026-12-10 9:30",
+            "2026-13-01",
+            "2026-12-10T09:30",
+        ] {
+            assert_eq!(
+                plain_due(Some(bad)),
+                Err(PLAIN_DUE_FORM.to_owned()),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_add_due_is_set_only_on_a_task_without_a_due_date() {
+        let none = json!({"id": "T1", "due": null});
+        let dated = json!({"id": "T1", "due": {"date": "2026-10-31", "string": "tomorrow"}});
+        assert_eq!(task_to_date(&none, Some("2026-12-10")), Some("T1".into()));
+        assert_eq!(task_to_date(&dated, Some("2026-12-10")), None);
+        assert_eq!(task_to_date(&none, None), None);
     }
 
     #[test]
