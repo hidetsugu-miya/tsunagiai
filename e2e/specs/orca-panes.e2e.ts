@@ -2834,6 +2834,11 @@ describe("orca: Claude Code opens an HTML preview (A-45)", () => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "cancel me" }, origin: "null", source: iframe?.contentWindow ?? null }));
     });
     await expect($(".preview-reply-dialog")).toBeDisplayed();
+    await expect($(".preview-reply-dialog")).toHaveAttribute("aria-modal", "true");
+    await browser.execute(() => {
+      document.querySelector(".preview-reply-dialog")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await expect($(".preview-reply-dialog")).toBeDisplayed();
     expect(await $(".preview-reply-text").getText()).toBe("cancel me");
     await $(".preview-reply-cancel").click();
     await expect($(".preview-reply-dialog")).not.toExist();

@@ -4,6 +4,7 @@ import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import type { DefinitionQuery } from "./orca-definition.js";
 import { orcaDocHead } from "./orca-doc-head.js";
+import { openConfirmModal } from "./pane.js";
 import { loadCodeMirror, loadMilkdown, loadPele } from "./vendor-load.js";
 
 type Save = "idle" | "pending" | "saving" | "saved" | "changed" | "missing" | "not-utf8" | "error";
@@ -859,47 +860,25 @@ export function showEditors(placements: { id: string; host: HTMLElement }[]) {
 
 // Prevents untrusted or prompt-injected HTML from auto-sending commands or repeatedly posting without explicit owner approval.
 function confirmPreviewReply(f: EditorFile, terminal: string, environment: string | null, text: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const backdrop = tag("div", "preview-reply-modal");
-    const pop = tag("div", "pop pop-confirm preview-reply-dialog");
-    pop.setAttribute("role", "alertdialog");
-    pop.setAttribute("aria-label", "ターミナルへの返信確認");
-    const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
-    const pre = tag("pre", "preview-reply-text", text);
-    const yes = tag("button", "text-btn primary preview-reply-send", "送る");
-    const no = tag("button", "text-btn preview-reply-cancel", "キャンセル");
-    yes.type = no.type = "button";
-    const actions = tag("div", "popup-actions");
-    actions.append(yes, no);
-    pop.append(tag("h3", "", "ターミナルに返信を送りますか？"), targetLine, pre, actions);
-    backdrop.append(pop);
-
-    let done = false;
-    const finish = (ok: boolean) => {
-      if (done) return;
-      done = true;
-      document.removeEventListener("keydown", onKey, true);
-      backdrop.remove();
-      if (f.cancelReplyConfirm === cancel) f.cancelReplyConfirm = null;
-      resolve(ok);
-    };
-    const cancel = () => finish(false);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        finish(false);
-      }
-    };
-    yes.onclick = () => finish(true);
-    no.onclick = cancel;
-    backdrop.onclick = (e) => {
-      if (e.target === backdrop) cancel();
-    };
-    f.cancelReplyConfirm = cancel;
-    document.addEventListener("keydown", onKey, true);
-    document.body.append(backdrop);
-    no.focus();
+  const targetLine = tag("p", "preview-reply-target", `送信先: ${environment ? `${environment} / ` : ""}${terminal}`);
+  const pre = tag("pre", "preview-reply-text", text);
+  let myCancel: (() => void) | null = null;
+  return openConfirmModal<boolean>({
+    ariaLabel: "ターミナルへの返信確認",
+    title: "ターミナルに返信を送りますか？",
+    body: [targetLine, pre],
+    buttons: [
+      { label: "送る", className: "text-btn primary preview-reply-send", value: true },
+      { label: "キャンセル", className: "text-btn preview-reply-cancel", value: false, focus: true },
+    ],
+    cancelValue: false,
+    onCancelHandle: (cancel) => {
+      myCancel = cancel;
+      f.cancelReplyConfirm = cancel;
+    },
+    onClose: () => {
+      if (f.cancelReplyConfirm === myCancel) f.cancelReplyConfirm = null;
+    },
   });
 }
 
