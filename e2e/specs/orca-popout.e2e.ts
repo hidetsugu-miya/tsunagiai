@@ -5,6 +5,7 @@ import type { OrcaFileDiff } from "../../ts/bindings/OrcaFileDiff";
 import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
 import type { OrcaGitChange } from "../../ts/bindings/OrcaGitChange";
 import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
+import type { PopoutPage } from "../../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
 import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
@@ -914,26 +915,26 @@ describe("orca: the window of a tab (A-46)", () => {
   describe("a Todo feature tab (#2302)", () => {
     const feat = popoutTab("feat:todo", "", "Todo", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "todo" } });
 
-    it("draws the Todo work area without a left sidebar or right tool rail, keeps a single #todo-detail, and opens task details in tabs", async () => {
+    it("draws the Todo work area without a left sidebar or right tool rail, keeps a single #todo-detail, and opens task details in the modal", async () => {
       await openWindow(feat, { todoist_load: todoData(), todoist_comments: [] });
       await expect($("#popout-name")).toHaveText("Todo");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
       await expect($("#popout-feature")).toBeDisplayed();
       await expect($("#popout-todo")).not.toBeDisplayed();
       await expect($("#orca-rail")).not.toBeDisplayed();
-      expect(await count("#todo-nav")).toBe(0);
-      expect(await count("#todo-nav-split")).toBe(0);
+      expect(await count("#todo-nav, #todo-nav-split, #todo-side, #todo-tabs, #todo-split")).toBe(0);
       expect(await count("#todo-detail")).toBe(1);
       await expect($("#todo-search")).toBeDisplayed();
       await expect($("#todo-add")).toBeDisplayed();
       await waitForCount("#todo-list li.task", 1);
       expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
 
-      // Clicking a task row opens the task detail pane without leaving the list.
+      // Clicking a task row opens the task detail modal without a popout menu item.
       await $("#todo-list li.task").click();
-      await expect($("#todo-side")).toBeDisplayed();
+      await expect($(".detail-modal-scrim")).toBeDisplayed();
+      await expect($(".detail-modal-context")).toHaveText("Work");
       await expect($("#todo-detail")).toBeDisplayed();
-      expect(await textsOf("#todo-tabs .orca-tab-title")).toEqual(["Write report"]);
+      expect(await count(".detail-modal-more")).toBe(0);
       const detailName = await browser.execute(() => (document.querySelector("#todo-detail .name") as HTMLTextAreaElement | null)?.value ?? null);
       expect(detailName).toBe("Write report");
     });
@@ -1426,20 +1427,39 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#database-work .database-range")).toHaveText(users.summary);
     }
 
-    it("draws the connections with no left sidebar, no right tool rail and no terminal pane, and opens one on a press", async () => {
+    it("draws the connections with no left sidebar and no right tool rail, and opens one on a press", async () => {
       await openWindow(feat, { database_profiles: profiles, ...timers({ databaseProfiles: 600000 }) });
       await expect($("#popout-name")).toHaveText("データベース");
       expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
       await expect($("#database")).toBeDisplayed();
       await expect($("#orca-rail")).not.toBeDisplayed();
       expect(await count("#left-nav")).toBe(0);
-      expect(await count("#database-terminal-toggle")).toBe(0);
-      expect(await count("#database-terminal")).toBe(0);
+      await expect($("#database-terminal-toggle")).toBeDisplayed();
+      await expect($("#database-terminal")).not.toBeDisplayed();
       await waitForCount("#database-side-feed .database-item", 2);
       const connect = await mock("database_connect", ["shop"]);
       await row("p1").click();
       expect(await waitForCalls(connect)).toEqual([{ id: "p1" }]);
       await waitForCount('#database-side-feed [data-key^="p1/d/"]', 1);
+    });
+
+    it("opens the terminal pane with Claude Code when the terminal button is pressed (#2476)", async () => {
+      await openWindow(feat, { database_profiles: profiles, ...timers({ databaseProfiles: 600000 }) });
+      await expect($("#database-terminal-toggle")).toHaveAttribute("aria-pressed", "false");
+      await expect($("#database-terminal")).not.toBeDisplayed();
+      await expect($("#database-terminal-split")).not.toBeDisplayed();
+      await $("#database-terminal-toggle").click();
+      await expect($("#database-terminal-toggle")).toHaveAttribute("aria-pressed", "true");
+      await expect($("#database-terminal")).toBeDisplayed();
+      await expect($("#database-terminal-split")).toBeDisplayed();
+      await expect($("#database-claude-tab")).toBeDisplayed();
+      await expect($("#database-claude-tab")).toHaveAttribute("aria-selected", "true");
+      const started = await waitForCalls("claude_code_start");
+      expect(started[0]).toMatchObject({ id: "database-claude", builtinTools: true });
+      await $("#database-terminal-toggle").click();
+      await expect($("#database-terminal-toggle")).toHaveAttribute("aria-pressed", "false");
+      await expect($("#database-terminal")).not.toBeDisplayed();
+      await expect($("#database-terminal-split")).not.toBeDisplayed();
     });
 
     it("reads the records of a table that is pressed in the tree and draws them in the work pane", async () => {
@@ -2185,6 +2205,69 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", color: null, projects: [], streamed: [] } }) })).toEqual({ refused: "グループのプロジェクトが正しくありません" });
       expect(await real("orca_popout_open", { tab: groupPopout({ content: { kind: "group", groupId: "group:feature-dev", groupName: "feature-dev", color: "pink", projects: [{ environment: null, projectKey: "proj_example-app" }], streamed: [] } }) })).toEqual({ refused: "色が正しくありません（blue、purple、green、orange、red、teal）" });
       expect(await real("orca_popout_open", { tab: groupPopout({ tab: "group:mismatch" }) })).toEqual({ refused: "グループのタブが正しくありません" });
+    });
+
+    it("sends preview_open to the group popout window and opens no tab in the main window when the project's group is popped out (#2449)", async () => {
+      await browser.switchToWindow("main");
+      await openOrca(orcaOverview(sample(), [orcaWorktree("example-app", "main"), orcaWorktree("example-web", "main")]), {
+        project_groups: [{ name: "feature-dev", color: "green", projects: [{ environment: null, path: "/work/example-app" }] }],
+        orca_preview_check: null,
+      });
+      await mock("orca_popout_open", "tab-1");
+      const openPreview = await mock("orca_popout_open_preview", null);
+      const focus = await mock("orca_popout_focus", null);
+      const read = await mock("orca_file_read", { content: "<h1>hi</h1>\n", crlf: false, signature: "sig-1", language: "html" } satisfies OrcaFileText);
+      for (const repo of ["example-web", "example-app"]) await selectProject(repo);
+      await browser.execute((id) => window.__e2e_once__(id) && document.querySelector('.orca-ptab[data-group-tab="group:feature-dev"] .orca-ptab-btn')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId());
+      await pickItem("別ウィンドウで開く");
+      await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
+
+      expect(await askScreen("write", "preview-open", { path: "/work/example-app", relative: "tmp/report.html", terminal: "term_abc" })).toEqual({ ok: true });
+      expect(await waitForCalls(openPreview)).toEqual([{ tab: "group:feature-dev", environment: null, project: "proj_example-app", path: "/work/example-app", relative: "tmp/report.html", replyTerminal: "term_abc" }]);
+      expect(await waitForCalls(focus)).toEqual([{ tab: "group:feature-dev" }]);
+      expect(await callsOf(read)).toEqual([]);
+      expect(await tabTitles()).not.toContain("report.html");
+    });
+
+    it("opens a preview tab in the group popout window on openPreview, and reloads with the new reply terminal on resend (#2449)", async () => {
+      const sendOpenPreview = (page: Extract<PopoutPage, { kind: "openPreview" }>) =>
+        browser.execute(
+          (id, event) => {
+            if (!window.__e2e_once__(id)) return;
+            const calls = (window as unknown as { __e2e_calls__: Record<string, { channel: { onmessage: (e: unknown) => void } }[]> }).__e2e_calls__.orca_popout_attach;
+            calls.at(-1)!.channel.onmessage(event);
+          },
+          onceId(),
+          page,
+        );
+      const PREVIEW_URL = "http://127.0.0.1:12345/tok/tmp/report.html";
+      await openWindow(groupPopout(), {
+        ...claudeFixtures(),
+        orca_file_read: { content: "<h1>v1</h1>\n", crlf: false, signature: "sig-1", language: "html" } satisfies OrcaFileText,
+        orca_file_preview_url: PREVIEW_URL,
+      });
+      await waitForCount("#popout-group .orca-tab", 1);
+
+      await mock("orca_panes", { root: { kind: "pane", id: "p1", tabs: ["claude:pane_1", "file:1"], selected: "file:1" }, focus: "p1" });
+      await sendOpenPreview({ kind: "openPreview", environment: null, project: "proj_example-app", path: "/work/example-app", relative: "tmp/report.html", replyTerminal: "term_first" });
+      await waitForCount("#popout-group .orca-tab", 2);
+      await waitForCalls("orca_file_preview_url", 1);
+      expect(await $("#popout-group .orca-edit-preview iframe").getAttribute("src")).toBe(PREVIEW_URL);
+
+      const urls = await mock("orca_file_preview_url", `${PREVIEW_URL}?v=2`);
+      const replyMock = await mock("orca_preview_reply", null);
+      await sendOpenPreview({ kind: "openPreview", environment: null, project: "proj_example-app", path: "/work/example-app", relative: "tmp/report.html", replyTerminal: "term_next" });
+      await waitForCalls(urls, 1);
+      expect(await count("#popout-group .orca-tab")).toBe(2);
+      expect(await $("#popout-group .orca-edit-preview iframe").getAttribute("src")).toBe(`${PREVIEW_URL}?v=2`);
+
+      await browser.execute(() => {
+        const iframe = document.querySelector<HTMLIFrameElement>("#popout-group .orca-edit-preview iframe");
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "tsunagiai:reply", text: "ok", keepOpen: true }, origin: "null", source: iframe?.contentWindow ?? null }));
+      });
+      await expect($(".preview-reply-dialog")).toBeDisplayed();
+      await $(".preview-reply-send").click();
+      expect(await waitForCalls(replyMock, 1)).toEqual([{ environment: null, terminal: "term_next", text: "ok" }]);
     });
   });
 });

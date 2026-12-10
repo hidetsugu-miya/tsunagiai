@@ -6,6 +6,7 @@
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
 import type { PopoutPage } from "./bindings/PopoutPage";
 import type { PopoutTab } from "./bindings/PopoutTab";
+import { closeAllDatabaseTerminals } from "./database-terminal.js";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
 import { initHint } from "./hint.js";
@@ -28,7 +29,7 @@ import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-
 import { initLsp } from "./orca-lsp.js";
 import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { showMail } from "./mail-window.js";
-import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
@@ -305,6 +306,7 @@ async function closeWindow() {
     if (answer === "restore") return restore();
     if (!(await cleanupGroup())) return;
   }
+  if (current?.content.kind === "feature" && current.content.feature === "database") closeAllDatabaseTerminals();
   invoke("orca_popout_close").catch(fail);
 }
 
@@ -319,6 +321,7 @@ async function restore() {
   if (tab?.content.kind !== "file") {
     // The terminal stops here first, so the keys not sent yet go before the screen shows it again.
     hideTerminals(OWNER);
+    if (tab?.content.kind === "feature" && tab.content.feature === "database") closeAllDatabaseTerminals();
     invoke("orca_popout_restore").catch(fail);
     return;
   }
@@ -510,6 +513,12 @@ async function init() {
         current = { ...current, content: { ...current.content, replyTerminal: page.replyTerminal ?? undefined } };
         setPreviewReplyTarget(current.tab, page.replyTerminal);
         reloadPreview(current.tab);
+      }
+      return;
+    }
+    if (page.kind === "openPreview") {
+      if (current?.content.kind === "group") {
+        openGroupPreview(page.environment, page.project, page.path, page.relative, page.replyTerminal);
       }
       return;
     }
