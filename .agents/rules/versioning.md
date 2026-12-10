@@ -31,7 +31,7 @@ Bad:  fix: name the footer in the comment of orcaShown
 
 ### Give each release an annotated tag `v0.{minor}.{patch}`, on the merge commit of the Release PR
 
-A release is made by merging the Release PR (`gh pr merge`) and then running `scripts/release-local.sh` on the fast-forwarded main checkout (at the owner's instruction, 2026-12-09; #2389): it reads the first `## v{version}` heading of `CHANGELOG.md`, checks the version, builds and signs the app locally, pushes the annotated tag on that commit, and creates the GitHub Release. `.github/workflows/release.yml` is kept as a manual `workflow_dispatch` fallback only.
+A release is made by merging the Release PR (`gh pr merge`) and then by the owner running `scripts/release-local.sh` on a checkout of the Mac that runs the app, fast-forwarded to main (at the owner's instruction, 2026-12-09; #2389, and 2026-12-11; #2539): it reads the first `## v{version}` heading of `CHANGELOG.md`, checks the version, builds and signs the app locally, pushes the annotated tag on that commit, and creates the GitHub Release. `.github/workflows/release.yml` is kept as a manual `workflow_dispatch` fallback only.
 Make a tag by hand in the same command as the push: `pre-git.sh` runs before the command, so a stopped push (a missing record, a forbidden word) leaves no tag behind.
 Do not use the major version yet; keep it fixed at 0.
 The owner decides when to treat the project as 1.0.

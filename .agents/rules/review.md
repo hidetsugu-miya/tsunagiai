@@ -271,19 +271,19 @@ Bad:  the main agent creates a file in .claude/reviews/, or calls record-review.
 
 ## After the push
 
-### After pushing a version tag or finding a merged Release PR, watch the release through to the end before you report completion
+### After a merged Release PR, confirm the release once the owner has run it, before you report completion
 
-Confirm that the `release` run of the tag succeeded and that the GitHub Release has its files. The merge of the Release PR starts that run itself (`release.yml`; at the owner's instruction, 2026-11-09; #303), so the agent that merges it, or finds the merge, watches it too.
-If it failed, find the cause with `--log-failed`, rerun a failure of the runner or the network with `gh run rerun {run ID} --failed`, fix any other cause with the next patch version, and report that result too.
+The owner builds, tags and publishes the release with `scripts/release-local.sh` on the Mac that runs the app (at the owner's instruction, 2026-12-11; #2539), so the session that merges the Release PR, or finds it merged, asks the owner to run it, and confirms, when the owner says it is done, that the GitHub Release `v{version}` has its three files (`gh release view`).
+If it failed, find the cause from what the owner reports, fix any cause in the repository with the next patch version, and report that result too.
 The merge of any other pull request starts no release, so there is nothing to watch (the workflows of a push to main, `rust-cache.yml` and `pages.yml`, may still run).
+A run of the fallback workflow `release.yml`, started by hand, is watched with `watch-ci.sh`.
 
 ```sh
-.agents/tools/watch-ci.sh             # waits for the release run of HEAD (a tagged commit) to appear and to end; on failure prints the cause log and exits non-zero
-.agents/tools/watch-ci.sh {commit}    # the same for a given commit: after a merge of the Release PR, `git fetch origin main` and pass `follow_up.commit` (or `tag_due.commit`) of `plan-release.py release`, because HEAD is not its merge commit
-.agents/tools/watch-ci.sh {run ID}    # waits for one run only
+.agents/tools/watch-ci.sh {run ID}    # waits for one run only; on failure prints the cause log and exits non-zero
 ```
 
 ```text
-Good: push the tag -> confirm that the release succeeded -> report completion
-Bad:  push the tag -> report completion right away
+Good: merge the Release PR -> ask the owner to run release-local.sh -> the owner says it is done -> gh release view lists the three files -> report completion
+Bad:  merge the Release PR -> run release-local.sh in the session
+Bad:  merge the Release PR -> report the release as done before the owner has run it
 ```
