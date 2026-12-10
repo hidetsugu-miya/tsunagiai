@@ -1280,9 +1280,11 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .project-picker-add svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #orca-feed { padding: 4px 0 8px; }
 /* A-64: the bots under the projects of the left list, and the modal that makes one. */
-#orca-bots { border-top: 1px solid var(--chip-line); padding: 0 0 8px; }
-.orca-bots-head { display: flex; align-items: center; gap: 2px; min-height: var(--feat-head-h); box-sizing: border-box; padding: 0 8px 0 14px; font-weight: 600; font-size: calc(13px * var(--fs)); color: var(--ink-soft); }
-.orca-bots-title { flex: 1; min-width: 0; }
+#orca-bots { border-top: 1px solid var(--chip-line); }
+#orca-bot-list:not(:empty) { padding-bottom: 8px; }
+.orca-bots-head { display: flex; align-items: center; gap: 2px; min-height: var(--feat-head-h); box-sizing: border-box; padding: 0 8px 0 10px; background: var(--tab-bg); font-weight: 600; font-size: calc(14px * var(--fs)); color: var(--ink-soft); }
+.orca-bots-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 0 6px; }
+.orca-bots-title svg { flex: none; width: 16px; height: 16px; }
 .orca-bots-head .feat-add { flex: none; width: 22px; height: 24px; color: var(--muted); }
 .orca-bots-head .feat-add:hover { background: var(--nav-active); color: var(--ink); }
 .orca-bot { display: flex; align-items: center; gap: 8px; min-height: 36px; box-sizing: border-box; padding: 0 10px 0 14px; }

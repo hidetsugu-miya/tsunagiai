@@ -1,4 +1,4 @@
-import { CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "../icons.js";
+import { BOT_SVG, CALENDAR_SVG, CHEVRON_SVG, CODE_SVG, DATABASE_SVG, INBOX_SVG, PLUS_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG } from "../icons.js";
 
 export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
   <div class="feat-head">
@@ -10,7 +10,7 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
     <div id="orca-feed"></div>
     <div id="orca-bots">
       <div class="orca-bots-head">
-        <span class="orca-bots-title">ボット</span>
+        <span class="orca-bots-title">${BOT_SVG}<span>ボット</span></span>
         <button id="orca-bot-add" class="icon-btn feat-add" type="button" aria-label="ボットを作る">${PLUS_SVG}</button>
       </div>
       <div id="orca-bot-list"></div>
