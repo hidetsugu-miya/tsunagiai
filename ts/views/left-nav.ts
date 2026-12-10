@@ -6,7 +6,16 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
     <button id="nav-orca" class="nav-item" type="button" aria-label="開発" aria-current="page">${CODE_SVG}<span class="nav-label">開発</span><span class="nav-count" aria-hidden="true" hidden></span></button>
     <button id="orca-group-add" class="icon-btn feat-add" type="button" aria-label="グループを追加">${PLUS_SVG}</button>
   </div>
-  <div class="feat-body"><div id="orca-feed"></div></div>
+  <div class="feat-body">
+    <div id="orca-feed"></div>
+    <div id="orca-bots">
+      <div class="orca-bots-head">
+        <span class="orca-bots-title">ボット</span>
+        <button id="orca-bot-add" class="icon-btn feat-add" type="button" aria-label="ボットを作る">${PLUS_SVG}</button>
+      </div>
+      <div id="orca-bot-list"></div>
+    </div>
+  </div>
 </section>
 <section class="feat-toggle feat-fixed" data-screen="mail">
   <div class="feat-head">
