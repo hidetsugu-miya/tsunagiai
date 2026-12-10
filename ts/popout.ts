@@ -42,7 +42,9 @@ import { openTermImage } from "./orca-image.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
 import { rereadTodo, showTodo } from "./todo-window.js";
 import { applyTerminalFont, applyTerminalTheme, fileUriToHtmlPath, hideTerminals, initOrcaTerminal, pathToFileUri, showTerminals, type TermPathAction, type TermSource } from "./orca-terminal.js";
+import { threadHtml } from "./views/mail.js";
 import { orcaFilesHtml, orcaSessionModalHtml } from "./views/orca.js";
+import { todoDetailHtml } from "./views/todo.js";
 
 const OWNER = "orca-popout";
 
@@ -347,6 +349,8 @@ async function restore() {
 }
 
 async function init() {
+  $("popout-todo").insertAdjacentHTML("beforeend", todoDetailHtml);
+  $("popout-mail").insertAdjacentHTML("beforeend", threadHtml);
   $("popout-body").insertAdjacentHTML("beforeend", orcaFilesHtml);
   document.body.insertAdjacentHTML("beforeend", orcaSessionModalHtml);
   fillIcons();

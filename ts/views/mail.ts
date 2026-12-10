@@ -1,6 +1,47 @@
 import { ARCHIVE_FLAT_SVG, BACK_SVG, CLAUDE_SVG, CLIP_SVG, DOT_SVG, EDIT_SVG, EYE_SVG, SUMMARY_SVG, TRASH_SVG } from "../icons.js";
 import { claudePaneHtml } from "./claude-pane.js";
 
+const threadSection = (hidden: boolean) => `      <section id="thread"${hidden ? " hidden" : ""}>
+        <div id="thread-actions"${hidden ? " hidden" : ""}>
+          <button id="thread-summary" class="icon-btn" type="button" aria-label="AI 要約" hidden>
+            ${SUMMARY_SVG}
+          </button>
+          <button id="trash" class="icon-btn" type="button" aria-label="ゴミ箱へ移動">
+            ${TRASH_SVG}
+          </button>
+          <button id="archive" class="icon-btn" type="button" aria-label="アーカイブ">
+            ${ARCHIVE_FLAT_SVG}
+          </button>
+        </div>
+        <div id="thread-head"><h2 id="thread-subject"></h2><span id="thread-label" class="label">受信トレイ</span></div>
+        <div id="mail-summary" role="status" hidden></div>
+        <div id="messages"></div>
+        <div id="mail-reply" hidden>
+          <div class="mail-reply-card">
+            <div class="mail-reply-row">
+              <label class="mail-reply-mode"><select id="mail-reply-mode" aria-label="返信の種類"><option value="one">返信</option><option value="all">全員に返信</option></select></label>
+              <div id="mail-reply-to-field" class="mail-reply-field"><input id="mail-reply-to-input" class="mail-reply-input" aria-label="宛先を追加" autocomplete="off" spellcheck="false"></div>
+              <span class="mail-reply-more"><button id="mail-reply-cc-open" class="mail-reply-link" type="button">Cc</button><button id="mail-reply-bcc-open" class="mail-reply-link" type="button">Bcc</button></span>
+            </div>
+            <div id="mail-reply-cc-row" class="mail-reply-row" hidden>
+              <span class="mail-reply-key">Cc</span>
+              <div id="mail-reply-cc-field" class="mail-reply-field"><input id="mail-reply-cc-input" class="mail-reply-input" aria-label="Cc を追加" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div id="mail-reply-bcc-row" class="mail-reply-row" hidden>
+              <span class="mail-reply-key">Bcc</span>
+              <div id="mail-reply-bcc-field" class="mail-reply-field"><input id="mail-reply-bcc-input" class="mail-reply-input" aria-label="Bcc を追加" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div id="mail-reply-body"></div>
+            <div id="mail-reply-attach" class="mail-attach" hidden></div>
+            <div class="mail-reply-foot">
+              <button id="mail-reply-send" class="text-btn primary" type="button" disabled>送信</button>
+              <button id="mail-reply-attach-open" class="icon-btn" type="button" aria-label="ファイルを添付">${CLIP_SVG}</button>
+              <button id="mail-reply-discard" class="text-btn" type="button">破棄</button>
+            </div>
+          </div>
+        </div>
+      </section>`;
+
 const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split-main side-off"${hidden ? " hidden" : ""}>
     <div id="mail-col">
     <header id="inbox-header" data-tauri-drag-region="deep"${hidden ? " hidden" : ""}>
@@ -63,46 +104,7 @@ const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split
     </div>
     </div>
     <div id="mail-pane" hidden>
-      <section id="thread" hidden>
-        <div id="thread-actions" hidden>
-          <button id="thread-summary" class="icon-btn" aria-label="AI 要約" hidden>
-            ${SUMMARY_SVG}
-          </button>
-          <button id="trash" class="icon-btn" aria-label="ゴミ箱へ移動">
-            ${TRASH_SVG}
-          </button>
-          <button id="archive" class="icon-btn" aria-label="アーカイブ">
-            ${ARCHIVE_FLAT_SVG}
-          </button>
-        </div>
-        <div id="thread-head"><h2 id="thread-subject"></h2><span id="thread-label" class="label">受信トレイ</span></div>
-        <div id="mail-summary" role="status" hidden></div>
-        <div id="messages"></div>
-        <div id="mail-reply" hidden>
-          <div class="mail-reply-card">
-            <div class="mail-reply-row">
-              <label class="mail-reply-mode"><select id="mail-reply-mode" aria-label="返信の種類"><option value="one">返信</option><option value="all">全員に返信</option></select></label>
-              <div id="mail-reply-to-field" class="mail-reply-field"><input id="mail-reply-to-input" class="mail-reply-input" aria-label="宛先を追加" autocomplete="off" spellcheck="false"></div>
-              <span class="mail-reply-more"><button id="mail-reply-cc-open" class="mail-reply-link" type="button">Cc</button><button id="mail-reply-bcc-open" class="mail-reply-link" type="button">Bcc</button></span>
-            </div>
-            <div id="mail-reply-cc-row" class="mail-reply-row" hidden>
-              <span class="mail-reply-key">Cc</span>
-              <div id="mail-reply-cc-field" class="mail-reply-field"><input id="mail-reply-cc-input" class="mail-reply-input" aria-label="Cc を追加" autocomplete="off" spellcheck="false"></div>
-            </div>
-            <div id="mail-reply-bcc-row" class="mail-reply-row" hidden>
-              <span class="mail-reply-key">Bcc</span>
-              <div id="mail-reply-bcc-field" class="mail-reply-field"><input id="mail-reply-bcc-input" class="mail-reply-input" aria-label="Bcc を追加" autocomplete="off" spellcheck="false"></div>
-            </div>
-            <div id="mail-reply-body"></div>
-            <div id="mail-reply-attach" class="mail-attach" hidden></div>
-            <div class="mail-reply-foot">
-              <button id="mail-reply-send" class="text-btn primary" type="button" disabled>送信</button>
-              <button id="mail-reply-attach-open" class="icon-btn" type="button" aria-label="ファイルを添付">${CLIP_SVG}</button>
-              <button id="mail-reply-discard" class="text-btn" type="button">破棄</button>
-            </div>
-          </div>
-        </div>
-      </section>
+${threadSection(true)}
     </div>
     <div id="mail-side" hidden>
       <div id="mail-tools" data-tauri-drag-region="deep" hidden>
@@ -124,5 +126,6 @@ const mailSection = (hidden: boolean) => `    <div id="mail-screen" class="split
     </div>
     </div>`;
 
+export const threadHtml = threadSection(false);
 export const mailHtml = mailSection(true);
 export const mailWindowHtml = mailSection(false);

@@ -1,5 +1,7 @@
 import { CLOSE_SVG, SEARCH_SVG } from "../icons.js";
 
+const todoDetailSection = (hidden: boolean) => `<section id="todo-detail"${hidden ? " hidden" : ""}></section>`;
+
 const todoSection = (hidden: boolean) => `    <section id="todo" class="split-main"${hidden ? " hidden" : ""}>
       <aside id="todo-nav" aria-label="プロジェクト">
         <div id="todo-nav-head" data-tauri-drag-region="deep">
@@ -36,9 +38,10 @@ const todoSection = (hidden: boolean) => `    <section id="todo" class="split-ma
             <div id="todo-list"></div>
           </div>
         </div>
-        <section id="todo-detail" hidden></section>
+        ${todoDetailSection(true)}
       </div>
     </section>`;
 
+export const todoDetailHtml = todoDetailSection(false);
 export const todoHtml = todoSection(true);
 export const todoWindowHtml = todoSection(false);
