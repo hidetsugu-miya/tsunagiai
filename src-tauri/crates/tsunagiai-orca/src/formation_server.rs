@@ -407,21 +407,11 @@ const HTML: Kind = Kind {
 };
 
 const IMAGE: Kind = Kind {
-    named_so: has_image_name,
+    named_so: crate::orca::has_image_name,
     only: "画像のファイルだけを読めます",
     limit: IMAGE_LIMIT,
     too_large: image_too_large,
 };
-
-/// `.svg` is no image here, as in `orca_files::image_mime`; `/tmp/.png` has no extension, as `has_html_name` reads `/tmp/.html`.
-fn has_image_name(name: &Path) -> bool {
-    name.extension().is_some()
-        && name
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(crate::orca_files::image_mime)
-            .is_some()
-}
 
 /// The bytes a file served in chunks was read as, so that the next chunk is cut from the same bytes.
 struct HeldFiles {
