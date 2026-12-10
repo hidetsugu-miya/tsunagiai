@@ -22,22 +22,25 @@ describe("thread", () => {
     await waitForCount("#unread-threads li", 1);
   });
 
-  it("makes the tab bar of the right pane a place to drag the window by, and keeps its tab buttons pressable", async () => {
+  it("opens the thread in a detail modal with the account address at the left and closes it with ×", async () => {
     await mock("thread", threadDetail("First unread", "Hello from Alice", true));
     await mock("set_read", true);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
     await expect($("#mail-header")).not.toExist();
     await expect($("#back")).not.toExist();
-    await expect($("#mail-tabbar")).toBeDisplayed();
-    await expect($("#mail-tabbar")).toHaveAttribute("data-tauri-drag-region", "deep");
-    await expect($("#mail-tabs .orca-tab-close")).not.toHaveAttribute("data-tauri-drag-region");
-    await $("#mail-tabs .orca-tab-close").click();
+    expect(await count("#mail-split, #mail-tabbar, #mail-tabs")).toBe(0);
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($(".detail-modal")).toHaveAttribute("role", "dialog");
+    await expect($(".detail-modal")).toHaveAttribute("aria-modal", "true");
+    await expect($(".detail-modal-context")).toHaveText(account);
     await expect($("#mail-side")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await expect($("#threads")).toBeDisplayed();
   });
 
-  it("puts the operations in a row just above the subject, lined up with it, without Slack or back", async () => {
+  it("puts the operations in the modal header above the subject, without Slack or back", async () => {
     await mock("thread", threadDetail("First unread", "Hello from Alice", true));
     await mock("set_read", true);
     await rowOf("unread-threads", "First unread").$(".subject").click();
@@ -45,52 +48,34 @@ describe("thread", () => {
     const layout = await browser.execute(() => {
       const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
       const ids = (s: string) => [...document.querySelectorAll(s)].map((b) => b.id);
-      const first = document.querySelector<HTMLElement>("#thread-actions > button:not([hidden])")!;
-      const shown = [...document.querySelectorAll<HTMLElement>("#thread-actions > button:not([hidden])")];
-      const last = shown[shown.length - 1]!;
       return {
-        tabbarHeight: box("#mail-tabbar").height,
-        actions: ids("#thread-actions > button:not([hidden])"),
-        rowHeight: box("#thread-actions").height,
-        lines: ["trash", "archive"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
-        size: [first.getBoundingClientRect().width, first.getBoundingClientRect().height],
-        icon: [first.querySelector("svg")!.getBoundingClientRect().width, first.querySelector("svg")!.getBoundingClientRect().height],
-        rightOfSubject: Math.round(last.getBoundingClientRect().right - box("#thread-head").right),
-        aboveSubject: box("#thread-actions").bottom <= box("#thread-head").top,
+        actions: ids(".detail-modal-actions > button:not([hidden])"),
+        aboveSubject: box(".detail-modal-head").bottom <= box("#thread-head").top,
       };
     });
     expect(layout).toEqual({
-      tabbarHeight: 44,
       actions: ["trash", "archive"],
-      rowHeight: 48,
-      lines: [false, false],
-      size: [34, 34],
-      icon: [20, 20],
-      rightOfSubject: 0,
       aboveSubject: true,
     });
   });
 
-  it("keeps the row of operations at the top of the scrolling area, in the body's color, with a line under it, while a long mail scrolls", async () => {
+  it("keeps the modal header with the operations fixed above the scrolling area while a long mail scrolls", async () => {
     await mock("thread", threadDetail("First unread", Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n"), true));
     await mock("set_read", true);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
     const tops = () =>
       browser.execute(() => ({
-        row: Math.round(document.getElementById("thread-actions")!.getBoundingClientRect().top - document.getElementById("mail-pane")!.getBoundingClientRect().top),
+        head: Math.round(document.querySelector(".detail-modal-head")!.getBoundingClientRect().top),
         subject: Math.round(document.getElementById("thread-head")!.getBoundingClientRect().top),
       }));
     const before = await tops();
-    expect(before.row).toBeGreaterThanOrEqual(0);
     await browser.execute(() => {
       document.getElementById("mail-pane")!.scrollTop = 600;
     });
     const after = await tops();
-    expect(after.row).toBe(0);
+    expect(after.head).toBe(before.head);
     expect(after.subject).toBeLessThan(before.subject - 100);
-    expect(await browser.execute(() => getComputedStyle(document.getElementById("thread-actions")!).backgroundColor)).toBe("rgb(255, 255, 255)");
-    expect(await browser.execute(() => getComputedStyle(document.getElementById("thread-actions")!).borderBottomWidth)).toBe("1px");
     for (const id of ["#trash", "#archive"]) await expect($(id)).toBeDisplayedInViewport();
   });
 
@@ -291,7 +276,7 @@ describe("thread loading", () => {
     await expect($("#messages .msg-loading")).toHaveText("読み込んでいます…");
     expect(await count("#messages .msg-bars span")).toBe(3);
     for (const id of headerButtons) await expect($(id)).toBeDisabled();
-    await expect($("#mail-tabs .orca-tab-close")).toBeEnabled();
+    await expect($(".detail-modal-close")).toBeEnabled();
     await release(open, threadDetail("First unread", "Hello from Alice", false));
     await expect($("#messages .plain")).toHaveText("Hello from Alice");
     await threadLoaded();
@@ -309,18 +294,19 @@ describe("thread loading", () => {
     expect(await count("#messages .msg-loading")).toBe(0);
     expect(await count("#messages article")).toBe(0);
     for (const id of headerButtons) await expect($(id)).toBeDisabled();
-    await expect($("#mail-tabs .orca-tab-close")).toBeEnabled();
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
+    await expect($(".detail-modal-close")).toBeEnabled();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await expect($("#threads")).toBeDisplayed();
   });
 
-  it("retries loading the thread when the same row is clicked again after a load failure", async () => {
+  it("retries loading the thread when the same row is clicked again after closing the modal on a load failure", async () => {
     await mock("thread", rejects("Gmail に届きません"));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCard("Gmail に届きません");
     await threadLoaded();
     expect(await count("#messages article")).toBe(0);
+    await $(".detail-modal-close").click();
     const retry = await mock("thread", threadDetail("First unread", "Hello after retry", false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await expect($("#messages .plain")).toHaveText("Hello after retry");
@@ -329,26 +315,12 @@ describe("thread loading", () => {
     for (const id of headerButtons) await expect($(id)).toBeEnabled();
   });
 
-  it("retries loading the thread when the selected tab is clicked again after a load failure", async () => {
-    await mock("thread", rejects("Gmail に届きません"));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await waitForCard("Gmail に届きません");
-    await threadLoaded();
-    expect(await count("#messages article")).toBe(0);
-    const retry = await mock("thread", threadDetail("First unread", "Hello after tab retry", false));
-    await $("#mail-tabs .orca-tab-btn").click();
-    await expect($("#messages .plain")).toHaveText("Hello after tab retry");
-    await threadLoaded();
-    expect(await waitForCalls(retry)).toEqual([{ account, id: "t1" }]);
-    for (const id of headerButtons) await expect($(id)).toBeEnabled();
-  });
-
-  it("closes the tab while the thread loads, and does not draw the answer that arrives later", async () => {
+  it("closes the modal while the thread loads, and does not draw the answer that arrives later", async () => {
     const open = await mock("thread", holds);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(open);
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await release(open, threadDetail("First unread", "Hello from Alice", false));
     await browser.pause(300);
     await expect($("#threads")).toBeDisplayed();
@@ -360,7 +332,7 @@ describe("thread loading", () => {
     const open = await mock("thread", holds);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(open);
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
+    await $(".detail-modal-next").click();
     await waitForCalls(open, 2);
     await release(open, rejects("読めません"));
     await browser.pause(300);
@@ -375,7 +347,7 @@ describe("thread loading", () => {
     const open = await mock("thread", holds);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(open);
-    await $("#nav-todo").click();
+    await browser.execute(() => document.getElementById("nav-todo")!.click());
     await expect($("#todo")).toBeDisplayed();
     await release(open, null);
     await browser.pause(300);
@@ -388,7 +360,7 @@ describe("thread loading", () => {
     const remove = await mock("remove_account", null);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await waitForCalls(open);
-    await $("#nav-settings").click();
+    await browser.execute(() => document.getElementById("nav-settings")!.click());
     await $(`button[aria-label="${account} の接続を解除"]`).click();
     await $('[role="alertdialog"]').$("button=解除").click();
     await waitForCalls(remove);
@@ -487,7 +459,7 @@ describe("thread held from an earlier open", () => {
     await waitForCalls(refresh);
     await mock("thread_held", null);
     const open = await mock("thread", holds);
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
+    await $(".detail-modal-next").click();
     await waitForCalls(open);
     await release(refresh, answer(true, threadDetail("First unread", "A new reply", true)));
     await browser.pause(300);
@@ -559,12 +531,8 @@ describe("thread AI summary", () => {
     await open("First unread", quote("Quote"));
     await expect(summaryButton()).toBeDisplayed();
     await expect(summaryButton()).toHaveAttribute("aria-label", "AI 要約");
-    const order = await browser.execute(() => [...document.querySelectorAll("#thread-actions > button:not([hidden])")].map((b) => b.id));
+    const order = await browser.execute(() => [...document.querySelectorAll(".detail-modal-actions > button:not([hidden])")].map((b) => b.id));
     expect(order).toEqual(["thread-summary", "trash", "archive"]);
-    const lines = await browser.execute(() =>
-      ["thread-summary", "trash", "archive"].map((id) => getComputedStyle(document.getElementById(id)!, "::before").content !== "none"),
-    );
-    expect(lines).toEqual([false, true, false]);
   });
 
   it("disables the icon until the thread arrives", async () => {
@@ -662,12 +630,12 @@ describe("thread AI summary", () => {
     expect(await waitForCalls(call, 2)).toHaveLength(2);
   });
 
-  it("takes the card of a failure off when the tab is closed", async () => {
+  it("takes the card of a failure off when the modal is closed", async () => {
     await open("First unread", quote("Quote"));
     await mock("claude_summarize_mail", rejects("Claude が時間内に終わりませんでした"));
     await summaryButton().click();
     await waitForCard("Claude が時間内に終わりませんでした");
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await waitForCount(CARDS, 0);
   });
 
@@ -681,7 +649,7 @@ describe("thread AI summary", () => {
     await expect(card()).not.toBeDisplayed();
     await summaryButton().click();
     await waitForCount("#mail-summary li", 2);
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await open("First unread", detail);
     await waitForCount("#mail-summary li", 2);
     expect(await callsOf(call)).toHaveLength(1);
@@ -693,7 +661,7 @@ describe("thread AI summary", () => {
     const call = await mock("claude_summarize_mail", summary);
     await summaryButton().click();
     await waitForCount("#mail-summary li", 2);
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     const [older, newer] = detail.messages;
     const reply = { ...newer, id: "m3", dateMs: newer.dateMs + 600_000, html: false, body: "Thanks, got it" };
     await open("First unread", { ...detail, messages: [older, newer, reply] });
@@ -724,10 +692,16 @@ describe("thread AI summary", () => {
     const call = await mock("claude_summarize_mail", holds);
     await summaryButton().click();
     await waitForCalls(call);
-    await open("Second unread", quote("Other"));
+    await mock("thread", quote("Other"));
+    await $(".detail-modal-next").click();
+    await expect($("#thread-subject")).toHaveText("Other");
+    await threadLoaded();
     await release(call, summary);
     await expect(card()).not.toBeDisplayed();
-    await open("First unread", detail);
+    await mock("thread", detail);
+    await $(".detail-modal-prev").click();
+    await expect($("#thread-subject")).toHaveText(detail.subject);
+    await threadLoaded();
     await waitForCount("#mail-summary li", 2);
     expect(await callsOf(call)).toHaveLength(1);
   });
@@ -766,7 +740,7 @@ describe("thread reply field", () => {
         replyBottom: Math.round(box("mail-reply").bottom),
         mainBottom: Math.round(box("mail-pane").bottom),
         replyTop: box("mail-reply").top,
-        actionsBottom: box("thread-actions").bottom,
+        actionsBottom: document.querySelector(".detail-modal-head")!.getBoundingClientRect().bottom,
         replyHeight: box("mail-reply").height,
         mainHeight: box("mail-pane").height,
         bodyBottom: box("mail-reply-body").bottom,
@@ -869,7 +843,7 @@ describe("thread reply field", () => {
     await expect($("#mail-reply")).not.toBeDisplayed();
     await $("#mail-reply-open").click();
     await expect($("#mail-reply")).toBeDisplayed();
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await expect($("#mail-reply")).not.toBeDisplayed();
   });
 
@@ -999,14 +973,14 @@ describe("thread reply field", () => {
     await expect($(CARDS)).not.toExist();
   });
 
-  it("does not read the thread again, nor draw it, when the tab was closed while the reply went out", async () => {
+  it("does not read the thread again, nor draw it, when the modal was closed while the reply went out", async () => {
     const open_ = await open();
     const send = await mock("send_mail", holds);
     await write("Thanks");
     await $("#mail-reply-send").click();
     await waitForCalls(send);
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await release(send, true);
     await browser.pause(300);
     expect(await callsOf(open_)).toHaveLength(1);
@@ -1020,12 +994,15 @@ describe("thread reply field", () => {
     await write("Thanks");
     await $("#mail-reply-send").click();
     await waitForCalls(send);
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
-    const again = await open();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    const again = await open(threadDetail("First unread", "Hello from Alice", false), "First unread", false);
     await $("#mail-reply-cc-open").click();
     await $("#mail-reply-cc-input").setValue("dan@example.com,");
-    await write("Again");
+    await browser.waitUntil(async () => (await editable()) === "true");
+    await field().click();
+    await browser.keys(["Meta", "a"]);
+    await browser.keys("Again".split(""));
     await release(send, true);
     await browser.pause(300);
     expect(await callsOf(again)).toHaveLength(1);
@@ -1087,7 +1064,11 @@ describe("thread reply field", () => {
   it("starts empty on the thread opened after another", async () => {
     await open();
     await write("Thanks");
-    await open(threadDetail("Second unread", "Second body", false), "Second unread");
+    await mock("thread", threadDetail("Second unread", "Second body", false));
+    await $(".detail-modal-next").click();
+    await expect($("#thread-subject")).toHaveText("Second unread");
+    await threadLoaded();
+    await $("#mail-reply-open").click();
     await fieldIs("");
     expect(await chips("to")).toEqual(["Alice"]);
   });
@@ -1111,9 +1092,7 @@ describe("thread reply field", () => {
   });
 });
 
-describe("mail detail tabs and layout (M-14)", () => {
-  const tabTitles = () => textsOf("#mail-tabs .orca-tab-title");
-  const selectedTab = () => browser.execute(() => document.querySelector<HTMLElement>('#mail-tabs .orca-tab-btn[aria-selected="true"] .orca-tab-title')?.textContent ?? null);
+describe("mail detail modal (M-14)", () => {
   const field = () => $("#mail-reply-body-input .ProseMirror");
   const fieldText = () => browser.execute(() => (document.querySelector("#mail-reply-body-input .ProseMirror") as HTMLElement).innerText.trim());
   const write = async (text: string) => {
@@ -1127,83 +1106,11 @@ describe("mail detail tabs and layout (M-14)", () => {
     await waitForCount("#unread-threads li", 2);
   });
 
-  it("opens tabs without duplicates, switches between them, and selects after -> before -> none on close", async () => {
+  it("opens a thread in the modal with one-line full-width rows, .selected only on the open row, and no .tabbed or side pane", async () => {
+    expect(await count("#mail-split, #mail-tabbar, #mail-tabs, .detail-modal-scrim")).toBe(0);
     await expect($("#mail-side")).not.toBeDisplayed();
     await expect($("#mail-screen")).toHaveElementClass("side-off");
 
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    await expect($("#mail-side")).toBeDisplayed();
-    await expect($("#mail-screen")).not.toHaveElementClass("side-off");
-    expect(await tabTitles()).toEqual(["First unread"]);
-    expect(await selectedTab()).toBe("First unread");
-
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread", "Second unread"]);
-    expect(await selectedTab()).toBe("Second unread");
-
-    await mock("thread", threadDetail("Already read", "Body 3", false));
-    await rowOf("read-threads", "Already read").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread", "Second unread", "Already read"]);
-    expect(await selectedTab()).toBe("Already read");
-
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread", "Second unread", "Already read"]);
-    expect(await selectedTab()).toBe("First unread");
-
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await (await $$("#mail-tabs .orca-tab-close"))[0].click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["Second unread", "Already read"]);
-    expect(await selectedTab()).toBe("Second unread");
-    await expect($("#messages .plain")).toHaveText("Body 2");
-
-    await mock("thread", threadDetail("Already read", "Body 3", false));
-    await (await $$("#mail-tabs .orca-tab-btn"))[1].click();
-    await threadLoaded();
-    expect(await selectedTab()).toBe("Already read");
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await (await $$("#mail-tabs .orca-tab-close"))[1].click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["Second unread"]);
-    expect(await selectedTab()).toBe("Second unread");
-
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
-    await expect($("#mail-split")).not.toBeDisplayed();
-    await expect($("#mail-screen")).toHaveElementClass("side-off");
-    expect(await tabTitles()).toEqual([]);
-  });
-
-  it("closes the tab and selects its neighbor when a thread is archived or trashed from actions or a list row", async () => {
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread", "Second unread"]);
-
-    await mock("archive", true);
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await $("#archive").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread"]);
-    expect(await selectedTab()).toBe("First unread");
-
-    await mock("trash", true);
-    await rowOf("unread-threads", "First unread").$(".trash-row").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
-    expect(await tabTitles()).toEqual([]);
-  });
-
-  it("switches inbox rows to two lines with .tabbed and .selected while tabs are open, and back to one line when all close", async () => {
     const rowLayout = () =>
       browser.execute(() => {
         const li = document.querySelector<HTMLElement>("#unread-threads li")!;
@@ -1221,23 +1128,95 @@ describe("mail detail tabs and layout (M-14)", () => {
     await mock("thread", threadDetail("First unread", "Body 1", false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
-    expect(await rowLayout()).toEqual({ twoLines: true, tabbed: true, selected: true });
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($(".detail-modal")).toHaveAttribute("role", "dialog");
+    await expect($(".detail-modal")).toHaveAttribute("aria-modal", "true");
+    await expect($(".detail-modal-context")).toHaveText(account);
+    await expect($(".detail-modal-body > #mail-pane")).toBeDisplayed();
+    await expect($("#mail-side")).not.toBeDisplayed();
+    await expect($("#mail-screen")).toHaveElementClass("side-off");
+    expect(await rowLayout()).toEqual({ twoLines: false, tabbed: false, selected: true });
+
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    expect(await rowLayout()).toEqual({ twoLines: false, tabbed: false, selected: false });
+  });
+
+  it("moves to the previous and next threads in list order (unread then read) and disables the button at each end", async () => {
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("First unread");
+    await expect($(".detail-modal-prev")).toBeDisabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
+
+    await mock("thread", threadDetail("Second unread", "Body 2", false));
+    await $(".detail-modal-next").click();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("Second unread");
+    await expect($(".detail-modal-prev")).toBeEnabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
+    await expect(rowOf("unread-threads", "Second unread")).toHaveElementClass("selected");
+    await expect(rowOf("unread-threads", "First unread")).not.toHaveElementClass("selected");
+
+    await mock("thread", threadDetail("Already read", "Body 3", false));
+    await $(".detail-modal-next").click();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("Already read");
+    await expect($(".detail-modal-prev")).toBeEnabled();
+    await expect($(".detail-modal-next")).toBeDisabled();
+    await expect(rowOf("read-threads", "Already read")).toHaveElementClass("selected");
+
+    await mock("thread", threadDetail("Second unread", "Body 2", false));
+    await $(".detail-modal-prev").click();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("Second unread");
+    await expect($(".detail-modal-prev")).toBeEnabled();
+    await expect($(".detail-modal-next")).toBeEnabled();
+  });
+
+  it("closes the modal with ×, Escape (closing an open menu first), and clicking the scrim", async () => {
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await $(".detail-modal-more").click();
+    await expect($('.menu[role="menu"]')).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($('.menu[role="menu"]')).not.toExist();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($(".detail-modal-scrim")).not.toExist();
+
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await browser.execute(() => document.querySelector<HTMLElement>(".detail-modal-scrim")!.click());
+    await expect($(".detail-modal-scrim")).not.toExist();
+  });
+
+  it("closes the modal when the thread is archived or trashed", async () => {
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await rowOf("unread-threads", "First unread").$(".subject").click();
+    await threadLoaded();
+    await mock("archive", true);
+    await $("#archive").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    await waitForCount("#unread-threads li", 1);
 
     await mock("thread", threadDetail("Second unread", "Body 2", false));
     await rowOf("unread-threads", "Second unread").$(".subject").click();
     await threadLoaded();
-    expect(await rowLayout()).toEqual({ twoLines: true, tabbed: true, selected: false });
-    expect(await rowOf("unread-threads", "Second unread").getAttribute("class")).toContain("selected");
-
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await (await $$("#mail-tabs .orca-tab-close"))[1].click();
-    await threadLoaded();
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
-    expect(await rowLayout()).toEqual({ twoLines: false, tabbed: false, selected: false });
+    await mock("trash", true);
+    await $("#trash").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    await waitForCount("#unread-threads li", 0);
   });
 
-  it("keeps reply mode, recipients, body and attachments per tab across tab switches, and discards them on close or 破棄", async () => {
+  it("keeps reply mode, recipients, body and attachments across prev/next and modal close, and discards them on 破棄", async () => {
     await mock("thread", threadDetail("First unread", "Body 1", false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
@@ -1255,15 +1234,17 @@ describe("mail detail tabs and layout (M-14)", () => {
     await $("#mail-reply-attach-open").click();
     await browser.waitUntil(async () => (await textsOf("#mail-reply-attach .mail-attach-chip > span:first-child")).length === 1);
 
+    // Moving to the next thread starts clean and keeps the first thread's draft.
     await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
+    await $(".detail-modal-next").click();
     await threadLoaded();
     await expect($("#mail-reply")).not.toBeDisplayed();
     await $("#mail-reply-open").click();
     await write("Draft two");
 
+    // Moving back restores the first thread's draft and attachment.
     await mock("thread", threadDetail("First unread", "Body 1", false));
-    await (await $$("#mail-tabs .orca-tab-btn"))[0].click();
+    await $(".detail-modal-prev").click();
     await threadLoaded();
     await expect($("#mail-reply")).toBeDisplayed();
     expect(await browser.execute(() => (document.getElementById("mail-reply-mode") as HTMLSelectElement).value)).toBe("all");
@@ -1271,53 +1252,34 @@ describe("mail detail tabs and layout (M-14)", () => {
     await browser.waitUntil(async () => (await fieldText()) === "Draft one");
     expect(await textsOf("#mail-reply-attach .mail-attach-chip > span:first-child")).toEqual(["a.pdf"]);
 
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await (await $$("#mail-tabs .orca-tab-btn"))[1].click();
+    // Closing the modal preserves the draft and attachment on reopen.
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
+    await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
     await expect($("#mail-reply")).toBeDisplayed();
-    await browser.waitUntil(async () => (await fieldText()) === "Draft two");
-    expect(await textsOf("#mail-reply-attach .mail-attach-chip > span:first-child")).toEqual([]);
+    await browser.waitUntil(async () => (await fieldText()) === "Draft one");
+    expect(await textsOf("#mail-reply-attach .mail-attach-chip > span:first-child")).toEqual(["a.pdf"]);
 
-    await (await $$("#mail-tabs .orca-tab-close"))[0].click();
-    await mock("thread", threadDetail("First unread", "Body 1", false));
+    // Pressing 破棄 discards the draft and attachment.
+    await $("#mail-reply-discard").click();
+    await expect($("#mail-reply")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
     await expect($("#mail-reply")).not.toBeDisplayed();
   });
 
-  it("uses 55% initial width (35%-65%), places detail below in a narrow window, and restores tabs after new-mail compose", async () => {
-    const initial = await browser.getWindowSize();
-    try {
-      await browser.setWindowSize(1200, 800);
-      await mock("thread", threadDetail("First unread", "Body 1", false));
-      await rowOf("unread-threads", "First unread").$(".subject").click();
-      await threadLoaded();
-      await expect($("#mail-split")).toHaveAttribute("aria-label", "詳細の幅");
-      await expect($("#mail-split")).toHaveAttribute("aria-valuemin", "35");
-      await expect($("#mail-split")).toHaveAttribute("aria-valuemax", "65");
-      await expect($("#mail-split")).toHaveAttribute("aria-valuenow", "55");
-      await expect($("#mail-screen")).not.toHaveElementClass("below");
-
-      // Narrow window where list column would be < 380px at initial width (55%) -> below layout.
-      await browser.setWindowSize(1000, 800);
-      await browser.waitUntil(() => browser.execute(() => document.getElementById("mail-screen")!.classList.contains("below")));
-      await expect($("#mail-split")).toHaveAttribute("aria-label", "詳細の高さ");
-      const stacked = await browser.execute(() => document.getElementById("mail-side")!.getBoundingClientRect().top >= document.getElementById("mail-col")!.getBoundingClientRect().bottom - 2);
-      expect(stacked).toBe(true);
-
-      await $("#mail-compose").click();
-      await expect($("#new-mail")).toBeDisplayed();
-      await expect($("#mail-claude")).toBeDisplayed();
-      await expect($("#mail-tabbar")).not.toBeDisplayed();
-      await expect($("#mail-screen")).not.toHaveElementClass("below");
-
-      await $("#new-mail-back").click();
-      await expect($("#mail-tabbar")).toBeDisplayed();
-      await expect($("#thread-subject")).toHaveText("First unread");
-      await expect($("#mail-screen")).toHaveElementClass("below");
-    } finally {
-      await browser.setWindowSize(initial.width, initial.height);
-    }
+  it("switches to the mail screen and opens the modal when a left-menu mail card is pressed", async () => {
+    await $("#nav-orca").click();
+    await expect($("#mail-screen")).not.toBeDisplayed();
+    await mock("thread", threadDetail("First unread", "Body 1", false));
+    await $("#left-mail-cards .left-item-open").click();
+    await expect($("#mail-screen")).toBeDisplayed();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("First unread");
+    await expect($("#messages .plain")).toHaveText("Body 1");
   });
 });
 
@@ -1332,101 +1294,85 @@ describe("mail popout (M-15)", () => {
     files: null,
     content: { kind: "mail", account: acct, id },
   });
-  const tabTitles = () => textsOf("#mail-tabs .orca-tab-title");
-  const selectedTitle = () => browser.execute(() => document.querySelector('#mail-tabs .orca-tab-btn[aria-selected="true"] .orca-tab-title')?.textContent ?? null);
-  const rightClickTab = (key: string) =>
-    browser.execute((id, k) => {
-      if (!window.__e2e_once__(id)) return;
-      const el = document.querySelector<HTMLElement>(`#mail-tabs [data-tab="${CSS.escape(k)}"]`);
-      el?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    }, onceId(), key);
 
-  async function openTwoTabs() {
-    await openMail({ inbox: inbox() });
-    await waitForCount("#unread-threads li", 2);
-    await mock("set_read", true);
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
+  async function openThread(listId: "unread-threads" | "read-threads", subject: string, body: string) {
+    await mock("thread", threadDetail(subject, body, false));
+    await rowOf(listId, subject).$(".subject").click();
     await threadLoaded();
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["First unread", "Second unread"]);
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
   }
 
-  async function popOutTab(key: string) {
-    await rightClickTab(key);
+  async function popOutCurrent() {
+    await $(".detail-modal-more").click();
     await $('.menu[role="menu"] button').click();
   }
 
-  it("opens context menu on right-click, calls orca_popout_open, removes the tab, and selects neighbor", async () => {
-    await openTwoTabs();
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await (await $$("#mail-tabs .orca-tab-btn"))[0].click();
-    await threadLoaded();
-    expect(await selectedTitle()).toBe("First unread");
+  beforeEach(async () => {
+    await openMail({ inbox: inbox() });
+    await waitForCount("#unread-threads li", 2);
+    await mock("set_read", true);
+  });
 
-    await rightClickTab(`${account}/t1`);
+  it("opens the more menu, calls orca_popout_open, and closes the modal", async () => {
+    await openThread("unread-threads", "First unread", "Body 1");
+    await $(".detail-modal-more").click();
     expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
     expect(await count('.menu[role="menu"] svg')).toBe(1);
 
     const opened = await mock("orca_popout_open", "tab-1");
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
     await $('.menu[role="menu"] button').click();
     expect(await waitForCalls(opened)).toEqual([{ tab: windowOf("t1", "First unread") }]);
-    expect(await tabTitles()).toEqual(["Second unread"]);
-    expect(await selectedTitle()).toBe("Second unread");
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
-  it("restores the tab at the end and shows an error card when orca_popout_open fails", async () => {
-    await openTwoTabs();
+  it("reopens the modal and shows an error card when orca_popout_open fails", async () => {
+    await openThread("unread-threads", "First unread", "Body 1");
     const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
     await mock("thread", threadDetail("First unread", "Body 1", false));
-    await popOutTab(`${account}/t1`);
+    await popOutCurrent();
     await waitForCalls(opened);
     await expect($(CARD)).toHaveText("別ウィンドウを開けませんでした: test");
-    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
-    expect(await selectedTitle()).toBe("First unread");
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await threadLoaded();
+    await expect($("#thread-subject")).toHaveText("First unread");
   });
 
-  it("focuses existing popout window instead of opening a duplicate tab", async () => {
-    await openTwoTabs();
+  it("focuses existing popout window instead of opening the modal", async () => {
+    await openThread("unread-threads", "First unread", "Body 1");
     await mock("orca_popout_open", "tab-1");
-    await popOutTab(`${account}/t1`);
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
+    await expect($(".detail-modal-scrim")).not.toExist();
 
     const focused = await mock("orca_popout_focus", null);
     await rowOf("unread-threads", "First unread").$(".subject").click();
     expect(await waitForCalls(focused)).toEqual([{ tab: `mail:${account}/t1` }]);
-    expect(await tabTitles()).toEqual(["Second unread"]);
+    await expect($(".detail-modal-scrim")).not.toExist();
   });
 
   it("handles restore and close actions from the popout window", async () => {
-    await openTwoTabs();
+    await openThread("unread-threads", "First unread", "Body 1");
     await mock("orca_popout_open", "tab-1");
-    await popOutTab(`${account}/t1`);
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
 
     const ended = await mock("orca_popout_end", null);
     await mock("thread", threadDetail("First unread", "Body 1", false));
     await sendPopout({ kind: "restore", tab: `mail:${account}/t1` });
     expect(await waitForCalls(ended)).toEqual([{ tab: `mail:${account}/t1` }]);
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await threadLoaded();
-    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
-    expect(await selectedTitle()).toBe("First unread");
+    await expect($("#thread-subject")).toHaveText("First unread");
 
-    await mock("thread", threadDetail("Second unread", "Body 2", false));
-    await popOutTab(`${account}/t1`);
+    await popOutCurrent();
     await waitForCalls("orca_popout_open", 2);
-    await threadLoaded();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await sendPopout({ kind: "close", tab: `mail:${account}/t1` });
     expect(await waitForCalls(ended, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t1` }]);
-    expect(await tabTitles()).toEqual(["Second unread"]);
+    await expect($(".detail-modal-scrim")).not.toExist();
 
-    await mock("thread", threadDetail("First unread", "Body 1", false));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    expect(await tabTitles()).toEqual(["Second unread", "First unread"]);
+    await openThread("unread-threads", "First unread", "Body 1");
+    await expect($("#thread-subject")).toHaveText("First unread");
   });
 
   it("ends the window of an account that was removed before Rust answered which windows it made again (#1895)", async () => {
@@ -1449,9 +1395,9 @@ describe("mail popout (M-15)", () => {
   });
 
   it("ends the mail popout window when the thread is trashed, archived, or its account is removed", async () => {
-    await openTwoTabs();
+    await openThread("unread-threads", "First unread", "Body 1");
     await mock("orca_popout_open", "tab-1");
-    await popOutTab(`${account}/t1`);
+    await popOutCurrent();
     await waitForCalls("orca_popout_open");
 
     const ended = await mock("orca_popout_end", null);
@@ -1459,16 +1405,15 @@ describe("mail popout (M-15)", () => {
     await rowOf("unread-threads", "First unread").$(".trash-row").click();
     expect(await waitForCalls(ended)).toEqual([{ tab: `mail:${account}/t1` }]);
 
-    await popOutTab(`${account}/t2`);
+    await openThread("unread-threads", "Second unread", "Body 2");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open", 2);
     await mock("archive", true);
     await rowOf("unread-threads", "Second unread").$(".archive-row").click();
     expect(await waitForCalls(ended, 2)).toEqual([{ tab: `mail:${account}/t1` }, { tab: `mail:${account}/t2` }]);
 
-    await mock("thread", threadDetail("Already read", "Body 3", false));
-    await rowOf("read-threads", "Already read").$(".subject").click();
-    await threadLoaded();
-    await popOutTab(`${account}/t3`);
+    await openThread("read-threads", "Already read", "Body 3");
+    await popOutCurrent();
     await waitForCalls("orca_popout_open", 3);
 
     await mock("remove_account", null);
@@ -1481,75 +1426,5 @@ describe("mail popout (M-15)", () => {
       { tab: `mail:${account}/t2` },
       { tab: `mail:${account}/t3` },
     ]);
-  });
-
-  it("reorders mail detail tabs by drag-and-drop and pops out when dragged outside the window (#2243)", async () => {
-    await openMail({ inbox: inbox() });
-    await mock("thread", threadDetail("First unread", "Body 1", true));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    await mock("thread", threadDetail("Second unread", "Body 2", true));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await threadLoaded();
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread", "Second unread"]);
-
-    // Drag the second tab onto the left edge of the first tab to reorder.
-    await browser.execute((once) => {
-      if (!window.__e2e_once__(once)) return;
-      const items = [...document.querySelectorAll<HTMLElement>("#mail-tabs .orca-tab")];
-      const src = items[1].getBoundingClientRect();
-      const dst = items[0].getBoundingClientRect();
-      const sx = src.left + src.width / 2;
-      const sy = src.top + src.height / 2;
-      items[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
-      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: dst.left + 4, clientY: sy }));
-      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: dst.left + 4, clientY: sy }));
-    }, onceId());
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Second unread", "First unread"]);
-
-    // Drag the first tab outside the viewport to pop it out with release position.
-    await mock("thread", threadDetail("First unread", "Body 1", true));
-    const opened = await mock("orca_popout_open", "tab-1");
-    await browser.execute((once) => {
-      if (!window.__e2e_once__(once)) return;
-      const tab = document.querySelector<HTMLElement>("#mail-tabs .orca-tab")!;
-      const r = tab.getBoundingClientRect();
-      const sx = r.left + r.width / 2;
-      const sy = r.top + r.height / 2;
-      tab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
-      document.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, button: 0, buttons: 1, clientX: -40, clientY: -20, screenX: 120, screenY: 80 }));
-      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: -40, clientY: -20, screenX: 120, screenY: 80 }));
-    }, onceId());
-    const calls = (await waitForCalls(opened, 1)) as { tab: { tab: string; content: { kind: string } }; position?: { x: number; y: number } }[];
-    expect(calls[0].tab.content.kind).toBe("mail");
-    expect(calls[0].position).toEqual({ x: 120, y: 80 });
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread"]);
-  });
-
-  it("drops a dragged mail tab where a pointermove with the primary button up arrives, and the pointerup after it does nothing more (#2366)", async () => {
-    await openMail({ inbox: inbox() });
-    await mock("thread", threadDetail("First unread", "Body 1", true));
-    await rowOf("unread-threads", "First unread").$(".subject").click();
-    await threadLoaded();
-    await mock("thread", threadDetail("Second unread", "Body 2", true));
-    await rowOf("unread-threads", "Second unread").$(".subject").click();
-    await threadLoaded();
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["First unread", "Second unread"]);
-
-    // The release shows up as a pointermove with buttons 0 at the left edge of the first tab, then the real pointerup follows at the tab's own place (a drop that moves nothing), so only the pointermove can reorder.
-    await browser.execute((once) => {
-      if (!window.__e2e_once__(once)) return;
-      const items = [...document.querySelectorAll<HTMLElement>("#mail-tabs .orca-tab")];
-      const src = items[1].getBoundingClientRect();
-      const dst = items[0].getBoundingClientRect();
-      const sx = src.left + src.width / 2;
-      const sy = src.top + src.height / 2;
-      const at = { bubbles: true, button: 0, clientX: dst.left + 4, clientY: sy };
-      items[1].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, buttons: 1, clientX: sx, clientY: sy }));
-      document.dispatchEvent(new PointerEvent("pointermove", { ...at, buttons: 1 }));
-      document.dispatchEvent(new PointerEvent("pointermove", { ...at, buttons: 0 }));
-      document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, buttons: 0, clientX: src.right - 2, clientY: sy }));
-    }, onceId());
-    expect(await textsOf("#mail-tabs .orca-tab-title")).toEqual(["Second unread", "First unread"]);
   });
 });

@@ -731,12 +731,12 @@ describe("sidebar: no account icons", () => {
     }
   });
 
-  it("keeps the sidebar beside the mail detail right pane, with no tray", async () => {
+  it("keeps the sidebar beside the mail detail modal, with no tray", async () => {
     await start();
     await mock("thread", threadDetail("First unread", "Hello", false));
     await rowOf("unread-threads", "First unread").$(".subject").click();
     await threadLoaded();
-    await expect($("#mail-side")).toBeDisplayed();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
     await expect($("#nav-mail")).toBeDisplayed();
     expect(await noTrays()).toEqual([false, false, false]);
   });

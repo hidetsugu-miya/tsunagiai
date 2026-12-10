@@ -1,4 +1,4 @@
-import { askScreen, openMail, callsOf, claudeReady, holds, inbox, mock, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount } from "../support";
+import { askScreen, openMail, callsOf, claudeReady, count, holds, inbox, mock, release, rowOf, textsOf, threadDetail, threadLoaded, waitForCalls, waitForCount } from "../support";
 
 describe("mail: the right side and Claude Code", () => {
   const body = "10 月分の請求書の金額が、画面と 1,200 円違っています。";
@@ -32,20 +32,18 @@ describe("mail: the right side and Claude Code", () => {
     await waitForCount("#unread-threads li", 2);
   });
 
-  it("shows no right side on the list with no tab, shows the tab pane (not Claude) with a thread, and shows Claude with a new mail", async () => {
+  it("shows no right side on the list or with a thread modal, and shows Claude on the right with a new mail", async () => {
     await expect($("#mail-side")).not.toBeDisplayed();
-    await expect($("#mail-split")).not.toBeDisplayed();
+    expect(await count("#mail-split, #mail-tabbar, #mail-tabs")).toBe(0);
     await openThread();
-    await expect($("#mail-side")).toBeDisplayed();
-    await expect($("#mail-split")).toBeDisplayed();
-    await expect($("#mail-tabbar")).toBeDisplayed();
+    await expect($(".detail-modal-scrim")).toBeDisplayed();
+    await expect($("#mail-side")).not.toBeDisplayed();
     for (const id of ["#mail-tools", "#mail-claude"]) await expect($(id)).not.toBeDisplayed();
     for (const id of ["#mail-handoff", "#mail-tool-orca", "#thread-orca", "#thread-slack", "#mail-slack"]) await expect($(id)).not.toExist();
-    await $("#mail-tabs .orca-tab-close").click();
-    await expect($("#mail-side")).not.toBeDisplayed();
+    await $(".detail-modal-close").click();
+    await expect($(".detail-modal-scrim")).not.toExist();
     await compose();
     await expect($("#mail-side")).toBeDisplayed();
-    await expect($("#mail-split")).toBeDisplayed();
     expect(await browser.execute(() => [...document.querySelectorAll("#mail-tools > *")].map((e) => [e.id, e.getAttribute("aria-label"), e.getAttribute("aria-pressed")]))).toEqual([["mail-tool-claude", "Claude に相談", "false"]]);
     await expect($("#mail-tools")).toHaveAttribute("data-tauri-drag-region", "deep");
     expect(
@@ -98,7 +96,7 @@ describe("mail: the right side and Claude Code", () => {
 
   it("starts nothing while the pane is closed, whatever is opened, and starts Claude Code with 相談する and with the ✳", async () => {
     await openThread();
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await compose();
     await browser.pause(500);
     expect(await starts()).toEqual([]);
@@ -142,7 +140,7 @@ describe("mail: the right side and Claude Code", () => {
     await expect($(term)).not.toBeDisplayed();
     await openThread();
     await expect($("#mail-claude")).not.toBeDisplayed();
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     await browser.pause(500);
     expect((await starts()).length).toBe(1);
     expect(await callsOf(close)).toEqual([]);
@@ -179,7 +177,7 @@ describe("mail: the right side and Claude Code", () => {
     expect((await read()).ok).toBe(false);
     expect((await askScreen("write", "mail-draft", { body: "x" })).ok).toBe(false);
     await expect($("#mail-reply")).not.toBeDisplayed();
-    await $("#mail-tabs .orca-tab-close").click();
+    await $(".detail-modal-close").click();
     expect((await read()).ok).toBe(false);
     await expect($("#threads")).toBeDisplayed();
   });

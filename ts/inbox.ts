@@ -7,7 +7,7 @@ import { markAllRead, place, pending, row, rowKey, rows, updateBadge } from "./i
 import { invoke } from "./ipc.js";
 import { currentScreen } from "./nav.js";
 import { endMailPopout } from "./orca-popout.js";
-import { closeMailTab, opened } from "./thread.js";
+import { closeMailTab, opened, renderMailModal } from "./thread.js";
 import { hideToast, toast } from "./toast.js";
 import { logError, setNotice, showFailure } from "./error-card.js";
 import { show } from "./view.js";
@@ -32,6 +32,7 @@ export async function removeRow(command: "archive" | "trash", account: string, i
   closeMailTab(key);
   endMailPopout(account, id);
   li.remove();
+  renderMailModal(false);
   updateBadge();
   try {
     const done = await invoke(command, { account, id });
@@ -159,6 +160,7 @@ function drawThreads(inbox: Inbox) {
   const all = [...rows.values()];
   $("unread-threads").replaceChildren(...all.filter((r) => r.t.unread).map((r) => r.li));
   $("read-threads").replaceChildren(...all.filter((r) => !r.t.unread).map((r) => r.li));
+  renderMailModal(false);
   updateBadge();
   if (focus) rows.get(focus.key)?.li.querySelector<HTMLElement>(focus.selector)?.focus();
 }
@@ -235,6 +237,7 @@ export function applyChanges(threads: ThreadItem[], removedKeys: string[]) {
     rows.delete(key);
   }
   threads.forEach(upsert);
+  renderMailModal(false);
   if (anchor?.isConnected && main.scrollTop > 0) main.scrollTop += anchor.getBoundingClientRect().top - before!;
   updateBadge();
 }

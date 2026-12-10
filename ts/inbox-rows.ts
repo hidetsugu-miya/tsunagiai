@@ -5,7 +5,7 @@ import { ARCHIVE_FLAT_SVG, CHECK_SVG, TRASH_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { setScreen } from "./nav.js";
-import { applyTabClasses, openThread } from "./thread.js";
+import { applySelectedClass, openThread } from "./thread.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 import { setNavCount } from "./view.js";
@@ -226,6 +226,7 @@ export function rowButton(className: string, label: string, svg: string, action:
 export function row(t: ThreadItem) {
   const li = document.createElement("li");
   li.dataset.dateMs = String(t.dateMs);
+  li.dataset.key = rowKey(t);
   const subject = span("subject", t.subject || "(件名なし)");
   subject.append(span("snippet", ` — ${unescapeHtml(t.snippet)}`));
   li.onclick = () => openThread(t, li);
@@ -245,6 +246,6 @@ export function row(t: ThreadItem) {
   trail.append(span("date", formatDate(t.dateMs)), actions);
   li.append(readBox(t, li), span("unread-dot", ""), avatar, span("from", name), subject, trail);
   setReadState(t, li, !t.unread);
-  applyTabClasses(li, rowKey(t));
+  applySelectedClass(li, rowKey(t));
   return li;
 }
