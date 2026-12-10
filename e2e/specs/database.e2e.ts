@@ -277,6 +277,11 @@ describe("database: register", () => {
     await expect($("#database-pane")).toBeDisplayed();
     await pressAdd();
     await expect(field("name")).toHaveValue("");
+    await browser.execute((once) => {
+      if (!window.__e2e_once__(once)) return;
+      document.querySelector('#database-form [name="name"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    }, onceId());
+    await expect($("#database-form")).toBeDisplayed();
     await browser.keys("Escape");
     await expect($("#database-form")).not.toExist();
     await expect($("#database-pane")).toBeDisplayed();
@@ -628,7 +633,7 @@ describe("database: edit pane, the Claude tab and reload", () => {
     await toggle().click();
     await waitForCalls("claude_code_start");
     const close = await mock("claude_code_close", null);
-    await expect(tabClose()).toHaveAttribute("aria-label", "閉じる");
+    await expect(tabClose()).toHaveAttribute("aria-label", "Claudeを閉じる");
     await tabClose().click();
     expect(await waitForCalls(close)).toEqual([{ id: "database-claude", launch: 1 }]);
     await expect(tab()).not.toExist();
@@ -2420,7 +2425,7 @@ describe("database: tree", () => {
       expect(await stripTabs()).toEqual(["オブジェクト", "users"]);
       expect(await selectedTabs()).toEqual(["users"]);
       await expect(openTab("users")).toHaveAttribute("title", "shop.users");
-      await expect(closeOf("users")).toHaveAttribute("aria-label", "users を閉じる");
+      await expect(closeOf("users")).toHaveAttribute("aria-label", "usersを閉じる");
       expect(await textsOf("#database-work [role='tab']")).toEqual(["レコード", "構造"]);
       await expect($("#database-work h3")).toHaveText("shop.users");
       expect(await count("#database-work table.database-tables")).toBe(0);
@@ -2864,7 +2869,7 @@ describe("database: tree", () => {
       expect(await stripTabs()).toEqual(["オブジェクト", "無題 @shop"]);
       expect(await selectedTabs()).toEqual(["無題 @shop"]);
       await expect(openTab("query-1")).toHaveAttribute("title", "Example direct · shop");
-      await expect(closeOf("query-1")).toHaveAttribute("aria-label", "無題 @shop を閉じる");
+      await expect(closeOf("query-1")).toHaveAttribute("aria-label", "無題 @shopを閉じる");
       await browser.waitUntil(sqlFocused, { timeoutMsg: "the SQL editor was never focused" });
       expect(await sqlText()).toBe("");
       await expect($("#database-work .database-sql-text .cm-content")).toHaveAttribute("aria-label", "SQL");
@@ -4554,8 +4559,9 @@ describe("database: terminal pane, terminals", () => {
 
   it("has a close button beside each tab, with a drawn cross and no text", async () => {
     await openTwo();
-    for (const n of [1, 2]) {
-      await expect(closeButton(n)).toHaveAttribute("aria-label", "閉じる");
+    const labels = ["example-api ・ mainを閉じる", "example-app ・ feat/aを閉じる"];
+    for (const [i, n] of ([1, 2] as const).entries()) {
+      await expect(closeButton(n)).toHaveAttribute("aria-label", labels[i]);
       expect((await closeButton(n).getText()).trim()).toBe("");
       await expect(closeButton(n).$("svg")).toExist();
       await expect(closeButton(n)).toBeEnabled();

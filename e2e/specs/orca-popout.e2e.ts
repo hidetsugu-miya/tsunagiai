@@ -136,6 +136,77 @@ describe("orca: the window of a tab (A-46)", () => {
     await browser.waitUntil(async () => (await screenText()).includes("Write the docs"), { timeoutMsg: "the screen never showed" });
   });
 
+  it("shows the session bar for a single Claude session popout and opens the stats modal, and hides it for a file popout (#2466)", async () => {
+    const boundSession = {
+      id: "local:claude:sess-single-1",
+      machine: "local",
+      environment: null,
+      agent: "claude",
+      nativeId: "sess-single-1",
+      profile: null,
+      cwd: "/work/example-app",
+      branch: "main",
+      title: "Write the docs",
+      startedAt: 1_700_000_000_000,
+      endedAt: 1_700_000_120_000,
+      truncated: false,
+      nPrompt: 1,
+      nRead: 2,
+      nEdit: 1,
+      nCmd: 1,
+      nCmdFail: 0,
+      nExternal: 0,
+      nHookReject: 0,
+      nUserReject: 0,
+      nLinks: 2,
+      tokIn: 1000,
+      tokOut: 500,
+      tokCacheRead: 0,
+      tokCacheWrite: 0,
+      subTokTotal: 0,
+      activeMs: 10_000,
+      terminal: "term_c",
+      lastSyncedAt: 1_700_000_120_000,
+    };
+    const boundDetail = {
+      session: boundSession,
+      files: [{ path: "/work/example-app/src/main.rs", reads: 2, edits: 1 }],
+      commands: [],
+      domains: [],
+      denials: [],
+      timeline: [],
+      links: [],
+    };
+    const session = popoutTab("claude:p", "term_c", "Write the docs", { status: "working", label: "作業中", content: { kind: "claude", handle: "term_c", path: "/work/example-app", stream: false, ended: false } });
+    await openWindow(session, {
+      orca_terminal_read: ["$ claude", "> Write the docs"],
+      session_list: [boundSession],
+      session_live_bindings: [{ environment: null, terminal: "term_c", paneKey: null, agent: "claude", nativeId: "sess-single-1", sessionId: "local:claude:sess-single-1" }],
+      session_detail: boundDetail,
+    });
+    await waitForCalls("session_list", 1);
+    await waitForCalls("session_live_bindings", 1);
+    await expect($("#popout-sbar")).toBeDisplayed();
+    await expect($("#popout-sbar .orca-sbar-links")).toHaveText("2");
+    await expect($("#popout-sbar .orca-sbar-stats")).toBeDisplayed();
+    expect(await count("#popout-sbar .orca-sbar-btn")).toBe(2);
+    await $("#popout-sbar .orca-sbar-stats").click();
+    await expect($("#orca-session-modal")).toBeDisplayed();
+    await expect($('.orca-smodal-tab[data-tab="files"]')).toHaveAttribute("aria-selected", "true");
+    await expect($(".orca-ssum-path")).toHaveText("src/main.rs");
+
+    const memo = popoutTab("file:7", "", "memo.md", { label: "", content: { kind: "file", path: "/work/example-app", relative: "notes/memo.md", server: null } });
+    await openWindow(memo, {
+      orca_file_read: { content: "a note\n", crlf: false, signature: "sig-1", language: "plaintext" } satisfies OrcaFileText,
+      session_list: [boundSession],
+      session_live_bindings: [{ environment: null, terminal: "term_c", paneKey: null, agent: "claude", nativeId: "sess-single-1", sessionId: "local:claude:sess-single-1" }],
+    });
+    await waitForText("a note\n");
+    await waitForCalls("session_list", 1);
+    await waitForCalls("session_live_bindings", 1);
+    await expect($("#popout-sbar")).not.toBeDisplayed();
+  });
+
   it("mirrors the terminal of this machine, and sends the keys typed to its handle", async () => {
     await openWindow(shell, { orca_terminal_read: ["$"] });
     expect((await waitForCalls("orca_terminal_read"))[0]).toEqual({ handle: "term_a" });
@@ -1749,6 +1820,10 @@ describe("orca: the window of a tab (A-46)", () => {
         const close = await mock("orca_popout_close", null);
         const restore = await mock("orca_popout_restore", null);
         await openDialog();
+        await browser.execute(() => {
+          document.querySelector('[role="alertdialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+        });
+        await expect($(DIALOG)).toBeDisplayed();
         await browser.keys("Escape");
         await expect($(DIALOG)).not.toExist();
         expect(await callsOf(close)).toEqual([]);
