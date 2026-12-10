@@ -206,7 +206,7 @@ fn agy_locations(home: Option<PathBuf>, windows: bool) -> Vec<PathBuf> {
         .collect()
 }
 
-fn agy_path() -> Result<PathBuf, String> {
+pub fn agy_path() -> Result<PathBuf, String> {
     find_claude(
         &agy_locations(dirs::home_dir(), cfg!(windows)),
         &search_dirs(),

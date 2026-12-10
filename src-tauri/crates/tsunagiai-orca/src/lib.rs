@@ -24,6 +24,7 @@ pub mod mcp_auth;
 pub mod orca;
 pub mod orca_account;
 pub mod orca_attach;
+pub mod orca_bot_image;
 pub mod orca_bots;
 pub mod orca_browse;
 pub mod orca_files;

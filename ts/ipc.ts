@@ -441,6 +441,8 @@ export interface Commands {
   orca_bots_list: { args: undefined; result: OrcaBot[] };
   // A-64: makes a bot in this Mac's Orca (`purpose` may be empty). Never run twice. A failure carries the message.
   orca_bot_create: { args: { name: string; purpose: string }; result: OrcaBot };
+  // A-64: makes a 512x512 PNG (the base64) with Antigravity from the base bot and the image prompt `prompt` (1 to 300 characters). It takes about a minute and a half and waits up to 3 minutes. A failure carries the message.
+  orca_bot_image: { args: { prompt: string }; result: string };
   // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
   orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
