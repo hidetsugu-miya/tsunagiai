@@ -222,12 +222,20 @@ async function open(worktree: OrcaWorktree) {
   }
 }
 
+async function readPopoutOverview(): Promise<OrcaOverview> {
+  try {
+    return await invoke("orca_overview", { scope: "full", target: null });
+  } catch (e) {
+    return { state: "failed", message: String(e), target: null, environments: [], rows: [], worktrees: [], projects: [], terminals: [], known: false };
+  }
+}
+
 async function press() {
   if (busy) return;
   busy = true;
   draw();
   try {
-    const list = await refreshOrca(true);
+    const list = document.body.id === "popout" ? await readPopoutOverview() : await refreshOrca(true);
     const text = noticeOf(list);
     if (text !== null || list === null) return showFailure("database-terminal", text ?? "読み込めませんでした");
     openWorktreeDialog(plus(), list.worktrees, null, (worktree) => void open(worktree));
@@ -277,6 +285,26 @@ function setDatabaseTerminalOpen(open: boolean) {
 }
 
 export const toggleDatabaseTerminal = () => setDatabaseTerminalOpen(!isDatabaseTerminalOpen());
+
+// Ends the Claude Code process and releases every terminal stream/mirror when a popout window closes (D-7, A-57).
+export function closeAllDatabaseTerminals() {
+  stopWatch();
+  if (claude) {
+    claude = false;
+    closeClaudeCode(CLAUDE_ID, CLAUDE_OWNER);
+    claudeHost?.remove();
+    claudeHost = null;
+  } else {
+    hideClaudeCode(CLAUDE_OWNER);
+  }
+  for (const terminal of terminals) releaseTerminal(terminal.handle, OWNER);
+  terminals.length = 0;
+  closing.clear();
+  selected = null;
+  host?.remove();
+  host = null;
+  hideTerminals(OWNER);
+}
 
 export function initDatabaseTerminal() {
   const toggle = $("database-terminal-toggle");

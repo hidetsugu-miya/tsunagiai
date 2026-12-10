@@ -800,8 +800,7 @@ export function initDatabase() {
   $("database-header").prepend(headerToggle);
   layoutSide();
   initSplit($("database"), $("database-side-split"), { side: "left", min: 0.15, max: 0.4, initial: 0.2, property: "--side-w" });
-  // The window of the database tab has no terminal pane.
-  if (document.body.id !== "popout") initDatabaseTerminal();
+  initDatabaseTerminal();
   window.__TAURI__.event.listen<DatabaseScriptOutput>("database-script-output", ({ payload }) => {
     const c = connections.get(payload.id);
     if (c === undefined || !c.loading) return;

@@ -124,16 +124,13 @@ export function openDatabaseForm(
   cancel.type = "button";
   cancel.onclick = closeDatabaseForm;
 
-  // The window of the database tab (A-57) has no terminal pane to open.
-  const terminal = document.getElementById("database-terminal-toggle") === null ? null : tag("button", "icon-btn");
-  if (terminal !== null) {
-    terminal.type = "button";
-    terminal.id = "database-edit-terminal";
-    terminal.setAttribute("aria-label", "ターミナル");
-    terminal.setAttribute("aria-pressed", String(isDatabaseTerminalOpen()));
-    terminal.innerHTML = TERMINAL_SVG;
-    terminal.onclick = toggleDatabaseTerminal;
-  }
+  const terminal = tag("button", "icon-btn");
+  terminal.type = "button";
+  terminal.id = "database-edit-terminal";
+  terminal.setAttribute("aria-label", "ターミナル");
+  terminal.setAttribute("aria-pressed", String(isDatabaseTerminalOpen()));
+  terminal.innerHTML = TERMINAL_SVG;
+  terminal.onclick = toggleDatabaseTerminal;
 
   const close = tag("button", "icon-btn database-edit-close");
   close.type = "button";
@@ -142,7 +139,7 @@ export function openDatabaseForm(
   close.onclick = closeDatabaseForm;
 
   const head = tag("header", "database-edit-head");
-  head.append(tag("h1", "", title), ...(terminal === null ? [] : [terminal]), close);
+  head.append(tag("h1", "", title), terminal, close);
   const actions = tag("div", "database-edit-actions");
   actions.append(cancel, submit);
   const foot = tag("div", "database-edit-foot");
