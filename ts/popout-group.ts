@@ -16,7 +16,7 @@ import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, type DiffCommit, diffsOf, openDiff, showDiffs } from "./orca-diff.js";
-import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, saveFile, showEditors } from "./orca-editor.js";
+import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, reloadPreview, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
@@ -800,6 +800,15 @@ export function groupFilesOptions(activeCtx: FilesContext | null, picked?: Map<s
 
 export function openGroupFile(path: string, relative: string, here?: FilesContext) {
   openGroupFileAt(path, relative, here ? { environment: here.target, project: here.project } : groupActivePlace());
+}
+
+export function openGroupPreview(environment: string | null, project: string, path: string, relative: string, replyTerminal: string | null) {
+  if (groupTab === null || !isMember(project, environment)) return;
+  const alreadyOpen = filesOf(environment, project).some((f) => !f.outside && f.path === path && f.relative === relative);
+  const id = openFile(environment, project, path, relative, null);
+  setPreviewReplyTarget(id, replyTerminal);
+  if (alreadyOpen) reloadPreview(id);
+  selectTab(id);
 }
 
 function openGroupFileAt(path: string, relative: string, place: { environment: string | null; project: string } | null): string | null {

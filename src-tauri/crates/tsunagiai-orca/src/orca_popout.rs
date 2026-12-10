@@ -312,6 +312,14 @@ pub enum PopoutPage {
         #[serde(rename = "replyTerminal")]
         reply_terminal: Option<String>,
     },
+    OpenPreview {
+        environment: Option<String>,
+        project: String,
+        path: String,
+        relative: String,
+        #[serde(rename = "replyTerminal")]
+        reply_terminal: Option<String>,
+    },
     TodoRead,
     Close,
 }
@@ -636,6 +644,24 @@ impl Table {
             .filter(|slot| reads_todo(&slot.tab))
             .filter_map(|slot| slot.page.clone())
             .collect()
+    }
+
+    fn group_preview_slot(
+        &self,
+        tab: &str,
+        environment: &Option<String>,
+        project: &str,
+    ) -> Option<&Slot> {
+        let label = self.label_of(tab)?;
+        let slot = self.slots.get(&label)?;
+        let PopoutContent::Group(group) = &slot.tab.content else {
+            return None;
+        };
+        group
+            .projects
+            .iter()
+            .any(|p| p.environment == *environment && p.project_key == project)
+            .then_some(slot)
     }
 
     fn tabs(&self) -> Vec<PopoutTab> {
@@ -1181,6 +1207,55 @@ pub fn orca_popout_reload_preview(
         let now = slot.tab.clone();
         drop(table);
         saved.apply(&app, |b| b.rename(&tab, now));
+    }
+    Ok(())
+}
+
+fn check_open_preview(
+    environment: &Option<String>,
+    project: &str,
+    path: &str,
+    relative: &str,
+    reply_terminal: &Option<String>,
+) -> Result<(), String> {
+    if let Some(env) = environment {
+        check_text("接続先", env)?;
+    }
+    check_text("プロジェクト", project)?;
+    check_text("パス", path)?;
+    check_text("ファイル", relative)?;
+    if let Some(terminal) = reply_terminal {
+        crate::orca_preview::check_terminal(terminal)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn orca_popout_open_preview(
+    webview: Webview,
+    state: State<'_, Popouts>,
+    tab: String,
+    environment: Option<String>,
+    project: String,
+    path: String,
+    relative: String,
+    reply_terminal: Option<String>,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    check_open_preview(&environment, &project, &path, &relative, &reply_terminal)?;
+    let page = state
+        .table()
+        .group_preview_slot(&tab, &environment, &project)
+        .and_then(|slot| slot.page.clone());
+    if let Some(page) = page {
+        let _ = page.send(PopoutPage::OpenPreview {
+            environment,
+            project,
+            path,
+            relative,
+            reply_terminal,
+        });
     }
     Ok(())
 }
@@ -2762,5 +2837,85 @@ mod tests {
         assert!(table
             .rail_set_of(&feat, vec!["files".into()], vec![])
             .is_err());
+    }
+
+    #[test]
+    fn open_preview_checks_inputs_and_matches_only_member_group_slots() {
+        assert!(check_open_preview(
+            &None,
+            "proj_example-app",
+            "/work/example-app",
+            "tmp/page.html",
+            &Some("term_abc".into()),
+        )
+        .is_ok());
+        assert!(check_open_preview(
+            &Some("Studio".into()),
+            "proj_example-app",
+            "/work/example-app",
+            "tmp/page.html",
+            &None,
+        )
+        .is_ok());
+        assert!(check_open_preview(
+            &Some("".into()),
+            "proj_example-app",
+            "/work/example-app",
+            "tmp/page.html",
+            &None,
+        )
+        .is_err());
+        assert!(
+            check_open_preview(&None, "", "/work/example-app", "tmp/page.html", &None,).is_err()
+        );
+        assert!(check_open_preview(
+            &None,
+            "proj_example-app",
+            "/work/example-app",
+            "tmp/page.html",
+            &Some("bad".into()),
+        )
+        .is_err());
+
+        let mut table = Table::default();
+        let group = group_tab(
+            "group:feature-dev",
+            Some("feature-dev"),
+            vec![
+                OrcaProjectRef {
+                    environment: None,
+                    project_key: "proj_example-app".into(),
+                    worktree: None,
+                },
+                OrcaProjectRef {
+                    environment: Some("Studio".into()),
+                    project_key: "proj_api".into(),
+                    worktree: None,
+                },
+            ],
+        );
+        table.open(group).unwrap();
+        table.open(tab("orca:t1", "p")).unwrap();
+
+        assert!(table
+            .group_preview_slot("group:feature-dev", &None, "proj_example-app")
+            .is_some());
+        assert!(table
+            .group_preview_slot("group:feature-dev", &Some("Studio".into()), "proj_api")
+            .is_some());
+        assert!(table
+            .group_preview_slot(
+                "group:feature-dev",
+                &Some("Studio".into()),
+                "proj_example-app"
+            )
+            .is_none());
+        assert!(table
+            .group_preview_slot("group:feature-dev", &None, "proj_other")
+            .is_none());
+        assert!(table.group_preview_slot("orca:t1", &None, "p").is_none());
+        assert!(table
+            .group_preview_slot("group:missing", &None, "proj_example-app")
+            .is_none());
     }
 }

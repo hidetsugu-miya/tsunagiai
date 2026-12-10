@@ -1873,14 +1873,28 @@ async function openCheckedPreview(path: string, relative: string, environment: s
   }
   if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
   const { projectKey: key } = worktree;
-  const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
-  const id = openEditorFile(environment, key, path, relative);
-  if (isAway(id)) {
+  const awayId = awayFile(environment, key, path, relative, false);
+  if (awayId !== undefined) {
     // A way of opening that names no terminal (a link or a path in a terminal) leaves the reply terminal of the window as it is, and only brings the window to the front.
-    if (terminal !== undefined) reloadPopoutPreview(id, terminal);
-    else focusPopout(id);
+    if (terminal !== undefined) reloadPopoutPreview(awayId, terminal);
+    else focusPopout(awayId);
     return;
   }
+  const groupId = !popout ? awayGroupId(environment, key, path) : null;
+  if (groupId !== null) {
+    await invoke("orca_popout_open_preview", {
+      tab: groupId,
+      environment,
+      project: key,
+      path,
+      relative,
+      replyTerminal: terminal ?? null,
+    });
+    focusPopout(groupId);
+    return;
+  }
+  const alreadyOpen = filesOf(environment, key).some((f) => !f.outside && f.path === path && f.relative === relative);
+  const id = openEditorFile(environment, key, path, relative);
   if (terminal !== undefined) setPreviewReplyTarget(id, terminal);
   if (alreadyOpen && !popout) reloadPreview(id);
   const tab = popout ? tabsOf(key, environment).find((t) => t.id === id) : undefined;
@@ -3363,14 +3377,17 @@ async function launchPicked(picked: PickedProject[], anchor: Element) {
 }
 
 // A worktree that is in a tab of its own is that tab's, so the window that holds the project's main worktree is not its window.
-function focusAwayGroup(key: string, worktree: string | null = null): boolean {
-  const place = projectPlace(key);
+function awayGroupId(place: string | null, key: string, worktree: string | null = null): string | null {
   const scoped = scopeWorktree(place, key, worktree);
   const grp = groupOfProject(place, key, scoped);
   const id = groupTabIdOf(grp?.name ?? null, place, key);
-  if (focusPopout(id)) return true;
-  const byProj = scoped === null ? awayGroupForProject(place, key) : null;
-  return byProj !== null && focusPopout(byProj);
+  if (isGroupAway(id)) return id;
+  return scoped === null ? awayGroupForProject(place, key) : null;
+}
+
+function focusAwayGroup(key: string, worktree: string | null = null): boolean {
+  const id = awayGroupId(projectPlace(key), key, worktree);
+  return id !== null && focusPopout(id);
 }
 
 function guardDbForProject(key: string, run: () => void, worktree: string | null = null): boolean {
