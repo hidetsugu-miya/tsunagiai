@@ -435,7 +435,7 @@ export interface Commands {
   orca_worktree_create: { args: { project: string; branch: string; base: string | null; environment: string | null }; result: string };
   // A-63: the Claude accounts of the Orca of `environment` (null: this Mac). `reachable` is false when the PC could not be reached. `activeAccountId` null is the system's default.
   orca_account_list: { args: { environment: string | null }; result: OrcaAccounts };
-  // A-63: chooses the account (an `id` of a list just read, or `system`) and answers the list read again. Never run twice.
+  // A-63: chooses the account (an `id` of a list just read, or `system`) and answers the list read again. A PC that cannot be reached is an error with the message. Never run twice.
   orca_account_select: { args: { environment: string | null; account: string }; result: OrcaAccounts };
   // A-64: the Orca bots of this Mac that the app made or gave an image to, with their images when Orca answers them. Only reads.
   orca_bots_list: { args: undefined; result: OrcaBot[] };

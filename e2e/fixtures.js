@@ -182,6 +182,8 @@ const answers = {
     fetchIntervalSecs: 180,
   },
   ai_usage_launchd_list: [{ environment: null, name: "my-mac", enabled: false, error: null }],
+  orca_account_list: { reachable: true, accounts: [], activeAccountId: null },
+  orca_account_select: { reachable: true, accounts: [], activeAccountId: null },
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
   orca_pairing_revoke: { paired: false },
