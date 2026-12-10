@@ -728,22 +728,25 @@ describe("orca: split panes (A-17)", () => {
     const panes = await mock("orca_panes", saved());
     await drag(bash, "p2", [0.5, 0.95], true);
     await expect($(".orca-drop")).toBeDisplayed();
-    const fire = (type: "pointermove" | "pointerup" | "click") =>
+    // A release is one input: its click follows the pointerup with no task between them, so `pointerup` and `click` go in one execute (a timer of the drop cannot run in between).
+    const fire = (...types: ("pointermove" | "pointerup" | "click")[]) =>
       browser.execute(
-        (kind, once, tab) => {
+        (kinds, once, tab) => {
           if (!window.__e2e_once__(once)) return;
           const target = document.querySelector('.orca-pane[data-pane="p2"]')!;
           const box = target.getBoundingClientRect();
           const bodyTop = (target.querySelector(".orca-pane-tools") ?? target.querySelector(".orca-tabbar"))!.getBoundingClientRect().bottom;
-          if (kind === "click") {
-            document.querySelector(`[data-tab="${tab}"] .orca-tab-btn`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-            return;
+          for (const kind of kinds) {
+            if (kind === "click") {
+              document.querySelector(`[data-tab="${tab}"] .orca-tab-btn`)!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+              continue;
+            }
+            document.dispatchEvent(
+              new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: box.left + box.width * 0.5, clientY: bodyTop + (box.bottom - bodyTop) * 0.95, button: 0, buttons: 0, pointerId: 3, isPrimary: true }),
+            );
           }
-          document.dispatchEvent(
-            new PointerEvent(kind, { bubbles: true, cancelable: true, clientX: box.left + box.width * 0.5, clientY: bodyTop + (box.bottom - bodyTop) * 0.95, button: 0, buttons: 0, pointerId: 3, isPrimary: true }),
-          );
         },
-        type,
+        types,
         onceId(),
         bash,
       );
@@ -752,8 +755,7 @@ describe("orca: split panes (A-17)", () => {
     await waitForCount(".orca-drop", 0);
     // A task of its own between the two events, as a real release has: a timer of the drop would run here.
     await browser.pause(300);
-    await fire("pointerup");
-    await fire("click");
+    await fire("pointerup", "click");
     await browser.pause(300);
     expect(await selects()).toEqual([]);
     await fire("click");
