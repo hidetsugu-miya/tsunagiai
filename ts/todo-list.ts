@@ -78,8 +78,8 @@ async function showCreated(id: string) {
     if (projectOf(id)) openView(id);
   };
   // setScreen does not switch while the question of D-10 is shown, so the reload waits for its onDone.
-  if (currentScreen() !== "todo") setScreen("todo", undefined, () => void reload());
-  else await reload();
+  if (!document.getElementById("nav-todo") || currentScreen() === "todo") await reload();
+  else setScreen("todo", undefined, () => void reload());
 }
 
 async function makeProject(d: ProjectDraft) {

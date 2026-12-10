@@ -7,7 +7,6 @@ import { $, tag } from "./dom.js";
 import { pad2 } from "./format.js";
 import { POPOUT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import type { MenuItem } from "./menu.js";
 import { whileOn } from "./menu-state.js";
 import { currentScreen } from "./nav.js";
 import { focusPopout, hasTodoPopouts, initTodoPopout, noticeTodoPopouts, popOut, syncTodoPopouts } from "./orca-popout.js";
@@ -207,10 +206,6 @@ export function renderTodoModal() {
   const idx = ids.indexOf(id);
   const prevId = idx > 0 ? ids[idx - 1] : null;
   const nextId = idx >= 0 && idx < ids.length - 1 ? ids[idx + 1] : null;
-  const inPopout = document.body.id === "popout";
-  const more: MenuItem[] | undefined = inPopout
-    ? undefined
-    : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }];
   openDetailModal({
     body: detail,
     context: ctx,
@@ -220,7 +215,7 @@ export function renderTodoModal() {
       prev: prevId ? () => openTodoTab(prevId) : null,
       next: nextId ? () => openTodoTab(nextId) : null,
     },
-    more,
+    more: [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutTask(id) }],
     resetScroll: switched,
     onClose: () => {
       closeTab(id);

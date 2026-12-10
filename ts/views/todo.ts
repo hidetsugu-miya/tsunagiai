@@ -1,6 +1,6 @@
 import { CLOSE_SVG, SEARCH_SVG } from "../icons.js";
 
-export const todoHtml = `    <section id="todo" class="split-main" hidden>
+const todoSection = (hidden: boolean) => `    <section id="todo" class="split-main"${hidden ? " hidden" : ""}>
       <aside id="todo-nav" aria-label="プロジェクト">
         <div id="todo-nav-head" data-tauri-drag-region="deep">
           <div id="todo-search" role="search" hidden>
@@ -39,3 +39,6 @@ export const todoHtml = `    <section id="todo" class="split-main" hidden>
         <section id="todo-detail" hidden></section>
       </div>
     </section>`;
+
+export const todoHtml = todoSection(true);
+export const todoWindowHtml = todoSection(false);
