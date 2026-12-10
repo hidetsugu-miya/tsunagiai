@@ -342,7 +342,8 @@ export function initTodoAdd() {
     // Until Claude's state and the workspaces are known, a Slack link would go to Quick Add as plain text: wait for the next Enter.
     if (slackMessageHost(text) !== null && (getClaude() === null || getSlackWorkspaces() === null)) return;
     if (addMode().summarize) return addFromSlack(text);
-    const projectId = addProject;
+    // The chip's inbox is sent as its id, so a #project in the text does not move the task out of the inbox.
+    const projectId = addProject ?? inboxOf()?.id ?? null;
     const due = CARD_DUE.test(addDue) ? addDue : null;
     adding = true;
     updateAddMode();

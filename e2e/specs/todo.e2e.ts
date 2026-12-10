@@ -141,7 +141,7 @@ describe("todo", () => {
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: "2031-05-06 09:30" });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p0", due: "2031-05-06 09:30" });
   });
 
   it("keeps the form open with the field emptied after an add", async () => {
@@ -161,7 +161,7 @@ describe("todo", () => {
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: today });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p0", due: today });
   });
 
   async function openSummaryCard() {
