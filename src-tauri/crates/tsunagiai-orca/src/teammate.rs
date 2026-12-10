@@ -34,6 +34,8 @@ pub const BRANCH_FIELD: &str = "branch";
 pub const LEADER_FIELD: &str = "leader";
 pub const PUSH_METHOD: &str = "teammate.start";
 pub const STARTED_EVENT: &str = "teammate-started";
+pub const GROUP_FIELD: &str = "group";
+const GROUP_SOURCE: &str = "teammate:group";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -343,6 +345,9 @@ pub struct Teammate {
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leader: Option<String>,
+    /// The group the project is in after this start (A-59, #2441): the one asked for, or the leader's; none when no group was involved or the join failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl Teammate {
@@ -367,6 +372,7 @@ impl Teammate {
             (PATH_FIELD, &self.path),
             (BRANCH_FIELD, &self.branch),
             (LEADER_FIELD, &self.leader),
+            (GROUP_FIELD, &self.group),
         ] {
             if let Some(value) = value {
                 fields.insert(field.to_owned(), value.clone());
@@ -391,6 +397,7 @@ impl Teammate {
             path: fields.get(PATH_FIELD).cloned(),
             branch: fields.get(BRANCH_FIELD).cloned(),
             leader: fields.get(LEADER_FIELD).cloned(),
+            group: fields.get(GROUP_FIELD).cloned(),
         })
     }
 
@@ -422,6 +429,9 @@ pub struct StartPush {
     pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_dirs: Vec<String>,
+    /// The group to put the project in (A-59, #2441); left out: the group of the caller's project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl StartPush {
@@ -652,6 +662,7 @@ fn started_teammate(
         path: Some(checked.project.clone()),
         branch: None,
         leader: leader.map(|l| l.handle.to_owned()),
+        group: None,
         agent,
         name: checked.name.clone(),
         project: checked.project.clone(),
@@ -1087,6 +1098,47 @@ fn emit_started(app: &tauri::AppHandle, teammate: &Teammate, caller_terminal: Op
     }
 }
 
+/// Puts the project of a started teammate in a group, and tells the screens when a group changed (A-59, #2441): with `group` in it, else in the group of the leader's project. The teammate runs whatever happens here, so a failure is only written to the app's log. Call it in a thread of `orca::blocking`.
+fn join_group(
+    app: &tauri::AppHandle,
+    dir: &Path,
+    caller: Caller,
+    leader: Option<Leader>,
+    target_environment: Option<&str>,
+    project: &str,
+    group: Option<&str>,
+) -> Option<String> {
+    let joined = (|| {
+        let target = orca::read_located(target_environment, project)?
+            .ok_or_else(|| "Orca の一覧にプロジェクトがありません".to_owned())?;
+        let leader = match (group, leader) {
+            (None, Some(l)) if crate::orca_preview::check_terminal(l.handle).is_ok() => {
+                orca::read_located_terminal(l.environment, l.handle)?
+            }
+            _ => None,
+        };
+        project_groups::join(dir, caller, leader.as_ref(), &target, group)
+    })();
+    match joined {
+        Ok((name, changed)) => {
+            if changed {
+                crate::screen_bridge::notify_changed(app, project_groups::CHANGED);
+            }
+            name
+        }
+        Err(e) => {
+            let _ = crate::app_log::write(
+                dir,
+                crate::app_log::LogLevel::Warn,
+                GROUP_SOURCE,
+                &format!("チームメイトのプロジェクトをグループに入れられませんでした: {e}"),
+            );
+            None
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn start_here(
     app: &tauri::AppHandle,
     project: &str,
@@ -1095,22 +1147,30 @@ pub async fn start_here(
     environment: Option<&str>,
     extras: &Extras,
     caller_terminal: Option<&str>,
+    group: Option<&str>,
 ) -> Result<Teammate, String> {
     let checked = check(project, prompt, name)?;
     let (agent, options) = check_extras(extras, environment)?;
+    let group = group.map(project_groups::clean_name).transpose()?;
     let environment = environment.map(str::to_owned);
     let leader = caller_terminal.map(str::to_owned);
+    let app_handle = app.clone();
     let teammate = orca::blocking(move || {
         let dir = crate::identity::config_dir()?;
         let options =
             with_recorded_folder(&dir, &checked.project, environment.as_deref(), options)?;
-        start_agent(
-            &checked,
-            agent,
+        let leader = leader.as_deref().map(|handle| Leader::new(handle, None));
+        let mut teammate = start_agent(&checked, agent, environment.as_deref(), leader, &options)?;
+        teammate.group = join_group(
+            &app_handle,
+            &dir,
+            Caller::This { environment: None },
+            leader,
             environment.as_deref(),
-            leader.as_deref().map(|handle| Leader::new(handle, None)),
-            &options,
-        )
+            &checked.project,
+            group.as_deref(),
+        );
+        Ok::<_, String>(teammate)
     })
     .await??;
     emit_started(app, &teammate, caller_terminal);
@@ -1141,18 +1201,35 @@ pub async fn answer_push(
     let app = app.clone();
     orca::blocking(move || {
         let leader = push.caller_terminal.clone();
+        let dir = crate::identity::config_dir()?;
+        let group = push
+            .group
+            .as_deref()
+            .map(|group| project_groups::usable_name(&dir, Caller::Pc(&environment), group))
+            .transpose()?;
         answer_with(
             &environment,
             &push,
             |checked, environment, options| {
-                let dir = crate::identity::config_dir()?;
                 let options =
                     with_recorded_folder(&dir, &checked.project, environment, options.clone())?;
                 let leader = leader
                     .as_deref()
                     .map(|handle| Leader::new(handle, environment));
                 let agent = Agent::of_id(push.agent.as_deref())?;
-                start_agent(checked, agent, environment, leader, &options)
+                let mut teammate = start_agent(checked, agent, environment, leader, &options)?;
+                if let Some(pc) = environment {
+                    teammate.group = join_group(
+                        &app,
+                        &dir,
+                        Caller::Pc(pc),
+                        leader,
+                        environment,
+                        &checked.project,
+                        group.as_deref(),
+                    );
+                }
+                Ok(teammate)
             },
             |payload| {
                 let _ = tauri::Emitter::emit(&app, STARTED_EVENT, payload);
@@ -2620,6 +2697,25 @@ mod tests {
     }
 
     #[test]
+    fn a_push_carries_its_group_only_when_it_has_one() {
+        let with_group = StartPush {
+            group: Some("dev".into()),
+            ..push("/w/a", "p", None)
+        };
+        let carried = with_group.to_push();
+        assert_eq!(
+            carried.params,
+            json!({"project": "/w/a", "prompt": "p", "group": "dev"})
+        );
+        assert_eq!(StartPush::of_push(&carried), Some(Ok(with_group)));
+        assert!(push("/w/a", "p", None)
+            .to_push()
+            .params
+            .get("group")
+            .is_none());
+    }
+
+    #[test]
     fn another_push_is_not_taken_and_a_malformed_one_is_refused_without_quoting_it() {
         let other = PushRequest {
             method: "project_groups.apply".to_owned(),
@@ -2664,6 +2760,7 @@ mod tests {
                         path: None,
                         branch: None,
                         leader: None,
+                        group: None,
                     })
                 },
                 |payload| emitted.borrow_mut().push(payload),
@@ -2738,6 +2835,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         assert_eq!(
             started_event(&teammate, Some("term_abc-1")),
@@ -2763,6 +2861,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         let fields = here.to_fields();
         assert_eq!(fields.len(), 3);
@@ -2777,12 +2876,22 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         let fields = there.to_fields();
         assert_eq!(fields[ENVIRONMENT_FIELD], "pc-a");
         assert_eq!(fields[TERMINAL_FIELD], "term_abc");
         assert_eq!(fields.len(), 5);
         assert_eq!(Teammate::of_fields(&fields), Ok(there.clone()));
+        let grouped = Teammate {
+            group: Some("dev".into()),
+            ..there.clone()
+        };
+        let fields = grouped.to_fields();
+        assert_eq!(fields[GROUP_FIELD], "dev");
+        assert_eq!(Teammate::of_fields(&fields), Ok(grouped.clone()));
+        assert_eq!(json!(grouped)["group"], "dev");
+        assert!(json!(there.clone()).get("group").is_none());
         // The row of a start has the terminal; an answer with none (an older app) still reads.
         assert_eq!(json!(there.clone())["terminal"], "term_abc");
         assert!(json!(Teammate {
@@ -2955,6 +3064,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         };
         assert!(json!(claude).get("agent").is_none());
         assert_eq!(
@@ -3055,6 +3165,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 })
             },
         );
@@ -3085,6 +3196,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 },
                 Teammate {
                     agent: Agent::Claude,
@@ -3095,6 +3207,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 }
             ]
         );
@@ -3149,6 +3262,7 @@ mod tests {
                     path: None,
                     branch: None,
                     leader: None,
+                    group: None,
                 })
             },
         );
@@ -3276,6 +3390,7 @@ mod tests {
                 path: None,
                 branch: None,
                 leader: None,
+                group: None,
             }],
             running: vec![at(Some("pc"), "/srv/a")],
             failed: vec![Failed {
@@ -5523,6 +5638,7 @@ mod tests {
                     path: Some("/srv/a-feat".into()),
                     branch: Some("feat/a".into()),
                     leader: None,
+                    group: None,
                 })
             },
             |_| {},

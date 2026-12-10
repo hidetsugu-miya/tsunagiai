@@ -20,6 +20,7 @@ use ts_rs::TS;
 use crate::{
     auth::config_dir,
     orca_stream::{clamp_viewport, OrcaViewport},
+    project_groups::Located,
 };
 
 /// Reading the agents is a few local calls (or one to a paired server).
@@ -798,6 +799,76 @@ pub fn worktrees_of(ps: &Value) -> Vec<OrcaWorktree> {
             })
         })
         .collect()
+}
+
+fn trimmed(path: &str) -> &str {
+    let cut = path.trim_end_matches('/');
+    if cut.is_empty() {
+        "/"
+    } else {
+        cut
+    }
+}
+
+/// The project that has the worktree at `path`, as the project groups name it (A-59, #2441): the paths of its live worktrees with the main one first, and its name. The worktrees of an SSH host and the archived ones make no project (`live_worktrees`).
+pub fn located_at(ps: &Value, path: &str) -> Option<Located> {
+    let worktrees: Vec<(&Value, String)> = live_worktrees(ps).collect();
+    let (_, key) = worktrees
+        .iter()
+        .find(|(w, _)| text_of(w, "path").is_some_and(|p| trimmed(p) == trimmed(path)))?;
+    let mut members: Vec<&Value> = worktrees
+        .iter()
+        .filter(|(_, k)| k == key)
+        .map(|(w, _)| *w)
+        .collect();
+    // A stable sort: the main worktree first, the others in Orca's order.
+    members.sort_by_key(|w| w["isMainWorktree"] != true);
+    Some(Located {
+        environment: None,
+        name: text_of(members[0], "repo").unwrap_or_default().to_owned(),
+        paths: members
+            .iter()
+            .filter_map(|w| text_of(w, "path").map(|p| trimmed(p).to_owned()))
+            .collect(),
+    })
+}
+
+/// The project of the terminal `handle`, from the worktree Orca says it runs in.
+pub fn located_of_terminal(ps: &Value, terminals: &Value, handle: &str) -> Option<Located> {
+    let terminal = terminals["terminals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["orphaned"] != true && text_of(t, "handle") == Some(handle))?;
+    located_at(ps, text_of(terminal, "worktreePath")?)
+}
+
+/// A list that cannot be read is the error; a project that Orca does not list is `None`. Call it in a thread of `blocking`.
+pub fn read_located(environment: Option<&str>, path: &str) -> Result<Option<Located>, String> {
+    check_listed(environment)?;
+    let (ps, _) = read_lists(environment, false);
+    let ps = ps.map_err(message_of)?;
+    Ok(located_at(&ps, path).map(|l| Located {
+        environment: environment.map(str::to_owned),
+        ..l
+    }))
+}
+
+/// The project of the terminal `handle` of a place, as `read_located` gives it.
+pub fn read_located_terminal(
+    environment: Option<&str>,
+    handle: &str,
+) -> Result<Option<Located>, String> {
+    check_handle(handle)?;
+    check_listed(environment)?;
+    let (ps, terminals) = read_lists(environment, true);
+    let (ps, terminals) = (ps.map_err(message_of)?, terminals.map_err(message_of)?);
+    Ok(
+        located_of_terminal(&ps, &terminals, handle).map(|l| Located {
+            environment: environment.map(str::to_owned),
+            ..l
+        }),
+    )
 }
 
 /// Orca wants the `hostId` with a file sent to the worktree (A-10); `None` when the worktree or its `hostId` is absent.
@@ -8840,5 +8911,60 @@ mod tests {
         let nowhere = root.join("none").to_string_lossy().into_owned();
         assert!(branch_exists_of(code(&nowhere, "feat/a")).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn located_doc() -> Value {
+        json!({"worktrees": [
+            {"path": "/work/app-feat", "repo": "app", "repoId": "repo-app", "displayName": "feat"},
+            {"path": "/work/app/", "repo": "app", "repoId": "repo-app", "displayName": "main", "isMainWorktree": true},
+            {"path": "/work/lib", "repo": "lib", "repoId": "repo-lib", "isMainWorktree": true},
+            {"path": "/work/old", "repo": "old", "repoId": "repo-old", "isArchived": true},
+            {"path": "/ssh/c", "repo": "c", "repoId": "repo-c", "hostId": "box"},
+        ]})
+    }
+
+    #[test]
+    fn a_project_is_found_by_any_of_its_worktrees_with_the_main_one_first() {
+        let doc = located_doc();
+        let expected = Located {
+            environment: None,
+            name: "app".into(),
+            paths: vec!["/work/app".into(), "/work/app-feat".into()],
+        };
+        assert_eq!(located_at(&doc, "/work/app-feat"), Some(expected.clone()));
+        assert_eq!(located_at(&doc, "/work/app"), Some(expected));
+        assert_eq!(
+            located_at(&doc, "/work/lib").map(|l| l.paths),
+            Some(vec!["/work/lib".to_owned()])
+        );
+    }
+
+    #[test]
+    fn archived_ssh_and_unlisted_worktrees_make_no_project_for_the_groups() {
+        let doc = located_doc();
+        for path in ["/work/old", "/ssh/c", "/work/none"] {
+            assert_eq!(located_at(&doc, path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_project_of_a_terminal_is_the_one_of_its_worktree_and_an_orphan_has_none() {
+        let doc = located_doc();
+        let terminals = json!({"terminals": [
+            {"handle": "term_a", "worktreePath": "/work/app-feat"},
+            {"handle": "term_o", "worktreePath": "/work/lib", "orphaned": true},
+            {"handle": "term_n"},
+        ]});
+        assert_eq!(
+            located_of_terminal(&doc, &terminals, "term_a").map(|l| l.name),
+            Some("app".to_owned())
+        );
+        for handle in ["term_o", "term_n", "term_x"] {
+            assert_eq!(
+                located_of_terminal(&doc, &terminals, handle),
+                None,
+                "{handle}"
+            );
+        }
     }
 }

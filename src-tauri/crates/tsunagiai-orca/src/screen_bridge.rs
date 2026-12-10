@@ -108,6 +108,9 @@ pub enum Request {
         /// Claude only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         add_dirs: Option<Vec<String>>,
+        /// The group to put the project in (A-59, #2441); left out: the group of the caller's project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
     },
     ProjectGroupStart {
         group: String,
@@ -254,9 +257,13 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             model,
             effort,
             add_dirs,
+            group,
             ..
         } => {
             crate::teammate::check(project, prompt, name.as_deref())?;
+            if let Some(group) = group {
+                crate::project_groups::clean_name(group)?;
+            }
             let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
             crate::teammate::check_extras(&extras, environment.as_deref()).map(|_| ())
         }
@@ -821,6 +828,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     model,
                     effort,
                     add_dirs,
+                    group,
                 } = &request
                 {
                     let extras = teammate_extras(agent, branch, base, model, effort, add_dirs);
@@ -833,6 +841,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             environment.as_deref(),
                             &extras,
                             caller_terminal.as_deref(),
+                            group.as_deref(),
                         )
                         .await,
                     );
@@ -1401,6 +1410,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         }
     }
 
@@ -1417,7 +1427,27 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         }
+    }
+
+    #[test]
+    fn a_teammate_start_carries_a_group_that_must_be_a_group_name_and_leaves_it_out_when_none() {
+        let with_group = |group: &str| {
+            serde_json::from_str::<Request>(&format!(
+                r#"{{"op":"teammate_start","project":"/w/a","prompt":"p","group":{}}}"#,
+                serde_json::to_string(group).unwrap()
+            ))
+            .unwrap()
+        };
+        assert!(check(&with_group("dev"), &LISTED).is_ok());
+        assert!(check(&with_group(" dev "), &LISTED).is_ok());
+        for bad in ["", "  ", "a\nb"] {
+            assert!(check(&with_group(bad), &LISTED).is_err(), "{bad:?}");
+        }
+        assert!(!serde_json::to_string(&teammate("/w/a", "p", None))
+            .unwrap()
+            .contains("group"));
     }
 
     #[test]
@@ -1458,6 +1488,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         };
         let with_caller_json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":"n","caller_terminal":"term_abc"}"#;
         assert_eq!(parse(with_caller_json).unwrap(), with_caller);
@@ -1491,6 +1522,7 @@ mod tests {
             model: None,
             effort: None,
             add_dirs: None,
+            group: None,
         };
         let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"agent":"antigravity"}"#;
         assert_eq!(
@@ -1578,6 +1610,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         }));
         let fields = answer.into_result().unwrap();
         assert_eq!(fields["name"], "n");
@@ -1594,6 +1627,7 @@ mod tests {
             path: None,
             branch: None,
             leader: None,
+            group: None,
         }));
         assert_eq!(there.into_result().unwrap()["environment"], "pc");
         let failed = teammate_answer(Err("起動先の worktree が見つかりません".to_owned()));
@@ -2266,6 +2300,7 @@ mod tests {
             model: Some("claude-opus-4-6".into()),
             effort: Some("high".into()),
             add_dirs: Some(vec!["/d/one".into(), "/d/two".into()]),
+            group: None,
         };
         let json = r#"{"op":"teammate_start","project":"/w/a","prompt":"p","name":null,"branch":"feat/a","base":"origin/main","model":"claude-opus-4-6","effort":"high","add_dirs":["/d/one","/d/two"]}"#;
         assert_eq!(
@@ -2291,6 +2326,7 @@ mod tests {
                 model: Some("gemini-3.1-pro".into()),
                 effort: Some("high".into()),
                 add_dirs: None,
+                group: None,
             };
             assert_eq!(check(&other_model_effort, &RULES), Ok(()), "{agent}");
             let mut other_effort_only = other_model_effort;

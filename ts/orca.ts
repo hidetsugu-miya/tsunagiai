@@ -3798,19 +3798,17 @@ async function closeWindowTab(project: string, id: string) {
   return tab === undefined || closeTab(tab);
 }
 
-// With `keepOtherGroup`, a target that is already in another group stays there (A-59: the AI's start never regroups the owner's projects).
-async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string, fallbackFromPath?: string, keepOtherGroup = false) {
+async function ensureInGroup(fromKey: string, fromEnv: string | null, targetKey: string | null, targetEnv: string | null, fallbackPath: string) {
   if (targetKey !== null && fromKey === targetKey && fromEnv === targetEnv) return;
   const fromGroup = groupOfProject(fromEnv, fromKey);
   const targetGroup = targetKey !== null ? groupOfProject(targetEnv, targetKey) : null;
-  if (keepOtherGroup && targetGroup !== null && targetGroup.name !== fromGroup?.name) return;
   const targetPath = targetGroup?.path ?? (targetKey !== null ? projectPathOf(targetEnv, targetKey) : null) ?? fallbackPath;
   if (fromGroup !== null) {
     if (targetGroup?.name === fromGroup.name) return;
     await addProjectToGroup(fromGroup.name, { environment: targetEnv, path: targetPath });
     return;
   }
-  const fromPath = projectPathOf(fromEnv, fromKey) ?? fallbackFromPath ?? null;
+  const fromPath = projectPathOf(fromEnv, fromKey);
   if (fromPath === null) return;
   const fromName = mix.projects.find((p) => p.key === fromKey && placeOf(p) === fromEnv)?.name ?? fromKey;
   await createProjectGroup(fromName, null, [
@@ -3824,31 +3822,17 @@ async function ensureInCurrentGroup(targetKey: string, targetEnv: string | null,
   await ensureInGroup(projectKey, projectPlace(projectKey), targetKey, targetEnv, fallbackPath);
 }
 
-async function handleTeammateStarted(payload: TeammateStarted) {
+// The group of the project is changed by Rust before this event (A-59, #2441): the tab opens, and the selection stays.
+function handleTeammateStarted(payload: TeammateStarted) {
   if (!payload.callerTerminal) return;
-  const caller =
-    mix.rows.find((r) => r.handle === payload.callerTerminal && r.projectKey !== "") ??
-    mix.terminals.find((t) => t.handle === payload.callerTerminal && t.projectKey !== "");
-  if (caller === undefined) return;
-  const fromKey = caller.projectKey;
-  const fromEnv = placeOf(caller);
   const targetEnv = payload.environment ?? null;
   const cleanPath = payload.project.replace(/\/+$/, "") || "/";
   const targetWorktree = mix.worktrees.find((w) => placeOf(w) === targetEnv && (w.path.replace(/\/+$/, "") || "/") === cleanPath && w.projectKey !== "");
   const targetKey = targetWorktree?.projectKey ?? null;
-  if (targetKey === fromKey && targetEnv === fromEnv) return;
-  if (targetKey === null && fromEnv === targetEnv && (caller.path.replace(/\/+$/, "") || "/") === cleanPath) return;
-  try {
-    await ensureInGroup(fromKey, fromEnv, targetKey, targetEnv, cleanPath, caller.path, true);
-  } catch (e) {
-    showFailure("orca", e);
-    return;
-  }
-  if (targetKey !== null && !openProjects.some((p) => sameProject(p, targetKey, targetEnv))) {
-    openProjects = [...openProjects, { environment: targetEnv, projectKey: targetKey }];
-    persistSelection();
-    draw();
-  }
+  if (targetKey === null || openProjects.some((p) => sameProject(p, targetKey, targetEnv))) return;
+  openProjects = [...openProjects, { environment: targetEnv, projectKey: targetKey }];
+  persistSelection();
+  draw();
 }
 
 // A selection made meanwhile leaves the file made and not opened. It answers when the popover is gone: true when the file was opened and selected, false when the popover was dismissed (a press elsewhere, Escape, 「やめる」) or the file was not opened.
@@ -4218,7 +4202,7 @@ export function initOrca() {
   initProjectGroups();
   window.__TAURI__.event
     .listen<TeammateStarted>("teammate-started", ({ payload }) => {
-      void handleTeammateStarted(payload);
+      handleTeammateStarted(payload);
     })
     .catch((e) => logError("orca", e));
   void loadProjectLabels();
