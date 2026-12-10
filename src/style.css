@@ -1948,6 +1948,8 @@ body#popout { flex-direction: column; overflow: hidden; }
 #popout-file { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 #popout-todo { flex: 1; min-height: 0; overflow-y: auto; padding: 0; background: var(--surface); container-type: inline-size; }
 #popout-todo ul { list-style: none; margin: 0; padding: 0; }
+#popout-calendar-event { --fs: var(--fs-calendar, 1); flex: 1; min-height: 0; overflow-y: auto; padding: 16px; background: var(--surface); font-family: var(--ff-calendar, var(--ff-base)); font-size: calc(14px * var(--fs)); }
+#popout-calendar-event > .cal-pop { display: flex; flex-direction: column; gap: 12px; }
 #popout-mail { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 0 24px 0 32px; container-type: size; background: var(--surface); }
 #popout-mail > #thread:not([hidden]) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #popout-group { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }

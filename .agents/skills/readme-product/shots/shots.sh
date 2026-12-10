@@ -7,7 +7,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 [ -f wdio.conf.ts ] && [ -d e2e/specs ] || { echo "run this from the root of a worktree" >&2; exit 2; }
 [ -d node_modules ] || { echo "node_modules is missing: run npm ci" >&2; exit 2; }
 spec=e2e/specs/readme-shots.e2e.ts
-# The version the footer shows in the photos: the latest release.
+# The version the footer shows in the photos: the latest release. The release workflow tags it on GitHub, and neither a checkout nor use-worktree.sh fetches tags, so the local tags can be old.
+git fetch -q --tags origin
 version="$(git tag --list 'v0.*' --sort=-v:refname | head -n 1 | sed 's/^v//')"
 [ -n "$version" ] || { echo "no tag v0.*: run git fetch --tags" >&2; exit 2; }
 raw="$(mktemp -d)"

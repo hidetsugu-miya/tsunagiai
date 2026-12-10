@@ -213,8 +213,19 @@ export function startTabDrag<T>(down: PointerEvent, wrap: HTMLElement, opts: Tab
     if (!dragging) return;
     // The click that follows the release would select the tab.
     const swallow = (c: Event) => c.stopPropagation();
+    const lift = () => {
+      window.removeEventListener("click", swallow, true);
+      document.removeEventListener("pointerup", liftAfterUp, true);
+      document.removeEventListener("pointerdown", lift, true);
+    };
+    const liftAfterUp = () => setTimeout(lift, 0);
     window.addEventListener("click", swallow, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    if (by === "up") setTimeout(lift, 0);
+    else {
+      // Not a timer from here: the real `pointerup` and its click come after this `pointermove`, in tasks of their own, so a timer can run first and the click would select the dragged tab. A new press means no click is coming.
+      document.addEventListener("pointerup", liftAfterUp, { capture: true, once: true });
+      document.addEventListener("pointerdown", lift, { capture: true, once: true });
+    }
     const snap = snapshot(e);
     if (outsideWindow(e)) {
       if (opts.allowPopout?.() === true) opts.onPopout?.({ x: e.screenX, y: e.screenY });

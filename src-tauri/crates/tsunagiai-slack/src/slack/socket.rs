@@ -681,6 +681,8 @@ async fn keep_connected(
                     state
                         .sockets
                         .set_state(app, team_id, generation, SocketState::Connected);
+                    // Before the resync is sent: the read it asks for must not be answered by the window of the last read or by a read that began before the hello.
+                    state.reads.invalidate();
                     if let Err(e) = app.emit(EVENT_RESYNC, ()) {
                         log_failure(COMMAND, team_id, e.to_string());
                     }

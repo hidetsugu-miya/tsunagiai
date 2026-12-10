@@ -1,5 +1,6 @@
 //! The OS keychain, in one place: every module reads, writes and deletes its secrets through here.
-//! The secrets are in one keychain item (service `jp.mysis.tsunagiai.secrets`, user `all`) as JSON, so the OS asks its permission once for each program, not once for each secret.
+//! On macOS the secrets are in one keychain item (service `jp.mysis.tsunagiai.secrets`, user `all`) as JSON, so the OS asks its permission once for each program, not once for each secret.
+//! On the other OSs each secret is its own item of its service and user: the Windows Credential Manager limits the size of one item (CRED_MAX_CREDENTIAL_BLOB_SIZE, 2560 bytes), which the JSON of all the secrets can pass.
 //! The read, the change and the write of that item are under one lock of this process and one `flock` on `keychain.lock` of the config folder, because the app and `tsunagiai-mcp` are two processes that write it.
 //! The JSON is read again at each call and never kept, so a value that the other process wrote is not missed.
 //! A secret that is not in the item is looked for once in the item it was kept in before (one item for each service and user) and in the same item of the old identifier (`jp.mysis.cookapps...`), and moved to the JSON; those items are kept, not deleted by a read.
@@ -8,19 +9,32 @@
 //! A secret is in no log, error text or `Debug` here: an error carries the keychain's own message only, and never the text of the JSON.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::OpenOptions,
-    path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    collections::BTreeSet,
+    sync::{Mutex, PoisonError},
 };
 
+#[cfg(any(target_os = "macos", test))]
+use std::{
+    collections::BTreeMap,
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+    sync::MutexGuard,
+};
+
+#[cfg(any(target_os = "macos", test))]
 use serde::{Deserialize, Serialize};
 
-use crate::identity::{config_dir, IDENTIFIER, OLD_IDENTIFIER};
+#[cfg(any(target_os = "macos", test))]
+use crate::identity::config_dir;
+use crate::identity::{IDENTIFIER, OLD_IDENTIFIER};
 
+#[cfg(any(target_os = "macos", test))]
 const SECRETS_SERVICE: &str = "jp.mysis.tsunagiai.secrets";
+#[cfg(any(target_os = "macos", test))]
 const SECRETS_USER: &str = "all";
+#[cfg(any(target_os = "macos", test))]
 const VERSION: u32 = 1;
+#[cfg(any(target_os = "macos", test))]
 const LOCK_FILE: &str = "keychain.lock";
 
 pub trait Store {
@@ -60,12 +74,14 @@ impl Store for Os {
 }
 
 /// The secrets of every service and user. No `Debug`, so a secret cannot reach a log through it.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Serialize, Deserialize)]
 struct Secrets {
     version: u32,
     items: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl Secrets {
     fn get(&self, service: &str, user: &str) -> Option<String> {
         self.items.get(service)?.get(user).cloned()
@@ -92,6 +108,7 @@ impl Secrets {
 
 /// An item that cannot be read as the JSON is an error and is never replaced, so a write does not wipe the other secrets.
 /// The message names no part of the text: a parse error of serde_json may quote a value.
+#[cfg(any(target_os = "macos", test))]
 fn load(store: &impl Store) -> Result<Secrets, String> {
     let Some(text) = store.get(SECRETS_SERVICE, SECRETS_USER)? else {
         return Ok(Secrets {
@@ -111,20 +128,24 @@ fn load(store: &impl Store) -> Result<Secrets, String> {
     Ok(secrets)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn save(store: &impl Store, secrets: &Secrets) -> Result<(), String> {
     let text = serde_json::to_string(secrets).map_err(|e| e.to_string())?;
     store.set(SECRETS_SERVICE, SECRETS_USER, &text)
 }
 
 /// The lock of this process. `flock` also holds threads apart (each `lock` opens the file again), but not on Windows, which this lock covers.
+#[cfg(any(target_os = "macos", test))]
 static LOCK: Mutex<()> = Mutex::new(());
 
 /// Closing the file frees the `flock`, so a process that dies frees it too.
+#[cfg(any(target_os = "macos", test))]
 struct Guard {
     _file: std::fs::File,
     _process: MutexGuard<'static, ()>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn lock(dir: &Path) -> Result<Guard, String> {
     let process = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::create_dir_all(dir).map_err(|e| format!("{} を作れません: {e}", dir.display()))?;
@@ -160,16 +181,34 @@ type Asked = Mutex<BTreeSet<(String, String)>>;
 
 static ASKED: Asked = Mutex::new(BTreeSet::new());
 
+#[cfg(target_os = "macos")]
 pub fn read(service: &str, user: &str) -> Result<Option<String>, String> {
     read_in(&Os, &config_dir, &ASKED, service, user)
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn read(service: &str, user: &str) -> Result<Option<String>, String> {
+    read_per_item(&Os, &ASKED, service, user)
+}
+
+#[cfg(target_os = "macos")]
 pub fn write(service: &str, user: &str, value: &str) -> Result<(), String> {
     write_in(&Os, &config_dir()?, service, user, value)
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn write(service: &str, user: &str, value: &str) -> Result<(), String> {
+    Os.set(service, user, value)
+}
+
+#[cfg(target_os = "macos")]
 pub fn delete(service: &str, user: &str) -> Result<(), String> {
     delete_in(&Os, &config_dir()?, service, user)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn delete(service: &str, user: &str) -> Result<(), String> {
+    delete_per_item(&Os, service, user)
 }
 
 pub fn old_service(service: &str) -> Option<String> {
@@ -179,6 +218,7 @@ pub fn old_service(service: &str) -> Option<String> {
 }
 
 /// `dir` is a function, so a read that finds its secret in the JSON asks for no folder and takes no lock.
+#[cfg(any(target_os = "macos", test))]
 fn read_in(
     store: &impl Store,
     dir: &dyn Fn() -> Result<PathBuf, String>,
@@ -222,6 +262,7 @@ fn read_in(
     Ok(Some(value))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn write_in(
     store: &impl Store,
     dir: &Path,
@@ -236,6 +277,7 @@ fn write_in(
 }
 
 /// The items of the services go first, so a failure in the middle leaves the secret in the JSON, where the delete is seen to have failed, and not an item that the next read would move back. Each step runs even when an earlier one failed.
+#[cfg(any(target_os = "macos", test))]
 fn delete_in(store: &impl Store, dir: &Path, service: &str, user: &str) -> Result<(), String> {
     let _guard = lock(dir)?;
     let old = old_service(service).map_or(Ok(()), |old| store.delete(&old, user));
@@ -248,6 +290,49 @@ fn delete_in(store: &impl Store, dir: &Path, service: &str, user: &str) -> Resul
         }
     });
     old.and(new).and(secrets)
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn read_per_item(
+    store: &impl Store,
+    asked: &Asked,
+    service: &str,
+    user: &str,
+) -> Result<Option<String>, String> {
+    if let Some(value) = store.get(service, user)? {
+        return Ok(Some(value));
+    }
+    let Some(old_service) = old_service(service) else {
+        return Ok(None);
+    };
+    // One read of the old service at a time: the reads that wait find the item copied, or the answer remembered.
+    let mut asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (service.to_owned(), user.to_owned());
+    if asked.contains(&key) {
+        return Ok(None);
+    }
+    if let Some(value) = store.get(service, user)? {
+        return Ok(Some(value));
+    }
+    let Some(value) = store.get(&old_service, user)? else {
+        asked.insert(key);
+        return Ok(None);
+    };
+    store.set(service, user, &value)?;
+    // A delete (the app and `tsunagiai-mcp` are two processes) takes the old item first and the new one after, so an old item that is gone now was deleted while this read copied it.
+    if store.get(&old_service, user)?.is_none() {
+        store.delete(service, user)?;
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+/// The old one goes first, so a read that copies the old item to the new service while a delete runs finds the old item gone when it looks again.
+#[cfg(any(not(target_os = "macos"), test))]
+fn delete_per_item(store: &impl Store, service: &str, user: &str) -> Result<(), String> {
+    let old = old_service(service).map_or(Ok(()), |old| store.delete(&old, user));
+    let new = store.delete(service, user);
+    old.and(new)
 }
 
 #[cfg(test)]
@@ -702,6 +787,121 @@ mod tests {
         });
         let secrets = load(&store).unwrap();
         assert_eq!(secrets.items[NEW].len(), 80);
+    }
+
+    fn read_per_item_fresh(
+        store: &impl Store,
+        service: &str,
+        user: &str,
+    ) -> Result<Option<String>, String> {
+        read_per_item(store, &Mutex::new(BTreeSet::new()), service, user)
+    }
+
+    #[test]
+    fn per_item_read_of_the_item_of_the_service_leaves_the_old_one() {
+        let store = Memory::with(&[(NEW, "u", "new"), (OLD, "u", "old")]);
+        assert_eq!(
+            read_per_item_fresh(&store, NEW, "u").unwrap().as_deref(),
+            Some("new")
+        );
+        assert_eq!(store.item(OLD, "u").as_deref(), Some("old"));
+        assert_eq!(store.item(SECRETS_SERVICE, SECRETS_USER), None);
+    }
+
+    #[test]
+    fn per_item_read_copies_the_old_item_to_the_service_and_keeps_the_old_one() {
+        let store = Memory::with(&[(OLD, "u", "old"), (OLD, "other", "x")]);
+        assert_eq!(
+            read_per_item_fresh(&store, NEW, "u").unwrap().as_deref(),
+            Some("old")
+        );
+        assert_eq!(store.item(NEW, "u").as_deref(), Some("old"));
+        assert_eq!(store.item(OLD, "u").as_deref(), Some("old"));
+        assert_eq!(store.item(NEW, "other"), None);
+        assert_eq!(store.item(SECRETS_SERVICE, SECRETS_USER), None);
+    }
+
+    #[test]
+    fn per_item_read_finding_nothing_writes_nothing() {
+        let store = Memory::default();
+        assert_eq!(read_per_item_fresh(&store, NEW, "u").unwrap(), None);
+        assert!(store.items.borrow().is_empty());
+    }
+
+    #[test]
+    fn per_item_delete_removes_both_so_the_old_item_is_not_copied_back() {
+        let store = Memory::with(&[(OLD, "u", "old"), (OLD, "keep", "k")]);
+        assert_eq!(
+            read_per_item_fresh(&store, NEW, "u").unwrap().as_deref(),
+            Some("old")
+        );
+        delete_per_item(&store, NEW, "u").unwrap();
+        assert_eq!(store.item(NEW, "u"), None);
+        assert_eq!(store.item(OLD, "u"), None);
+        assert_eq!(read_per_item_fresh(&store, NEW, "u").unwrap(), None);
+        assert_eq!(store.item(OLD, "keep").as_deref(), Some("k"));
+    }
+
+    #[test]
+    fn per_item_delete_of_nothing_succeeds() {
+        assert_eq!(delete_per_item(&Memory::default(), NEW, "u"), Ok(()));
+    }
+
+    #[test]
+    fn per_item_failed_delete_of_one_item_still_deletes_the_other() {
+        let mut store = Memory::with(&[(NEW, "u", "new"), (OLD, "u", "old")]);
+        store.failing_service = Some(NEW);
+        assert_eq!(delete_per_item(&store, NEW, "u"), Err("locked".to_owned()));
+        assert_eq!(store.item(OLD, "u"), None);
+        let mut store = Memory::with(&[(NEW, "u", "new"), (OLD, "u", "old")]);
+        store.failing_service = Some(OLD);
+        assert_eq!(delete_per_item(&store, NEW, "u"), Err("locked".to_owned()));
+        assert_eq!(store.item(NEW, "u"), None);
+    }
+
+    #[test]
+    fn per_item_read_asks_the_old_service_once_for_an_item_it_does_not_hold() {
+        struct Counting(Memory, RefCell<Vec<String>>);
+        impl Store for Counting {
+            fn get(&self, s: &str, u: &str) -> Result<Option<String>, String> {
+                self.1.borrow_mut().push(s.to_owned());
+                self.0.get(s, u)
+            }
+            fn set(&self, s: &str, u: &str, v: &str) -> Result<(), String> {
+                self.0.set(s, u, v)
+            }
+            fn delete(&self, s: &str, u: &str) -> Result<(), String> {
+                self.0.delete(s, u)
+            }
+        }
+        let store = Counting(Memory::default(), RefCell::default());
+        let asked = Mutex::new(BTreeSet::new());
+        for _ in 0..3 {
+            assert_eq!(read_per_item(&store, &asked, NEW, "u").unwrap(), None);
+        }
+        assert_eq!(store.1.borrow().iter().filter(|s| *s == OLD).count(), 1);
+    }
+
+    #[test]
+    fn per_item_delete_that_lands_between_the_read_and_the_copy_does_not_bring_the_item_back() {
+        // Another process deletes the item after this read found the old one and before it writes the new one.
+        struct DeleteBeforeSet(Memory);
+        impl Store for DeleteBeforeSet {
+            fn get(&self, s: &str, u: &str) -> Result<Option<String>, String> {
+                self.0.get(s, u)
+            }
+            fn set(&self, s: &str, u: &str, v: &str) -> Result<(), String> {
+                delete_per_item(&self.0, s, u)?;
+                self.0.set(s, u, v)
+            }
+            fn delete(&self, s: &str, u: &str) -> Result<(), String> {
+                self.0.delete(s, u)
+            }
+        }
+        let store = DeleteBeforeSet(Memory::with(&[(OLD, "u", "old")]));
+        assert_eq!(read_per_item_fresh(&store, NEW, "u").unwrap(), None);
+        assert_eq!(store.0.item(NEW, "u"), None);
+        assert_eq!(store.0.item(OLD, "u"), None);
     }
 
     /// Uses a service name only this test uses.

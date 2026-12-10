@@ -141,7 +141,7 @@ describe("todo", () => {
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: "2031-05-06 09:30" });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p0", due: "2031-05-06 09:30" });
   });
 
   it("keeps the form open with the field emptied after an add", async () => {
@@ -161,7 +161,7 @@ describe("todo", () => {
     await $("#todo-add-input").setValue("Buy milk");
     await $("#todo-add-button").click();
     await waitForCalls(add);
-    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: null, due: today });
+    expect(await callsOf(add)).toContainEqual({ text: "Buy milk", projectId: "p0", due: today });
   });
 
   async function openSummaryCard() {
@@ -1061,6 +1061,13 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await expect($("#todo-inbox-add-btn")).not.toExist();
     await $("#todo-add-cancel").click();
     await expect($("#todo-inbox-add-btn")).toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
+    await $("#todo-inbox-add-btn").click();
+    await expect($("#todo-add")).toBeDisplayed();
+    await browser.keys("Escape");
+    await expect($("#todo-add")).not.toBeDisplayed();
+    await expect($("#todo-inbox-add-btn")).toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
   });
 
   it("keeps the projects and their counts when the list is drawn again", async () => {
@@ -4218,6 +4225,21 @@ describe("todo: a task in a window of its own (T-11)", () => {
 
   it("does not tell the windows when no window of a task is open", async () => {
     await openTask("Write report");
+    const notice = await mock("orca_popout_todo_read", null);
+    const loaded = await mock("todoist_load", todoData());
+    await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());
+    expect(await waitForCalls(loaded)).toHaveLength(1);
+    expect(await callsOf(notice)).toEqual([]);
+  });
+
+  it("does not tell the windows when only windows that show no Todo are open: one of the development screen and one of an event", async () => {
+    const base = { project: "orca", status: "done", label: "", environment: null, files: null } as const;
+    const terminal = { ...base, tab: "orca:term_a", title: "zsh", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } };
+    const event = { ...base, tab: "cal:a/work/ev1", project: "calendar", title: "Team sync", content: { kind: "calendarEvent", account: "a", calendarId: "work", eventId: "ev1", date: today } };
+    await boot({ inbox: inbox(), todoist_load: todoData(), slack_load: slackLoad, claude_status: claudeReady, orca_popout_main: [terminal, event] });
+    await $("#nav-todo").click();
+    await $('#todo-projects .proj[data-view="p1"]').click();
+    await waitForCount(ROWS, 2);
     const notice = await mock("orca_popout_todo_read", null);
     const loaded = await mock("todoist_load", todoData());
     await browser.execute((id) => window.__e2e_once__(id) && document.dispatchEvent(new Event("visibilitychange")), onceId());

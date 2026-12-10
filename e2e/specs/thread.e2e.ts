@@ -1350,6 +1350,58 @@ describe("mail popout (M-15)", () => {
     await expect($(".detail-modal-scrim")).not.toExist();
   });
 
+  const rightClick = (subject: string) =>
+    browser.execute((s) => {
+      const li = [...document.querySelectorAll<HTMLLIElement>("#unread-threads > li, #read-threads > li")].find((l) => l.textContent?.includes(s))!;
+      return !li.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 120 }));
+    }, subject);
+
+  it("opens a menu with 別ウィンドウで開く from a right click on a row, and asks orca_popout_open with the arguments of the modal's menu", async () => {
+    expect(await rightClick("First unread")).toBe(true);
+    expect(await textsOf('.menu[role="menu"] > *')).toEqual(["別ウィンドウで開く"]);
+    expect(await count('.menu[role="menu"] svg')).toBe(1);
+    const opened = await mock("orca_popout_open", "tab-1");
+    await $('.menu[role="menu"] button').click();
+    expect(await waitForCalls(opened)).toEqual([{ tab: windowOf("t1", "First unread") }]);
+    await expect($(".detail-modal-scrim")).not.toExist();
+    expect(await count('.menu[role="menu"]')).toBe(0);
+  });
+
+  it("only focuses the window of a thread that already has one when its row is right-clicked", async () => {
+    await mock("orca_popout_open", "tab-1");
+    await rightClick("First unread");
+    await $('.menu[role="menu"] button').click();
+    await waitForCalls("orca_popout_open");
+
+    const focused = await mock("orca_popout_focus", null);
+    const opened = await mock("orca_popout_open", "tab-2");
+    await rightClick("First unread");
+    await $('.menu[role="menu"] button').click();
+    expect(await waitForCalls(focused)).toEqual([{ tab: `mail:${account}/t1` }]);
+    expect(await callsOf(opened)).toEqual([]);
+    await expect($(".detail-modal-scrim")).not.toExist();
+  });
+
+  it("closes the modal of the thread and opens its window when the row is right-clicked", async () => {
+    await openThread("unread-threads", "First unread", "Body 1");
+    const opened = await mock("orca_popout_open", "tab-1");
+    await rightClick("First unread");
+    await $('.menu[role="menu"] button').click();
+    expect(await waitForCalls(opened)).toEqual([{ tab: windowOf("t1", "First unread") }]);
+    await expect($(".detail-modal-scrim")).not.toExist();
+  });
+
+  it("shows a failure card and opens no modal when the window of a right-clicked row cannot be made", async () => {
+    const read = await mock("thread", threadDetail("First unread", "Body 1", false));
+    const opened = await mock("orca_popout_open", rejects("別ウィンドウを開けませんでした: test"));
+    await rightClick("First unread");
+    await $('.menu[role="menu"] button').click();
+    await waitForCalls(opened);
+    await expect($(CARD)).toHaveText("別ウィンドウを開けませんでした: test");
+    await expect($(".detail-modal-scrim")).not.toExist();
+    expect(await callsOf(read)).toEqual([]);
+  });
+
   it("handles restore and close actions from the popout window", async () => {
     await openThread("unread-threads", "First unread", "Body 1");
     await mock("orca_popout_open", "tab-1");

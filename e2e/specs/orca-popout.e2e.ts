@@ -216,6 +216,19 @@ describe("orca: the window of a tab (A-46)", () => {
     expect((await callsOf(input)).every((c) => (c as { handle: string }).handle === "term_a")).toBe(true);
   });
 
+  it("answers no terminal-open or preview-open request of the screen, which only the main window takes (#2510)", async () => {
+    const label = await openWindow(shell, { orca_terminal_read: ["$"] });
+    await waitForCalls("orca_terminal_read");
+    // `tab-*` windows have `core:event:allow-listen` only, so Tauri events are emitted from `main`.
+    await browser.switchToWindow("main");
+    await emitEvent("screen-bridge-ask", { id: 2001, op: "write", target: "terminal-open", fields: { path: "/work/example-app", command: "aws login --profile example --remote" } });
+    await emitEvent("screen-bridge-ask", { id: 2002, op: "write", target: "preview-open", fields: { path: "/work/example-app", relative: "tmp/report.html" } });
+    await browser.switchToWindow(label);
+    await settle();
+    await settle();
+    expect(((await callsOf("screen_bridge_answer")) as { id: number }[]).map((c) => c.id)).toEqual([]);
+  });
+
   it("streams the terminal of a saved environment, draws what it sends, and stops the stream when the tab is put back", async () => {
     const streamed = popoutTab("orca:term_a", "term_a", "zsh", { environment: "Studio", content: { kind: "terminal", handle: "term_a", path: "/work/example-app", stream: true, ended: false } });
     await openWindow(streamed);
@@ -1092,7 +1105,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await $("#todo-add-open").click();
       await $("#todo-add-input").setValue("Buy milk");
       await $("#todo-add-button").click();
-      expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: null, due: isoDate(new Date()) }]);
+      expect(await waitForCalls("todoist_add", 1)).toEqual([{ text: "Buy milk", projectId: "p0", due: isoDate(new Date()) }]);
 
       // todoRead refreshes from todoist_cached without calling todoist_load again
       const beforeLoads = (await callsOf("todoist_load")).length;
@@ -1416,6 +1429,17 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($(".detail-modal-scrim.mail-detail-modal")).toBeDisplayed();
     });
 
+    it("offers no row menu on right click (M-15)", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#unread-threads li", 2);
+      const prevented = await browser.execute(() => {
+        const li = document.querySelector("#unread-threads > li")!;
+        return !li.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 120 }));
+      });
+      expect(prevented).toBe(false);
+      expect(await count('.menu[role="menu"]')).toBe(0);
+    });
+
     it("turns the read mark of a row without opening the modal, and marks all read with #mail-mark-all", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#unread-threads li", 2);
@@ -1620,6 +1644,15 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#slack-list")).not.toBeDisplayed();
     });
 
+    it("keeps reading the list from the main window with no cached read while the tab is in a window of its own, so that Rust alone cuts the double read (#2418)", async () => {
+      await openWindow(feat, fixtures());
+      await waitForCount("#slack-feed .feed-row", 2);
+      await browser.switchToWindow("main");
+      await boot({ inbox: inbox(), ...fixtures(), slack_timeline: timeline(messages(), { refreshSecs: 1 }), claude_status: claudeReady });
+      const reads = await waitForCalls("slack_timeline", 2);
+      expect(reads.filter((args) => (args as { cached?: boolean } | undefined)?.cached === true)).toEqual([]);
+    });
+
     it("asks the screen to put the tab back when the button at the right end is pressed", async () => {
       await openWindow(feat, fixtures());
       await waitForCount("#slack-feed .feed-row", 2);
@@ -1787,6 +1820,140 @@ describe("orca: the window of a tab (A-46)", () => {
       expect(await real("orca_popout_open", { tab: { ...mailTab("../t1"), content: { kind: "mail", account, id: "../t1" }, tab: `mail:${account}/../t1` } })).toEqual({ refused: "メールが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), environment: "env1" } })).toEqual({ refused: "メールのタブが正しくありません" });
       expect(await real("orca_popout_open", { tab: { ...mailTab("t1"), files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "メールのタブが正しくありません" });
+    });
+  });
+
+  describe("an event of the calendar (C-2, A-46, #2513)", () => {
+    const eventTab = (title = "Team sync"): PopoutTab => ({
+      tab: `cal:${account}/work/ev1`,
+      project: "calendar",
+      title,
+      status: "done",
+      label: "",
+      environment: null,
+      files: null,
+      content: { kind: "calendarEvent", account, calendarId: "work", eventId: "ev1", date: isoDate(new Date()) },
+    });
+    const weekWith = (patch: Partial<ReturnType<typeof weekOfToday>["timed"][number]> = {}) => {
+      const week = weekOfToday();
+      week.timed[0] = { ...week.timed[0], calendarId: "work", eventId: "ev1", editable: true, ...patch };
+      return week;
+    };
+    const sendRead = () =>
+      browser.execute(
+        (once) => {
+          if (!window.__e2e_once__(once)) return;
+          const calls = (window as unknown as { __e2e_calls__: Record<string, { channel: { onmessage: (event: unknown) => void } }[]> }).__e2e_calls__.orca_popout_attach;
+          calls.at(-1)!.channel.onmessage({ kind: "calendarRead" } satisfies PopoutPage);
+        },
+        onceId(),
+      );
+    const heading = () => browser.execute(() => document.querySelector("#popout-calendar-event h2")?.textContent ?? null);
+    const later = (text: string) => browser.waitUntil(async () => (await heading()) === text, { timeoutMsg: `the detail never showed ${text}` });
+
+    it("draws the icon of the calendar and the name of the event in the header, and the detail of the popover under it with no edit, delete or right pane", async () => {
+      await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 0 });
+      await expect($("#popout-name")).toHaveText("Team sync");
+      expect(await count("#popout-icon .orca-file-tab-ic svg")).toBe(1);
+      await expect($("#popout-calendar-event")).toBeDisplayed();
+      for (const id of ["popout-term", "popout-file", "popout-todo", "popout-mail", "popout-group", "popout-feature"]) await expect($(`#${id}`)).not.toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+      await later("Team sync");
+      const detail = $("#popout-calendar-event");
+      await expect(detail.$(".cal-pop-when")).toHaveText("11月2日（月）10:00 - 11:00");
+      await expect(detail.$(".meet-join")).toHaveText("Meet に参加");
+      await expect(detail.$(".cal-pop-url span")).toHaveText("meet.google.com/abc-defg-hij");
+      await expect(detail).toHaveText(expect.stringContaining("Room B"));
+      await expect(detail.$(".cal-pop-desc a")).toHaveAttribute("href", "https://example.com/plan");
+      await expect(detail).toHaveText(expect.stringContaining("参加者 6人（承諾 4）"));
+      await expect(detail.$(".cal-pop-cal")).toHaveText("Work ・ me@example.com");
+      await expect(detail.$(".status.ok")).toHaveText("承諾");
+      expect(await count('#popout-calendar-event [aria-label="編集"], #popout-calendar-event [aria-label="削除"], #popout-calendar-event [aria-label="閉じる"]')).toBe(0);
+    });
+
+    it("reads the week that holds the event with no refresh when no kept week has its day, and has no button that puts the tab back", async () => {
+      await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 1 });
+      await later("Team sync");
+      expect(await waitForCalls("calendar_week")).toEqual([{ date: isoDate(new Date()), firstDay: 1, refresh: false }]);
+      await expect($("#popout-restore")).not.toBeDisplayed();
+      expect(await browser.execute(() => [...document.querySelectorAll("#popout-head > button")].map((b) => b.id))).toEqual(["popout-pin", "popout-restore"]);
+    });
+
+    it("reads the week again when the screen has read it, and draws only what changed", async () => {
+      await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 0 });
+      await later("Team sync");
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector<HTMLElement>("#popout-calendar-event .cal-pop")!.setAttribute("data-kept", "yes"), onceId());
+      const same = await mock("calendar_week", weekWith());
+      await sendRead();
+      expect(await waitForCalls(same)).toEqual([{ date: isoDate(new Date()), firstDay: 0, refresh: false }]);
+      await settle();
+      expect(await count('#popout-calendar-event .cal-pop[data-kept="yes"]')).toBe(1);
+      await mock("calendar_week", weekWith({ summary: "Team sync (moved)", location: "Room C" }));
+      await sendRead();
+      await later("Team sync (moved)");
+      await expect($("#popout-name")).toHaveText("Team sync (moved)");
+      await expect($("#popout-calendar-event")).toHaveText(expect.stringContaining("Room C"));
+      expect(await count('#popout-calendar-event .cal-pop[data-kept="yes"]')).toBe(0);
+    });
+
+    it("reads the weeks the screen kept and never asks for the week while one holds the day of the event", async () => {
+      await openWindow(eventTab(), { calendar_cached: [weekWith()], calendar_week: rejects("must not be read"), calendar_first_day: 0 });
+      await later("Team sync");
+      await browser.execute((once) => window.__e2e_once__(once) && document.querySelector<HTMLElement>("#popout-calendar-event .cal-pop")!.setAttribute("data-kept", "yes"), onceId());
+      const kept = await mock("calendar_cached", [weekWith()]);
+      await sendRead();
+      expect(await waitForCalls(kept)).toHaveLength(1);
+      await settle();
+      expect(await count('#popout-calendar-event .cal-pop[data-kept="yes"]')).toBe(1);
+      await mock("calendar_cached", [weekWith({ summary: "Team sync (moved)" })]);
+      await sendRead();
+      await later("Team sync (moved)");
+      expect(await callsOf("calendar_week")).toEqual([]);
+    });
+
+    it("asks for the close of its window when the week no longer has the event", async () => {
+      await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 0 });
+      await later("Team sync");
+      const closed = await mock("orca_popout_close", null);
+      await mock("calendar_week", weekWith({ eventId: "other" }));
+      await sendRead();
+      expect(await waitForCalls(closed)).toHaveLength(1);
+    });
+
+    it("keeps its window when the week could not be read for the account of the event", async () => {
+      await openWindow(eventTab(), { calendar_week: weekWith(), calendar_first_day: 0 });
+      await later("Team sync");
+      const closed = await mock("orca_popout_close", null);
+      const weeks = await mock("calendar_week", { ...weekWith({ eventId: "other" }), failed: { [account]: "boom" } });
+      await sendRead();
+      await waitForCalls(weeks);
+      await settle();
+      expect(await callsOf(closed)).toEqual([]);
+      expect(await heading()).toBe("Team sync");
+    });
+
+    it("shows the failure of the read as a card with ログを見る, and keeps the window", async () => {
+      await openWindow(eventTab(), { calendar_week: rejects("カレンダーに接続できません"), calendar_first_day: 0 });
+      await expect($(CARD)).toHaveText(expect.stringContaining("カレンダーに接続できません"));
+      await expect($(".error-card-log")).toHaveText("ログを見る");
+    });
+
+    it("is refused by Rust for an event that Google does not make, or a tab that is not the event's own, and only the main window may tell the windows that the week was read", async () => {
+      await browser.switchToWindow("main");
+      const tab = eventTab();
+      const content = (patch: object) => ({ ...tab, content: { ...tab.content, ...patch } });
+      expect(await real("orca_popout_open", { tab: content({ date: "2026-13-01" }) })).toEqual({ refused: "日付が正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...content({ account: "bad" }), tab: "cal:bad/work/ev1" } })).toEqual({ refused: "アカウントが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...content({ calendarId: "a/b" }), tab: `cal:${account}/a/b/ev1` } })).toEqual({ refused: "カレンダーが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...content({ eventId: "" }), tab: `cal:${account}/work/` } })).toEqual({ refused: "予定が正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...tab, tab: `cal:${account}/work/ev2` } })).toEqual({ refused: "予定のタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...tab, project: "proj_example-app" } })).toEqual({ refused: "予定のタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...tab, environment: "env1" } })).toEqual({ refused: "予定のタブが正しくありません" });
+      expect(await real("orca_popout_open", { tab: { ...tab, files: { path: "/work/a", label: "a", branch: null } } })).toEqual({ refused: "予定のタブが正しくありません" });
+      expect(await real("orca_popout_calendar_read")).toBeNull();
+      await openWindow(tab, { calendar_week: weekWith(), calendar_first_day: 0 });
+      await later("Team sync");
+      expect(await real("orca_popout_calendar_read")).toEqual({ refused: "本体の画面だけが使えます" });
     });
   });
 

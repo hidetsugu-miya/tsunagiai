@@ -109,12 +109,20 @@ const popoutOf = (account: string, id: string, title: string): PopoutTab => ({
   content: { kind: "mail", account, id },
 });
 
-async function popOutMailTab() {
-  if (!current) return;
-  const { account, id, subject } = current;
-  const title = subject || "(件名なし)";
-  closeThreadModal(true);
-  await popOut(popoutOf(account, id, title), null);
+// A thread opened from its row has no modal to come back to when the window cannot be made, so its restore opens none (the failure card still shows).
+let restoreSkipped: string | null = null;
+
+export async function popOutThread(account: string, id: string, subject: string | undefined) {
+  if (focusPopout(windowOf(account, id))) return;
+  const key = `${account}/${id}`;
+  const modalShown = current?.key === key;
+  if (modalShown) closeThreadModal(true);
+  restoreSkipped = modalShown ? null : key;
+  try {
+    await popOut(popoutOf(account, id, subject || "(件名なし)"), null);
+  } finally {
+    restoreSkipped = null;
+  }
 }
 
 function listedThreadKeys(): string[] {
@@ -125,6 +133,7 @@ function listedThreadKeys(): string[] {
 
 export function renderMailModal(resetScroll = false) {
   if (!current) return;
+  const { account, id, subject } = current;
   const keys = listedThreadKeys();
   const idx = keys.indexOf(current.key);
   const prevKey = idx > 0 ? keys[idx - 1] : null;
@@ -143,7 +152,7 @@ export function renderMailModal(resetScroll = false) {
       prev: prevKey ? () => openKey(prevKey) : null,
       next: nextKey ? () => openKey(nextKey) : null,
     },
-    more: document.body.id === "popout" ? undefined : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutMailTab() }],
+    more: document.body.id === "popout" ? undefined : [{ label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutThread(account, id, subject) }],
     resetScroll,
     onClose: () => closeThreadModal(false),
   });
@@ -332,6 +341,7 @@ export function initThread() {
   initReply(reloadSent, (account) => applySync(account, { kind: "needsLogin" }));
   initMailPopout({
     restore: (account, id, title) => {
+      if (restoreSkipped === `${account}/${id}`) return;
       const r = rows.get(`${account}/${id}`);
       void openThread(r?.t ?? { id, account, subject: title }, r?.li ?? null);
     },

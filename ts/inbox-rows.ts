@@ -1,12 +1,13 @@
 import type { ThreadItem } from "./bindings/ThreadItem";
 import { $, span } from "./dom.js";
 import { avatarColor, formatDate, initials, unescapeHtml } from "./format.js";
-import { ARCHIVE_FLAT_SVG, CHECK_SVG, TRASH_SVG } from "./icons.js";
+import { ARCHIVE_FLAT_SVG, CHECK_SVG, POPOUT_SVG, TRASH_SVG } from "./icons.js";
 import { load, removeRow } from "./inbox.js";
 import { invoke } from "./ipc.js";
 import { leftCard, leftCardAction } from "./left-card.js";
+import { openMenu } from "./menu.js";
 import { setScreen } from "./nav.js";
-import { applySelectedClass, openThread } from "./thread.js";
+import { applySelectedClass, openThread, popOutThread } from "./thread.js";
 import { toast } from "./toast.js";
 import { showFailure } from "./error-card.js";
 import { setNavCount } from "./view.js";
@@ -217,6 +218,12 @@ export function row(t: ThreadItem) {
   const subject = span("subject", t.subject || "(件名なし)");
   subject.append(span("snippet", ` — ${unescapeHtml(t.snippet)}`));
   li.onclick = () => openThread(t, li);
+  if (document.body.id !== "popout") {
+    li.oncontextmenu = (e) => {
+      e.preventDefault();
+      openMenu(li, [{ label: "別ウィンドウで開く", color: "", icon: POPOUT_SVG, current: false, pick: () => void popOutThread(t.account, t.id, t.subject) }], { at: { x: e.clientX, y: e.clientY } });
+    };
+  }
   const name = t.fromName || t.fromAddress;
   const avatar = span("avatar", initials(name));
   avatar.style.background = avatarColor(name);

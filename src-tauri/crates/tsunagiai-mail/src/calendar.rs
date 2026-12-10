@@ -2,7 +2,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -1610,24 +1610,27 @@ pub async fn calendar_week(
         calendar_failed: found.calendar_failed,
     };
     if worth_caching(&week) {
-        // Off the reply: the screen does not wait for the write and its fsync.
-        let kept = week.clone();
-        tokio::task::spawn_blocking(move || {
-            let used: Vec<String> = kept.accounts().map(str::to_owned).collect();
-            let saved = disk_cache::update(
-                &dir,
-                CACHE_FILE,
-                used.iter().map(String::as_str),
-                |c: Cached| {
-                    with_week(c.weeks, kept, MAX_CACHED_WEEKS).map(|weeks| Cached { weeks })
-                },
-            );
-            if let Err(e) = saved {
-                log_failure("calendar_cache", "-", e);
-            }
-        });
+        keep_week(dir, week.clone()).await;
     }
     Ok(week)
+}
+
+/// Not off the reply: a window of an event reads `calendar_cached` as soon as the screen has the week (C-2, #2513), so the file must hold the week by then.
+async fn keep_week(dir: PathBuf, week: Week) {
+    let saved = tokio::task::spawn_blocking(move || {
+        let used: Vec<String> = week.accounts().map(str::to_owned).collect();
+        disk_cache::update(
+            &dir,
+            CACHE_FILE,
+            used.iter().map(String::as_str),
+            |c: Cached| with_week(c.weeks, week, MAX_CACHED_WEEKS).map(|weeks| Cached { weeks }),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    if let Err(e) = saved {
+        log_failure("calendar_cache", "-", e);
+    }
 }
 
 pub const CACHE_FILE: &str = "calendar-cache.json";
@@ -4035,6 +4038,16 @@ mod tests {
         let w = week_of("2026-10-25");
         let back: Week = serde_json::from_str(&serde_json::to_string(&w).unwrap()).unwrap();
         assert_eq!(back, w);
+    }
+
+    #[tokio::test]
+    async fn a_week_is_in_the_file_when_keep_week_returns() {
+        let dir = selection_dir("keep-week");
+        accounts::save(&dir, &["a@example.com".to_string()]).unwrap();
+        keep_week(dir.clone(), week_of("2026-10-25")).await;
+        let weeks = disk_cache::load::<Cached>(&dir, CACHE_FILE).unwrap().weeks;
+        assert_eq!(starts(&weeks), ["2026-10-25"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
