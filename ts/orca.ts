@@ -717,12 +717,139 @@ function activeNode(item: Active, now: number, foldable = false) {
     foot.append(tag("span", "orca-active-branch", item.branch));
     row.append(foot);
   }
+  row.onpointerdown = (down) => startCardDrag(down, item);
   row.onclick = () => selectSession(key, t.id);
   row.oncontextmenu = (e) => {
     e.preventDefault();
     openActiveCardMenu(item, row, { x: e.clientX, y: e.clientY });
   };
   return row;
+}
+
+const CARD_DRAG_PX = 5;
+
+function cardSource({ tab: t }: Active) {
+  const group = groupOfProject(t.environment, t.projectKey);
+  const path = group?.path ?? projectPathOf(t.environment, t.projectKey) ?? (t.path !== "" ? t.path : null);
+  return { group, path, boxId: groupTabIdOf(group?.name ?? null, t.environment, t.projectKey) };
+}
+
+interface CardDrop {
+  box: HTMLElement;
+  groupName: string | null;
+  tab: GroupTab | undefined;
+}
+
+// The own box and a single tab with no path to name a group from are no target: a drop there does nothing.
+function cardDropAt(x: number, y: number, ownBoxId: string): CardDrop | null {
+  for (const box of feed().querySelectorAll<HTMLElement>("[data-group-box]")) {
+    const r = box.getBoundingClientRect();
+    if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) continue;
+    const id = box.dataset.groupBox!;
+    if (id === ownBoxId) return null;
+    const tab = groupTabs().find((g) => g.id === id);
+    const groupName = box.dataset.group ?? null;
+    if (groupName === null && (tab?.projects[0]?.path ?? null) === null) return null;
+    return { box, groupName, tab };
+  }
+  return null;
+}
+
+async function moveCardToBox(item: Active, { groupName, tab }: CardDrop) {
+  const { tab: t } = item;
+  const { group, path } = cardSource(item);
+  if (path === null) return;
+  const open = openProjects.some((o) => sameProject(o, t.projectKey, t.environment));
+  if (tab !== undefined) {
+    await moveProjectToGroupTab(t.environment, t.projectKey, path, group?.name ?? null, tab, t.id, open);
+    return;
+  }
+  if (groupName === null) return;
+  try {
+    await addProjectToGroup(groupName, { environment: t.environment, path });
+  } catch (e) {
+    showFailure("orca", e);
+    return;
+  }
+  if (!open) return;
+  const before = openProjects;
+  preserveGroupSlot(group?.name ?? null, t.environment, t.projectKey);
+  if (openProjects !== before) persistSelection();
+  draw();
+}
+
+// Not the tab drag of orca-pane-tree.ts: that one drags a tab of a pane, and this one a card of the list, whose targets are the boxes of the list.
+function startCardDrag(down: PointerEvent, item: Active) {
+  if (down.button !== 0 || (down.target as Element).closest(".orca-active-fold, .orca-active-close, .orca-active-edit, .orca-active-title-input")) return;
+  let dragging = false;
+  let ghost: HTMLElement | null = null;
+  let hint: HTMLElement | null = null;
+  const end = () => {
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", release);
+    document.removeEventListener("pointercancel", end);
+    document.removeEventListener("keydown", key);
+    window.removeEventListener("blur", end);
+    document.body.classList.remove("orca-dragging");
+    ghost?.remove();
+    hint?.remove();
+  };
+  const dropAt = (e: PointerEvent) => {
+    const src = cardSource(item);
+    return src.path === null ? null : cardDropAt(e.clientX, e.clientY, src.boxId);
+  };
+  const showGhost = (e: PointerEvent) => {
+    if (ghost === null) {
+      ghost = tag("div", "orca-tab-ghost");
+      ghost.append(tag("span", "orca-tab-ghost-icon"), tag("span", "orca-tab-ghost-title", item.project));
+      document.body.append(ghost);
+    }
+    const { width, height } = ghost.getBoundingClientRect();
+    Object.assign(ghost.style, { left: `${Math.min(Math.max(e.clientX + 8, 0), Math.max(0, window.innerWidth - width))}px`, top: `${Math.min(Math.max(e.clientY + 8, 0), Math.max(0, window.innerHeight - height))}px` });
+  };
+  const showHint = (box: HTMLElement | null) => {
+    if (box === null) {
+      hint?.remove();
+      hint = null;
+      return;
+    }
+    if (hint === null) {
+      hint = tag("div", "orca-drop");
+      document.body.append(hint);
+    }
+    const r = box.getBoundingClientRect();
+    Object.assign(hint.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  };
+  const move = (e: PointerEvent) => {
+    // The same as the tab drag (#2363): a move with no button held after the drag began is the release that arrives late, and `isTrusted` is left out so that E2E can drive it.
+    if ((e.buttons & 1) === 0) {
+      if (dragging) return release(e);
+      if (e.isTrusted) return end();
+    }
+    if (!dragging) {
+      if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < CARD_DRAG_PX) return;
+      dragging = true;
+      document.body.classList.add("orca-dragging");
+    }
+    showGhost(e);
+    showHint(dropAt(e)?.box ?? null);
+  };
+  const release = (e: PointerEvent) => {
+    end();
+    if (!dragging) return;
+    // The click that follows the release would select the card.
+    const swallow = (c: Event) => c.stopPropagation();
+    window.addEventListener("click", swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    const drop = dropAt(e);
+    if (drop !== null) void moveCardToBox(item, drop);
+  };
+  const key = (e: KeyboardEvent) => e.key === "Escape" && end();
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", release);
+  document.addEventListener("pointercancel", end);
+  document.addEventListener("keydown", key);
+  window.addEventListener("blur", end);
 }
 
 function openActiveCardMenu(item: Active, anchor: HTMLElement, at: { x: number; y: number }) {
@@ -2915,7 +3042,8 @@ function preserveGroupSlot(oldGroupName: string | null, srcEnv: string | null, s
   else openProjects = [...openProjects, keep];
 }
 
-async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcPath: string, oldGroupName: string | null, target: GroupTab, tabId: string) {
+// `keepSlot` is false for a project that is not a tab of the upper row (a card of the list): it leaves no slot of its old group behind, which `preserveGroupSlot` would open as a tab.
+async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcPath: string, oldGroupName: string | null, target: GroupTab, tabId: string, keepSlot = true) {
   try {
     if (target.groupName !== null) {
       await addProjectToGroup(target.groupName, { environment: srcEnv, path: srcPath });
@@ -2931,7 +3059,7 @@ async function moveProjectToGroupTab(srcEnv: string | null, srcKey: string, srcP
     showFailure("orca", e);
     return;
   }
-  preserveGroupSlot(oldGroupName, srcEnv, srcKey);
+  if (keepSlot) preserveGroupSlot(oldGroupName, srcEnv, srcKey);
   const withoutSrc = openProjects.filter((ref) => !sameProject(ref, srcKey, srcEnv));
   const targetKeys = new Set(target.projects.map((p) => groupKey(p.environment, p.key)));
   let insertAt = withoutSrc.length;

@@ -4464,6 +4464,117 @@ describe("orca: the groups of the projects (A-58)", () => {
     await expect($('.orca-ptab[data-group="example-web"] .orca-ptab-btn')).toHaveAttribute("aria-selected", "true");
   });
 
+  const cardPointer = (kind: "pointerdown" | "pointermove" | "pointerup", card: string, at: string, dx = 0, click = false) =>
+    browser.execute(
+      (k, cardSel, atSel, offset, once, andClick) => {
+        if (!window.__e2e_once__(once)) return;
+        const from = document.querySelector<HTMLElement>(cardSel)!;
+        const r = document.querySelector<HTMLElement>(atSel)!.getBoundingClientRect();
+        const init = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2 + offset, clientY: r.top + r.height / 2, button: 0, buttons: k === "pointerup" ? 0 : 1, pointerId: 15, isPrimary: true };
+        (k === "pointerdown" ? from : document).dispatchEvent(new PointerEvent(k, init));
+        // In the same task as the release, as the click of a real release is: the swallow of the drag is gone a task later.
+        if (andClick) from.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      },
+      kind,
+      card,
+      at,
+      dx,
+      onceId(),
+      click,
+    );
+  const dragCard = async (card: string, to: string, release = true, click = false) => {
+    await cardPointer("pointerdown", card, card);
+    await cardPointer("pointermove", card, to);
+    if (release) await cardPointer("pointerup", card, to, 0, click);
+  };
+  const cardOf = (repo: string) => `#orca-feed .orca-active[data-session="${claudeTab(repo)}"]`;
+  const boxOf = (id: string) => `#orca-feed [data-group-box="${id}"]`;
+  const FEATURE_APP = [group("feature-dev", "blue", "example-app"), group("bugfix", "purple", "example-api")];
+
+  it("moves the project of a card into the group of another box when the card is dropped on it, and selects the card (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const added = await mock("project_group_add_project", [group("feature-dev", "blue"), group("bugfix", "purple", "example-api", "example-app")]);
+    await dragCard(cardOf("example-app"), boxOf("group:bugfix"), false);
+    await expect($(".orca-tab-ghost")).toHaveText("example-app");
+    expect(await count(".orca-drop")).toBe(1);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:bugfix"));
+    expect(await waitForCalls(added)).toEqual([{ name: "bugfix", project: { environment: null, path: "/work/example-app" } }]);
+    await waitForCount(`${boxOf("group:bugfix")} .orca-active[data-session="${claudeTab("example-app")}"]`, 1);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "true");
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(0);
+  });
+
+  it("moves the project of a card into an empty group's box, and the click after the drop does not select the card (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app"), group("backlog", "teal")] });
+    await waitForCount(boxOf("group:backlog"), 1);
+    const added = await mock("project_group_add_project", [group("feature-dev", "blue"), group("backlog", "teal", "example-app")]);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+    await dragCard(cardOf("example-app"), boxOf("group:backlog"), true, true);
+    expect(await waitForCalls(added)).toEqual([{ name: "backlog", project: { environment: null, path: "/work/example-app" } }]);
+    await waitForCount(`${boxOf("group:backlog")} .orca-active`, 1);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("makes a group of the two projects when a card is dropped on the box of a single tab (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app")] });
+    await open("example-lib");
+    await waitForCount("#orca-feed .orca-active-tab", 1);
+    const created = await mock("project_group_create", [group("feature-dev", "blue"), group("example-lib", "green", "example-lib", "example-app")]);
+    await dragCard(cardOf("example-app"), "#orca-feed .orca-active-tab");
+    expect(await waitForCalls(created)).toEqual([
+      {
+        name: "example-lib",
+        color: null,
+        projects: [
+          { environment: null, path: "/work/example-lib" },
+          { environment: null, path: "/work/example-app" },
+        ],
+      },
+    ]);
+  });
+
+  it("draws no target on the card's own box and calls nothing when the card is dropped there (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await dragCard(cardOf("example-app"), boxOf("group:feature-dev"), false);
+    await expect($(".orca-tab-ghost")).toBeDisplayed();
+    expect(await count(".orca-drop")).toBe(0);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:feature-dev"));
+    await waitForCount(".orca-tab-ghost", 0);
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
+  it("cancels the drag of a card with Escape and calls nothing at the release (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await dragCard(cardOf("example-app"), boxOf("group:bugfix"), false);
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(2);
+    await browser.execute(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await waitForCount(".orca-tab-ghost, .orca-drop", 0);
+    await cardPointer("pointerup", cardOf("example-app"), boxOf("group:bugfix"));
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
+  it("starts no drag under 5 px: the card is selected and nothing is called (A-58, #2443)", async () => {
+    await openOrca(all(), { project_groups: FEATURE_APP });
+    await open("example-app", "example-api");
+    await waitForCount("#orca-feed .orca-active", 3);
+    const [added, created] = await mocks({ project_group_add_project: FEATURE_APP, project_group_create: FEATURE_APP });
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "false");
+    await cardPointer("pointerdown", cardOf("example-app"), cardOf("example-app"));
+    await cardPointer("pointermove", cardOf("example-app"), cardOf("example-app"), 3);
+    expect(await count(".orca-tab-ghost, .orca-drop")).toBe(0);
+    await cardPointer("pointerup", cardOf("example-app"), cardOf("example-app"), 3, true);
+    await expect($(cardOf("example-app"))).toHaveAttribute("aria-pressed", "true");
+    expect([await callsOf(added), await callsOf(created)]).toEqual([[], []]);
+  });
+
   it("detaches a lower-row tab's project into a solo group tab at the end when dropped on empty space of the upper bar (#1951)", async () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-lib");
