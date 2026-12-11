@@ -1575,21 +1575,27 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Ask the app (つなぎAI) to open the terminal of the release, so the owner can approve it and run the release. It takes no argument: the app chooses the checkout and the command itself, and takes nothing from this request, not even an environment. The terminal window is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the window. It fails, in Japanese, when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
+        description = "Ask the app (つなぎAI) to open the terminal of the release, so the owner can approve it and run the release. It takes no argument: the app chooses the checkout and the command itself, and takes nothing from this request but the terminal of this session (ORCA_TERMINAL_HANDLE, read from the environment, never an argument), so that the terminal opens as a tab of this session's project group (a separate window when the session is in no group), and closes by itself when the release has finished. The terminal is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the terminal. It fails, in Japanese, when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
     )]
     async fn release_open(&self) -> Result<String, String> {
-        let pushed =
-            match formation_server::push_to_daemon_result(&self.dir, &release_open::release_push())
-                .await
-            {
-                Ok(_) => return Ok(RELEASE_ASKED.into()),
-                Err(e) => e,
-            };
+        let terminal = std::env::var("ORCA_TERMINAL_HANDLE").ok();
+        self.release_open_with_terminal(terminal).await
+    }
+
+    /// The `ORCA_TERMINAL_HANDLE` value is read from the environment by `release_open`, never from tool arguments.
+    async fn release_open_with_terminal(&self, terminal: Option<String>) -> Result<String, String> {
+        let terminal = terminal.filter(|v| orca_preview::check_terminal(v).is_ok());
+        let push = release_open::release_push(terminal.as_deref())?;
+        let fields = release_open::release_fields(terminal.as_deref())?;
+        let pushed = match formation_server::push_to_daemon_result(&self.dir, &push).await {
+            Ok(_) => return Ok(RELEASE_ASKED.into()),
+            Err(e) => e,
+        };
         screen_bridge::request_app(
             &self.dir,
             &ScreenRequest::Write {
                 target: release_open::OPEN_TARGET.into(),
-                fields: screen_bridge::Fields::new(),
+                fields,
             },
         )
         .await
@@ -3005,7 +3011,12 @@ mod tests {
         let tools = Tsunagiai::tool_router().list_all();
         let open = tools.iter().find(|t| t.name == "release_open").unwrap();
         let text = open.description.as_deref().unwrap();
-        for must in ["no argument", "another PC", "in Japanese"] {
+        for must in [
+            "no argument",
+            "ORCA_TERMINAL_HANDLE",
+            "another PC",
+            "in Japanese",
+        ] {
             assert!(text.contains(must), "{must}");
         }
         assert!(open
@@ -7464,7 +7475,10 @@ mod tests {
 
         #[tokio::test]
         async fn with_no_server_and_no_app_the_error_says_what_each_way_answered() {
-            let error = server("none").release_open().await.unwrap_err();
+            let error = server("none")
+                .release_open_with_terminal(None)
+                .await
+                .unwrap_err();
             assert!(error.contains("サーバーが動いていません"), "{error}");
             assert!(error.contains("つなぎAIが動いていません"), "{error}");
         }
@@ -7473,7 +7487,10 @@ mod tests {
         async fn on_the_apps_own_pc_the_request_goes_to_its_socket_as_a_write_with_no_field() {
             let server = server("app");
             let seen = recording(&server);
-            assert_eq!(server.release_open().await.unwrap(), RELEASE_ASKED);
+            assert_eq!(
+                server.release_open_with_terminal(None).await.unwrap(),
+                RELEASE_ASKED
+            );
             assert_eq!(
                 *seen.lock().unwrap(),
                 [ScreenRequest::Write {
@@ -7484,7 +7501,37 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn on_the_pc_of_a_saved_environment_the_request_goes_to_the_daemon_with_no_params() {
+        async fn the_terminal_of_the_environment_goes_to_the_socket_as_its_one_field_and_a_bad_one_is_dropped(
+        ) {
+            let server = server("terminal");
+            let seen = recording(&server);
+            for terminal in ["term_0e0f1a2b", "not-a-terminal"] {
+                assert_eq!(
+                    server
+                        .release_open_with_terminal(Some(terminal.into()))
+                        .await
+                        .unwrap(),
+                    RELEASE_ASKED
+                );
+            }
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [
+                    ScreenRequest::Write {
+                        target: "release-open".into(),
+                        fields: [("terminal".to_owned(), "term_0e0f1a2b".to_owned())].into(),
+                    },
+                    ScreenRequest::Write {
+                        target: "release-open".into(),
+                        fields: Default::default(),
+                    },
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_of_a_saved_environment_the_request_goes_to_the_daemon_with_the_terminal_alone(
+        ) {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let server = server("daemon");
             let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
@@ -7497,11 +7544,17 @@ mod tests {
                 stream.write_all(br#"{"ok": true}"#).await.unwrap();
                 text
             });
-            assert_eq!(server.release_open().await.unwrap(), RELEASE_ASKED);
+            assert_eq!(
+                server
+                    .release_open_with_terminal(Some("term_0e0f1a2b".into()))
+                    .await
+                    .unwrap(),
+                RELEASE_ASKED
+            );
             let sent: serde_json::Value = serde_json::from_slice(&daemon.await.unwrap()).unwrap();
             assert_eq!(
                 sent,
-                serde_json::json!({"method": "release.open", "params": {}})
+                serde_json::json!({"method": "release.open", "params": {"terminal": "term_0e0f1a2b"}})
             );
         }
 
@@ -7523,7 +7576,7 @@ mod tests {
                     .await
                     .unwrap();
             });
-            let error = server.release_open().await.unwrap_err();
+            let error = server.release_open_with_terminal(None).await.unwrap_err();
             assert!(
                 error.contains("アプリはこの依頼を受けられません"),
                 "{error}"
