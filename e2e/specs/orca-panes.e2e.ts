@@ -3076,6 +3076,21 @@ describe("orca: AI opens the terminal of the release in the group of its session
     expect(await callsOf("project_group_remove_project")).toEqual([]);
   });
 
+  it("gives the group it puts the checkout back in the color it had, when the move had dissolved the group and the add made it again with another color", async () => {
+    await stage([group("feature-dev", api), { name: "releases", color: "red", projects: [app] }]);
+    await askScreen("write", "release-open", { terminal: caller });
+    await waitForCalls("orca_terminal_input", 1);
+    // The move took the checkout out of "releases", its only member, so that the group was dissolved; the add makes it again in the color that Rust picks.
+    await mocks({
+      project_group_add_project: [group("feature-dev", api), { name: "releases", color: "blue", projects: [app] }],
+      project_group_update: [group("feature-dev", api), { name: "releases", color: "red", projects: [app] }],
+    });
+
+    await ends();
+
+    expect(await waitForCalls("project_group_update", 1)).toEqual([{ name: "releases", newName: "releases", color: "red" }]);
+  });
+
   it("opens a window of its own and makes no group when the session that asked is in no group or in one that is gone", async () => {
     for (const answer of [null, "vanished"]) {
       await stage([group("feature-dev", api)], answer);

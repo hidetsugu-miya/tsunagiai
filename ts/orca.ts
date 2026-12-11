@@ -37,7 +37,7 @@ import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
 import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
-import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, projectGroupsLoaded, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
+import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupColor, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, projectGroupsLoaded, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
 import { closeFile, dirtyIds, discardFiles, filesOf, goTo, hasFileIn, holdFiles, initOrcaEditor, nameOf, openedIn, openFile as openFileHere, previewReplyTarget, refreshEditors, reloadPreview, resolveServers, saveFile, setPreviewReplyTarget, showEditors } from "./orca-editor.js";
 import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp.js";
@@ -1959,13 +1959,14 @@ function openRelease(fields: Fields) {
   void openReleaseTerminal(paths, terminal, environment).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
-// The checkout the release terminal needed in the caller's group leaves it again once the terminal is gone from the list, and goes back to `restore`, the group it was in before, when it was in one (that group is made again if it was dissolved by the move). The runs are only in memory, so an app that ends first leaves the checkout in the group.
+// The checkout the release terminal needed in the caller's group leaves it again once the terminal is gone from the list, and goes back to `restore`, the group it was in before, when it was in one (that group is made again if it was dissolved by the move, with the color it had, `restoreColor`). The runs are only in memory, so an app that ends first leaves the checkout in the group.
 interface ReleaseRun {
   handle: string | null;
   projectKey: string;
   path: string;
   group: string;
   restore: string | null;
+  restoreColor: GroupColor;
 }
 const releaseRuns: ReleaseRun[] = [];
 
@@ -1976,8 +1977,8 @@ async function openReleaseTerminal(paths: string[], terminal: string | null, env
   // A caller with no group (or a group that is gone) gets a window of its own; no group is made for it.
   if (group === null || !projectGroups().some((g) => g.name === group)) return openCheckedTerminal(path, RELEASE_COMMAND, null);
   const { projectKey } = await listedWorktree(path, null);
-  const held = groupOfProject(null, projectKey)?.name ?? null;
-  const run: ReleaseRun | null = held === group ? null : { handle: null, projectKey, path, group, restore: held };
+  const held = groupOfProject(null, projectKey);
+  const run: ReleaseRun | null = held?.name === group ? null : { handle: null, projectKey, path, group, restore: held?.name ?? null, restoreColor: held?.color ?? "blue" };
   if (run !== null) await addProjectToGroup(group, { environment: null, path });
   try {
     // The shell ends only when the release did, so a failure stays on the screen.
@@ -2001,8 +2002,12 @@ async function leaveGroup(run: ReleaseRun) {
   if (groupOfProject(null, run.projectKey)?.name !== run.group || tabsOf(run.projectKey, null).some((t) => t.path === run.path)) return;
   const project = { environment: null, path: run.path };
   try {
-    if (run.restore !== null) await addProjectToGroup(run.restore, project);
-    else await removeProjectFromGroup(run.group, project);
+    if (run.restore !== null) {
+      await addProjectToGroup(run.restore, project);
+      // Not `auto_color`'s color, which a group made again by the add takes.
+      const back = projectGroups().find((g) => g.name === run.restore);
+      if (back !== undefined && groupColorOf(back.color) !== run.restoreColor) await updateProjectGroup(run.restore, run.restore, run.restoreColor);
+    } else await removeProjectFromGroup(run.group, project);
   } catch (e) {
     logError("orca", e);
   }
