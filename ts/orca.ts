@@ -3818,7 +3818,9 @@ export async function popOutFeatureTab(kind: PopoutFeatureKind, at: PopoutPositi
   openFeatureTabs = openFeatureTabs.filter((k) => k !== kind);
   if (wasInRight) rightTabIds = rightTabIds.filter((x) => x !== id);
   if (gt !== undefined && wasSelectedInPane) selectBesideGroupTab(gt, shown, wasInRight);
+  const onSettings = currentScreen() === "settings";
   await popOut(entry, at);
+  if (onSettings) return;
   drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen(wasVisible);
   draw();

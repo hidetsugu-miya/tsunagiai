@@ -339,6 +339,8 @@ pub enum PopoutPage {
     /// The calendar screen has read the week (C-2, A-46): the windows of an event read it again.
     CalendarRead,
     Close,
+    /// The main window asked to put the tab back (A-5, A-46): the page runs its own restore flow (unsaved checks and cleanup) and answers with `orca_popout_restore`.
+    Restore,
 }
 
 struct Slot {
@@ -1147,6 +1149,34 @@ pub fn orca_popout_focus(
         focus(&app, &label);
     }
     Ok(())
+}
+
+/// Asks the popout page to run its own restore flow (unsaved confirmation and cleanup) and return via `orca_popout_restore`.
+/// Answers `false` when no attached page can receive the request so the caller can fall back to `orca_popout_end`.
+#[tauri::command]
+pub fn orca_popout_request_restore(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, Popouts>,
+    tab: String,
+) -> Result<bool, String> {
+    from_main(&webview)?;
+    let target = {
+        let table = state.table();
+        table.label_of(&tab).and_then(|label| {
+            table
+                .slots
+                .get(&label)
+                .and_then(|s| s.page.clone().map(|p| (label, p)))
+        })
+    };
+    if let Some((label, page)) = target {
+        if page.send(PopoutPage::Restore).is_ok() {
+            focus(&app, &label);
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The tab leaves the list of the windows to be made again, whether it has a window or not.

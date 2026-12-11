@@ -148,6 +148,12 @@ export async function restoreFeaturePopout(feature: PopoutFeatureKind) {
   const tab = `feat:${feature}`;
   const entry = windows.get(tab);
   if (entry?.content.kind !== "feature") return;
+  try {
+    if (await invoke("orca_popout_request_restore", { tab })) return;
+  } catch (e) {
+    host.failed(e);
+    return;
+  }
   windows.delete(tab);
   try {
     await invoke("orca_popout_end", { tab });

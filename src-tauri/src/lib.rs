@@ -536,6 +536,7 @@ pub fn run() {
             orca_panes::orca_panes,
             orca_popout::orca_popout_open,
             orca_popout::orca_popout_focus,
+            orca_popout::orca_popout_request_restore,
             orca_popout::orca_popout_end,
             orca_popout::orca_popout_main,
             orca_popout::orca_popout_update,

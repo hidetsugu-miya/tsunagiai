@@ -543,6 +543,10 @@ async function init() {
       void closeWindow();
       return;
     }
+    if (page.kind === "restore") {
+      void restore();
+      return;
+    }
     if (page.kind === "reloadPreview") {
       if (current?.content.kind === "file") {
         current = { ...current, content: { ...current.content, replyTerminal: page.replyTerminal ?? undefined } };

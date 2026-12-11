@@ -553,6 +553,7 @@ export interface Commands {
   // A-46: the window of a tab of the Orca screen. `orca_popout_open` answers the label of the window; the channel of `orca_popout_main` carries what the owner did in a window (`PopoutAction`) and answers the tabs in a window; the channel of `orca_popout_attach` carries the tab as the screen knows it now.
   orca_popout_open: { args: { tab: PopoutTab; position?: PopoutPosition }; result: string };
   orca_popout_focus: { args: { tab: string }; result: null };
+  orca_popout_request_restore: { args: { tab: string }; result: boolean };
   orca_popout_end: { args: { tab: string }; result: null };
   orca_popout_main: { args: { channel: unknown }; result: PopoutTab[] };
   orca_popout_update: { args: { was: string; tab: PopoutTab }; result: null };

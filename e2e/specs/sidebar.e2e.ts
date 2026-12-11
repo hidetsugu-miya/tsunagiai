@@ -601,7 +601,7 @@ describe("sidebar", () => {
       );
     const MENU = '.menu[role="menu"]';
 
-    await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady, accounts: [] });
+    await boot({ inbox: { ...inbox(), accounts: [] }, todoist_load: todoData(), claude_status: claudeReady });
     // orca has no context menu
     await rightClick("#nav-orca");
     await expect($(MENU)).not.toExist();
@@ -610,19 +610,26 @@ describe("sidebar", () => {
     await rightClick("#nav-calendar");
     await expect($(MENU)).not.toExist();
 
-    // Pop out Jira and then restore it from the left-nav right-click menu
+    // Popping out from settings keeps the settings screen and nav selection intact
+    await $("#nav-settings").click();
+    await expect($("#settings")).toBeDisplayed();
     const opened = await mock("orca_popout_open", "tab-1");
+    const reqRestore = await mock("orca_popout_request_restore", false);
     const ended = await mock("orca_popout_end", null);
     await rightClick("#nav-jira");
     await expect($(MENU)).toBeDisplayed();
     expect(await textsOf(`${MENU} > button`)).toEqual(["別ウィンドウで開く"]);
     await $(`${MENU} > button:nth-child(1)`).click();
     expect(await waitForCalls(opened, 1)).toMatchObject([{ tab: { tab: "feat:jira", project: "__feature__", content: { kind: "feature", feature: "jira" } } }]);
+    await expect($("#settings")).toBeDisplayed();
+    await expect($("#nav-settings")).toHaveAttribute("aria-current", "page");
 
+    // Restoring requests the popout page first and falls back to orca_popout_end when unattached
     await rightClick("#nav-jira");
     await expect($(MENU)).toBeDisplayed();
     expect(await textsOf(`${MENU} > button`)).toEqual(["元のウィンドウに戻す"]);
     await $(`${MENU} > button:nth-child(1)`).click();
+    expect(await waitForCalls(reqRestore, 1)).toEqual([{ tab: "feat:jira" }]);
     expect(await waitForCalls(ended, 1)).toEqual([{ tab: "feat:jira" }]);
     await expect($('#orca-ptabs .orca-ptab[data-feature="jira"]')).toExist();
   });

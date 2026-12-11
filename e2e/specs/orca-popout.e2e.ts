@@ -1740,6 +1740,17 @@ describe("orca: the window of a tab (A-46)", () => {
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
     });
+
+    it("asks before restoring when the main window sends PopoutPage::Restore while a change is gathered (#2621)", async () => {
+      await openUsers();
+      const restore = await mock("orca_popout_restore", null);
+      await $('#database-work [data-key="add"]').click();
+      await sendPopout({ kind: "restore" });
+      await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
+      expect(await callsOf(restore)).toHaveLength(0);
+      await $('.pop[role="alertdialog"] .text-btn.danger').click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
   });
 
   describe("a Jira feature tab (#2621)", () => {
