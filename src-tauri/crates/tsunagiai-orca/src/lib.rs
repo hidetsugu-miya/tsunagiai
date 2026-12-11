@@ -17,6 +17,7 @@ pub mod document_place;
 pub mod formation;
 pub mod formation_remote;
 pub mod formation_server;
+pub mod log_push;
 pub mod lsp;
 pub mod lsp_plugin;
 pub mod machine_stats;
