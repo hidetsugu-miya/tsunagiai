@@ -692,7 +692,7 @@ struct TeammateFolderArgs {
 struct TeammateFolderRemoveArgs {
     /// The name that `teammate_folder` was called with.
     name: String,
-    /// A remote-tracking branch of origin, such as `refs/remotes/origin/feature/X`: the folder's branch is deleted too when it is merged into it (fetched just now) and no other worktree uses it. Left out: the branch is kept. Only for a folder of this Mac, never from the PC of a saved environment.
+    /// A remote-tracking branch of origin, such as `refs/remotes/origin/feature/X`: the folder's branch is deleted too when it is merged into it (fetched just now) and no other worktree uses it. Left out: the branch is kept.
     delete_branch_if_merged_into: Option<String>,
 }
 
@@ -2059,7 +2059,7 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Remove a folder that teammate_folder made (A-59): its worktree is removed from Orca and from disk with orca worktree rm (no --force: a worktree that git refuses to remove, for example one with changes, stays and the error says so), and the record is dropped. The branch is kept, unless delete_branch_if_merged_into is given (#2073): a remote-tracking branch of origin such as refs/remotes/origin/feature/X, which is fetched, and the branch is then deleted only when its commit is in it, it still points where it did before the removal, and no other worktree uses it; otherwise it is kept and branch_deleted is false with the reason in note (that is no error, the worktree is gone already). delete_branch_if_merged_into is for a folder of this Mac only. name is the name that teammate_folder was called with. Only a folder that the app recorded for this place is removed: any other name is refused, so a worktree of the owner's is never touched. A session running in the folder is stopped by Orca, so close a teammate with teammate_stop first and let it finish its work. On the PC of a saved environment it asks the app through its connection (push), which removes only a folder it made on that PC. Answers {name, path, removed: true, branch_deleted, note}. It fails, in Japanese, when the name is not recorded, when delete_branch_if_merged_into is not a ref of that shape or is given from the PC of a saved environment, when Orca is not running or does not remove the worktree, or when the app is not running or not connected.",
+        description = "Remove a folder that teammate_folder made (A-59): its worktree is removed from Orca and from disk with orca worktree rm (no --force: a worktree that git refuses to remove, for example one with changes, stays and the error says so), and the record is dropped. The branch is kept, unless delete_branch_if_merged_into is given (#2073, #2580): a remote-tracking branch of origin such as refs/remotes/origin/feature/X, which is fetched, and the branch is then deleted only when its commit is in it, it still points where it did before the removal (or when checked on the PC of a saved environment), and no other worktree uses it; otherwise it is kept and branch_deleted is false with the reason in note (that is no error, the worktree is gone already). name is the name that teammate_folder was called with. Only a folder that the app recorded for this place is removed: any other name is refused, so a worktree of the owner's is never touched. A session running in the folder is stopped by Orca, so close a teammate with teammate_stop first and let it finish its work. On the PC of a saved environment it asks the app through its connection (push), which removes only a folder it made on that PC, and then runs the branch deletion locally on that PC when delete_branch_if_merged_into is given. Answers {name, path, removed: true, branch_deleted, note}. It fails, in Japanese, when the name is not recorded, when delete_branch_if_merged_into is not a ref of that shape, when Orca is not running or does not remove the worktree, or when the app is not running or not connected.",
         annotations(destructive_hint = true)
     )]
     async fn teammate_folder_remove(
@@ -2069,9 +2069,6 @@ impl Tsunagiai {
         let merged_into = teammate::check_merged_into(a.delete_branch_if_merged_into.as_deref())?;
         let removed = if formation_server::is_remote_pc(&self.dir) {
             teammate::check_folder_name(&a.name)?;
-            if merged_into.is_some() {
-                return Err(teammate::MERGED_INTO_REMOTE_PC.to_owned());
-            }
             let push = teammate::FolderRemovePush { name: a.name };
             let value = self
                 .teammate_push(
@@ -2080,11 +2077,8 @@ impl Tsunagiai {
                     "この PC では何も消していません",
                 )
                 .await?;
-            teammate::FolderRemoved {
-                folder: teammate::folder_of_value(value)?,
-                branch_deleted: false,
-                branch_note: teammate::BRANCH_KEPT_NOT_ASKED.to_owned(),
-            }
+            let folder: teammate::Folder = teammate::folder_of_value(value)?;
+            teammate::delete_branch_after_remove(folder, merged_into).await?
         } else {
             let fields = screen_bridge::request_app(
                 &self.dir,
@@ -4224,12 +4218,27 @@ mod tests {
                 sent,
                 serde_json::json!({"method": "teammate.folder_remove", "params": {"name": "w"}})
             );
-            let error = server
+            let answer = server
                 .teammate_folder_remove(remove_args("w", Some("refs/remotes/origin/feature/X")))
                 .await
-                .unwrap_err();
-            assert_eq!(error, tsunagiai_orca::teammate::MERGED_INTO_REMOTE_PC);
-            assert_eq!(pushed.lock().unwrap().len(), 1);
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(value["path"], "/srv/repo-w");
+            assert_eq!(value["removed"], true);
+            assert_eq!(value["branch_deleted"], false);
+            assert!(
+                value["note"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no recorded branch"),
+                "{value}"
+            );
+            assert_eq!(pushed.lock().unwrap().len(), 2);
+            let sent: serde_json::Value = serde_json::from_str(&pushed.lock().unwrap()[1]).unwrap();
+            assert_eq!(
+                sent,
+                serde_json::json!({"method": "teammate.folder_remove", "params": {"name": "w"}})
+            );
             assert!(seen.lock().unwrap().is_empty());
             std::fs::remove_dir_all(&server.dir).unwrap();
         }
