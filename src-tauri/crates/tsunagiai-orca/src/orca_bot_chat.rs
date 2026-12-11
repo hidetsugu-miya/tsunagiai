@@ -1,7 +1,7 @@
 //! A-66: the Home Chat of a recorded bot, read from Orca over the pairing connection of its place (this Mac, or a saved environment's PC).
 //! The chat is Orca's agent session (not a terminal): `bots.chat.open` (Home) or `bots.chats.open` (one of the bot's chats) names its session, `agentSession.subscribe` streams its items, and `agentSession.history` reads the older ones.
 //! None of these methods is a public interface of Orca: their fields were read at Orca 1.4.304 (stablyai/orca `src/shared/agent-session/`).
-//! Only a bot that the app recorded (`tsunagiai-bots.json`, A-64) for the place can be opened, and a session that this module opened is the only one it reads or (in #2631) writes: `require_open`.
+//! Only a bot that the app recorded (`tsunagiai-bots.json`, A-64) for the place can be opened, and a session that this module opened is the only one it reads or writes (`write.rs`): `require_open`.
 //! What the chat says is in no log line and no error text; Orca's own error message is never shown, only its code.
 
 use std::{
@@ -21,6 +21,8 @@ use tokio::{
 };
 #[cfg(test)]
 use ts_rs::TS;
+
+pub mod write;
 
 use crate::{
     orca_link::{backoff, connect_environment, reason_of, LinkError, WsLink},
