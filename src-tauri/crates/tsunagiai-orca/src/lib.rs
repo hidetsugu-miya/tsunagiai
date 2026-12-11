@@ -13,6 +13,7 @@ pub(crate) use tsunagiai_orca_fs::{
 pub const MAIN_WINDOW: &str = "main";
 
 pub mod ai_usage;
+pub mod bot_log;
 pub mod document_place;
 pub mod formation;
 pub mod formation_remote;

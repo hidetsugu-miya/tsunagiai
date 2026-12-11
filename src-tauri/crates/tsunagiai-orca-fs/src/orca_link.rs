@@ -793,6 +793,17 @@ pub fn reason_of(error: LinkError) -> String {
     }
 }
 
+/// For the app's log only: Orca's message follows the code it is shown with, which is how a refusal that the screen shows by its code alone (`runtime_error`) is told apart afterwards (#2640).
+pub fn log_text(error: &LinkError) -> String {
+    match error {
+        LinkError::Broken(shown) => shown.clone(),
+        LinkError::Remote(shown, message) => match message.trim() {
+            "" => shown.clone(),
+            message => format!("{shown}: {message}"),
+        },
+    }
+}
+
 #[cfg(any(test, feature = "test-helpers"))]
 pub mod ws_testing {
     use futures_util::{SinkExt, StreamExt};
@@ -1018,6 +1029,43 @@ mod tests {
             Err(LinkError::Broken(_))
         ));
         assert!(matches!(result_of(&Value::Null), Err(LinkError::Broken(_))));
+    }
+
+    #[test]
+    fn the_log_text_of_a_refusal_is_its_code_and_orcas_message() {
+        let refused = result_of(&json!({"ok": false, "error": {
+            "code": "runtime_error", "message": "structured_agent_session_unsupported"}}))
+        .unwrap_err();
+        assert_eq!(
+            log_text(&refused),
+            "Orca がエラーを返しました（runtime_error）: structured_agent_session_unsupported"
+        );
+        assert_eq!(
+            reason_of(refused),
+            "Orca がエラーを返しました（runtime_error）"
+        );
+    }
+
+    #[test]
+    fn the_log_text_is_the_code_alone_when_orca_gave_no_message() {
+        let code_only =
+            result_of(&json!({"ok": false, "error": {"code": "not_found"}})).unwrap_err();
+        assert_eq!(
+            log_text(&code_only),
+            "Orca がエラーを返しました（not_found）"
+        );
+        let blank =
+            result_of(&json!({"ok": false, "error": {"code": "not_found", "message": " \n "}}))
+                .unwrap_err();
+        assert_eq!(log_text(&blank), "Orca がエラーを返しました（not_found）");
+    }
+
+    #[test]
+    fn the_log_text_of_a_broken_connection_is_what_the_screen_is_shown() {
+        assert_eq!(
+            log_text(&LinkError::Broken("接続先に接続できません".into())),
+            "接続先に接続できません"
+        );
     }
 
     use std::sync::{Arc, Mutex};

@@ -11,7 +11,11 @@ use super::{
     write::{check_message, send_text, tail_of},
     BotChatBody, BotChatItem, HISTORY_MAX,
 };
-use crate::{formation_server::PushRequest, orca_link::WsLink};
+use crate::{
+    bot_log::{Fault, Subject},
+    formation_server::PushRequest,
+    orca_link::WsLink,
+};
 
 pub const SEND_PUSH_METHOD: &str = "bot.send";
 pub const READ_PUSH_METHOD: &str = "bot.read";
@@ -113,11 +117,11 @@ fn new_boundary() -> Result<String, String> {
 // ---- over the connection --------------------------------------------------------------------
 
 /// The session of the bot's Home, as Orca names it (made on first use).
-async fn home_on(link: &mut WsLink, bot: &str) -> Result<String, String> {
+async fn home_on(link: &mut WsLink, bot: &str) -> Result<String, Fault> {
     session_of(link, bot, None).await
 }
 
-async fn send_on(link: &mut WsLink, bot: &str, body: &str) -> Result<(), String> {
+async fn send_on(link: &mut WsLink, bot: &str, body: &str) -> Result<(), Fault> {
     let session = home_on(link, bot).await?;
     send_text(link, &session, body).await
 }
@@ -127,7 +131,7 @@ async fn read_on(
     bot: &str,
     limit: u32,
     boundary: &str,
-) -> Result<Reading, String> {
+) -> Result<Reading, Fault> {
     let session = home_on(link, bot).await?;
     let items = tail_of(link, &session, HISTORY_MAX).await?;
     Ok(Reading {
@@ -135,31 +139,58 @@ async fn read_on(
     })
 }
 
-/// Sends `body` as the owner's message to the Home Chat of the bot `bot` of the place of `environment` (none: this Mac). The bot must be one the app recorded for that place; any other is refused before a connection is made.
+/// What a call writes to the log: its tool, who called it (`via`: `socket`, or `push:{environment}` for a saved environment's PC) and the bot, never the text.
+fn logged<T>(
+    config: &Path,
+    via: &str,
+    environment: Option<&str>,
+    bot: &str,
+    tool: &str,
+    result: Result<T, Fault>,
+) -> Result<T, String> {
+    let log = Subject::new(Some(config.to_path_buf()), bot, environment);
+    match result {
+        Ok(done) => {
+            log.info("mcp", &format!("{tool} 完了 via={via}"));
+            Ok(done)
+        }
+        Err(fault) => Err(log.failed("mcp", &format!("{tool} 失敗 via={via}"), fault)),
+    }
+}
+
+/// Sends `body` as the owner's message to the Home Chat of the bot `bot` of the place of `environment` (none: this Mac). The bot must be one the app recorded for that place; any other is refused before a connection is made. `via` names the caller for the log.
 pub async fn send_to(
     config: &Path,
+    via: &str,
     environment: Option<&str>,
     bot: &str,
     body: &str,
 ) -> Result<(), String> {
-    let (bot, body) = check_send(bot, body, environment)?;
-    ensure_recorded_in(config, environment, &bot).await?;
-    let mut link = link_of(environment).await?;
-    send_on(&mut link, &bot, &body).await
+    let sent = async {
+        let (bot, body) = check_send(bot, body, environment)?;
+        ensure_recorded_in(config, environment, &bot).await?;
+        let mut link = link_of(environment).await?;
+        send_on(&mut link, &bot, &body).await
+    };
+    logged(config, via, environment, bot, "bot_send", sent.await)
 }
 
 /// The newest `limit` messages of the Home Chat of the recorded bot `bot`, with the same refusals as `send_to`.
 pub async fn read_from(
     config: &Path,
+    via: &str,
     environment: Option<&str>,
     bot: &str,
     limit: Option<u32>,
 ) -> Result<Reading, String> {
-    let (bot, limit) = check_read(bot, limit, environment)?;
-    ensure_recorded_in(config, environment, &bot).await?;
-    let boundary = new_boundary()?;
-    let mut link = link_of(environment).await?;
-    read_on(&mut link, &bot, limit, &boundary).await
+    let read = async {
+        let (bot, limit) = check_read(bot, limit, environment)?;
+        ensure_recorded_in(config, environment, &bot).await?;
+        let boundary = new_boundary()?;
+        let mut link = link_of(environment).await?;
+        read_on(&mut link, &bot, limit, &boundary).await
+    };
+    logged(config, via, environment, bot, "bot_read", read.await)
 }
 
 // ---- the pushes of a saved environment's PC -------------------------------------------------
@@ -224,7 +255,14 @@ pub async fn answer_send_push(
     environment: String,
     push: SendPush,
 ) -> Result<(), String> {
-    send_to(config, Some(&environment), &push.bot, &push.body).await
+    send_to(
+        config,
+        &format!("push:{environment}"),
+        Some(&environment),
+        &push.bot,
+        &push.body,
+    )
+    .await
 }
 
 pub async fn answer_read_push(
@@ -232,7 +270,14 @@ pub async fn answer_read_push(
     environment: String,
     push: ReadPush,
 ) -> Result<Value, String> {
-    let reading = read_from(config, Some(&environment), &push.bot, push.limit).await?;
+    let reading = read_from(
+        config,
+        &format!("push:{environment}"),
+        Some(&environment),
+        &push.bot,
+        push.limit,
+    )
+    .await?;
     serde_json::to_value(reading).map_err(|e| e.to_string())
 }
 
@@ -469,17 +514,25 @@ mod tests {
             (Some("pc-a"), "mine"),
             (Some("pc-b"), "theirs"),
         ] {
-            let sent = send_to(&dir, environment, bot, "x").await.unwrap_err();
+            let sent = send_to(&dir, "socket", environment, bot, "x")
+                .await
+                .unwrap_err();
             assert!(sent.contains("記録したボットではありません"), "{sent}");
-            let read = read_from(&dir, environment, bot, None).await.unwrap_err();
+            let read = read_from(&dir, "socket", environment, bot, None)
+                .await
+                .unwrap_err();
             assert!(read.contains("記録したボットではありません"), "{read}");
         }
         let none = config("norecord", "");
-        assert!(send_to(&none, None, "mine", "x").await.is_err());
+        assert!(send_to(&none, "socket", None, "mine", "x").await.is_err());
         // A value that breaks a rule is refused before the record is read.
-        let bad = send_to(&dir, None, "mine", " ").await.unwrap_err();
+        let bad = send_to(&dir, "socket", None, "mine", " ")
+            .await
+            .unwrap_err();
         assert!(bad.contains("メッセージ"), "{bad}");
-        assert!(read_from(&dir, None, "mine", Some(99)).await.is_err());
+        assert!(read_from(&dir, "socket", None, "mine", Some(99))
+            .await
+            .is_err());
         let pushed = answer_send_push(
             &dir,
             "pc-a".into(),
@@ -598,5 +651,57 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_call_is_logged_with_its_caller_and_the_bot_and_never_the_body() {
+        let dir = config(
+            "logged",
+            r#"{"botIds":["mine"],"environments":{"pc-a":["theirs"]}}"#,
+        );
+        let body = "the-secret-body-of-the-message";
+        let _ = send_to(&dir, "socket", None, "other", body)
+            .await
+            .unwrap_err();
+        let pushed = answer_send_push(
+            &dir,
+            "pc-a".into(),
+            SendPush {
+                bot: "mine".into(),
+                body: body.into(),
+            },
+        )
+        .await;
+        assert!(pushed.is_err());
+        let _ = read_from(&dir, "socket", None, "other", None)
+            .await
+            .unwrap_err();
+        let mut logged: Vec<String> = crate::app_log::read(&dir)
+            .unwrap()
+            .into_iter()
+            .inspect(|e| {
+                assert_eq!(
+                    (e.source.as_str(), e.level),
+                    ("bot:mcp", crate::app_log::LogLevel::Error)
+                );
+            })
+            .map(|e| e.message)
+            .collect();
+        logged.sort();
+        assert_eq!(logged.len(), 3);
+        assert!(
+            logged[0].starts_with("bot_read 失敗 via=socket bot=other place=local: "),
+            "{logged:?}"
+        );
+        assert!(
+            logged[1].starts_with("bot_send 失敗 via=push:pc-a bot=mine place=pc-a: "),
+            "{logged:?}"
+        );
+        assert!(
+            logged[2].starts_with("bot_send 失敗 via=socket bot=other place=local: "),
+            "{logged:?}"
+        );
+        assert!(logged.iter().all(|line| !line.contains(body)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

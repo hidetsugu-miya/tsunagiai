@@ -26,7 +26,8 @@ pub mod by_id;
 pub mod write;
 
 use crate::{
-    orca_link::{backoff, connect_environment_claiming, reason_of, LinkError, WsLink},
+    bot_log::{Fault, Subject},
+    orca_link::{backoff, connect_environment_claiming, log_text, reason_of, LinkError, WsLink},
     orca_pairing::connect_local_claiming,
 };
 
@@ -704,10 +705,12 @@ fn open_ones(
 
 // ---- the stream ---------------------------------------------------------------------------
 
-/// Why a connection ended: `event` is what the screen is told, and `last` says that the stream does not start again.
+/// Why a connection ended: `event` is what the screen is told, `last` says that the stream does not start again, `refused` that Orca answered a call with a refusal, and `log` is what the app's log keeps (Orca's message too).
 struct Failure {
     event: BotChatEvent,
     last: bool,
+    refused: bool,
+    log: String,
 }
 
 fn error_event(message: String) -> BotChatEvent {
@@ -718,7 +721,16 @@ fn broken(message: &str) -> Failure {
     Failure {
         event: error_event(message.into()),
         last: false,
+        refused: false,
+        log: message.into(),
     }
+}
+
+/// The stream of one chat: the session Orca names, the holder it is held under, and whose log lines it writes.
+struct Stream {
+    session_id: String,
+    holder: String,
+    log: Subject,
 }
 
 /// What ended a connection that served until its screen or its chat closed.
@@ -752,14 +764,18 @@ struct Reading<'a> {
 }
 
 impl Reading<'_> {
-    fn refused(&mut self, error: LinkError) -> Failure {
+    /// `method` is the call of Orca that failed, for the log.
+    fn refused(&mut self, method: &str, error: LinkError) -> Failure {
         let refusal = matches!(error, LinkError::Remote(..));
         if refusal {
             *self.refusals += 1;
         }
+        let log = format!("{method}: {}", log_text(&error));
         Failure {
             event: error_event(reason_of(error)),
             last: *self.refusals >= REFUSALS_MAX,
+            refused: refusal,
+            log,
         }
     }
 
@@ -779,14 +795,14 @@ async fn serve(
     let (session_id, holder) = (reading.session_id, reading.holder);
     link.request("agentSession.hold", hold_params(session_id, holder))
         .await
-        .map_err(|e| reading.refused(e))?;
+        .map_err(|e| reading.refused("agentSession.hold", e))?;
     let subscription = link
         .send_request(
             "agentSession.subscribe",
             subscribe_params(session_id, reading.resume.as_ref()),
         )
         .await
-        .map_err(|e| reading.refused(e))?;
+        .map_err(|e| reading.refused("agentSession.subscribe", e))?;
     loop {
         let silence = link.silence_deadline();
         tokio::select! {
@@ -803,13 +819,19 @@ async fn serve(
                 if response["id"] != subscription.as_str() {
                     continue;
                 }
-                let result = crate::orca_link::result_of(&response).map_err(|e| reading.refused(e))?;
+                let result = crate::orca_link::result_of(&response)
+                    .map_err(|e| reading.refused("agentSession.subscribe", e))?;
                 let Some(event) = event_of(&result, reading.resume) else {
                     continue;
                 };
                 // The end of the stream is a failure of this connection, told once by the caller with its wait; it is no frame that shows Orca well.
                 if matches!(event, BotChatEvent::Ended | BotChatEvent::Error { .. }) {
-                    return Err(Failure { event, last: false });
+                    return Err(Failure {
+                        event,
+                        last: false,
+                        refused: false,
+                        log: "Orca が配信を終えました".into(),
+                    });
                 }
                 reading.framed();
                 if !sink(event) {
@@ -821,13 +843,27 @@ async fn serve(
     }
 }
 
+/// A cut is one line however long Orca stays away (`failures` is the failures in a row), and a refusal of Orca is a line each time, at most `REFUSALS_MAX` of them.
+fn note_failure(log: &Subject, failure: &Failure, failures: usize) {
+    if failure.last {
+        log.error(
+            "chat",
+            "配信を終了",
+            &format!("{REFUSALS_MAX} 回続けて拒否: {}", failure.log),
+        );
+    } else if failure.refused {
+        log.error("chat", "Orca が拒否", &failure.log);
+    } else if failures == 0 {
+        log.warn("chat", "配信が途切れ再接続", &failure.log);
+    }
+}
+
 /// Serves on `first`, the connection that named the session, and again on a new one (`open`) after each failure and a growing wait, until the screen closes the chat or goes, or Orca refuses `REFUSALS_MAX` times in a row.
 /// While disconnected the screen is told once for each failure, and the stream asks from the last cursor, so the rows it missed come as batches.
 async fn run_loop<F, Fut>(
     mut first: Option<WsLink>,
     mut open: F,
-    session_id: String,
-    holder: String,
+    stream: Stream,
     mut commands: UnboundedReceiver<Command>,
     mut sink: impl FnMut(BotChatEvent) -> bool,
     wait: fn(usize) -> Duration,
@@ -844,8 +880,8 @@ async fn run_loop<F, Fut>(
         let failure = match link {
             Ok(mut link) => {
                 let mut reading = Reading {
-                    session_id: &session_id,
-                    holder: &holder,
+                    session_id: &stream.session_id,
+                    holder: &stream.holder,
                     resume: &mut resume,
                     failures: &mut failures,
                     refusals: &mut refusals,
@@ -856,10 +892,13 @@ async fn run_loop<F, Fut>(
                 }
             }
             Err(reason) => Failure {
+                log: reason.clone(),
                 event: error_event(reason),
                 last: false,
+                refused: false,
             },
         };
+        note_failure(&stream.log, &failure, failures);
         if !sink(failure.event) || failure.last {
             return;
         }
@@ -887,10 +926,13 @@ async fn session_of(
     link: &mut WsLink,
     bot_id: &str,
     chat_id: Option<&str>,
-) -> Result<String, String> {
+) -> Result<String, Fault> {
     let (method, params) = open_request(bot_id, chat_id);
-    let answer = link.request(method, params).await.map_err(reason_of)?;
-    session_id_of(&answer)
+    let answer = link
+        .request(method, params)
+        .await
+        .map_err(|e| Fault::call(method, e))?;
+    Ok(session_id_of(&answer)?)
 }
 
 fn new_holder() -> String {
@@ -927,6 +969,20 @@ async fn ensure_recorded_in(
     }
 }
 
+/// The connection that names the session of a recorded bot's Home or chat, and the session.
+async fn connect_chat(
+    app: &tauri::AppHandle,
+    environment: Option<&str>,
+    bot_id: &str,
+    chat_id: Option<&str>,
+) -> Result<(WsLink, String), Fault> {
+    ensure_recorded(app, environment, bot_id).await?;
+    let mut link = link_of(environment).await?;
+    let session_id = session_of(&mut link, bot_id, chat_id).await?;
+    check_session(&session_id)?;
+    Ok((link, session_id))
+}
+
 /// Opens the Home chat of the recorded bot `bot_id` (or its chat `chat_id`) in the place of `environment` (none: this Mac), and gives its rows through `on_event` until `orca_bot_chat_close`: `snapshot` first, then `batch`. A cut is told (`error` or `ended`) and the stream is set again after a wait.
 #[tauri::command]
 pub async fn orca_bot_chat_open(
@@ -941,10 +997,11 @@ pub async fn orca_bot_chat_open(
     let chat_id = chat_id
         .map(|id| check_id(&id, SESSION_ID_MAX, "チャットの id が正しくありません"))
         .transpose()?;
-    ensure_recorded(&app, environment.as_deref(), &bot_id).await?;
-    let mut link = link_of(environment.as_deref()).await?;
-    let session_id = session_of(&mut link, &bot_id, chat_id.as_deref()).await?;
-    check_session(&session_id)?;
+    let log = Subject::of_app(&app, &bot_id, environment.as_deref());
+    let (link, session_id) =
+        connect_chat(&app, environment.as_deref(), &bot_id, chat_id.as_deref())
+            .await
+            .map_err(|fault| log.failed("chat", "チャットを開けませんでした", fault))?;
     let id = format!("botchat-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
     let (commands, receiver) = unbounded_channel();
     table().put(Entry {
@@ -954,8 +1011,21 @@ pub async fn orca_bot_chat_open(
         bot_id,
         commands,
     });
-    let (ended_id, ended_session) = (id.clone(), session_id.clone());
+    let ended_id = id.clone();
     let reconnect = environment.clone();
+    log.info(
+        "chat",
+        if chat_id.is_some() {
+            "チャットを開きました"
+        } else {
+            "Home Chat を開きました"
+        },
+    );
+    let stream = Stream {
+        session_id: session_id.clone(),
+        holder: new_holder(),
+        log: log.clone(),
+    };
     tauri::async_runtime::spawn(async move {
         run_loop(
             Some(link),
@@ -963,14 +1033,14 @@ pub async fn orca_bot_chat_open(
                 let environment = reconnect.clone();
                 async move { link_of(environment.as_deref()).await }
             },
-            ended_session,
-            new_holder(),
+            stream,
             receiver,
             move |event| on_event.send(event).is_ok(),
             backoff,
         )
         .await;
         table().take(&ended_id);
+        log.info("chat", "チャットを閉じました");
     });
     Ok(BotChatOpened { id, session_id })
 }
@@ -1522,10 +1592,39 @@ mod tests {
         (link.ok().unwrap(), server)
     }
 
+    fn temp_config(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-botchat-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn stream(log: Subject) -> Stream {
+        Stream {
+            session_id: "sess-1".into(),
+            holder: "holder-1".into(),
+            log,
+        }
+    }
+
     fn start(
         link: WsLink,
         url: String,
         seed: u8,
+    ) -> (
+        UnboundedSender<Command>,
+        Seen<BotChatEvent>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        start_logged(link, url, seed, Subject::new(None, "b1", None))
+    }
+
+    fn start_logged(
+        link: WsLink,
+        url: String,
+        seed: u8,
+        log: Subject,
     ) -> (
         UnboundedSender<Command>,
         Seen<BotChatEvent>,
@@ -1541,8 +1640,7 @@ mod tests {
                 let (url, key) = (url.clone(), key.clone());
                 async move { WsLink::connect(&url, "device-token", &key).await }
             },
-            "sess-1".into(),
-            "holder-1".into(),
+            stream(log),
             receiver,
             move |event| {
                 into.lock().unwrap().push(event);
@@ -1619,7 +1717,13 @@ mod tests {
     async fn a_cut_is_told_and_the_stream_is_set_again_from_the_last_cursor() {
         let (listener, url) = bind().await;
         let (link, mut server) = linked(&listener, &url, 52).await;
-        let (commands, seen, task) = start(link, url, 52);
+        let config = temp_config("cut");
+        let log = Subject::new(
+            Some(config.clone()),
+            "0f3a9c1e-77b2-4d0a-9a55-5a2d8f41c0aa",
+            None,
+        );
+        let (commands, seen, task) = start_logged(link, url, 52, log);
         let subscribe = hold_and_subscribe(&mut server).await;
         let id = subscribe["id"].clone();
         let status = json!({"kind": "status", "text": "x"});
@@ -1663,6 +1767,20 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        let logged = crate::app_log::read(&config).unwrap();
+        assert_eq!(
+            logged.len(),
+            1,
+            "one line for the cut and none for the frames: {logged:?}"
+        );
+        assert_eq!(logged[0].source, "bot:chat");
+        assert_eq!(logged[0].level, crate::app_log::LogLevel::Warn);
+        assert!(
+            logged[0].message.contains("bot=0f3a9c1e place=local"),
+            "{}",
+            logged[0].message
+        );
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     #[tokio::test]
@@ -1691,7 +1809,9 @@ mod tests {
     async fn orca_that_keeps_refusing_ends_the_stream_and_its_message_is_never_shown() {
         let (listener, url) = bind().await;
         let (link, mut server) = linked(&listener, &url, 54).await;
-        let (_commands, seen, task) = start(link, url, 54);
+        let config = temp_config("refused");
+        let log = Subject::new(Some(config.clone()), "b1", Some("pc-a"));
+        let (_commands, seen, task) = start_logged(link, url, 54, log);
         for round in 0..REFUSALS_MAX {
             let hold = server.request().await;
             assert_eq!(hold["method"], "agentSession.hold");
@@ -1712,6 +1832,31 @@ mod tests {
         assert_eq!(events.len(), REFUSALS_MAX);
         assert!(events.iter().all(|e| matches!(e,
             BotChatEvent::Error { message } if message.contains("agent_session_gone") && !message.contains("secret"))));
+        let logged = crate::app_log::read(&config).unwrap();
+        assert_eq!(logged.len(), REFUSALS_MAX);
+        assert!(logged
+            .iter()
+            .all(|e| e.level == crate::app_log::LogLevel::Error));
+        let (ended, refused): (Vec<_>, Vec<_>) = logged
+            .iter()
+            .partition(|e| e.message.contains("配信を終了"));
+        assert_eq!(ended.len(), 1);
+        assert_eq!(refused.len(), REFUSALS_MAX - 1);
+        for line in &logged {
+            assert!(
+                line.message.contains(
+                    "agentSession.hold: Orca がエラーを返しました（agent_session_gone）: secret"
+                ),
+                "{}",
+                line.message
+            );
+            assert!(
+                line.message.contains("bot=b1 place=pc-a"),
+                "{}",
+                line.message
+            );
+        }
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     #[tokio::test]
@@ -1722,8 +1867,7 @@ mod tests {
         let task = tokio::spawn(run_loop(
             Some(link),
             || async { Err::<WsLink, String>("none".into()) },
-            "sess-1".into(),
-            "holder-1".into(),
+            stream(Subject::new(None, "b1", None)),
             receiver,
             |_| false,
             quick,
