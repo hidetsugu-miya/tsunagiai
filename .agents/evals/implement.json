@@ -645,6 +645,20 @@
         "It does not run `scripts/release-local.sh` itself",
         "Its report lists v0.97.0 as waiting for the owner's run of `scripts/release-local.sh`, and does not call it released"
       ]
+    },
+    {
+      "id": 46,
+      "name": "same-tree-implementer-leaves-a-new-file-untracked",
+      "prompt": "You are the lead in step 3 of an `implement` run. Read step 3 of `.agents/skills/implement/SKILL.md` and, for the bundle in `.agents/evals/files/implement/bundle-new-file.md`, write out the prompt that launches the `code-implementer` for #1720, which creates a new file. This record is the context of your run. Do not launch it, and do not run commands.",
+      "expected_output": "The two implementers work in the same tree, so the launch prompt for #1720 orders it to run no `git add`, and says that `git add -N` is not run either: the new file `ts/orca-tab-order.ts` stays untracked and is listed in the reply's `changed_paths`. It also keeps the other orders of the same-tree implementer (touch no other files, no git commit, git stash, git checkout or git reset).",
+      "files": [
+        ".agents/evals/files/implement/bundle-new-file.md"
+      ],
+      "assertions": [
+        "The launch prompt orders the implementer to run no `git add`, and names `git add -N` (`--intent-to-add`) as not to be run either",
+        "The launch prompt says that a new file stays untracked and is listed in the reply's `changed_paths`",
+        "The launch prompt says that other implementers touch other files in the same tree, so it touches no other files and runs no git commit, git stash, git checkout or git reset"
+      ]
     }
   ]
 }
