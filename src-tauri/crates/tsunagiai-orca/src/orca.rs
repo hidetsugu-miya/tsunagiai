@@ -1236,7 +1236,7 @@ pub fn check_path(path: &str) -> Result<(), String> {
 }
 
 /// `check_path`, and also the `folder:{id}` of a bot's home (A-65), which the file calls take as the worktree.
-fn check_file_worktree(path: &str) -> Result<(), String> {
+pub(crate) fn check_file_worktree(path: &str) -> Result<(), String> {
     if folder_id_of(path).is_some() {
         Ok(())
     } else {

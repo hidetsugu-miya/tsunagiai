@@ -7,7 +7,7 @@ description: Looks back on one つなぎAI run (what stopped, failed, was redone
 
 The lead runs it, because the events of the run are in its context (at the owner's instruction, 2026-11-21; #1213).
 It looks at what happened in the run; `improvement-proposal` looks at the code and the logs as they stand, and is not repeated here.
-Step 6 of a later `implement` run fixes its issues once counted three times, before the Release PR.
+Step 6 of a later `implement` run fixes its `bug`-labeled issues immediately and its other issues once counted three times, before the Release PR (#2607).
 
 `guard-public.sh` is at `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agents/hooks/"`.
 
