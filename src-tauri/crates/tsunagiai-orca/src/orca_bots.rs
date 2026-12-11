@@ -27,6 +27,8 @@ const PNG_SIDE: u32 = 512;
 const RECORD_MAX: usize = 200;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 const DATA_URL: &str = "data:image/png;base64,";
+/// The name of the change that tells the development screen to read the list of bots again (`screen_bridge::RULES.changes`).
+pub const BOTS_CHANGE: &str = "bots";
 
 /// Read and rewrite of the record take turns.
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
@@ -42,7 +44,7 @@ pub struct OrcaBot {
     pub avatar: Option<String>,
 }
 
-fn check_name(name: &str) -> Result<String, String> {
+pub(crate) fn check_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     let length = name.chars().count();
     if length == 0 || length > NAME_MAX {
@@ -56,7 +58,7 @@ fn check_name(name: &str) -> Result<String, String> {
     Ok(name.to_owned())
 }
 
-fn check_purpose(purpose: &str) -> Result<String, String> {
+pub(crate) fn check_purpose(purpose: &str) -> Result<String, String> {
     let purpose = purpose.trim();
     if purpose.chars().count() > PURPOSE_MAX {
         return Err(format!(
@@ -317,25 +319,33 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     Ok(bots)
 }
 
+/// The bot that `create_in` made, with the absolute path of its folder when Orca's answer named one.
+pub struct Created {
+    pub bot: OrcaBot,
+    pub folder: Option<PathBuf>,
+}
+
 /// Never run twice: each run makes a bot.
-#[tauri::command]
-pub async fn orca_bot_create(
-    app: tauri::AppHandle,
-    name: String,
-    purpose: String,
-) -> Result<OrcaBot, String> {
-    let name = check_name(&name)?;
-    let purpose = check_purpose(&purpose)?;
-    let config = config_of(&app)?;
+async fn create_in(
+    config: &Path,
+    home: Option<&Path>,
+    name: &str,
+    purpose: &str,
+) -> Result<Created, String> {
+    let name = check_name(name)?;
+    let purpose = check_purpose(purpose)?;
+    let config = config.to_path_buf();
     let mut link = open().await?;
     let answer = ask(&mut link, "bots.create", json!({ "name": name })).await?;
     let id = created_id(&answer).ok_or("Orca の答えにボットの id がありません")?;
     let folder = created_folder(&answer);
+    let folder_path = folder_path_of(home, folder.as_deref());
+    let home = home.map(Path::to_path_buf);
     let (record_id, log_config) = (id.clone(), config.clone());
     let after = tokio::task::spawn_blocking(move || {
         after_create(
             &config,
-            dirs::home_dir().as_deref(),
+            home.as_deref(),
             &record_id,
             folder.as_deref(),
             &purpose,
@@ -348,11 +358,54 @@ pub async fn orca_bot_create(
             &format!("ボットの後始末が終わりませんでした: {e}"),
         );
     }
-    Ok(OrcaBot {
-        id,
-        name: created_name(&answer).unwrap_or(name),
-        avatar: None,
+    Ok(Created {
+        bot: OrcaBot {
+            id,
+            name: created_name(&answer).unwrap_or(name),
+            avatar: None,
+        },
+        folder: folder_path,
     })
+}
+
+/// The folder of the bot under `~/.orca/bots/`; none when Orca named none or the name is not one plain name.
+fn folder_path_of(home: Option<&Path>, folder: Option<&str>) -> Option<PathBuf> {
+    bot_dir_in(home?, folder?).ok()
+}
+
+/// What `bot_create` of tsunagiai-mcp answers: `folder` is null when Orca's answer had no folder name.
+fn created_json(created: &Created) -> String {
+    json!({
+        "id": created.bot.id,
+        "name": created.bot.name,
+        "folder": created.folder.as_ref().map(|path| path.to_string_lossy()),
+    })
+    .to_string()
+}
+
+/// Never run twice: each run makes a bot.
+#[tauri::command]
+pub async fn orca_bot_create(
+    app: tauri::AppHandle,
+    name: String,
+    purpose: String,
+) -> Result<OrcaBot, String> {
+    let config = config_of(&app)?;
+    create_in(&config, dirs::home_dir().as_deref(), &name, &purpose)
+        .await
+        .map(|created| created.bot)
+}
+
+/// `bot_create` of tsunagiai-mcp (A-64): the answer is the JSON of `created_json`, and the open development screen reads its list again.
+pub async fn create_for_mcp(
+    app: &tauri::AppHandle,
+    name: &str,
+    role: &str,
+) -> Result<String, String> {
+    let config = config_of(app)?;
+    let created = create_in(&config, dirs::home_dir().as_deref(), name, role).await?;
+    crate::screen_bridge::notify_changed(app, BOTS_CHANGE);
+    Ok(created_json(&created))
 }
 
 /// `png` is the base64 of a 512×512 PNG.
@@ -440,6 +493,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_folder_path_is_under_the_bots_folder_and_none_without_a_plain_folder_name() {
+        let home = Path::new("/Users/a");
+        assert_eq!(
+            folder_path_of(Some(home), Some("mail-sorter")),
+            Some(PathBuf::from("/Users/a/.orca/bots/mail-sorter"))
+        );
+        assert_eq!(folder_path_of(Some(home), None), None);
+        assert_eq!(folder_path_of(Some(home), Some("../x")), None);
+        assert_eq!(folder_path_of(None, Some("b1")), None);
+    }
+
+    #[test]
+    fn the_answer_of_a_made_bot_holds_the_id_the_name_and_the_folder_or_null() {
+        let bot = || OrcaBot {
+            id: "b1".into(),
+            name: "n".into(),
+            avatar: None,
+        };
+        let with = Created {
+            bot: bot(),
+            folder: Some(PathBuf::from("/Users/a/.orca/bots/f1")),
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&created_json(&with)).unwrap(),
+            json!({"id": "b1", "name": "n", "folder": "/Users/a/.orca/bots/f1"})
+        );
+        let without = Created {
+            bot: bot(),
+            folder: None,
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&created_json(&without)).unwrap(),
+            json!({"id": "b1", "name": "n", "folder": null})
+        );
     }
 
     #[test]

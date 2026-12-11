@@ -4,7 +4,8 @@ import { $, composing, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
-import { whileOn } from "./menu-state.js";
+import { screenOn, whileOn } from "./menu-state.js";
+import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
 const NAME_MAX = 40;
@@ -223,6 +224,10 @@ function openBotModal(opener: HTMLElement) {
 export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
+  // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
+  onScreenChanged("bots", () => {
+    if (screenOn("orca")) void loadBots();
+  });
   // The list is read when the development screen is turned on, and again after a bot is made; a screen turned off clears it.
   whileOn(
     "orca",
