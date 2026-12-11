@@ -467,7 +467,7 @@ export interface Commands {
   orca_bot_image: { args: { prompt: string }; result: string };
   // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
   orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
-  // A-65: the bot's terminal in its home folder: the one that lives, else a new one running Claude (`environment` null is this Mac, else a saved environment). Answers the project and the worktree of the home. Never run twice. A failure carries the message.
+  // A-65, A-66: the project and the worktree of the bot's home (`environment` null is this Mac, else a saved environment); it makes no terminal. A failure carries the message.
   orca_bot_open: { args: { environment: string | null; botId: string }; result: OrcaBotOpened };
   // A-65: what the panel of a bot shows (its last words, items, automations, chats and connectors), read in that place's Orca; a part that cannot be read is empty. A failure carries the message.
   orca_bot_panel: { args: { environment: string | null; botId: string }; result: OrcaBotPanel };

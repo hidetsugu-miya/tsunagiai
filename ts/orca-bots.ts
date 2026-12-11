@@ -5,7 +5,7 @@ import { logError, showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
-import { openBotHome } from "./orca.js";
+import { openBotChat as showBotChat } from "./orca.js";
 import { NAME_MAX } from "./orca-bot-menu.js";
 import { onBotOpen, onBotsStale, openBotMenuOf, rememberBotHome, setBots, showSettingsOnOpen } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
@@ -18,14 +18,15 @@ let loadSeq = 0;
 // `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
 let creating = false;
 let closeOpenModal: (() => void) | null = null;
-// `orca_bot_open` may make a terminal, so a press while one is on its way makes no second.
+// A press while the one before is on its way opens no second tab.
 let opening = false;
 // The row that was pressed last is marked; a bot has the same id on no other place, so the id and the environment tell it.
 let pressedBot: { id: string; environment: string | null } | null = null;
 
 const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
 
-async function openBot(bot: OrcaBot, settings = false) {
+// A-66: the Home Chat of the bot (`chatId` null), or one of its chats, as a tab of the work pane.
+export async function openBotChat(bot: OrcaBot, chatId: string | null, title?: string, settings = false) {
   if (opening) return;
   opening = true;
   try {
@@ -36,7 +37,7 @@ async function openBot(bot: OrcaBot, settings = false) {
     }
     rememberBotHome(bot, opened.path);
     showSettingsOnOpen(settings ? bot : null);
-    openBotHome(opened, bot.environment);
+    showBotChat(opened, bot, chatId, title);
   } catch (e) {
     showFailure("orca-bots", e);
   } finally {
@@ -48,7 +49,7 @@ function botRow(bot: OrcaBot) {
   const row = tag("button", "orca-bot");
   row.type = "button";
   row.setAttribute("aria-pressed", String(isPressed(bot)));
-  row.onclick = () => void openBot(bot);
+  row.onclick = () => void openBotChat(bot, null);
   row.oncontextmenu = (e) => {
     e.preventDefault();
     openBotMenuOf(row, bot, { x: e.clientX, y: e.clientY });
@@ -261,7 +262,7 @@ export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
   onBotsStale(() => void loadBots());
-  onBotOpen((bot, settings) => void openBot(bot, settings));
+  onBotOpen((bot, settings) => void openBotChat(bot, null, undefined, settings));
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
   onScreenChanged("bots", () => {
     if (screenOn("orca")) void loadBots();

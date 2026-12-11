@@ -2704,3 +2704,44 @@ a.st-att-title, .st-att > .st-img, .st-att > .st-acc-img { align-self: flex-star
 .orca-slinks-title { font-weight: 600; font-size: calc(12.5px * var(--fs)); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-slinks-url { font-family: var(--ff-mono, monospace); font-size: calc(11.5px * var(--fs)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-slinks-agent { flex: none; border: 1px solid var(--chip-line); background: var(--bar); border-radius: 999px; padding: 2px 9px; font-size: calc(11px * var(--fs)); color: var(--muted); }
+.orca-bchat { flex: 1; min-height: 0; display: flex; flex-direction: column; font-size: calc(13px * var(--fs)); }
+.bc-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px; }
+.bc-list > * { flex: none; }
+.bc-msg { max-width: 80%; line-height: 1.55; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.bc-msg.bot { align-self: flex-start; }
+.bc-msg.me { align-self: flex-end; padding: 6px 12px; border-radius: 12px; background: var(--soft); }
+.bc-msg > :first-child { margin-top: 0; }
+.bc-msg > :last-child { margin-bottom: 0; }
+.bc-msg p, .bc-msg ul, .bc-msg ol, .bc-msg pre, .bc-msg blockquote { margin: 0 0 8px; }
+.bc-msg ul { list-style: disc; }
+.bc-msg ul, .bc-msg ol { padding-left: 22px; }
+.bc-msg a { color: var(--accent); }
+.bc-msg code { padding: 1px 4px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
+.bc-msg pre { padding: 8px 10px; border: 1px solid var(--code-line); border-radius: 12px; background: var(--code); overflow-x: auto; }
+.bc-msg pre code { padding: 0; background: none; }
+.bc-msg blockquote { padding-left: 10px; border-left: 3px solid var(--chip-line); color: var(--ink-soft); }
+.bc-notice { align-self: center; padding: 2px 10px; border-radius: 12px; background: var(--bar); font-size: calc(11.5px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; }
+.bc-note { align-self: center; font-size: calc(12px * var(--fs)); color: var(--warn); overflow-wrap: anywhere; }
+.bc-older { align-self: center; }
+.bc-tool-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bc-tool { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: calc(12px * var(--fs)); text-align: left; }
+button.bc-tool { cursor: pointer; }
+.bc-tool-name { flex: none; font-weight: 600; }
+.bc-tool-input { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ff-mono, ) ui-monospace, monospace; }
+.bc-tool-state { flex: none; }
+.bc-tool-state.completed { color: var(--accent); }
+.bc-tool-state.failed { color: var(--danger); }
+.bc-tool-out { margin: 0 0 0 14px; padding: 6px 10px; border: 1px solid var(--code-line); border-radius: 12px; background: var(--code); max-height: 240px; overflow: auto; font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.bc-card { display: flex; flex-direction: column; gap: 6px; max-width: 85%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.bc-card.done { color: var(--muted); }
+.bc-card-title { font-weight: 600; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.bc-card-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bc-question { display: flex; flex-direction: column; gap: 6px; }
+.bc-opt { height: 28px; padding: 0 12px; font: inherit; font-size: calc(12px * var(--fs)); }
+.bc-opt:disabled { opacity: .4; cursor: default; }
+.bc-submit { align-self: flex-start; }
+.bc-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; }
+.bc-bar:not(:has(:not([hidden]))) { display: none; }
+.bc-select { max-width: 200px; height: 26px; padding: 0 8px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); color: var(--ink); font: inherit; font-size: calc(12px * var(--fs)); }
+.bc-stop { margin-left: auto; height: 26px; padding: 0 12px; font: inherit; font-size: calc(12px * var(--fs)); }
+.orca-bchat > .composer { flex: none; margin: 8px 14px 12px; }

@@ -32,6 +32,7 @@ import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { cleanupFeature, confirmCloseDatabase, currentScreen, focusScreen, restoreFeatureView, setScreen } from "./nav.js";
+import { botChatsOf, closeBotChat, closeBotChatsOf, focusBotChat, openBotChatTab, showBotChats } from "./orca-bot-chat.js";
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
@@ -222,7 +223,7 @@ function forgetNotices() {
 
 interface Tab {
   id: string;
-  kind: "claude" | "plain" | "file" | "diff" | "definition";
+  kind: "claude" | "plain" | "file" | "diff" | "definition" | "botChat";
   status: OrcaStatus;
   label: string;
   title: string;
@@ -318,6 +319,10 @@ function tabsOf(key: string, environment = projectPlace(key)): Tab[] {
   for (const d of definitionsOf(environment, key)) {
     const where = tabs.find((t) => t.path === d.query.path)?.where ?? mix.worktrees.find((w) => w.path === d.query.path && placeOf(w) === d.target) ?? gitWorktrees.get(gitKey(d.target, d.query.path))?.label;
     tabs.push({ id: d.id, kind: "definition", status: "done", label: "", title: `定義 ・ ${d.query.word}`, latest: null, handle: null, path: d.query.path, where: where === undefined ? "" : typeof where === "string" ? where : worktreeLabel(where), environment: d.target, projectKey: key, projectName });
+  }
+  for (const c of botChatsOf(environment, key)) {
+    const where = tabs.find((t) => t.path === c.path)?.where ?? mix.worktrees.find((w) => w.path === c.path && placeOf(w) === c.target);
+    tabs.push({ id: c.id, kind: "botChat", status: "done", label: "", title: c.title, latest: null, handle: null, path: c.path, where: where === undefined ? "" : typeof where === "string" ? where : worktreeLabel(where), environment: c.target, projectKey: key, projectName });
   }
   // A Claude row that got its handle after it was first seen keeps the place it had under its id.
   for (const t of tabs) if (!seen.has(keyOfTab(t))) seen.set(keyOfTab(t), seen.get(t.id) ?? seen.size);
@@ -1699,6 +1704,18 @@ function syncDiff(items: WorkPane[] = visibleWorkPanes()) {
   showDiffs(placements);
 }
 
+function syncBotChat(items: WorkPane[] = visibleWorkPanes()) {
+  const placements: { id: string; host: HTMLElement }[] = [];
+  const seenIds = new Set<string>();
+  for (const item of items) {
+    if (item.tab.kind === "botChat" && item.editorHost && !seenIds.has(item.tab.id)) {
+      seenIds.add(item.tab.id);
+      placements.push({ id: item.tab.id, host: item.editorHost });
+    }
+  }
+  showBotChats(placements);
+}
+
 function syncDefinition(items: WorkPane[] = visibleWorkPanes()) {
   const placements: { id: string; host: HTMLElement }[] = [];
   const seenIds = new Set<string>();
@@ -2208,6 +2225,7 @@ function forgetGone() {
     ...awayIn(m.key, []),
     ...diffsOf(m.environment, m.key).map((d) => d.id),
     ...definitionsOf(m.environment, m.key).map((d) => d.id),
+    ...botChatsOf(m.environment, m.key).map((c) => c.id),
   ]);
   const live = new Set<string>([...mix.rows.flatMap((r) => (r.paneKey === null ? [] : [r.handle ?? claudeTabId(r.paneKey)])), ...mix.terminals.map((t) => t.handle), ...docs]);
   for (const key of seen.keys()) if (!live.has(key)) seen.delete(key);
@@ -2281,6 +2299,7 @@ function drawScreen() {
   syncEditor(panes);
   syncDiff(panes);
   syncDefinition(panes);
+  syncBotChat(panes);
 }
 
 const localStreaming = () => {
@@ -2524,17 +2543,19 @@ export function openInOrca(paneKey: string | null, environment: string | null, f
   else apply();
 }
 
-// A-65: the home of a bot is listed as a project like any other, and it opens as the tab of its one worktree (A-58). The terminal may have been made just now, so the list is read and its tab is selected once the list holds it, as after a start (A-16); the kind `agent` takes a Claude row and a plain terminal alike.
-export function openBotHome(opened: OrcaBotOpened, environment: string | null) {
+// A-66: the home of a bot is listed as a project like any other (A-65, A-58), and a bot's chat opens as a tab of that project's worktree. The list is read again, because the home of a bot just made may not be in it yet.
+export function openBotChat(opened: OrcaBotOpened, bot: OrcaBot, chatId: string | null, title?: string) {
   if (focusAwayGroup(opened.projectKey, opened.path)) return;
-  if (guardDbForProject(opened.projectKey, () => openBotHome(opened, environment), opened.path)) return;
+  if (guardDbForProject(opened.projectKey, () => openBotChat(opened, bot, chatId, title), opened.path)) return;
   const apply = () => {
     selectionSeq++;
     setProject(opened.projectKey, true, opened.path);
-    started = opened.handle === null ? null : { kind: "agent", paneKey: null, handle: opened.handle, target: environment, until: Date.now() + START_WAIT_MS };
-    claimStarted();
+    started = null;
+    const { tab } = openBotChatTab(bot.environment, opened.projectKey, opened.path, bot, chatId, title);
+    chooseTab(tab.id);
     draw();
-    reread(environment);
+    focusBotChat(tab.id);
+    reread(bot.environment);
   };
   if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
   else apply();
@@ -2918,6 +2939,8 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
     openFeatureTabs = openFeatureTabs.filter((k) => k !== tab.feature);
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
   } else {
+    // The streams of a project's bot chats end with its tab (A-66).
+    for (const m of projectsOfGroupTab(tab)) closeBotChatsOf(m.environment, m.key);
     // Not only the references the tab drew: a reference whose list is not read yet draws no tab, and would come back with the tab when the list is read.
     openProjects = openProjects.filter((p) => tabIdOfRef(p) !== tab.id);
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
@@ -3592,6 +3615,12 @@ async function closeTab(tab: Tab): Promise<boolean> {
     closing.delete(tab.id);
     draw();
     return false;
+  }
+  if (tab.kind === "botChat") {
+    closeBotChat(tab.id);
+    closing.delete(tab.id);
+    draw();
+    return true;
   }
   if (tab.kind === "diff" || tab.kind === "definition") {
     (tab.kind === "diff" ? closeDiff : closeDefinition)(tab.id);
