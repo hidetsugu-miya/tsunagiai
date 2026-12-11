@@ -1029,6 +1029,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     }
                     return match crate::orca_bot_chat::by_id::send_to(
                         &dir,
+                        "socket",
                         environment.as_deref(),
                         bot,
                         body,
@@ -1051,6 +1052,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     return db_answer(
                         crate::orca_bot_chat::by_id::read_from(
                             &dir,
+                            "socket",
                             environment.as_deref(),
                             bot,
                             *limit,

@@ -23,7 +23,7 @@ async function update(bot: OrcaBot, updates: OrcaBotUpdates, host: BotMenuHost) 
   try {
     await invoke("orca_bot_update", { environment: bot.environment, botId: bot.id, updates });
   } catch (e) {
-    showFailure("orca-bots", e);
+    showFailure("bot:screen", e);
     return;
   }
   host.changed();
@@ -33,7 +33,7 @@ async function markRead(bot: OrcaBot, host: BotMenuHost) {
   try {
     await invoke("orca_bot_mark_read", { environment: bot.environment, botId: bot.id });
   } catch (e) {
-    showFailure("orca-bots", e);
+    showFailure("bot:screen", e);
     return;
   }
   host.changed();

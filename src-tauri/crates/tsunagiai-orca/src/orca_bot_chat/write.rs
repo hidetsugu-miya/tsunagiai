@@ -2,6 +2,8 @@
 //! Each write goes only to a session that `orca_bot_chat_open` opened (`require_open`), so only to the chat of a recorded bot, and it is sent as Orca's own screens send it: `agentSession.*` with an envelope of the session, a fresh operation id, the fence Orca reports now and the fingerprint of the fields (stablyai/orca `src/shared/agent-session/lifecycle/operations/agent-session-mutation-envelope.ts`).
 //! Orca's own refusal text is never shown, only its code.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -10,9 +12,12 @@ use ts_rs::TS;
 
 use super::{
     check_environment, check_id, check_session, link_of, page_of, require_open, BotChatItem,
-    BotChatOption, HISTORY_MAX, SESSION_ID_MAX,
+    BotChatOption, OpenChat, HISTORY_MAX, SESSION_ID_MAX,
 };
-use crate::orca_link::{reason_of, WsLink};
+use crate::{
+    bot_log::{Fault, Subject},
+    orca_link::WsLink,
+};
 
 const MESSAGE_MAX: usize = 20_000;
 /// What `agentSession.respondToQuestion` takes: up to 4 questions, 64 options of each, and an id of up to 1024 characters.
@@ -330,15 +335,15 @@ fn outcome_of(answer: &Value) -> Result<(), String> {
 
 // ---- over the connection --------------------------------------------------------------------
 
-async fn fence_of(link: &mut WsLink, session_id: &str) -> Result<u64, String> {
+async fn fence_of(link: &mut WsLink, session_id: &str) -> Result<u64, Fault> {
     let answer = link
         .request(
             "agentSession.history",
             json!({"sessionId": session_id, "direction": "tail", "limit": 1}),
         )
         .await
-        .map_err(reason_of)?;
-    fence_in(&answer).ok_or_else(|| NO_FENCE.to_owned())
+        .map_err(|e| Fault::call("agentSession.history", e))?;
+    fence_in(&answer).ok_or_else(|| NO_FENCE.to_owned().into())
 }
 
 async fn write_on(
@@ -346,18 +351,24 @@ async fn write_on(
     session_id: &str,
     method: &str,
     fields: Value,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     let fence = fence_of(link, session_id).await?;
     let params = mutation(method, session_id, fence, &operation_id()?, fields);
-    let answer = link.request(method, params).await.map_err(reason_of)?;
-    outcome_of(&answer)
+    let answer = link
+        .request(method, params)
+        .await
+        .map_err(|e| Fault::call(method, e))?;
+    outcome_of(&answer).map_err(|shown| Fault {
+        log: format!("{method}: {shown}"),
+        shown,
+    })
 }
 
-async fn options_on(link: &mut WsLink, session_id: &str) -> Result<BotChatOptions, String> {
+async fn options_on(link: &mut WsLink, session_id: &str) -> Result<BotChatOptions, Fault> {
     let answer = link
         .request("agentSession.options", json!({"sessionId": session_id}))
         .await
-        .map_err(reason_of)?;
+        .map_err(|e| Fault::call("agentSession.options", e))?;
     Ok(options_read(&answer))
 }
 
@@ -366,7 +377,7 @@ async fn set_option_on(
     session_id: &str,
     key: &str,
     value: &str,
-) -> Result<(), String> {
+) -> Result<(), Fault> {
     check_set_option(&options_on(link, session_id).await?, key, value)?;
     write_on(
         link,
@@ -378,7 +389,7 @@ async fn set_option_on(
 }
 
 /// Sends `text` as the owner's message to the session on `link`. For a caller that names its session itself (the tool of `tsunagiai-mcp`, which opens no stream): the check that the bot is recorded is its own.
-pub async fn send_text(link: &mut WsLink, session_id: &str, text: &str) -> Result<(), String> {
+pub async fn send_text(link: &mut WsLink, session_id: &str, text: &str) -> Result<(), Fault> {
     check_session(session_id)?;
     write_on(
         link,
@@ -394,7 +405,7 @@ pub async fn tail_of(
     link: &mut WsLink,
     session_id: &str,
     limit: u32,
-) -> Result<Vec<BotChatItem>, String> {
+) -> Result<Vec<BotChatItem>, Fault> {
     check_session(session_id)?;
     let answer = link
         .request(
@@ -402,127 +413,238 @@ pub async fn tail_of(
             json!({"sessionId": session_id, "direction": "tail", "limit": limit.clamp(1, HISTORY_MAX)}),
         )
         .await
-        .map_err(reason_of)?;
+        .map_err(|e| Fault::call("agentSession.history", e))?;
     Ok(page_of(&answer["page"], false).items)
 }
 
 // ---- the commands ---------------------------------------------------------------------------
 
+/// The config folder of the app, which the log lines go to; none when it is not known, and then nothing is written.
+fn config_of(app: &tauri::AppHandle) -> Option<PathBuf> {
+    crate::auth::config_dir(app).ok()
+}
+
 /// The first check of every command: the place and the session are well formed, and the session is one that `orca_bot_chat_open` opened.
-fn opened(environment: Option<&str>, session_id: &str) -> Result<(), String> {
+fn opened(environment: Option<&str>, session_id: &str) -> Result<OpenChat, String> {
     check_environment(environment)?;
     check_session(session_id)?;
-    require_open(environment, session_id).map(|_| ())
+    require_open(environment, session_id)
+}
+
+/// The log line of a write names the operation only (never its text, answer or value): `done` on success, and on a failure the call and Orca's code and message.
+fn settled(log: &Subject, what: &str, result: Result<(), Fault>) -> Result<bool, String> {
+    match result {
+        Ok(()) => {
+            log.info("chat", &format!("{what} 完了"));
+            Ok(true)
+        }
+        Err(fault) => Err(log.failed("chat", &format!("{what} 失敗"), fault)),
+    }
 }
 
 async fn write_to(
-    environment: Option<String>,
-    session_id: String,
+    environment: Option<&str>,
+    session_id: &str,
     method: &str,
     fields: Value,
-) -> Result<bool, String> {
-    let mut link = link_of(environment.as_deref()).await?;
-    write_on(&mut link, &session_id, method, fields).await?;
-    Ok(true)
+) -> Result<(), Fault> {
+    let mut link = link_of(environment).await?;
+    write_on(&mut link, session_id, method, fields).await
 }
 
 /// Sends the owner's message to the chat. `true` when Orca took it.
 #[tauri::command]
 pub async fn orca_bot_chat_send(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
     text: String,
 ) -> Result<bool, String> {
-    opened(environment.as_deref(), &session_id)?;
+    send_in(config_of(&app), environment, session_id, text).await
+}
+
+async fn send_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+    text: String,
+) -> Result<bool, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
     let text = check_message(&text)?;
-    let mut link = link_of(environment.as_deref()).await?;
-    send_text(&mut link, &session_id, &text).await?;
-    Ok(true)
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let sent = async {
+        let mut link = link_of(environment.as_deref()).await?;
+        send_text(&mut link, &session_id, &text).await
+    };
+    settled(&log, "送信", sent.await)
 }
 
 /// Answers the approval row `item_id` (of the `revision` the screen shows) with one of its options.
 #[tauri::command]
 pub async fn orca_bot_chat_approve(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
     item_id: String,
     revision: u64,
     option_id: String,
 ) -> Result<bool, String> {
-    opened(environment.as_deref(), &session_id)?;
+    approve_in(
+        config_of(&app),
+        environment,
+        session_id,
+        item_id,
+        revision,
+        option_id,
+    )
+    .await
+}
+
+async fn approve_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+    item_id: String,
+    revision: u64,
+    option_id: String,
+) -> Result<bool, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
     check_item(&item_id)?;
     check_revision(revision)?;
     check_option(&option_id)?;
-    write_to(
-        environment,
-        session_id,
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let written = write_to(
+        environment.as_deref(),
+        &session_id,
         "agentSession.respondToApproval",
         approve_fields(&item_id, revision, &option_id),
     )
-    .await
+    .await;
+    settled(&log, "承認", written)
 }
 
 /// Answers the question row `item_id` (of the `revision` the screen shows), one answer for each question; a row with `single` takes one answer with an empty `question_id` and one option.
 #[tauri::command]
 pub async fn orca_bot_chat_answer(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
     item_id: String,
     revision: u64,
     answers: Vec<BotChatAnswer>,
 ) -> Result<bool, String> {
-    opened(environment.as_deref(), &session_id)?;
+    answer_in(
+        config_of(&app),
+        environment,
+        session_id,
+        item_id,
+        revision,
+        answers,
+    )
+    .await
+}
+
+async fn answer_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+    item_id: String,
+    revision: u64,
+    answers: Vec<BotChatAnswer>,
+) -> Result<bool, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
     check_item(&item_id)?;
     check_revision(revision)?;
     check_answers(&answers)?;
-    write_to(
-        environment,
-        session_id,
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let written = write_to(
+        environment.as_deref(),
+        &session_id,
         "agentSession.respondToQuestion",
         answer_fields(&item_id, revision, &answers),
     )
-    .await
+    .await;
+    settled(&log, "質問への回答", written)
 }
 
 /// Stops whatever the chat has in flight.
 #[tauri::command]
 pub async fn orca_bot_chat_cancel(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
 ) -> Result<bool, String> {
-    opened(environment.as_deref(), &session_id)?;
-    write_to(
-        environment,
-        session_id,
+    cancel_in(config_of(&app), environment, session_id).await
+}
+
+async fn cancel_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+) -> Result<bool, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let written = write_to(
+        environment.as_deref(),
+        &session_id,
         "agentSession.cancel",
         cancel_fields(),
     )
-    .await
+    .await;
+    settled(&log, "取り消し", written)
 }
 
 /// The models and efforts Orca offers for the chat, and the ones it uses now.
 #[tauri::command]
 pub async fn orca_bot_chat_options(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
 ) -> Result<BotChatOptions, String> {
-    opened(environment.as_deref(), &session_id)?;
-    let mut link = link_of(environment.as_deref()).await?;
-    options_on(&mut link, &session_id).await
+    options_in(config_of(&app), environment, session_id).await
+}
+
+async fn options_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+) -> Result<BotChatOptions, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let read = async {
+        let mut link = link_of(environment.as_deref()).await?;
+        options_on(&mut link, &session_id).await
+    };
+    read.await
+        .map_err(|fault| log.failed("chat", "選択肢の取得 失敗", fault))
 }
 
 /// Sets `model` or `effort` of the chat to a value that `orca_bot_chat_options` listed (read again before it is written).
 #[tauri::command]
 pub async fn orca_bot_chat_set_option(
+    app: tauri::AppHandle,
     environment: Option<String>,
     session_id: String,
     key: String,
     value: String,
 ) -> Result<bool, String> {
-    opened(environment.as_deref(), &session_id)?;
-    let mut link = link_of(environment.as_deref()).await?;
-    set_option_on(&mut link, &session_id, &key, &value).await?;
-    Ok(true)
+    set_option_in(config_of(&app), environment, session_id, key, value).await
+}
+
+async fn set_option_in(
+    config: Option<PathBuf>,
+    environment: Option<String>,
+    session_id: String,
+    key: String,
+    value: String,
+) -> Result<bool, String> {
+    let chat = opened(environment.as_deref(), &session_id)?;
+    let log = Subject::new(config, &chat.bot_id, environment.as_deref());
+    let set = async {
+        let mut link = link_of(environment.as_deref()).await?;
+        set_option_on(&mut link, &session_id, &key, &value).await
+    };
+    settled(&log, "設定の変更", set.await)
 }
 
 #[cfg(test)]
@@ -862,28 +984,26 @@ mod tests {
     async fn no_write_reaches_a_session_that_was_not_opened() {
         let s = || "write-test-never-opened".to_owned();
         let not_open = Err(NOT_OPEN.to_owned());
-        assert_eq!(orca_bot_chat_send(None, s(), "hi".into()).await, not_open);
+        assert_eq!(send_in(None, None, s(), "hi".into()).await, not_open);
         assert_eq!(
-            orca_bot_chat_approve(None, s(), "i".into(), 1, "o".into()).await,
+            approve_in(None, None, s(), "i".into(), 1, "o".into()).await,
             not_open
         );
         assert_eq!(
-            orca_bot_chat_answer(None, s(), "i".into(), 1, vec![answer("", &["a"])]).await,
+            answer_in(None, None, s(), "i".into(), 1, vec![answer("", &["a"])]).await,
             not_open
         );
-        assert_eq!(orca_bot_chat_cancel(None, s()).await, not_open);
+        assert_eq!(cancel_in(None, None, s()).await, not_open);
+        assert_eq!(options_in(None, None, s()).await.unwrap_err(), NOT_OPEN);
         assert_eq!(
-            orca_bot_chat_options(None, s()).await.unwrap_err(),
-            NOT_OPEN
-        );
-        assert_eq!(
-            orca_bot_chat_set_option(None, s(), "model".into(), "m".into()).await,
+            set_option_in(None, None, s(), "model".into(), "m".into()).await,
             not_open
         );
         // The place counts: a session open on this Mac is not open on a saved environment.
         open("write-test-mac-only", "botchat-write-1");
         assert_eq!(
-            orca_bot_chat_send(
+            send_in(
+                None,
                 Some("Studio".into()),
                 "write-test-mac-only".into(),
                 "hi".into()
@@ -892,7 +1012,7 @@ mod tests {
             not_open
         );
         table().take("botchat-write-1");
-        assert!(orca_bot_chat_cancel(None, "bad id\n".into())
+        assert!(cancel_in(None, None, "bad id\n".into())
             .await
             .unwrap_err()
             .contains("会話の id"));
@@ -902,23 +1022,23 @@ mod tests {
     async fn an_open_session_still_refuses_what_is_not_well_formed_before_it_connects() {
         open("write-test-open", "botchat-write-2");
         let s = || "write-test-open".to_owned();
-        assert!(orca_bot_chat_send(None, s(), " \n".into())
+        assert!(send_in(None, None, s(), " \n".into())
             .await
             .unwrap_err()
             .contains("入力"));
-        assert!(orca_bot_chat_approve(None, s(), "i".into(), 0, "o".into())
+        assert!(approve_in(None, None, s(), "i".into(), 0, "o".into())
             .await
             .unwrap_err()
             .contains("版"));
-        assert!(orca_bot_chat_approve(None, s(), " ".into(), 1, "o".into())
+        assert!(approve_in(None, None, s(), " ".into(), 1, "o".into())
             .await
             .unwrap_err()
             .contains("カード"));
-        assert!(orca_bot_chat_approve(None, s(), "i".into(), 1, "".into())
+        assert!(approve_in(None, None, s(), "i".into(), 1, "".into())
             .await
             .unwrap_err()
             .contains("選択肢"));
-        assert!(orca_bot_chat_answer(None, s(), "i".into(), 1, vec![])
+        assert!(answer_in(None, None, s(), "i".into(), 1, vec![])
             .await
             .unwrap_err()
             .contains("答え"));
@@ -1032,9 +1152,16 @@ mod tests {
         let (refused, no_fence) = finished(task).await;
         let refused = refused.unwrap_err();
         assert!(
-            refused.contains("agent_session_item_revision_stale") && !refused.contains("secret")
+            refused.shown.contains("agent_session_item_revision_stale")
+                && !refused.shown.contains("secret")
         );
-        assert_eq!(no_fence.unwrap_err(), NO_FENCE);
+        assert!(
+            refused.log.starts_with("agentSession.respondToApproval: "),
+            "{}",
+            refused.log
+        );
+        assert!(refused.log.contains("agent_session_item_revision_stale"));
+        assert_eq!(no_fence.unwrap_err().shown, NO_FENCE);
     }
 
     #[tokio::test]
@@ -1091,5 +1218,51 @@ mod tests {
         let items = finished(task).await.unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].item_id, "a");
+    }
+
+    fn logged_in(name: &str) -> (PathBuf, Subject) {
+        let dir =
+            std::env::temp_dir().join(format!("tsunagiai-write-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = Subject::new(
+            Some(dir.clone()),
+            "0f3a9c1e-77b2-4d0a-9a55-5a2d8f41c0aa",
+            Some("pc-a"),
+        );
+        (dir, log)
+    }
+
+    #[test]
+    fn a_write_that_is_done_logs_its_name_only() {
+        let (dir, log) = logged_in("done");
+        assert_eq!(settled(&log, "送信", Ok(())), Ok(true));
+        let logged = crate::app_log::read(&dir).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].level, crate::app_log::LogLevel::Info);
+        assert_eq!(logged[0].source, "bot:chat");
+        assert_eq!(logged[0].message, "送信 完了 bot=0f3a9c1e place=pc-a");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_failed_logs_orcas_message_and_tells_the_screen_the_code_only() {
+        let (dir, log) = logged_in("failed");
+        let fault = Fault {
+            shown: "Orca がエラーを返しました（runtime_error）".into(),
+            log: "agentSession.send: Orca がエラーを返しました（runtime_error）: structured_agent_session_unsupported".into(),
+        };
+        assert_eq!(
+            settled(&log, "送信", Err(fault)),
+            Err("Orca がエラーを返しました（runtime_error）".to_owned())
+        );
+        let logged = crate::app_log::read(&dir).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].level, crate::app_log::LogLevel::Error);
+        assert_eq!(
+            logged[0].message,
+            "送信 失敗 bot=0f3a9c1e place=pc-a: agentSession.send: Orca がエラーを返しました（runtime_error）: structured_agent_session_unsupported"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

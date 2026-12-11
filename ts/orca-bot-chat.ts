@@ -11,7 +11,7 @@ import { invoke } from "./ipc.js";
 import { createRichEditor, type RichEditor } from "./rich-editor.js";
 import { markdownHtml } from "./todo-data.js";
 
-const SOURCE = "orca-bot-chat";
+const SOURCE = "bot:chat-screen";
 const HOME_TITLE = "Home Chat";
 const OTHER_TITLE = "チャット";
 const HISTORY_LIMIT = 50;
