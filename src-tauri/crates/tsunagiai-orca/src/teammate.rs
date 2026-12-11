@@ -1814,9 +1814,6 @@ async fn folder_for(
 
 const MERGED_INTO_PREFIX: &str = "refs/remotes/origin/";
 const MERGED_INTO_BAD: &str = "delete_branch_if_merged_into には refs/remotes/origin/ で始まるリモート追跡ブランチの ref を渡してください（例: refs/remotes/origin/feature/X）";
-/// Why `teammate_folder_remove` from the PC of a saved environment refuses `delete_branch_if_merged_into` (#2073): the branch step runs `git` in the repository of this Mac only.
-pub const MERGED_INTO_REMOTE_PC: &str =
-    "保存した環境の PC のフォルダには delete_branch_if_merged_into を使えません。何も消していません";
 pub const BRANCH_KEPT_NOT_ASKED: &str =
     "its branch was kept (delete_branch_if_merged_into was not given)";
 /// How long all the `git` runs of the branch step after the removal (`delete_merged_branch`) may take together: each run gets what is left, is killed when that ends, and a branch that is not deleted by then stays (#2073).
@@ -2062,7 +2059,7 @@ pub async fn folder_remove_here(
     folder_remove_for(dir, None, name, merged_into).await
 }
 
-/// `teammate_folder_remove` in `environment` (this Mac when `None`) for a name that passed `check_folder_name`. Only this Mac gets a `merged_into`: the push of a saved environment carries none.
+/// `teammate_folder_remove` in `environment` (this Mac when `None`) for a name that passed `check_folder_name`. The push of a saved environment passes `None` here; the PC's `tsunagiai-mcp` then runs `delete_branch_after_remove` locally on its repository.
 async fn folder_remove_for(
     dir: PathBuf,
     environment: Option<String>,
@@ -2081,6 +2078,38 @@ async fn folder_remove_for(
         )
     })
     .await?
+}
+
+/// Runs the branch-deletion step locally on the repository of an already-removed folder (used by `tsunagiai-mcp` on the PC of a saved environment after `teammate.folder_remove` succeeds; #2580).
+pub async fn delete_branch_after_remove(
+    folder: Folder,
+    merged_into: Option<String>,
+) -> Result<FolderRemoved, String> {
+    let Some(merged_into) = check_merged_into(merged_into.as_deref())? else {
+        return Ok(FolderRemoved {
+            folder,
+            branch_deleted: false,
+            branch_note: BRANCH_KEPT_NOT_ASKED.to_owned(),
+        });
+    };
+    orca::blocking(move || {
+        let (branch_deleted, branch_note) = match branch_before(&folder) {
+            Ok((branch, tip)) => delete_merged_branch(
+                &folder.project,
+                &branch,
+                &tip,
+                &merged_into,
+                BRANCH_STEP_TIMEOUT,
+            ),
+            Err(note) => (false, note),
+        };
+        FolderRemoved {
+            folder,
+            branch_deleted,
+            branch_note,
+        }
+    })
+    .await
 }
 
 pub fn folder_to_fields<T: Serialize>(value: &T) -> Fields {
@@ -5319,6 +5348,57 @@ mod tests {
             removed.branch_note.contains("no recorded branch"),
             "{}",
             removed.branch_note
+        );
+        assert!(has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn delete_branch_after_remove_deletes_a_merged_branch_and_keeps_an_unmerged_or_unasked_one(
+    ) {
+        let (root, _) = branch_repo("after-remove-merged", true);
+        let project = root.join("project");
+        let wt = root.join("wt");
+        run_git(&project, &["worktree", "remove", wt.to_str().unwrap()]);
+        let folder = Folder {
+            name: "w".into(),
+            project: project.to_string_lossy().into_owned(),
+            path: wt.to_string_lossy().into_owned(),
+            branch: Some("child".into()),
+            environment: Some("pc-a".into()),
+        };
+        let kept = delete_branch_after_remove(folder.clone(), None)
+            .await
+            .unwrap();
+        assert!(!kept.branch_deleted);
+        assert_eq!(kept.branch_note, BRANCH_KEPT_NOT_ASKED);
+        assert!(has_branch(&root));
+        let removed = delete_branch_after_remove(folder, Some(MERGED_INTO.into()))
+            .await
+            .unwrap();
+        assert!(removed.branch_deleted, "{}", removed.branch_note);
+        assert!(!has_branch(&root));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let (root, _) = branch_repo("after-remove-unmerged", false);
+        let project = root.join("project");
+        let wt = root.join("wt");
+        run_git(&project, &["worktree", "remove", wt.to_str().unwrap()]);
+        let folder = Folder {
+            name: "w".into(),
+            project: project.to_string_lossy().into_owned(),
+            path: wt.to_string_lossy().into_owned(),
+            branch: Some("child".into()),
+            environment: Some("pc-a".into()),
+        };
+        let kept = delete_branch_after_remove(folder, Some(MERGED_INTO.into()))
+            .await
+            .unwrap();
+        assert!(!kept.branch_deleted);
+        assert!(
+            kept.branch_note.contains("not merged"),
+            "{}",
+            kept.branch_note
         );
         assert!(has_branch(&root));
         let _ = std::fs::remove_dir_all(&root);
