@@ -109,6 +109,7 @@ import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaAccounts } from "./bindings/OrcaAccounts";
 import type { OrcaBot } from "./bindings/OrcaBot";
+import type { OrcaBotOpened } from "./bindings/OrcaBotOpened";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -447,6 +448,8 @@ export interface Commands {
   orca_bot_image: { args: { prompt: string }; result: string };
   // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
   orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
+  // A-65: the bot's terminal in its home folder: the one that lives, else a new one running Claude (`environment` null is this Mac, else a saved environment). Answers the project and the worktree of the home. Never run twice. A failure carries the message.
+  orca_bot_open: { args: { environment: string | null; botId: string }; result: OrcaBotOpened };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

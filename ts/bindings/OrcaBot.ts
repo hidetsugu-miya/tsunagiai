@@ -2,5 +2,6 @@
 
 /**
  * `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image. `environment` is the saved environment whose PC made the bot, null for a bot of this Mac.
+ * `folder`, `folder_workspace_id`, `paused` and `agent` are the fields of the row of `bots.list`; a bot just made has them empty until the list is read.
  */
-export type OrcaBot = { id: string, name: string, avatar: string | null, environment: string | null, };
+export type OrcaBot = { id: string, name: string, avatar: string | null, environment: string | null, folder: string | null, folderWorkspaceId: string | null, paused: boolean, agent: string | null, };

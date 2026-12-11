@@ -3,6 +3,7 @@
 // The files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaBotOpened } from "./bindings/OrcaBotOpened";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
@@ -2407,6 +2408,22 @@ export function openInOrca(paneKey: string | null, environment: string | null, f
       claimStarted();
     }
     draw();
+  };
+  if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
+  else apply();
+}
+
+// A-65: the home of a bot is listed as a project like any other, and it opens as the tab of its one worktree (A-58). The terminal may have been made just now, so the list is read and its tab is selected once the list holds it, as after a start (A-16); the kind `agent` takes a Claude row and a plain terminal alike.
+export function openBotHome(opened: OrcaBotOpened, environment: string | null) {
+  if (focusAwayGroup(opened.projectKey, opened.path)) return;
+  if (guardDbForProject(opened.projectKey, () => openBotHome(opened, environment), opened.path)) return;
+  const apply = () => {
+    selectionSeq++;
+    setProject(opened.projectKey, true, opened.path);
+    started = opened.handle === null ? null : { kind: "agent", paneKey: null, handle: opened.handle, target: environment, until: Date.now() + START_WAIT_MS };
+    claimStarted();
+    draw();
+    reread(environment);
   };
   if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
   else apply();

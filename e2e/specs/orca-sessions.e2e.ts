@@ -1,5 +1,5 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
-import { CARD, callsOf, emitEvent, holds, mock, mocks, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
+import { CARD, callsOf, emitEvent, holds, mock, mocks, orcaTerminal, orcaWorktree, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -120,7 +120,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
 });
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-const bot = (id: string, name: string, avatar: string | null = null, environment: string | null = null): OrcaBot => ({ id, name, avatar, environment });
+const bot = (id: string, name: string, avatar: string | null = null, environment: string | null = null): OrcaBot => ({ id, name, avatar, environment, folder: null, folderWorkspaceId: null, paused: false, agent: null });
 const ROWS = "#orca-bot-list .orca-bot";
 
 const fillName = async (name: string) => $("#orca-bot-name").setValue(name);
@@ -287,5 +287,58 @@ describe("orca: bots in the left list (A-64)", () => {
     await waitForCount(ROWS, 1);
     await expect($("#orca-bot-modal")).not.toExist();
     expect(await callsOf(create)).toHaveLength(1);
+  });
+});
+
+describe("orca: pressing a bot opens its terminal in the work pane (A-65)", () => {
+  const HOME = "/home/example/.orca/bots/mail-sorter";
+  const KEY = "folder-workspace:u1";
+  const inHome = { handle: "term_bot", path: HOME, projectKey: KEY };
+  const inApp = { handle: null, path: "/work/example-app", projectKey: "proj_example-app" };
+  const botRow = (id: string) => $(`#orca-bot-list [data-bot-id="${id}"]`);
+
+  it("calls orca_bot_open with the bot's id and place, opens its home and selects the tab of its terminal", async () => {
+    const withHome = orcaOverview(sample(), [...worktrees(), orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY })], {
+      terminals: [orcaTerminal("bots", "claude", { handle: "term_bot", projectKey: KEY, path: HOME })],
+    });
+    await openOrca(withHome, { orca_bots_list: [bot("b1", "mail-sorter")], orca_terminal_read: ["$"] });
+    await waitForCount(ROWS, 1);
+    const open = await mock("orca_bot_open", inHome);
+    await botRow("b1").click();
+    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
+    await expect($('.orca-tabs [data-tab="orca:term_bot"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
+    await expect(botRow("b1")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("passes the saved environment of a bot that its PC made", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter"), bot("b7", "reviewer", null, "pc-a")] });
+    await waitForCount(ROWS, 2);
+    const open = await mock("orca_bot_open", inApp);
+    await botRow("b7").click();
+    expect(await waitForCalls(open)).toEqual([{ environment: "pc-a", botId: "b7" }]);
+    await expect(botRow("b7")).toHaveAttribute("aria-pressed", "true");
+    await expect(botRow("b1")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("calls orca_bot_open once while the first press is still on its way", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter")] });
+    await waitForCount(ROWS, 1);
+    const open = await mock("orca_bot_open", holds);
+    await botRow("b1").click();
+    await waitForCalls(open);
+    await botRow("b1").click();
+    expect(await callsOf(open)).toHaveLength(1);
+    await release(open, inApp);
+    await expect(botRow("b1")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows a card and marks no row when the terminal cannot be opened", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter")] });
+    await waitForCount(ROWS, 1);
+    const open = await mock("orca_bot_open", rejects("このボットのフォルダが Orca の一覧にありません"));
+    await botRow("b1").click();
+    await waitForCalls(open);
+    await waitForText(CARD, "このボットのフォルダが Orca の一覧にありません");
+    await expect(botRow("b1")).toHaveAttribute("aria-pressed", "false");
   });
 });

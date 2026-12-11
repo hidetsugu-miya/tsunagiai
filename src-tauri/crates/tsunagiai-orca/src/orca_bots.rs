@@ -20,6 +20,10 @@ use serde_json::{json, Value};
 use ts_rs::TS;
 
 use crate::formation_server::PushRequest;
+use crate::orca::{
+    blocking, check_handle, check_listed, created_of, ended_of, folder_launch_args, message_of,
+    project_key_of, read_lists, text_of, write,
+};
 use crate::orca_bot_image::BASE_IMAGE;
 use crate::orca_link::{connect_environment, environment_names, reason_of, WsLink};
 use crate::orca_pairing::connect_local;
@@ -45,7 +49,8 @@ pub const BOTS_CHANGE: &str = "bots";
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
 /// `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image. `environment` is the saved environment whose PC made the bot, null for a bot of this Mac.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+/// `folder`, `folder_workspace_id`, `paused` and `agent` are the fields of the row of `bots.list`; a bot just made has them empty until the list is read.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +59,10 @@ pub struct OrcaBot {
     pub name: String,
     pub avatar: Option<String>,
     pub environment: Option<String>,
+    pub folder: Option<String>,
+    pub folder_workspace_id: Option<String>,
+    pub paused: bool,
+    pub agent: Option<String>,
 }
 
 pub(crate) fn check_name(name: &str) -> Result<String, String> {
@@ -216,8 +225,8 @@ fn created_name(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The id and the name of each row of `bots.list`, a row with no id left out.
-fn listed(answer: &Value) -> Vec<(String, String)> {
+/// Each row of `bots.list` with no image, a row with no id left out.
+fn listed(answer: &Value) -> Vec<OrcaBot> {
     let rows = answer
         .as_array()
         .or_else(|| answer["bots"].as_array())
@@ -227,7 +236,16 @@ fn listed(answer: &Value) -> Vec<(String, String)> {
         .filter_map(|row| {
             let id = row["id"].as_str()?;
             let name = row["name"].as_str().unwrap_or(id);
-            Some((id.to_owned(), name.to_owned()))
+            let text = |key: &str| row[key].as_str().map(str::to_owned);
+            Some(OrcaBot {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                folder: text("folder"),
+                folder_workspace_id: text("folderWorkspaceId"),
+                paused: row["paused"] == true,
+                agent: text("agent"),
+                ..OrcaBot::default()
+            })
         })
         .collect()
 }
@@ -463,10 +481,10 @@ fn assemble(reads: Vec<Read>) -> (Vec<OrcaBot>, Vec<String>) {
 }
 
 /// The listed bots that the record names, in the order of the list.
-fn recorded(listed: Vec<(String, String)>, record: &[String]) -> Vec<(String, String)> {
+fn recorded(listed: Vec<OrcaBot>, record: &[String]) -> Vec<OrcaBot> {
     listed
         .into_iter()
-        .filter(|(id, _)| record.contains(id))
+        .filter(|bot| record.contains(&bot.id))
         .collect()
 }
 
@@ -532,14 +550,9 @@ async fn read_place(place: &Place) -> Result<Vec<OrcaBot>, String> {
     };
     let answer = ask(&mut link, "bots.list", json!({})).await?;
     let mut bots = Vec::new();
-    for (id, name) in recorded(listed(&answer), &place.ids) {
-        let avatar = avatar_read(&mut link, &id).await;
-        bots.push(OrcaBot {
-            id,
-            name,
-            avatar,
-            environment: None,
-        });
+    for bot in recorded(listed(&answer), &place.ids) {
+        let avatar = avatar_read(&mut link, &bot.id).await;
+        bots.push(OrcaBot { avatar, ..bot });
     }
     Ok(bots)
 }
@@ -588,6 +601,85 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     Ok(bots)
 }
 
+/// What the press of a bot's row opens (A-65): the project and the worktree that are the bot's home in Orca's list, and the terminal of Claude in it (`handle` is null when Orca's reply held none).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotOpened {
+    pub handle: Option<String>,
+    pub path: String,
+    pub project_key: String,
+}
+
+/// The row of `worktree ps` that is a bot's home: Orca lists it as a folder workspace whose `worktreeId` is `folder:{id}`.
+fn home_of(ps: &Value, worktree_id: &str) -> Option<(String, String)> {
+    let home = ps["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| text_of(w, "worktreeId") == Some(worktree_id))?;
+    Some((text_of(home, "path")?.to_owned(), project_key_of(home)?))
+}
+
+/// The first live terminal of the bot's home in Orca's list. A terminal of a folder workspace has an empty `worktreePath`, so it is found by its `worktreeId`.
+fn live_terminal_in(terminals: &Value, worktree_id: &str) -> Option<String> {
+    terminals["terminals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["orphaned"] != true && !ended_of(t))
+        .filter(|t| text_of(t, "worktreeId") == Some(worktree_id))
+        .find_map(|t| {
+            text_of(t, "handle")
+                .filter(|handle| check_handle(handle).is_ok())
+                .map(str::to_owned)
+        })
+}
+
+/// Call it in a thread of `blocking`. A terminal is made only when the home has no live one, and once.
+fn open_home(workspace_id: &str, environment: Option<&str>) -> Result<OrcaBotOpened, String> {
+    check_listed(environment)?;
+    let worktree_id = format!("folder:{workspace_id}");
+    let (ps, terminals) = read_lists(environment, true);
+    let ps = ps.map_err(message_of)?;
+    let terminals = terminals.map_err(message_of)?;
+    let (path, project_key) =
+        home_of(&ps, &worktree_id).ok_or("このボットのフォルダが Orca の一覧にありません")?;
+    let handle = match live_terminal_in(&terminals, &worktree_id) {
+        Some(handle) => Some(handle),
+        None => {
+            let args = folder_launch_args(workspace_id, environment)?;
+            created_of(&write(&args)?).handle
+        }
+    };
+    Ok(OrcaBotOpened {
+        handle,
+        path,
+        project_key,
+    })
+}
+
+/// The terminal of the bot in its home (A-65): the one that lives, else a new one running Claude. The folder workspace of `botId` is read from Orca's list, never taken from the page. Never run twice: each run may make a terminal.
+#[tauri::command]
+pub async fn orca_bot_open(
+    environment: Option<String>,
+    bot_id: String,
+) -> Result<OrcaBotOpened, String> {
+    let id = check_bot_id(&bot_id)?;
+    let mut link = match &environment {
+        None => open().await?,
+        Some(name) => connect_environment(name.clone()).await?,
+    };
+    let answer = ask(&mut link, "bots.list", json!({})).await?;
+    let workspace = listed(&answer)
+        .into_iter()
+        .find(|bot| bot.id == id)
+        .and_then(|bot| bot.folder_workspace_id)
+        .ok_or("Orca の一覧にこのボットのフォルダがありません")?;
+    blocking(move || open_home(&workspace, environment.as_deref())).await?
+}
+
 /// The bot that `create_in` made, with the absolute path of its folder when Orca's answer named one.
 pub struct Created {
     pub bot: OrcaBot,
@@ -634,8 +726,7 @@ async fn create_in(
         bot: OrcaBot {
             id,
             name: created_name(&answer).unwrap_or(name),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         },
         folder: folder_path,
     })
@@ -737,8 +828,7 @@ pub fn made_on_pc(
         bot: OrcaBot {
             id,
             name,
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         },
         folder: folder_path_of(home, folder),
     };
@@ -795,16 +885,18 @@ pub async fn orca_bot_avatar_upload(
     tokio::task::spawn_blocking(move || record_in(&config, &record_id))
         .await
         .map_err(|e| e.to_string())??;
-    let name = ask(&mut link, "bots.list", json!({}))
+    let known = ask(&mut link, "bots.list", json!({}))
         .await
         .ok()
-        .and_then(|answer| listed(&answer).into_iter().find(|(known, _)| *known == id))
-        .map_or_else(|| id.clone(), |(_, name)| name);
+        .and_then(|answer| listed(&answer).into_iter().find(|bot| bot.id == id))
+        .unwrap_or_else(|| OrcaBot {
+            name: id.clone(),
+            id: id.clone(),
+            ..OrcaBot::default()
+        });
     Ok(OrcaBot {
-        id,
-        name,
         avatar: Some(format!("{DATA_URL}{}", png.trim())),
-        environment: None,
+        ..known
     })
 }
 
@@ -879,8 +971,7 @@ mod tests {
         let bot = || OrcaBot {
             id: "b1".into(),
             name: "n".into(),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         };
         let with = Created {
             bot: bot(),
@@ -1266,8 +1357,12 @@ mod tests {
     fn the_list_is_read_from_an_array_or_from_bots_and_a_row_without_an_id_is_left_out() {
         let rows = json!([{"id": "a", "name": "A"}, {"name": "no id"}, {"id": "b"}]);
         let want = vec![
-            ("a".to_owned(), "A".to_owned()),
-            ("b".to_owned(), "b".to_owned()),
+            OrcaBot {
+                id: "a".into(),
+                name: "A".into(),
+                ..OrcaBot::default()
+            },
+            bot("b"),
         ];
         assert_eq!(listed(&rows), want);
         assert_eq!(listed(&json!({ "bots": rows })), want);
@@ -1276,19 +1371,79 @@ mod tests {
 
     #[test]
     fn only_the_recorded_bots_are_listed() {
-        let rows = vec![
-            ("a".to_owned(), "A".to_owned()),
-            ("b".to_owned(), "B".to_owned()),
-            ("c".to_owned(), "C".to_owned()),
-        ];
+        let rows = vec![bot("a"), bot("b"), bot("c")];
         let got = recorded(rows, &["c".to_owned(), "a".to_owned()]);
+        assert_eq!(got, vec![bot("a"), bot("c")]);
+    }
+
+    #[test]
+    fn a_listed_bot_carries_its_folder_its_workspace_its_pause_and_its_agent() {
+        let rows = json!([
+            {"id": "a", "name": "A", "folder": "mail-sorter", "folderWorkspaceId": "u1", "paused": true, "agent": "claude"},
+            {"id": "b", "name": "B", "paused": "yes", "folder": 3}
+        ]);
+        let got = listed(&rows);
+        assert_eq!(got[0].folder.as_deref(), Some("mail-sorter"));
+        assert_eq!(got[0].folder_workspace_id.as_deref(), Some("u1"));
+        assert!(got[0].paused);
+        assert_eq!(got[0].agent.as_deref(), Some("claude"));
+        assert_eq!(got[1].folder, None);
+        assert_eq!(got[1].folder_workspace_id, None);
+        assert!(!got[1].paused);
+        assert_eq!(got[1].agent, None);
+    }
+
+    fn home_ps() -> Value {
+        json!({"worktrees": [
+            {"path": "/work/a", "repoId": "ra", "worktreeId": "ra::/work/a", "hostId": "local"},
+            {"path": "/home/u/.orca/bots/mail", "repo": "Bots", "repoId": "folder-workspace:u1",
+             "worktreeId": "folder:u1", "hostId": "local", "botHome": true},
+            {"path": "/home/u/.orca/bots/other", "repoId": "folder-workspace:u2", "worktreeId": "folder:u2"},
+        ]})
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_the_row_of_its_folder_workspace_with_its_project() {
         assert_eq!(
-            got,
-            vec![
-                ("a".to_owned(), "A".to_owned()),
-                ("c".to_owned(), "C".to_owned())
-            ]
+            home_of(&home_ps(), "folder:u1"),
+            Some((
+                "/home/u/.orca/bots/mail".to_owned(),
+                "folder-workspace:u1".to_owned()
+            ))
         );
+        assert_eq!(home_of(&home_ps(), "folder:u3"), None);
+        assert_eq!(
+            home_of(
+                &json!({"worktrees": [{"worktreeId": "folder:u1"}]}),
+                "folder:u1"
+            ),
+            None
+        );
+        assert_eq!(home_of(&Value::Null, "folder:u1"), None);
+    }
+
+    #[test]
+    fn a_live_terminal_of_the_home_is_found_by_its_worktree_id_and_no_new_one_is_needed() {
+        let terminals = json!({"terminals": [
+            {"handle": "term_a", "worktreeId": "ra::/work/a", "worktreePath": "/work/a"},
+            {"handle": "term_orphan", "worktreeId": "folder:u1", "worktreePath": "", "orphaned": true},
+            {"handle": "term_gone", "worktreeId": "folder:u1", "worktreePath": "", "connected": false, "writable": false},
+            {"handle": "term_dead", "worktreeId": "folder:u1", "worktreePath": "", "exitCause": {"kind": "exited"}},
+            {"handle": "bad handle", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_second", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_u2", "worktreeId": "folder:u2", "worktreePath": ""},
+        ]});
+        assert_eq!(
+            live_terminal_in(&terminals, "folder:u1").as_deref(),
+            Some("term_bot")
+        );
+        assert_eq!(
+            live_terminal_in(&terminals, "folder:u2").as_deref(),
+            Some("term_u2")
+        );
+        assert_eq!(live_terminal_in(&terminals, "folder:u3"), None);
+        assert_eq!(live_terminal_in(&Value::Null, "folder:u1"), None);
     }
 
     #[test]
@@ -1507,8 +1662,7 @@ mod tests {
         OrcaBot {
             id: id.into(),
             name: id.into(),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         }
     }
 

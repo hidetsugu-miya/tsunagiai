@@ -5,6 +5,7 @@ import { logError, showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
+import { openBotHome } from "./orca.js";
 import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
@@ -16,9 +17,35 @@ let loadSeq = 0;
 // `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
 let creating = false;
 let closeOpenModal: (() => void) | null = null;
+// `orca_bot_open` may make a terminal, so a press while one is on its way makes no second.
+let opening = false;
+// The row that was pressed last is marked; a bot has the same id on no other place, so the id and the environment tell it.
+let pressedBot: { id: string; environment: string | null } | null = null;
+
+const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
+
+async function openBot(bot: OrcaBot) {
+  if (opening) return;
+  opening = true;
+  try {
+    const opened = await invoke("orca_bot_open", { environment: bot.environment, botId: bot.id });
+    pressedBot = { id: bot.id, environment: bot.environment };
+    for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
+      row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
+    }
+    openBotHome(opened, bot.environment);
+  } catch (e) {
+    showFailure("orca-bots", e);
+  } finally {
+    opening = false;
+  }
+}
 
 function botRow(bot: OrcaBot) {
-  const row = tag("div", "orca-bot");
+  const row = tag("button", "orca-bot");
+  row.type = "button";
+  row.setAttribute("aria-pressed", String(isPressed(bot)));
+  row.onclick = () => void openBot(bot);
   row.dataset.botId = bot.id;
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;

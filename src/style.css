@@ -1288,7 +1288,10 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .orca-bots-title svg { flex: none; width: 16px; height: 16px; }
 .orca-bots-head .feat-add { flex: none; width: 22px; height: 24px; color: var(--muted); }
 .orca-bots-head .feat-add:hover { background: var(--nav-active); color: var(--ink); }
-.orca-bot { display: flex; align-items: center; gap: 8px; min-height: 36px; box-sizing: border-box; padding: 0 10px 0 14px; }
+.orca-bot { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; box-sizing: border-box; padding: 0 10px 0 14px; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.orca-bot:hover { background: var(--hover); }
+.orca-bot[aria-pressed="true"] { background: var(--soft); font-weight: 600; }
+.orca-bot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .orca-bot-icon { flex: none; width: 24px; height: 24px; border-radius: 7px; object-fit: cover; }
 .orca-bot-initial { display: inline-flex; align-items: center; justify-content: center; background: var(--soft); color: var(--accent-text); font-size: calc(12px * var(--fs)); font-weight: 600; text-transform: uppercase; }
 .orca-bot-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -188,6 +188,7 @@ const answers = {
   orca_bot_create: { id: "bot_1", name: "example-bot", avatar: null },
   orca_bot_avatar_upload: { id: "bot_1", name: "example-bot", avatar: "data:image/png;base64,iVBORw0KGgo=" },
   orca_bot_image: "iVBORw0KGgo=",
+  orca_bot_open: { handle: null, path: "/home/example/.orca/bots/example-bot", projectKey: "folder-workspace:example" },
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
   orca_pairing_revoke: { paired: false },

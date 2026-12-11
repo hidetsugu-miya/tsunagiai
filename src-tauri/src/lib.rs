@@ -490,6 +490,7 @@ pub fn run() {
             orca_bots::orca_bots_list,
             orca_bots::orca_bot_create,
             orca_bots::orca_bot_avatar_upload,
+            orca_bots::orca_bot_open,
             orca::orca_project_add,
             orca::orca_project_add_here,
             orca::orca_close,
