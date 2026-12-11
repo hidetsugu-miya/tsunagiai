@@ -120,7 +120,7 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
 });
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-const bot = (id: string, name: string, avatar: string | null = null): OrcaBot => ({ id, name, avatar });
+const bot = (id: string, name: string, avatar: string | null = null, environment: string | null = null): OrcaBot => ({ id, name, avatar, environment });
 const ROWS = "#orca-bot-list .orca-bot";
 
 const fillName = async (name: string) => $("#orca-bot-name").setValue(name);
@@ -139,6 +139,16 @@ describe("orca: bots in the left list (A-64)", () => {
     await expect($('#orca-bot-list [data-bot-id="b1"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
     await expect($('#orca-bot-list [data-bot-id="b2"] .orca-bot-initial')).toHaveText("r");
     await expect($(".orca-bots-title")).toHaveText("ボット");
+  });
+
+  it("titles the row of a bot made on a saved environment's PC with its environment and marks the row, and leaves this Mac's row plain", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter"), bot("b7", "reviewer", null, "pc-a")] });
+    await waitForCount(ROWS, 2);
+    expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["mail-sorter", "reviewer"]);
+    await expect($('#orca-bot-list [data-bot-id="b7"]')).toHaveAttribute("title", "reviewer（pc-a）");
+    await expect($('#orca-bot-list [data-bot-id="b7"]')).toHaveAttribute("data-environment", "pc-a");
+    await expect($('#orca-bot-list [data-bot-id="b1"]')).toHaveAttribute("title", "mail-sorter");
+    await expect($('#orca-bot-list [data-bot-id="b1"]')).not.toHaveAttribute("data-environment");
   });
 
   it("opens the modal from the plus, and closes it with the close button and with Escape", async () => {

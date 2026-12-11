@@ -1,21 +1,26 @@
 //! The Orca bots that the app made or gave an image to (A-64): listed, made and given an image over the pairing connection to this Mac's Orca.
 //! Not over the CLI's route: Orca refuses `bots.create` from a caller that names itself `caller.orca-cli.v1`, and this connection does not (#2526).
 //! The files of a bot are Orca's: the one thing written under `~/.orca/bots/` is the first line of `SOUL.md` (the role), as Orca's `--purpose` does, because `bots.create` takes no role.
-//! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes nothing on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`).
+//! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes no `SOUL.md` on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`). The app records the id for that environment (`record_pushed`), and the list reads each recorded environment's Orca (#2583).
 
 use std::{
+    fmt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::{Deserialize, Serialize};
+use futures_util::future::join_all;
+use serde::{
+    de::{MapAccess, Visitor},
+    Deserialize, Deserializer, Serialize, Serializer,
+};
 use serde_json::{json, Value};
 #[cfg(test)]
 use ts_rs::TS;
 
 use crate::formation_server::PushRequest;
-use crate::orca_link::{connect_environment, reason_of, WsLink};
+use crate::orca_link::{connect_environment, environment_names, reason_of, WsLink};
 use crate::orca_pairing::connect_local;
 
 const RECORD_FILE: &str = "tsunagiai-bots.json";
@@ -38,7 +43,7 @@ pub const BOTS_CHANGE: &str = "bots";
 /// Read and rewrite of the record take turns.
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
-/// `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image.
+/// `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image. `environment` is the saved environment whose PC made the bot, null for a bot of this Mac.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -47,6 +52,7 @@ pub struct OrcaBot {
     pub id: String,
     pub name: String,
     pub avatar: Option<String>,
+    pub environment: Option<String>,
 }
 
 pub(crate) fn check_name(name: &str) -> Result<String, String> {
@@ -243,8 +249,69 @@ fn check_png_signature(base64: &str) -> bool {
             .is_ok_and(|bytes| bytes.starts_with(&PNG_SIGNATURE))
 }
 
-fn parse_record(text: &str) -> Vec<String> {
-    serde_json::from_str::<Value>(text)
+/// The ids of the bots that the app made or gave an image to: `mac` for this Mac, and for each saved environment the bots that its PC made (`bot.create`, #2583), the environments in the order they were first recorded.
+#[derive(Debug, Default, PartialEq)]
+struct Record {
+    mac: Vec<String>,
+    environments: Vec<(String, Vec<String>)>,
+}
+
+/// The file's shape. `environments` is a JSON object read in the order of the file, because `serde_json` sorts a `Value`'s keys.
+#[derive(Deserialize, Default)]
+struct EnvironmentsOfFile {
+    #[serde(default, deserialize_with = "in_file_order")]
+    environments: Vec<(String, Vec<String>)>,
+}
+
+fn in_file_order<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<(String, Vec<String>)>, D::Error> {
+    struct Pairs;
+    impl<'de> Visitor<'de> for Pairs {
+        type Value = Vec<(String, Vec<String>)>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("an object of lists of bot ids")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut pairs: Vec<(String, Vec<String>)> = Vec::new();
+            while let Some((name, ids)) = map.next_entry::<String, Vec<String>>()? {
+                if !pairs.iter().any(|(known, _)| *known == name) {
+                    pairs.push((name, ids));
+                }
+            }
+            Ok(pairs)
+        }
+    }
+    deserializer.deserialize_map(Pairs)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordToFile<'a> {
+    bot_ids: &'a [String],
+    #[serde(
+        skip_serializing_if = "no_environments",
+        serialize_with = "in_record_order"
+    )]
+    environments: &'a [(String, Vec<String>)],
+}
+
+fn no_environments(environments: &&[(String, Vec<String>)]) -> bool {
+    environments.is_empty()
+}
+
+fn in_record_order<S: Serializer>(
+    environments: &&[(String, Vec<String>)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(environments.iter().map(|(name, ids)| (name, ids)))
+}
+
+/// A broken part reads as empty and the rest is kept: the old file holds `botIds` only.
+fn parse_record(text: &str) -> Record {
+    let mac = serde_json::from_str::<Value>(text)
         .ok()
         .and_then(|value| {
             value["botIds"].as_array().map(|ids| {
@@ -253,7 +320,11 @@ fn parse_record(text: &str) -> Vec<String> {
                     .collect()
             })
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let environments = serde_json::from_str::<EnvironmentsOfFile>(text)
+        .map(|file| file.environments)
+        .unwrap_or_default();
+    Record { mac, environments }
 }
 
 /// `ids` with `id` last, once; the oldest are dropped past `RECORD_MAX`.
@@ -265,20 +336,126 @@ fn with_id(mut ids: Vec<String>, id: &str) -> Vec<String> {
     ids
 }
 
-fn read_record_in(config: &Path) -> Vec<String> {
-    let _turn = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+/// `id` is last among the ids of `environment`, which keeps its place or is added last; the limit is for each environment.
+fn with_environment_id(
+    mut environments: Vec<(String, Vec<String>)>,
+    environment: &str,
+    id: &str,
+) -> Vec<(String, Vec<String>)> {
+    match environments
+        .iter_mut()
+        .find(|(name, _)| name == environment)
+    {
+        Some((_, ids)) => *ids = with_id(std::mem::take(ids), id),
+        None => environments.push((environment.to_owned(), with_id(Vec::new(), id))),
+    }
+    environments
+}
+
+fn read_record_unlocked(config: &Path) -> Record {
     std::fs::read_to_string(config.join(RECORD_FILE))
         .map(|text| parse_record(&text))
         .unwrap_or_default()
 }
 
-fn record_in(config: &Path, id: &str) -> Result<(), String> {
+fn read_record_in(config: &Path) -> Record {
     let _turn = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ids = std::fs::read_to_string(config.join(RECORD_FILE))
-        .map(|text| parse_record(&text))
-        .unwrap_or_default();
-    let text = json!({ "botIds": with_id(ids, id) }).to_string();
+    read_record_unlocked(config)
+}
+
+fn rewrite_record(config: &Path, change: impl FnOnce(Record) -> Record) -> Result<(), String> {
+    let _turn = RECORD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let record = change(read_record_unlocked(config));
+    let text = serde_json::to_string(&RecordToFile {
+        bot_ids: &record.mac,
+        environments: &record.environments,
+    })
+    .map_err(|e| e.to_string())?;
     tsunagiai_core::fs::write_atomic(config, RECORD_FILE, &text)
+}
+
+fn record_in(config: &Path, id: &str) -> Result<(), String> {
+    rewrite_record(config, |record| Record {
+        mac: with_id(record.mac, id),
+        ..record
+    })
+}
+
+fn record_environment_in(config: &Path, environment: &str, id: &str) -> Result<(), String> {
+    rewrite_record(config, |record| Record {
+        environments: with_environment_id(record.environments, environment, id),
+        ..record
+    })
+}
+
+/// A bot that the PC of `environment` made is recorded for that environment (`answer` is `pushed_answer`), so that the list shows it. A failure is only logged: the bot exists, and the PC would make it again (#2583).
+pub fn record_pushed(config: &Path, environment: &str, answer: &Value) {
+    let recorded = answer["id"]
+        .as_str()
+        .ok_or_else(|| "Orca の答えにボットの id がありません".to_owned())
+        .and_then(check_bot_id)
+        .and_then(|id| record_environment_in(config, environment, &id));
+    if let Err(e) = recorded {
+        log_warn(
+            config,
+            &format!("保存した環境「{environment}」のボットの id を記録できませんでした: {e}"),
+        );
+    }
+}
+
+/// Where the recorded bots are read: this Mac (`environment` is none) or a saved environment's Orca.
+#[derive(Debug, PartialEq)]
+struct Place {
+    environment: Option<String>,
+    ids: Vec<String>,
+}
+
+/// This Mac first when it has ids, then the recorded environments in record order that Orca still lists (`known`). The second value is the recorded environments that it no longer lists, which are not read.
+fn places(record: Record, known: &[String]) -> (Vec<Place>, Vec<String>) {
+    let mut places = Vec::new();
+    if !record.mac.is_empty() {
+        places.push(Place {
+            environment: None,
+            ids: record.mac,
+        });
+    }
+    let mut gone = Vec::new();
+    for (name, ids) in record.environments {
+        if ids.is_empty() {
+            continue;
+        }
+        if known.contains(&name) {
+            places.push(Place {
+                environment: Some(name),
+                ids,
+            });
+        } else {
+            gone.push(name);
+        }
+    }
+    (places, gone)
+}
+
+/// What reading one place gave: the place's environment (none for this Mac) and its bots, or why it could not be read.
+type Read = (Option<String>, Result<Vec<OrcaBot>, String>);
+
+/// The bots of every place that could be read, in the order of `reads`, each with its `environment`, and one line for each place that could not be read, which is left out.
+fn assemble(reads: Vec<Read>) -> (Vec<OrcaBot>, Vec<String>) {
+    let mut bots = Vec::new();
+    let mut unread = Vec::new();
+    for (environment, read) in reads {
+        match read {
+            Ok(found) => bots.extend(found.into_iter().map(|bot| OrcaBot {
+                environment: environment.clone(),
+                ..bot
+            })),
+            Err(reason) => unread.push(match environment {
+                Some(name) => format!("保存した環境「{name}」のボットを読めませんでした: {reason}"),
+                None => format!("この Mac のボットを読めませんでした: {reason}"),
+            }),
+        }
+    }
+    (bots, unread)
 }
 
 /// The listed bots that the record names, in the order of the list.
@@ -308,22 +485,66 @@ fn config_of(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     crate::auth::config_dir(app)
 }
 
-/// Only the bots that the app made or gave an image to; with none recorded Orca is not asked.
+/// The recorded bots of one place, each with `bots.avatar.read` when it answers; the `environment` is set by `assemble`.
+async fn read_place(place: &Place) -> Result<Vec<OrcaBot>, String> {
+    let mut link = match &place.environment {
+        None => open().await?,
+        Some(environment) => connect_environment(environment.clone()).await?,
+    };
+    let answer = ask(&mut link, "bots.list", json!({})).await?;
+    let mut bots = Vec::new();
+    for (id, name) in recorded(listed(&answer), &place.ids) {
+        let avatar = avatar_read(&mut link, &id).await;
+        bots.push(OrcaBot {
+            id,
+            name,
+            avatar,
+            environment: None,
+        });
+    }
+    Ok(bots)
+}
+
+/// Only the bots that the app made or gave an image to, this Mac's first and then each saved environment's; with none recorded no Orca is asked. A place that cannot be read is left out and logged, so the others are still listed.
 #[tauri::command]
 pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, String> {
     let config = config_of(&app)?;
-    let record = tokio::task::spawn_blocking(move || read_record_in(&config))
-        .await
-        .map_err(|e| e.to_string())?;
-    if record.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut link = open().await?;
-    let answer = ask(&mut link, "bots.list", json!({})).await?;
-    let mut bots = Vec::new();
-    for (id, name) in recorded(listed(&answer), &record) {
-        let avatar = avatar_read(&mut link, &id).await;
-        bots.push(OrcaBot { id, name, avatar });
+    let read_config = config.clone();
+    let (places, mut messages) = tokio::task::spawn_blocking(move || {
+        let record = read_record_in(&read_config);
+        let known = if record.environments.is_empty() {
+            Ok(Vec::new())
+        } else {
+            environment_names()
+        };
+        let known_failed = known.as_ref().err().cloned();
+        let (places, gone) = places(record, &known.unwrap_or_default());
+        let mut messages: Vec<String> = known_failed
+            .into_iter()
+            .map(|e| format!("保存した環境の一覧を読めませんでした: {e}"))
+            .collect();
+        messages.extend(gone.into_iter().map(|name| {
+            format!("保存した環境「{name}」はもう一覧にないので、そのボットを読みません")
+        }));
+        (places, messages)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let reads = join_all(
+        places
+            .iter()
+            .map(|place| async move { (place.environment.clone(), read_place(place).await) }),
+    )
+    .await;
+    let (bots, unread) = assemble(reads);
+    messages.extend(unread);
+    if !messages.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for message in &messages {
+                log_warn(&config, message);
+            }
+        })
+        .await;
     }
     Ok(bots)
 }
@@ -372,6 +593,7 @@ async fn create_in(
             id,
             name: created_name(&answer).unwrap_or(name),
             avatar: None,
+            environment: None,
         },
         folder: folder_path,
     })
@@ -440,7 +662,7 @@ fn pushed_answer(answer: &Value, name: &str) -> Result<Value, String> {
     }))
 }
 
-/// Makes the bot in the Orca of `environment` (the one of the connection of the push), and writes nothing on this Mac: the role is written by the PC. `params` is `CreateParams::checked`. Never run twice: each run makes a bot.
+/// Makes the bot in the Orca of `environment` (the one of the connection of the push), and writes no file on this Mac itself (the caller records the id with `record_pushed`): the role is written by the PC. `params` is `CreateParams::checked`. Never run twice: each run makes a bot.
 pub async fn create_on(environment: String, params: &CreateParams) -> Result<Value, String> {
     let mut link = connect_environment(environment).await?;
     let answer = ask(&mut link, "bots.create", json!({ "name": params.name })).await?;
@@ -467,6 +689,7 @@ pub fn made_on_pc(
             id,
             name,
             avatar: None,
+            environment: None,
         },
         folder: folder_path_of(home, folder),
     };
@@ -532,6 +755,7 @@ pub async fn orca_bot_avatar_upload(
         id,
         name,
         avatar: Some(format!("{DATA_URL}{}", png.trim())),
+        environment: None,
     })
 }
 
@@ -607,6 +831,7 @@ mod tests {
             id: "b1".into(),
             name: "n".into(),
             avatar: None,
+            environment: None,
         };
         let with = Created {
             bot: bot(),
@@ -827,7 +1052,7 @@ mod tests {
         );
         let config = home.join("config");
         after_create(&config, Some(&home), "b2", Some("../b1"), "秘密の指示");
-        assert_eq!(read_record_in(&config), vec!["b2"]);
+        assert_eq!(read_record_in(&config).mac, vec!["b2"]);
         let logged = crate::app_log::read(&config).unwrap();
         assert_eq!(logged.len(), 1);
         assert!(!logged[0].message.contains("秘密の指示"));
@@ -945,11 +1170,71 @@ mod tests {
         assert_eq!(avatar_of(&json!({})), None);
     }
 
+    fn pairs(rows: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+        rows.iter()
+            .map(|(name, ids)| {
+                (
+                    (*name).to_owned(),
+                    ids.iter().map(|id| (*id).to_owned()).collect(),
+                )
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_record_reads_back_what_was_written_and_ignores_a_broken_file() {
-        assert_eq!(parse_record(r#"{"botIds":["a","b"]}"#), vec!["a", "b"]);
-        assert!(parse_record("not json").is_empty());
-        assert!(parse_record(r#"{"botIds":"a"}"#).is_empty());
+    fn the_record_of_the_old_shape_is_read_as_the_bots_of_this_mac() {
+        let record = parse_record(r#"{"botIds":["a","b"]}"#);
+        assert_eq!(record.mac, vec!["a", "b"]);
+        assert!(record.environments.is_empty());
+    }
+
+    #[test]
+    fn the_environments_of_the_record_are_read_in_the_order_of_the_file() {
+        let record = parse_record(
+            r#"{"botIds":["a"],"environments":{"zeta":["z1"],"alpha":["a1","a2"],"zeta":["dup"]}}"#,
+        );
+        assert_eq!(record.mac, vec!["a"]);
+        assert_eq!(
+            record.environments,
+            pairs(&[("zeta", &["z1"]), ("alpha", &["a1", "a2"])])
+        );
+    }
+
+    #[test]
+    fn a_broken_record_reads_as_empty_and_a_broken_part_leaves_the_other_part() {
+        assert_eq!(parse_record("not json"), Record::default());
+        assert_eq!(parse_record(r#"{"botIds":"a"}"#), Record::default());
+        let only_mac = parse_record(r#"{"botIds":["a"],"environments":["pc"]}"#);
+        assert_eq!(only_mac.mac, vec!["a"]);
+        assert!(only_mac.environments.is_empty());
+        let only_environments = parse_record(r#"{"botIds":"a","environments":{"pc":["p1"]}}"#);
+        assert!(only_environments.mac.is_empty());
+        assert_eq!(only_environments.environments, pairs(&[("pc", &["p1"])]));
+        let bad_ids = parse_record(r#"{"botIds":["a"],"environments":{"pc":"p1"}}"#);
+        assert_eq!(bad_ids.mac, vec!["a"]);
+        assert!(bad_ids.environments.is_empty());
+    }
+
+    #[test]
+    fn an_environment_keeps_its_place_and_its_ids_are_limited_on_their_own() {
+        let environments = pairs(&[("zeta", &["z1"]), ("alpha", &["a1"])]);
+        let environments = with_environment_id(environments, "zeta", "z2");
+        assert_eq!(
+            environments,
+            pairs(&[("zeta", &["z1", "z2"]), ("alpha", &["a1"])])
+        );
+        let environments = with_environment_id(environments, "mid", "m1");
+        assert_eq!(environments.last().unwrap(), &pairs(&[("mid", &["m1"])])[0]);
+        let many: Vec<String> = (0..RECORD_MAX).map(|n| n.to_string()).collect();
+        let full = vec![
+            ("pc".to_owned(), many),
+            ("other".to_owned(), vec!["o".into()]),
+        ];
+        let full = with_environment_id(full, "pc", "new");
+        assert_eq!(full[0].1.len(), RECORD_MAX);
+        assert_eq!(full[0].1.first().map(String::as_str), Some("1"));
+        assert_eq!(full[0].1.last().map(String::as_str), Some("new"));
+        assert_eq!(full[1].1, vec!["o"]);
     }
 
     #[test]
@@ -967,11 +1252,154 @@ mod tests {
     fn recording_keeps_the_earlier_ids_in_the_file_of_the_config_folder() {
         let dir = std::env::temp_dir().join(format!("tsunagiai-bots-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(read_record_in(&dir).is_empty());
+        assert_eq!(read_record_in(&dir), Record::default());
         record_in(&dir, "a").unwrap();
         record_in(&dir, "b").unwrap();
         record_in(&dir, "a").unwrap();
-        assert_eq!(read_record_in(&dir), vec!["b", "a"]);
+        assert_eq!(read_record_in(&dir).mac, vec!["b", "a"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_environment_is_recorded_beside_this_macs_ids_in_the_order_it_first_came() {
+        let dir = temp("environments");
+        std::fs::write(dir.join(RECORD_FILE), r#"{"botIds":["m1"]}"#).unwrap();
+        record_environment_in(&dir, "zeta", "z1").unwrap();
+        record_environment_in(&dir, "alpha", "a1").unwrap();
+        record_environment_in(&dir, "zeta", "z2").unwrap();
+        record_in(&dir, "m2").unwrap();
+        assert_eq!(
+            read_record_in(&dir),
+            Record {
+                mac: vec!["m1".into(), "m2".into()],
+                environments: pairs(&[("zeta", &["z1", "z2"]), ("alpha", &["a1"])]),
+            }
+        );
+        let text = std::fs::read_to_string(dir.join(RECORD_FILE)).unwrap();
+        assert!(
+            text.find("zeta").unwrap() < text.find("alpha").unwrap(),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_with_no_environment_keeps_the_old_shape() {
+        let dir = temp("old-shape");
+        record_in(&dir, "a").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join(RECORD_FILE)).unwrap(),
+            r#"{"botIds":["a"]}"#
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bot_pushed_by_a_pc_is_recorded_for_that_environment_only_when_it_has_an_id() {
+        let dir = temp("pushed");
+        let answer = json!({"id": "b1", "name": "n", "folderName": null});
+        record_pushed(&dir, "pc-a", &answer);
+        assert_eq!(
+            read_record_in(&dir).environments,
+            pairs(&[("pc-a", &["b1"])])
+        );
+        assert!(read_record_in(&dir).mac.is_empty());
+        assert!(crate::app_log::read(&dir).unwrap().is_empty());
+        for bad in [
+            json!({"name": "n"}),
+            json!({"id": ""}),
+            json!({"id": "a\nb"}),
+        ] {
+            record_pushed(&dir, "pc-b", &bad);
+        }
+        assert_eq!(
+            read_record_in(&dir).environments,
+            pairs(&[("pc-a", &["b1"])])
+        );
+        assert_eq!(crate::app_log::read(&dir).unwrap().len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_written_is_logged_and_does_not_fail_the_push() {
+        let home = temp("pushed-blocked");
+        let blocked = home.join("config-is-a-file");
+        std::fs::write(&blocked, "x").unwrap();
+        record_pushed(&blocked, "pc-a", &json!({"id": "b1"}));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn place(environment: Option<&str>, ids: &[&str]) -> Place {
+        Place {
+            environment: environment.map(str::to_owned),
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn this_mac_is_read_first_and_then_the_environments_that_orca_still_lists_in_record_order() {
+        let record = Record {
+            mac: vec!["m1".into()],
+            environments: pairs(&[("zeta", &["z1"]), ("gone", &["g1"]), ("alpha", &["a1"])]),
+        };
+        let known = vec!["alpha".to_owned(), "zeta".to_owned()];
+        let (places, gone) = places(record, &known);
+        assert_eq!(
+            places,
+            vec![
+                place(None, &["m1"]),
+                place(Some("zeta"), &["z1"]),
+                place(Some("alpha"), &["a1"])
+            ]
+        );
+        assert_eq!(gone, vec!["gone"]);
+    }
+
+    #[test]
+    fn nothing_recorded_means_no_place_and_an_empty_part_is_not_read() {
+        assert_eq!(places(Record::default(), &[]), (Vec::new(), Vec::new()));
+        let record = Record {
+            mac: Vec::new(),
+            environments: pairs(&[("pc", &[])]),
+        };
+        assert_eq!(places(record, &["pc".to_owned()]), (Vec::new(), Vec::new()));
+    }
+
+    fn bot(id: &str) -> OrcaBot {
+        OrcaBot {
+            id: id.into(),
+            name: id.into(),
+            avatar: None,
+            environment: None,
+        }
+    }
+
+    #[test]
+    fn the_list_has_this_macs_bots_then_each_environments_with_its_name_and_leaves_out_one_that_failed(
+    ) {
+        let (bots, unread) = assemble(vec![
+            (None, Ok(vec![bot("m1")])),
+            (Some("down".into()), Err("接続先に接続できません".into())),
+            (Some("zeta".into()), Ok(vec![bot("z1"), bot("z2")])),
+            (Some("alpha".into()), Ok(vec![bot("a1")])),
+        ]);
+        let seen: Vec<(&str, Option<&str>)> = bots
+            .iter()
+            .map(|b| (b.id.as_str(), b.environment.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("m1", None),
+                ("z1", Some("zeta")),
+                ("z2", Some("zeta")),
+                ("a1", Some("alpha"))
+            ]
+        );
+        assert_eq!(unread.len(), 1);
+        assert!(unread[0].contains("down") && unread[0].contains("接続先に接続できません"));
+        let (bots, unread) = assemble(vec![(None, Err("x".into()))]);
+        assert!(bots.is_empty());
+        assert!(unread[0].contains("この Mac"));
     }
 }

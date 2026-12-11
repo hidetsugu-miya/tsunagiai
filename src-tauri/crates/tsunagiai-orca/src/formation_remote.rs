@@ -1150,7 +1150,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). Todo is read and added to for any PC that is connected, with no switch of its own (T-1, #2438: `todo.projects`, `todo.tasks` and `todo.add_task`, answered by `todo_answer`, which tells the Todo screen `todo` changed after an add). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). A bot is made (`bot.create`, A-64, `bot_answer`) in the Orca of that environment, answering `{id, name, folderName}` and writing nothing on this Mac. The request to open a preview gives no value back. Every other push is refused.
+/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). Todo is read and added to for any PC that is connected, with no switch of its own (T-1, #2438: `todo.projects`, `todo.tasks` and `todo.add_task`, answered by `todo_answer`, which tells the Todo screen `todo` changed after an add). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). A bot is made (`bot.create`, A-64, `bot_answer`) in the Orca of that environment, answering `{id, name, folderName}`; the app only records its id for that environment (`tsunagiai-bots.json`) and tells the screens `bots` (#2583). The request to open a preview gives no value back. Every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1249,9 +1249,17 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(Some);
             }
             if let Some(parsed) = crate::orca_bots::CreateParams::of_push(&request) {
-                return bot_answer(environment, parsed, |environment, params| async move {
-                    crate::orca_bots::create_on(environment, &params).await
-                })
+                return bot_answer(
+                    environment,
+                    parsed,
+                    |environment, params| async move {
+                        crate::orca_bots::create_on(environment, &params).await
+                    },
+                    |environment, answer| {
+                        crate::orca_bots::record_pushed(&config, environment, answer);
+                        crate::screen_bridge::notify_changed(&app, crate::orca_bots::BOTS_CHANGE);
+                    },
+                )
                 .await
                 .map(Some);
             }
@@ -1268,17 +1276,20 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
     })
 }
 
-/// A bot is made in the Orca of the connection's environment, never of one the request names, and nothing is written on this Mac: the PC writes the role into its own `SOUL.md` (A-64). The name and the role are checked before Orca is asked.
+/// A bot is made in the Orca of the connection's environment, never of one the request names, and no `SOUL.md` is written on this Mac: the PC writes the role into its own (A-64). The name and the role are checked before Orca is asked. `made` runs only after Orca answered the bot, to record its id for that environment (#2583).
 async fn bot_answer<Fut>(
     environment: String,
     parsed: Result<crate::orca_bots::CreateParams, String>,
     create: impl FnOnce(String, crate::orca_bots::CreateParams) -> Fut,
+    made: impl FnOnce(&str, &Value),
 ) -> Result<Value, String>
 where
     Fut: Future<Output = Result<Value, String>>,
 {
     let params = parsed?.checked()?;
-    create(environment, params).await
+    let answer = create(environment.clone(), params).await?;
+    made(&environment, &answer);
+    Ok(answer)
 }
 
 /// The name of the change that makes the Todo screen read its list again (`RULES.changes` of `screen_bridge`).
@@ -2232,9 +2243,15 @@ mod tests {
     async fn a_bot_is_made_in_the_environment_of_the_connection_after_its_name_and_role_are_checked(
     ) {
         let seen = std::cell::RefCell::new(Vec::new());
+        let made_for = std::cell::RefCell::new(Vec::new());
         let create = |environment: String, params: crate::orca_bots::CreateParams| {
             seen.borrow_mut().push((environment, params));
             async { Ok(serde_json::json!({"id": "b1"})) }
+        };
+        let made = |environment: &str, answer: &Value| {
+            made_for
+                .borrow_mut()
+                .push((environment.to_owned(), answer.clone()));
         };
         let request = |params: Value| PushRequest {
             method: crate::orca_bots::PUSH_METHOD.to_owned(),
@@ -2246,10 +2263,15 @@ mod tests {
             bot_answer(
                 "pc-a".to_owned(),
                 parsed(serde_json::json!({"name": " reviewer ", "role": "レビュー係"})),
-                create
+                create,
+                made
             )
             .await,
             Ok(serde_json::json!({"id": "b1"}))
+        );
+        assert_eq!(
+            *made_for.borrow(),
+            [("pc-a".to_owned(), serde_json::json!({"id": "b1"}))]
         );
         assert_eq!(
             *seen.borrow(),
@@ -2267,15 +2289,26 @@ mod tests {
             serde_json::json!({"name": "a", "role": "a\tb"}),
             serde_json::json!({"name": "a", "environment": "pc-b"}),
         ] {
-            assert!(bot_answer("pc-a".to_owned(), parsed(params), create)
+            assert!(bot_answer("pc-a".to_owned(), parsed(params), create, made)
                 .await
                 .is_err());
         }
         assert_eq!(seen.borrow().len(), 1);
+        assert_eq!(made_for.borrow().len(), 1);
+        let failed = bot_answer(
+            "pc-a".to_owned(),
+            parsed(serde_json::json!({"name": "ok"})),
+            |_, _| async { Err::<Value, String>("Orca に接続できません".to_owned()) },
+            made,
+        )
+        .await;
+        assert_eq!(failed, Err("Orca に接続できません".to_owned()));
+        assert_eq!(made_for.borrow().len(), 1);
         let reason = bot_answer(
             "pc-a".to_owned(),
             parsed(serde_json::json!({"name": "secret-name", "environment": "pc-b"})),
             create,
+            made,
         )
         .await
         .unwrap_err();
