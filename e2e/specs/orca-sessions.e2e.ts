@@ -312,6 +312,19 @@ describe("orca: bots in the left list (A-64)", () => {
     expect(await callsOf(list)).toHaveLength(1);
   });
 
+  it("redraws an existing bot's name and avatar when Rust says bots changed (#2622)", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter")] });
+    await waitForCount(ROWS, 1);
+    await expect($('#orca-bot-list [data-bot-id="b1"] .orca-bot-name')).toHaveText("mail-sorter");
+    await expect($('#orca-bot-list [data-bot-id="b1"] .orca-bot-initial')).toHaveText("m");
+    const list = await mock("orca_bots_list", [bot("b1", "mail-helper", `data:image/png;base64,${PNG}`)]);
+    await emitEvent("screen-bridge-changed", "bots");
+    await waitForCalls(list, 1);
+    await expect($('#orca-bot-list [data-bot-id="b1"] .orca-bot-name')).toHaveText("mail-helper");
+    await expect($('#orca-bot-list [data-bot-id="b1"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
+    await expect($('#orca-bot-list [data-bot-id="b1"] .orca-bot-initial')).not.toExist();
+  });
+
   it("keeps the modal and its image when the bot cannot be made, and gives no image to a bot that was not made", async () => {
     await openOrca(undefined, { orca_bots_list: [] });
     await openModal();
