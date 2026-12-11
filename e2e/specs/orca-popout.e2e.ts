@@ -1756,11 +1756,32 @@ describe("orca: the window of a tab (A-46)", () => {
   describe("a Jira feature tab (#2621)", () => {
     const feat = popoutTab("feat:jira", "", "Jira", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "jira" } });
 
-    it("draws the Jira screen in #popout-feature and asks the screen to put the tab back on restore", async () => {
-      await openWindow(feat, { orca_overview: { state: "ready", projects: [], sessions: [] } });
+    it("draws the Jira screen in #popout-feature with both local and saved-environment projects and asks to restore", async () => {
+      await openWindow(feat, {
+        orca_overview: {
+          state: "ready",
+          message: "",
+          target: "remote-pc",
+          environments: ["remote-pc"],
+          rows: [],
+          worktrees: [],
+          projects: [{ key: "p-remote", name: "RemoteApp", status: "idle", sessions: 0, atMs: 200, environment: "remote-pc" }],
+          terminals: [],
+          known: true,
+          local: {
+            state: "ready",
+            message: "",
+            rows: [],
+            worktrees: [],
+            projects: [{ key: "p-local", name: "LocalApp", status: "idle", sessions: 0, atMs: 100 }],
+            terminals: [],
+          },
+        },
+      });
       await expect($("#popout-name")).toHaveText("Jira");
       await expect($("#popout-feature #jira")).toBeDisplayed();
       await expect($("#jira-project")).toBeDisplayed();
+      expect(await textsOf("#jira-project option")).toEqual(["RemoteApp（remote-pc）", "LocalApp"]);
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
