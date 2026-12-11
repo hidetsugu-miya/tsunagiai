@@ -506,6 +506,8 @@ export interface Commands {
   // A-48 (#2397): reads or saves the AI usage budget/threshold/interval settings in `ai-usage-settings.json`.
   ai_usage_settings: { args: undefined; result: AiUsageSettings };
   ai_usage_settings_set: { args: { settings: AiUsageSettings }; result: AiUsageSettings };
+  // A-48 (#2624): sets or clears (empty string) the custom display name for an AI usage account key in `ai-usage-settings.json`.
+  ai_usage_account_name_set: { args: { key: string; name: string }; result: Record<string, string> };
   // A-48 (#1652, #1700): whether the launchd periodic fetcher for AI usage is installed on this Mac (environment null) and each pinned remote PC.
   ai_usage_launchd_list: { args: undefined; result: AiUsageLaunchdTarget[] };
   // A-48 (#1652, #1697, #1700): enables or disables the launchd periodic fetcher for AI usage on this Mac (environment null) or a pinned remote PC; answers the resulting enabled state.

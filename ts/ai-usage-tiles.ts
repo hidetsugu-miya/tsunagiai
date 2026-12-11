@@ -5,10 +5,12 @@ import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
 import type { MergedCodexAccount } from "./bindings/MergedCodexAccount";
 import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
-import { $, el, span, tag } from "./dom.js";
+import { $, composing, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CODEX_SVG, GAUGE_SVG, SETTINGS_SVG } from "./icons.js";
+import { showFailure } from "./error-card.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CODEX_SVG, EDIT_SVG, GAUGE_SVG, RETURN_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
+import { type MenuItem, openMenu } from "./menu.js";
 
 const AI_USAGE_MS = 60_000;
 const SESSION_WINDOW_SECS = 5 * 3600;
@@ -16,6 +18,7 @@ const NONE = "—";
 
 let hotPercent = 80;
 let sessionStepPercent = 10;
+let accountNames: Record<string, string> = {};
 let settingsOpen = false;
 let onSettingsToggle: (() => void) | null = null;
 let onSettingsOpenTab: ((tab: "usage" | "claude" | "antigravity") => void) | null = null;
@@ -24,6 +27,11 @@ export function setAiUsageThresholds(hot: number, step: number) {
   if (hotPercent === hot && sessionStepPercent === step) return;
   hotPercent = hot;
   sessionStepPercent = step;
+  drawUsage();
+}
+
+export function setAiUsageAccountNames(names: Record<string, string>) {
+  accountNames = { ...names };
   drawUsage();
 }
 
@@ -40,6 +48,8 @@ export function setAiSettingsHandlers(toggle: () => void, openTab: (tab: "usage"
 let all: AiUsageAll | null = null;
 let reading = false;
 let openKey: string | null = null;
+let renamingKey: string | null = null;
+let popupEditingKey: string | null = null;
 // What the tiles were last drawn from, so that a read with nothing new leaves the buttons (and the focus on one) alone.
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
@@ -86,6 +96,8 @@ interface Shown {
   key: string;
   kind: "claude" | "codex" | "antigravity";
   name: string;
+  defaultName: string;
+  customName: string | null;
   email: string;
   plan: string | null;
   profiles: string[];
@@ -96,35 +108,49 @@ interface Shown {
   dayBudget: DayBudget | null;
 }
 
-const claudeShown = (a: MergedClaudeAccount): Shown => ({
-  ...a,
-  key: `claude:${a.accountUuid}`,
-  kind: "claude",
-  name: a.email,
-  session: a.session ?? null,
-  dayBudget: a.dayBudget ?? null,
-});
-const codexShown = (a: MergedCodexAccount): Shown => ({
-  ...a,
-  key: `codex:${a.accountId || a.email.toLowerCase()}`,
-  kind: "codex",
-  name: a.email || "Codex",
-  plan: a.planType || null,
-  profiles: [],
-  session: a.session ?? null,
-  dayBudget: a.dayBudget ?? null,
-});
-const antigravityShown = (a: MergedAntigravity): Shown => ({
-  ...a,
-  key: "antigravity",
-  kind: "antigravity",
-  name: "Antigravity",
-  email: "",
-  plan: null,
-  profiles: [],
-  session: a.session ?? null,
-  dayBudget: a.dayBudget ?? null,
-});
+function resolveName(key: string, defaultName: string): { name: string; defaultName: string; customName: string | null } {
+  const custom = accountNames[key] || null;
+  return { name: custom ?? defaultName, defaultName, customName: custom };
+}
+
+const claudeShown = (a: MergedClaudeAccount): Shown => {
+  const key = `claude:${a.accountUuid}`;
+  return {
+    ...a,
+    key,
+    kind: "claude",
+    ...resolveName(key, a.email),
+    session: a.session ?? null,
+    dayBudget: a.dayBudget ?? null,
+  };
+};
+const codexShown = (a: MergedCodexAccount): Shown => {
+  const key = `codex:${a.accountId || a.email.toLowerCase()}`;
+  return {
+    ...a,
+    key,
+    kind: "codex",
+    ...resolveName(key, a.email || "Codex"),
+    plan: a.planType || null,
+    profiles: [],
+    session: a.session ?? null,
+    dayBudget: a.dayBudget ?? null,
+  };
+};
+const antigravityShown = (a: MergedAntigravity): Shown => {
+  const key = "antigravity";
+  return {
+    ...a,
+    key,
+    kind: "antigravity",
+    ...resolveName(key, "Antigravity"),
+    email: "",
+    plan: null,
+    profiles: [],
+    session: a.session ?? null,
+    dayBudget: a.dayBudget ?? null,
+  };
+};
 
 const shownAll = (): Shown[] =>
   all
@@ -230,6 +256,74 @@ function detailOf(s: Shown, nowMs: number) {
 
 const isHot = (s: Shown) => s.usedPercent >= hotPercent || (s.session?.usedPercent ?? 0) >= hotPercent;
 
+async function saveAccountName(key: string, rawName: string) {
+  const prev = { ...accountNames };
+  const trimmed = rawName.trim();
+  const next = { ...accountNames };
+  if (trimmed === "") delete next[key];
+  else next[key] = trimmed;
+  accountNames = next;
+  drawUsage();
+  try {
+    const stored = await invoke("ai_usage_account_name_set", { key, name: trimmed });
+    accountNames = { ...stored };
+    drawUsage();
+  } catch (e) {
+    accountNames = prev;
+    drawUsage();
+    showFailure("ai-usage", e);
+  }
+}
+
+function startInlineRename(s: Shown) {
+  closeUsagePopup();
+  const tile = document.querySelector<HTMLElement>(`#ai-usage .ai-tile[data-key="${CSS.escape(s.key)}"]`);
+  if (!tile) return;
+  renamingKey = s.key;
+  const box = el("ai-rename-box");
+  box.dataset.key = s.key;
+  box.dataset.kind = s.kind;
+  const icon = span("ai-icon", "");
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = iconOf(s.kind);
+  const input = tag("input", "ai-rename-input");
+  input.type = "text";
+  input.value = s.name;
+  input.maxLength = 100;
+  input.setAttribute("aria-label", `${s.defaultName} の表示名`);
+  box.append(icon, input);
+  let finished = false;
+  const finish = (save: boolean) => {
+    if (finished) return;
+    finished = true;
+    renamingKey = null;
+    const next = input.value.trim();
+    const currentCustom = accountNames[s.key] ?? "";
+    const nextToSave = next === s.defaultName ? "" : next;
+    drawnKey = "";
+    if (save && nextToSave !== currentCustom) {
+      void saveAccountName(s.key, nextToSave);
+    } else {
+      drawUsage();
+    }
+  };
+  input.onkeydown = (e) => {
+    if (composing(e)) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false);
+    }
+  };
+  input.onblur = () => finish(true);
+  tile.replaceWith(box);
+  input.focus();
+  input.select();
+}
+
 // The opening button and the row that opens the popup are two buttons side by side, never one inside the other.
 function accountOf(s: Shown, nowMs: number) {
   const box = el(`ai-account${isHot(s) ? " hot" : ""}`);
@@ -247,7 +341,31 @@ function accountOf(s: Shown, nowMs: number) {
     else openAccounts.add(s.key);
     drawUsage();
   };
-  head.append(toggle, tileOf(s));
+  const tile = tileOf(s);
+  box.oncontextmenu = (e) => {
+    if (renamingKey === s.key) return;
+    e.preventDefault();
+    const items: MenuItem[] = [
+      {
+        label: "名前を変更",
+        color: "",
+        icon: EDIT_SVG,
+        current: false,
+        pick: () => startInlineRename(s),
+      },
+    ];
+    if (s.customName) {
+      items.push({
+        label: "元の名前に戻す",
+        color: "",
+        icon: RETURN_SVG,
+        current: false,
+        pick: () => void saveAccountName(s.key, ""),
+      });
+    }
+    openMenu(tile, items, { at: { x: e.clientX, y: e.clientY } });
+  };
+  head.append(toggle, tile);
   box.append(head);
   if (open) box.append(detailOf(s, nowMs));
   return box;
@@ -300,7 +418,69 @@ const kv = (key: string, value: Node | string) => {
 function popupOf(s: Shown, nowMs: number) {
   const avatar = el(`avatar ${s.kind}`);
   avatar.innerHTML = iconOf(s.kind);
-  const head: Node[] = [avatar, el("popup-email", s.kind === "claude" ? s.email : s.name)];
+  const head: Node[] = [avatar];
+  if (popupEditingKey === s.key) {
+    const form = tag("form", "popup-edit-form");
+    const input = tag("input", "ai-rename-input");
+    input.type = "text";
+    input.value = s.name;
+    input.maxLength = 100;
+    input.setAttribute("aria-label", `${s.defaultName} の表示名`);
+    const actions = el("popup-edit-actions");
+    const saveBtn = tag("button", "text-btn primary", "保存");
+    saveBtn.type = "submit";
+    const cancelBtn = tag("button", "text-btn", "キャンセル");
+    cancelBtn.type = "button";
+    const cancel = () => {
+      popupEditingKey = null;
+      popupDrawnKey = "";
+      drawUsage();
+    };
+    const commit = () => {
+      const next = input.value.trim();
+      const currentCustom = accountNames[s.key] ?? "";
+      const nextToSave = next === s.defaultName ? "" : next;
+      popupEditingKey = null;
+      popupDrawnKey = "";
+      if (nextToSave !== currentCustom) {
+        void saveAccountName(s.key, nextToSave);
+      } else {
+        drawUsage();
+      }
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      commit();
+    };
+    cancelBtn.onclick = cancel;
+    input.onkeydown = (e) => {
+      if (composing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    actions.append(saveBtn, cancelBtn);
+    form.append(input, actions);
+    head.push(form);
+  } else {
+    const titleRow = el("popup-title-row");
+    const editBtn = tag("button", "icon-btn popup-edit-btn");
+    editBtn.type = "button";
+    editBtn.setAttribute("aria-label", "名前を変更");
+    editBtn.innerHTML = EDIT_SVG;
+    editBtn.onclick = () => {
+      popupEditingKey = s.key;
+      popupDrawnKey = "";
+      drawUsage();
+    };
+    titleRow.append(el("popup-email", s.name), editBtn);
+    head.push(titleRow);
+  }
+  if ((s.kind === "claude" || s.kind === "codex") && s.email && s.customName) {
+    head.push(el("popup-sub-email", s.email));
+  }
   if (s.kind === "claude") {
     head.push(el("popup-plan", s.plan ? `Claude ・ ${s.plan} プラン` : "Claude"));
     head.push(isLoggedIn(s) ? tag("span", "status ok", "ログイン中") : tag("span", "status off", "未使用"));
@@ -365,15 +545,25 @@ function drawPopup(shown: Shown[], nowMs: number) {
   const s = openKey === null || sectionFolded ? undefined : shown.find((x) => x.key === openKey);
   if (!s) {
     openKey = null;
+    popupEditingKey = null;
     popupDrawnKey = "";
   }
   markOpen();
   $("account-popup").hidden = !s;
   if (!s) return;
-  const key = JSON.stringify([s, isLoggedIn(s), s.session ? sessionLevel(s.session, nowMs) : null]);
+  const editing = popupEditingKey === s.key;
+  if (editing && $("account-popup").querySelector(".popup-edit-form")) {
+    return;
+  }
+  const key = JSON.stringify([s, isLoggedIn(s), s.session ? sessionLevel(s.session, nowMs) : null, editing]);
   if (key !== popupDrawnKey) {
     popupDrawnKey = key;
     $("account-popup").replaceChildren(...popupOf(s, nowMs));
+    if (editing) {
+      const input = $("account-popup").querySelector<HTMLInputElement>(".popup-edit-form .ai-rename-input");
+      input?.focus();
+      input?.select();
+    }
   }
   placePopup();
 }
@@ -381,16 +571,19 @@ function drawPopup(shown: Shown[], nowMs: number) {
 export function drawUsage() {
   const nowMs = Date.now();
   const shown = shownAll();
-  const levels = shown.map((s) => (s.session ? sessionLevel(s.session, nowMs) : null));
-  const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels, hotPercent, sessionStepPercent]);
-  if (key !== drawnKey) {
-    drawnKey = key;
-    drawTiles(shown, nowMs);
+  if (renamingKey === null) {
+    const levels = shown.map((s) => (s.session ? sessionLevel(s.session, nowMs) : null));
+    const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels, hotPercent, sessionStepPercent]);
+    if (key !== drawnKey) {
+      drawnKey = key;
+      drawTiles(shown, nowMs);
+    }
   }
   drawPopup(shown, nowMs);
 }
 
 function openPopup(key: string) {
+  if (openKey !== key) popupEditingKey = null;
   openKey = key;
   drawUsage();
 }
@@ -398,6 +591,7 @@ function openPopup(key: string) {
 export function closeUsagePopup() {
   if (openKey === null) return;
   openKey = null;
+  popupEditingKey = null;
   drawUsage();
 }
 
@@ -408,7 +602,14 @@ export function initAiUsageTiles() {
     if (openKey !== null && !(e.target as Element).closest("#account-popup, .ai-tile")) closeUsagePopup();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || openKey === null) return;
+    if (e.key !== "Escape" || openKey === null || composing(e)) return;
+    if (popupEditingKey !== null) {
+      e.preventDefault();
+      popupEditingKey = null;
+      popupDrawnKey = "";
+      drawUsage();
+      return;
+    }
     const inside = $("account-popup").contains(document.activeElement);
     const tile = document.querySelector<HTMLElement>('.ai-tile[aria-expanded="true"]');
     closeUsagePopup();

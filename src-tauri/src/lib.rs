@@ -525,6 +525,7 @@ pub fn run() {
             ai_usage::ai_usage_all,
             ai_usage::ai_usage_settings,
             ai_usage::ai_usage_settings_set,
+            ai_usage::ai_usage_account_name_set,
             ai_usage::ai_usage_launchd_list,
             ai_usage::ai_usage_launchd_set,
             sessions::session_list,

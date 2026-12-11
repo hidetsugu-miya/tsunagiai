@@ -1877,4 +1877,223 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($("#ai-settings-panel-usage")).toBeDisplayed();
     await expect(popup).not.toBeDisplayed();
   });
+
+  const rightClickTile = (key: string) =>
+    browser.execute(
+      (id, k) => {
+        if (!window.__e2e_once__(id)) return;
+        const el = document.querySelector<HTMLElement>(`.ai-tile[data-key="${k}"]`)!;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + r.height / 2 }));
+      },
+      onceId(),
+      key,
+    );
+
+  it("renames accounts via right-click menu inline edit (Enter save, Escape cancel, empty reset) and shows 元の名前に戻す only when renamed (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })],
+        antigravity({ usedPercent: 30, resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", usedPercent: 25, resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+
+    // Before rename: menu has only 名前を変更.
+    await rightClickTile("claude:u1");
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更"]);
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+
+    // Escape cancels without calling ai_usage_account_name_set.
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "一時的な名前";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await expect($(".ai-rename-input")).not.toExist();
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+    expect(await callsOf("ai_usage_account_name_set")).toEqual([]);
+
+    // Enter saves the custom name and updates tile text, aria-label, and toggle aria-label.
+    await rightClickTile("claude:u1");
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "会社 Claude";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 1);
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("会社 Claude");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: 会社 Claude（ログイン中）");
+    await expect(toggleOf("claude:u1")).toHaveAttribute("aria-label", "会社 Claude の詳細");
+
+    // Once renamed, menu also shows 元の名前に戻す.
+    await rightClickTile("claude:u1");
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更", "元の名前に戻す"]);
+    await $('.menu [role="menuitem"]=元の名前に戻す').click();
+    await waitForCalls("ai_usage_account_name_set", 2);
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: Claude@Example.com（ログイン中）");
+
+    // Rename Antigravity, then clear to empty via inline edit to reset to default.
+    await rightClickTile("antigravity");
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "AGY 仕事用";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 3);
+    await expect(tileOf("antigravity").$(".ai-name-text")).toHaveText("AGY 仕事用");
+    await expect(tileOf("antigravity")).toHaveAttribute("aria-label", "Antigravity: AGY 仕事用");
+
+    await rightClickTile("antigravity");
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "   ";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 4);
+    await expect(tileOf("antigravity").$(".ai-name-text")).toHaveText("Antigravity");
+  });
+
+  it("edits display names inside #account-popup, shows original email as .popup-sub-email, cancels only edit on Escape, and resets on empty (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })],
+        antigravity({ usedPercent: 30, resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", usedPercent: 25, resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+
+    const popup = $("#account-popup");
+    await tileOf("codex:c1").click();
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+
+    // Open edit form, press Escape -> cancels edit only, popup stays open.
+    await popup.$(".popup-edit-btn").click();
+    await expect(popup.$(".popup-edit-form")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "途中入力";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".popup-edit-form")).not.toExist();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+
+    // Save custom name from popup -> shows custom name + original email in .popup-sub-email.
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "個人 Codex";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 1);
+    await expect(popup.$(".popup-email")).toHaveText("個人 Codex");
+    await expect(popup.$(".popup-sub-email")).toHaveText("codex@example.com");
+    await expect(tileOf("codex:c1").$(".ai-name-text")).toHaveText("個人 Codex");
+
+    // Empty save resets back to default email and removes .popup-sub-email.
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 2);
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+
+    // Antigravity has no email, so renaming it never renders .popup-sub-email.
+    await tileOf("antigravity").click();
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "AGY メイン";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 3);
+    await expect(popup.$(".popup-email")).toHaveText("AGY メイン");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+  });
+
+  it("preserves inline and popup rename inputs across periodic ai_usage_all refreshes (#2624)", async () => {
+    const initial = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })], null);
+    await start({ ai_usage_all: initial, machine_resources: [], ...timers({ aiUsage: 200, machineResources: 600_000 }) });
+    await waitForCount(".ai-tile", 1);
+
+    // Inline rename stays intact when ai_usage_all returns updated usage.
+    await rightClickTile("claude:u1");
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.dataset.same = "inline";
+      input.value = "入力中の名前";
+    });
+    const updated1 = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 88, resetsAt: r1 })], null);
+    const poll1 = await mock("ai_usage_all", updated1);
+    await waitForCalls(poll1, 2);
+    expect(
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>(".ai-rename-input");
+        return { same: input?.dataset.same ?? null, value: input?.value ?? null };
+      }),
+    ).toEqual({ same: "inline", value: "入力中の名前" });
+    await browser.execute(() => {
+      document.querySelector<HTMLInputElement>(".ai-rename-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    // After cancel, latest usage (88% -> hot) is drawn.
+    expect((await lines())[0].hot).toBe(true);
+
+    // Popup edit form stays intact when ai_usage_all returns updated usage.
+    await tileOf("claude:u1").click();
+    await $("#account-popup .popup-edit-btn").click();
+    await expect($("#account-popup .popup-edit-form")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.dataset.same = "popup";
+      input.value = "ポップアップ入力中";
+    });
+    const updated2 = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 55, resetsAt: r1 })], null);
+    const poll2 = await mock("ai_usage_all", updated2);
+    await waitForCalls(poll2, 2);
+    expect(
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input");
+        return { same: input?.dataset.same ?? null, value: input?.value ?? null };
+      }),
+    ).toEqual({ same: "popup", value: "ポップアップ入力中" });
+    await $("#account-popup .popup-edit-form button=キャンセル").click();
+    expect(await popupRows()).toEqual([["Week", "55%"], ["Limit", formatLocal(r1)], ["プロファイル", "work"], ["PC", "my-mac"]]);
+  });
+
+  it("rolls back the display name and shows an error card when ai_usage_account_name_set fails (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })], null),
+    });
+    await waitForCount(".ai-tile", 1);
+    await mock("ai_usage_account_name_set", rejects("設定ファイルを保存できません"));
+
+    await rightClickTile("claude:u1");
+    await $('.menu [role="menuitem"]=名前を変更').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "保存失敗テスト";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await expect($(CARD)).toBeDisplayed();
+    await expect($(`${CARD} .error-card-text`)).toHaveText("設定ファイルを保存できません");
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+  });
 });

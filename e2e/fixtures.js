@@ -180,6 +180,7 @@ const answers = {
     hotPercent: 80,
     sessionStepPercent: 10,
     fetchIntervalSecs: 180,
+    accountNames: {},
   },
   ai_usage_launchd_list: [{ environment: null, name: "my-mac", enabled: false, error: null }],
   orca_account_list: { reachable: true, accounts: [], activeAccountId: null },
@@ -306,9 +307,16 @@ const browseTree = {
 
 const selectedIn = {};
 const orderIn = {};
+const aiAccountNames = { ...(answers.ai_usage_settings?.accountNames ?? {}) };
 const computed = {
   ai_usage_launchd_set: (args) => Boolean(args?.enabled),
-  ai_usage_settings_set: ({ settings }) => settings,
+  ai_usage_settings_set: ({ settings }) => ({ ...settings, accountNames: { ...aiAccountNames } }),
+  ai_usage_account_name_set: ({ key, name }) => {
+    const trimmed = name.trim();
+    if (trimmed === "") delete aiAccountNames[key];
+    else aiAccountNames[key] = trimmed;
+    return { ...aiAccountNames };
+  },
   calendar_month: ({ year, month, firstDay }) => {
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const back = (d) => (d.getDay() + 7 - firstDay) % 7;

@@ -1,6 +1,6 @@
 import type { AiUsageSettings } from "./bindings/AiUsageSettings";
 import { loadAiUsageLaunchd, mountAiUsageSettings } from "./ai-usage-settings.js";
-import { closeUsagePopup, refreshAiUsage, setAiUsageThresholds, syncAiSettingsButton } from "./ai-usage-tiles.js";
+import { closeUsagePopup, refreshAiUsage, setAiUsageAccountNames, setAiUsageThresholds, syncAiSettingsButton } from "./ai-usage-tiles.js";
 import { showAntigravityTab } from "./antigravity.js";
 import { loadModelSettings, showClaudeTab } from "./claude.js";
 import { $, span } from "./dom.js";
@@ -19,6 +19,7 @@ export const DEFAULT_AI_USAGE_SETTINGS: AiUsageSettings = {
   hotPercent: 80,
   sessionStepPercent: 10,
   fetchIntervalSecs: 180,
+  accountNames: {},
 };
 
 export const AI_SETTINGS_TABS = ["usage", "claude", "antigravity"] as const;
@@ -134,6 +135,7 @@ async function flushSave(next: AiUsageSettings) {
   try {
     const stored = await invoke("ai_usage_settings_set", { settings: next });
     saved = stored;
+    if (stored.accountNames) setAiUsageAccountNames(stored.accountNames);
     if (!pendingSave) {
       draft = { ...stored };
       applyThresholds(stored);
@@ -160,6 +162,7 @@ export async function loadAiUsageSettings() {
     const read = await invoke("ai_usage_settings");
     loadedOnce = true;
     saved = read;
+    if (read.accountNames) setAiUsageAccountNames(read.accountNames);
     if (!saving && !pendingSave) {
       draft = { ...read };
       applyThresholds(read);
@@ -264,7 +267,8 @@ export function initAiSettingsPane() {
   bindSlider();
   initOrcaAccounts();
 
-  const bindNum = (id: string, key: keyof AiUsageSettings, min: number, max: number) => {
+  type NumericSettingKey = "dailyPercent" | "reservePercent" | "todayLowPercent" | "reserveOutPercent" | "hotPercent" | "sessionStepPercent";
+  const bindNum = (id: string, key: NumericSettingKey, min: number, max: number) => {
     const input = $<HTMLInputElement>(id);
     input.onchange = () => {
       const value = clampInt(Number(input.value), min, max, draft[key]);
@@ -287,7 +291,7 @@ export function initAiSettingsPane() {
   };
 
   $("ai-usage-reset-defaults").onclick = () => {
-    draft = { ...DEFAULT_AI_USAGE_SETTINGS };
+    draft = { ...DEFAULT_AI_USAGE_SETTINGS, accountNames: saved.accountNames };
     applyThresholds(draft);
     drawUsageForm(draft);
     void flushSave(draft);

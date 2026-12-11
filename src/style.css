@@ -93,6 +93,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #account-popup { width: 280px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 #account-popup .avatar { width: 48px; height: 48px; font-size: calc(16px * var(--fs)); }
 #account-popup .avatar svg { width: 24px; height: 24px; }
+.popup-title-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.popup-title-row .popup-email { flex: 1; min-width: 0; }
+.popup-edit-btn { flex: none; width: 24px; height: 24px; }
+.popup-edit-btn svg { width: 14px; height: 14px; }
+.popup-sub-email { margin-top: -4px; font-size: calc(11.5px * var(--fs)); color: var(--muted); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.popup-edit-form { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.popup-edit-actions { display: flex; gap: 6px; }
+.popup-edit-actions .text-btn { height: 26px; padding: 0 12px; font-size: calc(12px * var(--fs)); }
 .popup-email { font-weight: bold; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .popup-actions { display: flex; gap: 8px; }
 .danger, .text-btn.danger { color: var(--danger); }
@@ -1439,9 +1447,12 @@ textarea.orca-bot-input { border-radius: 12px; resize: none; }
 .ai-sub .ai-pct.hot { color: var(--warn); }
 .ai-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
 .ai-icon svg { width: 14px; height: 14px; }
-.ai-tile[data-kind="claude"] .ai-icon svg { color: var(--claude); }
-.ai-tile[data-kind="codex"] .ai-icon svg { color: var(--codex); }
-.ai-tile[data-kind="antigravity"] .ai-icon svg { color: var(--antigravity); }
+.ai-tile[data-kind="claude"] .ai-icon svg, .ai-rename-box[data-kind="claude"] .ai-icon svg { color: var(--claude); }
+.ai-tile[data-kind="codex"] .ai-icon svg, .ai-rename-box[data-kind="codex"] .ai-icon svg { color: var(--codex); }
+.ai-tile[data-kind="antigravity"] .ai-icon svg, .ai-rename-box[data-kind="antigravity"] .ai-icon svg { color: var(--antigravity); }
+.ai-rename-box { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 6px; }
+.ai-rename-input { flex: 1; min-width: 0; box-sizing: border-box; height: 24px; padding: 0 7px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); font: inherit; font-size: calc(12.5px * var(--fs)); color: var(--ink); }
+.ai-rename-input:focus { outline: none; }
 .ai-name { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
 .ai-name-text { min-width: 0; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ai-login { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--agent-done); }

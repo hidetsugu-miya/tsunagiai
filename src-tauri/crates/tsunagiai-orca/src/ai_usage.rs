@@ -2,11 +2,12 @@
 //! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries `claude` every time and `agy` only while its process is running.
 //! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` are tried in discovery order (`~/.claude` first, then profiles; `CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`) until one `claude -p /usage` run returns usage (#2371).
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
 use crate::formation_remote::{connect_with_inputs_within, ConnectInputs};
@@ -48,7 +49,18 @@ pub const DEFAULT_RESERVE_OUT_PERCENT: u32 = 5;
 pub const DEFAULT_HOT_PERCENT: u32 = 80;
 pub const DEFAULT_SESSION_STEP_PERCENT: u32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+const MAX_ACCOUNT_KEY_CHARS: usize = 200;
+const MAX_ACCOUNT_NAME_CHARS: usize = 100;
+
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_settings() -> std::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +72,8 @@ pub struct AiUsageSettings {
     pub hot_percent: u32,
     pub session_step_percent: u32,
     pub fetch_interval_secs: u32,
+    #[serde(default)]
+    pub account_names: BTreeMap<String, String>,
 }
 
 impl Default for AiUsageSettings {
@@ -72,8 +86,21 @@ impl Default for AiUsageSettings {
             hot_percent: DEFAULT_HOT_PERCENT,
             session_step_percent: DEFAULT_SESSION_STEP_PERCENT,
             fetch_interval_secs: START_INTERVAL_SECS,
+            account_names: BTreeMap::new(),
         }
     }
+}
+
+fn is_valid_account_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.chars().count() <= MAX_ACCOUNT_KEY_CHARS
+        && !key.chars().any(char::is_control)
+}
+
+fn is_valid_account_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_ACCOUNT_NAME_CHARS
+        && !name.chars().any(char::is_control)
 }
 
 pub fn is_valid_fetch_interval(secs: u32) -> bool {
@@ -112,7 +139,7 @@ pub fn validate_settings(s: &AiUsageSettings) -> Result<(), String> {
     Ok(())
 }
 
-pub fn read_settings_in(config: &Path) -> AiUsageSettings {
+fn read_settings_unlocked(config: &Path) -> AiUsageSettings {
     let Ok(text) = std::fs::read_to_string(config.join(SETTINGS_FILE)) else {
         return AiUsageSettings::default();
     };
@@ -154,6 +181,16 @@ pub fn read_settings_in(config: &Path) -> AiUsageSettings {
     let fetch_interval_secs = read_u32("fetchIntervalSecs")
         .filter(|v| is_valid_fetch_interval(*v))
         .unwrap_or(def.fetch_interval_secs);
+    let mut account_names = BTreeMap::new();
+    if let Some(obj) = map.get("accountNames").and_then(Value::as_object) {
+        for (k, v) in obj {
+            let Some(raw) = v.as_str() else { continue };
+            let trimmed = raw.trim();
+            if is_valid_account_key(k) && is_valid_account_name(trimmed) {
+                account_names.insert(k.clone(), trimmed.to_owned());
+            }
+        }
+    }
     AiUsageSettings {
         daily_percent,
         reserve_percent,
@@ -162,14 +199,68 @@ pub fn read_settings_in(config: &Path) -> AiUsageSettings {
         hot_percent,
         session_step_percent,
         fetch_interval_secs,
+        account_names,
     }
 }
 
-pub fn write_settings_in(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
+fn write_settings_unlocked(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
     validate_settings(settings)?;
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("AI 使用量設定を JSON にできません: {e}"))?;
     write_atomic_file(config, SETTINGS_FILE, &text, None)
+}
+
+pub fn read_settings_in(config: &Path) -> AiUsageSettings {
+    let _guard = lock_settings();
+    read_settings_unlocked(config)
+}
+
+pub fn write_settings_in(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
+    let _guard = lock_settings();
+    write_settings_unlocked(config, settings)
+}
+
+pub fn save_settings_preserving_names_in(
+    config: &Path,
+    mut settings: AiUsageSettings,
+) -> Result<(AiUsageSettings, bool), String> {
+    validate_settings(&settings)?;
+    let _guard = lock_settings();
+    let prev = read_settings_unlocked(config);
+    settings.account_names = prev.account_names;
+    write_settings_unlocked(config, &settings)?;
+    let interval_changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
+    Ok((settings, interval_changed))
+}
+
+pub fn set_account_name_in(
+    config: &Path,
+    key: &str,
+    name: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    if !is_valid_account_key(key) {
+        return Err("アカウントキーが正しくありません".to_owned());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("アカウント名に制御文字は使えません".to_owned());
+    }
+    let trimmed = name.trim();
+    if trimmed.chars().count() > MAX_ACCOUNT_NAME_CHARS {
+        return Err(format!(
+            "アカウント名は {MAX_ACCOUNT_NAME_CHARS} 文字以内で指定してください"
+        ));
+    }
+    let _guard = lock_settings();
+    let mut settings = read_settings_unlocked(config);
+    if trimmed.is_empty() {
+        settings.account_names.remove(key);
+    } else {
+        settings
+            .account_names
+            .insert(key.to_owned(), trimmed.to_owned());
+    }
+    write_settings_unlocked(config, &settings)?;
+    Ok(settings.account_names)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2522,10 +2613,8 @@ pub async fn ai_usage_settings_set(
     validate_settings(&settings)?;
     let config = crate::auth::config_dir(&app)?;
     let config_for_write = config.clone();
-    let (interval_changed, envs, inputs) = tokio::task::spawn_blocking(move || {
-        let prev = read_settings_in(&config_for_write);
-        write_settings_in(&config_for_write, &settings)?;
-        let changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
+    let (saved, interval_changed, envs, inputs) = tokio::task::spawn_blocking(move || {
+        let (saved, changed) = save_settings_preserving_names_in(&config_for_write, settings)?;
         let envs = if changed {
             pinned_environments_in(&config_for_write)
         } else {
@@ -2536,13 +2625,13 @@ pub async fn ai_usage_settings_set(
         } else {
             ConnectInputs::unread()
         };
-        Ok::<_, String>((changed, envs, inputs))
+        Ok::<_, String>((saved, changed, envs, inputs))
     })
     .await
     .map_err(|e| e.to_string())??;
 
     if interval_changed {
-        let interval = settings.fetch_interval_secs;
+        let interval = saved.fetch_interval_secs;
         let local_update = tokio::task::spawn_blocking(move || {
             if matches!(launchd_status(), Ok(true)) {
                 if let Err(e) = set_launchd_with_interval(true, interval) {
@@ -2575,7 +2664,19 @@ pub async fn ai_usage_settings_set(
         let _ = tokio::join!(local_update, remote_updates);
     }
 
-    Ok(settings)
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn ai_usage_account_name_set(
+    app: tauri::AppHandle,
+    key: String,
+    name: String,
+) -> Result<BTreeMap<String, String>, String> {
+    let config = crate::auth::config_dir(&app)?;
+    tokio::task::spawn_blocking(move || set_account_name_in(&config, &key, &name))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
@@ -4575,21 +4676,22 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             hot_percent: 75,
             session_step_percent: 15,
             fetch_interval_secs: 300,
+            account_names: BTreeMap::new(),
         };
         write_settings_in(&dir, &custom).unwrap();
         assert_eq!(read_settings_in(&dir), custom);
 
         // Rejects invalid bounds and sum > 100
-        let mut bad = custom;
+        let mut bad = custom.clone();
         bad.daily_percent = 15;
         bad.reserve_percent = 15; // 15*6 + 15 = 105 > 100
         assert!(write_settings_in(&dir, &bad).is_err());
 
-        bad = custom;
+        bad = custom.clone();
         bad.fetch_interval_secs = 120;
         assert!(write_settings_in(&dir, &bad).is_err());
 
-        bad = custom;
+        bad = custom.clone();
         bad.hot_percent = 40;
         assert!(write_settings_in(&dir, &bad).is_err());
 
@@ -4619,6 +4721,93 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
     }
 
     #[test]
+    fn account_names_crud_validation_preservation_and_compat() {
+        let dir = temp_home("ai-usage-account-names");
+
+        // Backward compatibility: existing JSON without accountNames reads empty map.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 11, "reservePercent": 16, "fetchIntervalSecs": 180}"#,
+        )
+        .unwrap();
+        let initial = read_settings_in(&dir);
+        assert_eq!(initial.daily_percent, 11);
+        assert!(initial.account_names.is_empty());
+
+        // Set and trim names across Claude, Codex, Antigravity.
+        let names = set_account_name_in(&dir, "claude:u1", "  会社アカウント  ").unwrap();
+        assert_eq!(
+            names.get("claude:u1").map(String::as_str),
+            Some("会社アカウント")
+        );
+        let names = set_account_name_in(&dir, "codex:c1", "個人 Codex").unwrap();
+        assert_eq!(names.len(), 2);
+        let names = set_account_name_in(&dir, "antigravity", "AGY 仕事用").unwrap();
+        assert_eq!(names.len(), 3);
+        assert_eq!(read_settings_in(&dir).account_names, names);
+
+        // Saving other settings preserves account_names on disk and in returned value.
+        let (saved, changed) = save_settings_preserving_names_in(
+            &dir,
+            AiUsageSettings {
+                hot_percent: 70,
+                ..AiUsageSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(saved.hot_percent, 70);
+        assert_eq!(saved.account_names, names);
+        assert_eq!(read_settings_in(&dir).account_names, names);
+
+        // Blank or whitespace-only name removes the entry.
+        let after_remove = set_account_name_in(&dir, "claude:u1", "   ").unwrap();
+        assert!(!after_remove.contains_key("claude:u1"));
+        assert_eq!(after_remove.len(), 2);
+
+        // Validation: empty key, control chars, over-length key/name are rejected.
+        assert!(set_account_name_in(&dir, "", "ok").is_err());
+        assert!(set_account_name_in(&dir, "claude:\n1", "ok").is_err());
+        assert!(set_account_name_in(&dir, &"k".repeat(201), "ok").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", "bad\nname").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", "bad\tname").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", &"あ".repeat(101)).is_err());
+        // Exactly 100 chars (multibyte) and 200-char key are accepted.
+        let ok100 = "あ".repeat(100);
+        let ok200 = "k".repeat(200);
+        let after_max = set_account_name_in(&dir, &ok200, &ok100).unwrap();
+        assert_eq!(after_max.get(&ok200), Some(&ok100));
+
+        // Corrupt / out-of-range entries in accountNames on disk are silently ignored.
+        let over_name = "x".repeat(101);
+        let over_key = "k".repeat(201);
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            serde_json::json!({
+                "accountNames": {
+                    "": "empty-key",
+                    "claude:empty": "   ",
+                    "claude:ctrl": "a\nb",
+                    "bad\tkey": "ctrl-key",
+                    "claude:long": over_name,
+                    over_key: "long-key",
+                    "claude:num": 123,
+                    "claude:ok": "  有効  "
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let cleaned = read_settings_in(&dir);
+        assert_eq!(
+            cleaned.account_names,
+            BTreeMap::from([("claude:ok".to_owned(), "有効".to_owned())])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn day_budget_uses_custom_settings_and_plist_preserves_interval() {
         let resets_at = DateTime::parse_from_rfc3339("2026-12-10T12:00:00+09:00")
             .unwrap()
@@ -4635,6 +4824,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             hot_percent: 80,
             session_step_percent: 10,
             fetch_interval_secs: 300,
+            account_names: BTreeMap::new(),
         };
         // cumulative for slot 3 = 9 + 12 + 12 = 33
         let b = day_budget_with_settings(28, resets_at, now, 9 * 3600, &settings).unwrap();
