@@ -119,6 +119,13 @@ const PLACE_ACK_TIMEOUT: Duration = PLACE_ACK;
 #[cfg(test)]
 const PLACE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const PLACE_WAIT: Duration = Duration::from_secs(135);
+/// The app connects to the PC's Orca (the handshake, 10 seconds, and the request, 15) and asks it once (A-64).
+const BOT_CREATE_ACK: Duration = Duration::from_secs(45);
+#[cfg(not(test))]
+const BOT_CREATE_ACK_TIMEOUT: Duration = BOT_CREATE_ACK;
+#[cfg(test)]
+const BOT_CREATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const BOT_CREATE_WAIT: Duration = Duration::from_secs(50);
 const PUSH_QUEUE: usize = 8;
 /// A long push (`project_group.start`, up to 300 seconds) must not hold the ones behind it, so the daemon sends the next before the app has answered; the number kept in flight is bounded so a PC cannot start an unbounded number of jobs in the app (#1957).
 const PUSH_IN_FLIGHT: usize = 4;
@@ -795,6 +802,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: PLACE_ACK_TIMEOUT,
             whole: PLACE_WAIT,
+        }
+    } else if request.method == crate::orca_bots::PUSH_METHOD {
+        PushWaits {
+            ack: BOT_CREATE_ACK_TIMEOUT,
+            whole: BOT_CREATE_WAIT,
         }
     } else if request.method == crate::mail_push::INBOX_METHOD
         || request.method == crate::mail_push::THREAD_METHOD
@@ -2720,6 +2732,11 @@ mod tests {
         assert!(place.ack > other.ack && place.whole > place.ack);
         assert!(PLACE_ACK > crate::document_place::TIMEOUT);
         assert!(PLACE_WAIT > PLACE_ACK);
+        let bot = waits(&request(crate::orca_bots::PUSH_METHOD));
+        assert!(bot.ack > other.ack && bot.whole > bot.ack);
+        // The handshake and the request of the connection to the PC's Orca (`orca_link`), with room to spare.
+        assert!(BOT_CREATE_ACK > Duration::from_secs(10 + 15));
+        assert!(BOT_CREATE_WAIT > BOT_CREATE_ACK);
     }
 
     #[tokio::test]
