@@ -2075,7 +2075,7 @@ describe("orca: the window of a tab (A-46)", () => {
       const OTHER_HOME = "/home/example/.orca/bots/reviewer";
       // Orca gives every bot's home the project of its group of bots, so the key is shared and says nothing of the bot.
       const KEY = "folder-workspace:g1";
-      const bot: OrcaBot = { id: "b1", name: "mail-sorter", avatar: null, environment: null, folder: "mail-sorter", folderWorkspaceId: "u1", paused: false, agent: null };
+      const bot: OrcaBot = { id: "b1", name: "mail-sorter", avatar: null, environment: null, folder: "mail-sorter", folderWorkspaceId: "u1", paused: false, agent: null, age: null, lastSay: null, chats: [] };
       const other: OrcaBot = { ...bot, id: "b2", name: "reviewer", folder: "reviewer", folderWorkspaceId: "u2" };
       const homeWindow = (): PopoutTab => ({
         ...groupPopout(),

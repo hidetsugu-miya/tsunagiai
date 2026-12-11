@@ -10,7 +10,8 @@ export const leftNavHtml = `<section class="feat-toggle" data-screen="orca">
     <div id="orca-feed"></div>
     <div id="orca-bots">
       <div class="orca-bots-head">
-        <span class="orca-bots-title">${BOT_SVG}<span>ボット</span></span>
+        <button id="orca-bots-fold" class="orca-bots-title" type="button" aria-expanded="true" aria-label="ボットをたたむ">${BOT_SVG}<span>ボット</span><span class="orca-bots-chevron">${CHEVRON_SVG}</span></button>
+        <span id="orca-bot-faces"></span>
         <button id="orca-bot-add" class="icon-btn feat-add" type="button" aria-label="ボットを作る">${PLUS_SVG}</button>
       </div>
       <div id="orca-bot-list"></div>

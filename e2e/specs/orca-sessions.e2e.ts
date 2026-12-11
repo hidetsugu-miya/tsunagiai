@@ -2,6 +2,7 @@ import type { BotChatCursor } from "../../ts/bindings/BotChatCursor";
 import type { BotChatEvent } from "../../ts/bindings/BotChatEvent";
 import type { BotChatItem } from "../../ts/bindings/BotChatItem";
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
+import type { OrcaBotChat } from "../../ts/bindings/OrcaBotChat";
 import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
 import { botChatItem, CARD, callsOf, copiedTexts, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, sendBotChat, stubClipboard, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
 import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, worktrees } from "../orca-support";
@@ -124,7 +125,8 @@ describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
 });
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-const bot = (id: string, name: string, avatar: string | null = null, environment: string | null = null): OrcaBot => ({ id, name, avatar, environment, folder: null, folderWorkspaceId: null, paused: false, agent: null });
+const bot = (id: string, name: string, avatar: string | null = null, environment: string | null = null): OrcaBot => ({ id, name, avatar, environment, folder: null, folderWorkspaceId: null, paused: false, agent: null, age: null, lastSay: null, chats: [] });
+const chat = (chatId: string, title: string, age: string | null, home = false): OrcaBotChat => ({ chatId, title, preview: "", lastActiveAt: null, age, unread: false, home });
 const ROWS = "#orca-bot-list .orca-bot";
 
 const fillName = async (name: string) => $("#orca-bot-name").setValue(name);
@@ -153,6 +155,56 @@ describe("orca: bots in the left list (A-64)", () => {
     await expect($('#orca-bot-list [data-bot-id="b7"]')).toHaveAttribute("data-environment", "pc-a");
     await expect($('#orca-bot-list [data-bot-id="b1"]')).toHaveAttribute("title", "mail-sorter");
     await expect($('#orca-bot-list [data-bot-id="b1"]')).not.toHaveAttribute("data-environment");
+  });
+
+  it("draws the age of the newest chat by the name, and under it the place mark of the row and the last words of the Home Chat", async () => {
+    const said = { ...bot("b1", "mail-sorter"), age: "4h", lastSay: "こんにちは！着手するチケットの URL を送ってください" };
+    await openOrca(undefined, { orca_bots_list: [said, bot("b7", "reviewer", null, "pc-a")] });
+    await waitForCount(ROWS, 2);
+    const row = (id: string, part: string) => $(`#orca-bot-list [data-bot-id="${id}"] ${part}`);
+    await expect(row("b1", ".orca-bot-age")).toHaveText("4h");
+    await expect(row("b1", ".orca-bot-last")).toHaveText("こんにちは！着手するチケットの URL を送ってください");
+    await expect(row("b7", ".orca-bot-age")).not.toExist();
+    await expect(row("b7", ".orca-bot-last")).toHaveText("");
+    await expect(row("b1", ".orca-bot-place svg")).toExist();
+    // This Mac and a saved environment have their own mark.
+    const mark = (id: string) => row(id, ".orca-bot-place").getHTML({ includeSelectorTag: false });
+    expect(await mark("b1")).not.toEqual(await mark("b7"));
+  });
+
+  it("draws the Home Chat under every row, and under it the open chats, each with its age", async () => {
+    const chatty = { ...bot("b1", "mail-sorter"), chats: [chat("c1", "Home Chat", "4h", true), chat("c2", "ACME-123 の調査", "1d"), chat("c3", "", null)] };
+    await openOrca(undefined, { orca_bots_list: [chatty, bot("b2", "reviewer")] });
+    await waitForCount(ROWS, 2);
+    const children = (id: string, part: string) => textsOf(`#orca-bot-list [data-of-bot="${id}"] ${part}`);
+    expect(await children("b1", ".orca-bot-child-name")).toEqual(["Home Chat", "ACME-123 の調査", "チャット"]);
+    expect(await children("b1", ".orca-bot-child-age")).toEqual(["4h", "1d"]);
+    expect(await children("b2", ".orca-bot-child-name")).toEqual(["Home Chat"]);
+    expect(await children("b2", ".orca-bot-child-age")).toEqual([]);
+    expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["mail-sorter", "reviewer"]);
+  });
+
+  it("folds into the heading with the faces and the hint to unfold, and unfolds again", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter", `data:image/png;base64,${PNG}`), bot("b2", "reviewer")] });
+    await waitForCount(ROWS, 2);
+    const fold = $("#orca-bots-fold");
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await expect(fold).toHaveAttribute("aria-label", "ボットをたたむ");
+    await expect($("#orca-bot-faces")).not.toBeDisplayed();
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(fold).toHaveAttribute("aria-label", "ボットを展開");
+    await expect($("#orca-bot-list")).not.toBeDisplayed();
+    await expect($("#orca-bot-add")).not.toBeDisplayed();
+    await expect($(".orca-bots-title")).toHaveText("ボット");
+    await expect($("#orca-bot-faces")).toBeDisplayed();
+    await waitForCount("#orca-bot-faces .orca-bot-face", 2);
+    await expect($('#orca-bot-faces [aria-label="mail-sorter"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
+    await expect($('#orca-bot-faces [aria-label="reviewer"] .orca-bot-initial')).toHaveText("r");
+    await fold.click();
+    await expect($("#orca-bot-list")).toBeDisplayed();
+    await expect($("#orca-bot-faces")).not.toBeDisplayed();
+    await expect(fold).toHaveAttribute("aria-label", "ボットをたたむ");
   });
 
   it("opens the modal from the plus, and closes it with the close button and with Escape", async () => {
@@ -328,6 +380,39 @@ describe("orca: pressing a bot opens its Home Chat in the work pane (A-65, A-66)
     await expect(chatTab("pc-a", "b7")).toHaveAttribute("aria-selected", "true");
     await expect(botRow("b7")).toHaveAttribute("aria-pressed", "true");
     await expect(botRow("b1")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("opens the Home Chat from its child row and a chat from its own row, each in a tab of its own, and marks the rows", async () => {
+    const chatty = { ...bot("b1", "mail-sorter"), chats: [chat("c1", "Home Chat", "4h", true), chat("c2", "ACME-123 の調査", "1d")] };
+    await openOrca(withHome(), { orca_bots_list: [chatty], orca_terminal_read: ["$"] });
+    await waitForCount(ROWS, 1);
+    const [open, opened] = await mocks({ orca_bot_open: inHome, orca_bot_chat_open: { id: "chat_1", sessionId: "sess_1" } });
+    const child = (chatId: string) => $(`#orca-bot-list [data-of-bot="b1"][data-chat-id="${chatId}"]`);
+    await child("c2").click();
+    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
+    const [call] = await waitForCalls(opened);
+    expect({ ...(call as object), onEvent: undefined }).toEqual({ environment: null, botId: "b1", chatId: "c2", onEvent: undefined });
+    await expect($('.orca-tabs [data-tab="botchat::b1:c2"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
+    await expect($('.orca-tabs [data-tab="botchat::b1:c2"] .orca-tab-title')).toHaveText("ACME-123 の調査");
+    await expect(child("c2")).toHaveAttribute("aria-pressed", "true");
+    await expect(botRow("b1")).toHaveAttribute("aria-pressed", "true");
+    await expect($('#orca-bot-list [data-of-bot="b1"][data-chat-id=""]')).toHaveAttribute("aria-pressed", "false");
+    await $('#orca-bot-list [data-of-bot="b1"][data-chat-id=""]').click();
+    expect((await waitForCalls(opened, 2)).map((c) => (c as { chatId: string | null }).chatId)).toEqual(["c2", null]);
+    await expect($('.orca-tabs [data-tab="botchat::b1:home"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
+    await expect(child("c2")).toHaveAttribute("aria-pressed", "false");
+    await expect($('#orca-bot-list [data-of-bot="b1"][data-chat-id=""]')).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens the Home Chat of a bot from its face while the section is folded", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter")] });
+    await waitForCount(ROWS, 1);
+    const [open, opened] = await mocks({ orca_bot_open: inApp, orca_bot_chat_open: { id: "chat_1", sessionId: "sess_1" } });
+    await $("#orca-bots-fold").click();
+    await $('#orca-bot-faces [aria-label="mail-sorter"]').click();
+    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
+    expect(((await waitForCalls(opened))[0] as { chatId: string | null }).chatId).toBeNull();
+    await waitForCount(".orca-tabs [data-tab^='botchat:']", 1);
   });
 
   it("calls orca_bot_open once while the first press is still on its way", async () => {
@@ -601,7 +686,7 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     items: [{ uid: "i1", title: "請求書に返信する", status: "needs_you" }],
     lookAround: { on: true, every: "every-4h" },
     tidyUp: { on: false, every: "night" },
-    chats: [{ chatId: "c1", title: "Home Chat", preview: "今朝の返信を三件下書きしました", lastActiveAt: 1_700_000_000_000, unread: true }],
+    chats: [{ chatId: "c1", title: "Home Chat", preview: "今朝の返信を三件下書きしました", lastActiveAt: 1_700_000_000_000, age: null, unread: true, home: true }],
     connectorStatus: "signed-out",
     connectors: [
       { source: "slack", linked: true },
