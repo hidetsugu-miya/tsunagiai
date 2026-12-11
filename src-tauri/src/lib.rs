@@ -13,9 +13,9 @@ pub use tsunagiai_mail::{
 pub use tsunagiai_notion::notion;
 pub use tsunagiai_orca::{
     ai_usage, formation, formation_remote, formation_server, lsp, lsp_plugin, machine_stats,
-    mcp_auth, orca, orca_account, orca_attach, orca_bot_image, orca_bots, orca_browse, orca_files,
-    orca_popout, orca_preview, orca_stream, orca_titles, project_groups, release_open,
-    screen_bridge, sessions, teammate,
+    mcp_auth, orca, orca_account, orca_attach, orca_bot_chat, orca_bot_image, orca_bots,
+    orca_browse, orca_files, orca_popout, orca_preview, orca_stream, orca_titles, project_groups,
+    release_open, screen_bridge, sessions, teammate,
 };
 pub use tsunagiai_orca_fs::{
     fonts, formation_assets, formation_image, mcp_skills, orca_diff, orca_e2ee, orca_handoff,
@@ -496,6 +496,10 @@ pub fn run() {
             orca_bots::orca_bot_update,
             orca_bots::orca_bot_delete,
             orca_bots::orca_bot_mark_read,
+            orca_bot_chat::orca_bot_chat_open,
+            orca_bot_chat::orca_bot_chat_history,
+            orca_bot_chat::orca_bot_chat_close,
+            orca_bot_chat::orca_bot_chat_seen,
             orca::orca_project_add,
             orca::orca_project_add_here,
             orca::orca_close,

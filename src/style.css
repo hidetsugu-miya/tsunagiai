@@ -1318,10 +1318,10 @@ textarea.orca-bot-input { border-radius: 12px; resize: none; }
 #orca-bot-head .orca-bot-icon { width: 36px; height: 36px; border-radius: 10px; }
 .orca-bot-head-text { flex: 1; min-width: 0; }
 .orca-bot-head-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orca-bot-say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12px * var(--fs)); color: var(--ink-soft); }
 #orca-bot-tabs { flex: none; display: flex; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
-.orca-bot-tab { flex: none; height: calc(32px * var(--fs)); padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; font: inherit; font-size: calc(12px * var(--fs)); color: var(--muted); cursor: pointer; }
-.orca-bot-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }
+.orca-bot-tab { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: calc(32px * var(--fs)); padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); cursor: pointer; }
+.orca-bot-tab svg { width: 18px; height: 18px; }
+.orca-bot-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); }
 #orca-bot-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px 12px; }
 #orca-bot-files { flex: 1; min-height: 0; display: flex; }
 #orca-bot-files > #orca-files { flex: 1; width: auto; }
@@ -1335,8 +1335,6 @@ textarea.orca-bot-input { border-radius: 12px; resize: none; }
 .orca-bot-chat-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .orca-bot-chat-text .orca-bot-row-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orca-bot-row[data-unread="true"] .orca-bot-row-name { font-weight: 600; }
-.orca-bot-gear { flex: none; }
-.orca-bot-gear[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 .orca-bot-crumb { display: flex; align-items: center; gap: 4px; padding: 4px 0 8px; font-size: calc(13px * var(--fs)); }
 .orca-bot-crumb-back { padding: 0; border: 0; background: transparent; font: inherit; color: var(--muted); cursor: pointer; }
 .orca-bot-crumb-back:hover { color: var(--ink); }
