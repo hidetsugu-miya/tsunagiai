@@ -683,10 +683,17 @@ function openedIn(target: string | null, project: string, path: string): Set<str
   return new Set(filesOf(target, project).filter((f) => !f.outside && f.path === path).map((f) => f.relative));
 }
 
+export function groupOpenFilesIn(ctx: FilesContext | null): Set<string> {
+  return ctx === null ? new Set() : openedIn(ctx.target, ctx.project, ctx.path);
+}
+
 export function groupOpenFiles(): Set<string> {
-  const ctx = groupFilesContext();
-  if (ctx === null) return new Set();
-  return openedIn(ctx.target, ctx.project, ctx.path);
+  return groupOpenFilesIn(groupFilesContext());
+}
+
+// A-65: the projects of a place that the settings of a bot's panel offer to bind the bot to.
+export function groupProjects(environment: string | null): { key: string; name: string }[] {
+  return projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name }));
 }
 
 export function groupFilesOptions(activeCtx: FilesContext | null, picked?: Map<string, FilesContext>): FilesProjectOption[] {

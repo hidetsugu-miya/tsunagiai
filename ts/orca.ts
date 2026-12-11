@@ -45,7 +45,7 @@ import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown,
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import type { OrcaBot } from "./bindings/OrcaBot";
-import { botOfProject, initBotPanel, syncBotPanel } from "./orca-bot-panel.js";
+import { botOfHome, initBotPanel, isBotHome, syncBotPanel } from "./orca-bot-panel.js";
 import { folderWorktree } from "./orca-folder.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
@@ -1625,7 +1625,8 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   mountFeatureElements(mounted);
   if (devPaneForFiles !== null) {
     placeFilesPaneIn(devPaneForFiles);
-    $("orca-rail").hidden = false;
+    // A-65: a draw of the panes that no draw of the files follows must not bring the rail back beside the panel of a bot.
+    $("orca-rail").hidden = $("orca-files").parentElement === $("orca-bot-files");
     syncContainerVisibility();
   } else {
     $("orca-files-split").hidden = true;
@@ -1796,7 +1797,8 @@ function drawFiles(tabs: Tab[]) {
   // It is the git branch, not Orca's name of the worktree.
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
   // A-65: the home of a bot has its panel in the place of the file pane, and the file pane in it reads the bot's folder workspace, which is no path of this disk.
-  const bot = project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfProject(target, project);
+  // The bot is the one whose home is the worktree of the tab: every bot's home is in the same project.
+  const bot = worktree === null || project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfHome(target, worktree.path);
   const folder = bot?.folderWorkspaceId ?? null;
   syncBotPanel(folder === null ? null : bot);
   const ctx: FilesContext | null = folder !== null && bot !== null ? { target, path: folderWorktree(folder), label: bot.name, project, branch: null } : worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
@@ -1815,13 +1817,17 @@ function openFile(relative: string, here?: FilesContext) {
 
 // A-65: a file of the bot's folder, by the folder workspace's selector (the panel's file pane reads the same one).
 function openBotFile(bot: OrcaBot, relative: string) {
-  if (bot.folderWorkspaceId === null) return;
-  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project: `folder-workspace:${bot.folderWorkspaceId}`, branch: null });
+  if (bot.folderWorkspaceId === null || projectKey === null) return;
+  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project: projectKey, branch: null });
 }
 
-// A-65: a bot that was deleted has no home to show. A home that sits in a group stays: the group's other projects are still there.
-function closeBotHome(bot: OrcaBot) {
-  const id = groupTabIdOf(null, bot.environment, `folder-workspace:${bot.folderWorkspaceId}`);
+const homeOf = (bot: OrcaBot) => mix.worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path));
+
+// A-65: a bot that was deleted has no home to show. The project of its home is the one of every bot, so it closes only when no other bot's home is in it; a home that sits in a group stays: the group's other projects are still there.
+function closeBotHome(bot: OrcaBot, others: OrcaBot[]) {
+  const home = homeOf(bot);
+  if (home === undefined || others.some((o) => homeOf(o)?.projectKey === home.projectKey && o.environment === bot.environment)) return;
+  const id = groupTabIdOf(null, bot.environment, home.projectKey);
   const tab = groupTabs().find((t) => t.id === id);
   if (tab !== undefined) closeGroupTab(tab);
 }
@@ -4152,7 +4158,7 @@ export function initOrca() {
   initOrcaFileSplits($("orca-session"));
   initBotPanel({
     redraw: draw,
-    pathOf: (bot) => (bot.folderWorkspaceId === null ? null : projectPathOf(bot.environment, `folder-workspace:${bot.folderWorkspaceId}`)),
+    pathOf: (bot) => homeOf(bot)?.path ?? null,
     openFile: openBotFile,
     closeHome: closeBotHome,
     projects: (environment) => mix.projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name })),

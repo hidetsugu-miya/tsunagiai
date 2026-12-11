@@ -11,6 +11,7 @@ import { invoke, type OrcaBotUpdates } from "./ipc.js";
 import { screenOn } from "./menu-state.js";
 import { type BotMenuHost, openBotMenu } from "./orca-bot-menu.js";
 import { holdFilesOnly } from "./orca-files.js";
+import { folderWorktree } from "./orca-folder.js";
 import { switchButton } from "./settings-ui.js";
 
 type PanelTab = "home" | "connectors" | "chats" | "files";
@@ -22,8 +23,12 @@ const TABS: [PanelTab, string][] = [
   ["files", "ファイル"],
 ];
 const READ_MS = 10000;
-// How Orca names the project of a bot's folder workspace; the project that a press on the bot opened is remembered too, so this is only for the bot of a restored selection.
+// Orca gives every bot's home the repoId of its project group (`folderWorkspaceRepoId(projectGroupId)`, src/shared/folder-workspaces/folder-workspace-worktree.ts:18-20 and :95 of Orca), shared by all bots, so a project says nothing of which bot it is.
+// Orca finds a bot by its home: the workspace id `folder:{folderWorkspaceId}` (`botByHome`, src/main/bots/bot-workspace-place.ts:86-88 and :138-141), whose folder is `{botsRoot}/{bot.folder}` (src/main/bots/bot-home.ts:119-124; `bot.folder` is a name, never a path, src/shared/bots/bot-record-schemas.ts:159).
+// The tabs of this app carry the folder path but not the workspace id, so the path stands for it.
 const FOLDER_PROJECT = "folder-workspace:";
+// `botsRoot` is `~/.orca/bots`, or `{userData}/bots` for a data folder that is not a real setup (src/main/bots/bot-home.ts:89-94).
+const BOTS_DIR = "/bots/";
 const SCHEDULE_NAMES: Record<string, string> = { "every-4h": "4時間ごと", "every-2h": "2時間ごと", "twice-daily": "1日2回", mornings: "毎朝", night: "毎晩", week: "毎週" };
 const ITEM_STATUS: Record<string, [string, string]> = {
   planned: ["予定", "off"],
@@ -45,7 +50,7 @@ interface BotPanelHost {
   redraw: () => void;
   pathOf: (bot: OrcaBot) => string | null;
   openFile: (bot: OrcaBot, relative: string) => void;
-  closeHome: (bot: OrcaBot) => void;
+  closeHome: (bot: OrcaBot, others: OrcaBot[]) => void;
   projects: (environment: string | null) => { key: string; name: string }[];
 }
 
@@ -93,13 +98,20 @@ export function setBots(next: OrcaBot[]) {
   host.redraw();
 }
 
-export function rememberBotHome(bot: OrcaBot, projectKey: string) {
-  opened.set(keyOf(bot.environment, projectKey), bot.id);
+// The worktree that a press on the bot opened: the path of its home, which is also the path of the tabs of its terminal.
+export function rememberBotHome(bot: OrcaBot, path: string) {
+  opened.set(keyOf(bot.environment, path), bot.id);
 }
 
-export function botOfProject(environment: string | null, projectKey: string): OrcaBot | null {
-  const id = opened.get(keyOf(environment, projectKey));
-  return bots.find((b) => b.environment === environment && b.folderWorkspaceId !== null && (b.id === id || `${FOLDER_PROJECT}${b.folderWorkspaceId}` === projectKey)) ?? null;
+// `path` is the worktree of a tab: the folder of the bot's home (`~/.orca/bots/{folder}`), or `folder:{id}` for a file of the file pane of the panel.
+export function isBotHome(bot: OrcaBot, path: string): boolean {
+  if (bot.folderWorkspaceId !== null && path === folderWorktree(bot.folderWorkspaceId)) return true;
+  return bot.folder !== null && path.replaceAll("\\", "/").replace(/\/+$/, "").endsWith(`${BOTS_DIR}${bot.folder}`);
+}
+
+export function botOfHome(environment: string | null, path: string): OrcaBot | null {
+  const id = opened.get(keyOf(environment, path));
+  return bots.find((b) => b.environment === environment && b.folderWorkspaceId !== null && (b.id === id || isBotHome(b, path))) ?? null;
 }
 
 function status(text: string, kind: "ok" | "warn" | "off") {
@@ -235,7 +247,7 @@ async function remove(bot: OrcaBot) {
     return;
   }
   deleting = false;
-  host.closeHome(bot);
+  host.closeHome(bot, bots.filter((b) => b.id !== bot.id || b.environment !== bot.environment));
   reloadBots();
 }
 

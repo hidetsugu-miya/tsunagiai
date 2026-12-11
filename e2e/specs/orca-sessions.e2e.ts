@@ -1,7 +1,7 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
 import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
 import { CARD, callsOf, copiedTexts, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, stubClipboard, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
-import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
+import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
   const sampleSession = {
@@ -293,7 +293,8 @@ describe("orca: bots in the left list (A-64)", () => {
 
 describe("orca: pressing a bot opens its terminal in the work pane (A-65)", () => {
   const HOME = "/home/example/.orca/bots/mail-sorter";
-  const KEY = "folder-workspace:u1";
+  // Orca gives every bot's home the project of its group of bots, so the key is shared and says nothing of the bot.
+  const KEY = "folder-workspace:g1";
   const inHome = { handle: "term_bot", path: HOME, projectKey: KEY };
   const inApp = { handle: null, path: "/work/example-app", projectKey: "proj_example-app" };
   const botRow = (id: string) => $(`#orca-bot-list [data-bot-id="${id}"]`);
@@ -346,8 +347,9 @@ describe("orca: pressing a bot opens its terminal in the work pane (A-65)", () =
 
 describe("orca: the panel of a bot at the right of the work pane (A-65)", () => {
   const HOME = "/home/example/.orca/bots/mail-sorter";
-  const KEY = "folder-workspace:u1";
-  const withFolder = (): OrcaBot => ({ ...bot("b1", "mail-sorter"), folderWorkspaceId: "u1" });
+  // Orca gives every bot's home the project of its group of bots, so the key is shared and says nothing of the bot.
+  const KEY = "folder-workspace:g1";
+  const withFolder = (): OrcaBot => ({ ...bot("b1", "mail-sorter"), folder: "mail-sorter", folderWorkspaceId: "u1" });
   const answer = (): OrcaBotPanel => ({
     name: "mail-sorter",
     lastSay: "今朝の返信を三件下書きしました",
@@ -457,6 +459,54 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     await expect($("#orca-bot-panel")).not.toBeDisplayed();
     expect(await $("#orca-bot-files #orca-files").isExisting()).toBe(false);
     await expect($("#orca-rail")).toBeDisplayed();
+  });
+
+  it("shows each bot at its own home when two bots are in the same project, found by the worktree of the selected tab", async () => {
+    const OTHER_HOME = "/home/example/.orca/bots/reviewer";
+    const other = (): OrcaBot => ({ ...bot("b2", "reviewer"), folder: "reviewer", folderWorkspaceId: "u2" });
+    const both = orcaOverview(sample(), [...worktrees(), orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY }), orcaWorktree("bots", "reviewer", { path: OTHER_HOME, projectKey: KEY })], {
+      terminals: [orcaTerminal("bots", "claude", { handle: "term_bot", projectKey: KEY, path: HOME }), orcaTerminal("bots", "claude", { handle: "term_other", projectKey: KEY, path: OTHER_HOME })],
+    });
+    await openOrca(both, { orca_bots_list: [withFolder(), other()], orca_terminal_read: ["$"], orca_files_ignored: fileRootIgnored, ...timers({ orcaClock: 600000 }) });
+    await waitForCount(ROWS, 2);
+    await mocks({ orca_bot_open: { handle: "term_bot", path: HOME, projectKey: KEY }, orca_bot_panel: answer(), orca_files_list: fileRoot() });
+    await $('#orca-bot-list [data-bot-id="b1"]').click();
+    await expect($("#orca-bot-panel")).toBeDisplayed();
+    await $('.orca-tabs [data-tab="orca:term_other"] [role="tab"]').click();
+    expect((await waitForCalls("orca_bot_panel", 2)).map((c) => (c as { botId: string }).botId)).toEqual(["b1", "b2"]);
+    expect((await callsOf("orca_files_list")).map((c) => (c as { path: string }).path)).toContain("folder:u2");
+  });
+
+  describe("when the tab of the bot's home is split to the right (A-57, A-65)", () => {
+    const BOT_TAB = `.orca-ptab[data-project="${KEY}"] .orca-ptab-btn`;
+    const APP_TAB = '.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn';
+    const splitBotTab = async () => {
+      await pressBot();
+      await selectProject("example-app");
+      await $(BOT_TAB).click();
+      await expect($("#orca-bot-panel")).toBeDisplayed();
+      await browser.execute((once, selector) => window.__e2e_once__(once) && document.querySelector(selector)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })), onceId(), BOT_TAB);
+      await pickItem("右に分割");
+      await waitForCount(".orca-gpane", 2);
+    };
+
+    it("shows the panel at the right of the pane that holds the home, with the rail of that pane hidden", async () => {
+      await splitBotTab();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-bot-panel')).toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-rail')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p2"] .orca-rail-aux')).not.toBeDisplayed();
+      await expect($('.orca-gpane[data-gpane="p1"] .orca-rail-aux')).toBeDisplayed();
+    });
+
+    it("moves the panel and the rail with the focus between the panes", async () => {
+      await splitBotTab();
+      await $(APP_TAB).click();
+      await expect($('.orca-gpane[data-gpane="p1"] #orca-rail')).toBeDisplayed();
+      await expect($("#orca-bot-panel")).not.toBeDisplayed();
+      await $(BOT_TAB).click();
+      await expect($('.orca-gpane[data-gpane="p2"] #orca-bot-panel')).toBeDisplayed();
+      await expect($("#orca-rail")).not.toBeDisplayed();
+    });
   });
 
   it("opens the settings from the gear, shows what Orca answered and goes back", async () => {
