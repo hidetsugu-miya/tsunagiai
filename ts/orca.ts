@@ -4152,6 +4152,7 @@ export function initOrca() {
   initOrcaFileSplits($("orca-session"));
   initBotPanel({
     redraw: draw,
+    pathOf: (bot) => (bot.folderWorkspaceId === null ? null : projectPathOf(bot.environment, `folder-workspace:${bot.folderWorkspaceId}`)),
     openFile: openBotFile,
     closeHome: closeBotHome,
     projects: (environment) => mix.projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name })),

@@ -23,7 +23,7 @@ use ts_rs::TS;
 use crate::formation_server::PushRequest;
 use crate::orca::{
     blocking, check_handle, check_listed, created_of, ended_of, folder_launch_args,
-    is_plain_folder_id, message_of, project_key_of, read_lists, text_of, write,
+    folder_read_args, is_plain_folder_id, message_of, project_key_of, read_lists, text_of, write,
 };
 use crate::orca_attach::worktree_params;
 use crate::orca_bot_image::BASE_IMAGE;
@@ -672,18 +672,33 @@ pub async fn orca_bot_open(
     environment: Option<String>,
     bot_id: String,
 ) -> Result<OrcaBotOpened, String> {
-    let id = check_bot_id(&bot_id)?;
-    let mut link = match &environment {
-        None => open().await?,
-        Some(name) => connect_environment(name.clone()).await?,
-    };
+    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+    blocking(move || open_home(&workspace, environment.as_deref())).await?
+}
+
+/// The `folderWorkspaceId` of the bot in `bots.list` of that place's Orca, never taken from the page.
+async fn folder_workspace_of(environment: Option<&str>, bot_id: &str) -> Result<String, String> {
+    let id = check_bot_id(bot_id)?;
+    let mut link = link_of(environment).await?;
     let answer = ask(&mut link, "bots.list", json!({})).await?;
-    let workspace = listed(&answer)
+    listed(&answer)
         .into_iter()
         .find(|bot| bot.id == id)
         .and_then(|bot| bot.folder_workspace_id)
-        .ok_or("Orca の一覧にこのボットのフォルダがありません")?;
-    blocking(move || open_home(&workspace, environment.as_deref())).await?
+        .ok_or_else(|| "Orca の一覧にこのボットのフォルダがありません".to_owned())
+}
+
+/// Call it in a thread of `blocking`. Run once: the CLI is a write.
+fn mark_read(workspace_id: &str, environment: Option<&str>) -> Result<(), String> {
+    check_listed(environment)?;
+    write(&folder_read_args(workspace_id, environment)?).map(|_| ())
+}
+
+/// Marks the home of a bot read (A-65): `worktree set --read` on `folder:{id}`, which the app's own bot menu offers as Orca's does. The folder workspace is read from Orca's list, never taken from the page.
+#[tauri::command]
+pub async fn orca_bot_mark_read(environment: Option<String>, bot_id: String) -> Result<(), String> {
+    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+    blocking(move || mark_read(&workspace, environment.as_deref())).await?
 }
 
 const PANEL_ROWS_MAX: usize = 100;

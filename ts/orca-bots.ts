@@ -6,11 +6,11 @@ import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { openBotHome } from "./orca.js";
-import { onBotsStale, rememberBotHome, setBots } from "./orca-bot-panel.js";
+import { NAME_MAX } from "./orca-bot-menu.js";
+import { onBotOpen, onBotsStale, openBotMenuOf, rememberBotHome, setBots, showSettingsOnOpen } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
-const NAME_MAX = 40;
 const PURPOSE_MAX = 500;
 const PROMPT_MAX = 300;
 
@@ -25,7 +25,7 @@ let pressedBot: { id: string; environment: string | null } | null = null;
 
 const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
 
-async function openBot(bot: OrcaBot) {
+async function openBot(bot: OrcaBot, settings = false) {
   if (opening) return;
   opening = true;
   try {
@@ -35,6 +35,7 @@ async function openBot(bot: OrcaBot) {
       row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
     }
     rememberBotHome(bot, opened.projectKey);
+    showSettingsOnOpen(settings ? bot : null);
     openBotHome(opened, bot.environment);
   } catch (e) {
     showFailure("orca-bots", e);
@@ -48,6 +49,10 @@ function botRow(bot: OrcaBot) {
   row.type = "button";
   row.setAttribute("aria-pressed", String(isPressed(bot)));
   row.onclick = () => void openBot(bot);
+  row.oncontextmenu = (e) => {
+    e.preventDefault();
+    openBotMenuOf(row, bot, { x: e.clientX, y: e.clientY });
+  };
   row.dataset.botId = bot.id;
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;
@@ -256,6 +261,7 @@ export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
   onBotsStale(() => void loadBots());
+  onBotOpen((bot, settings) => void openBot(bot, settings));
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
   onScreenChanged("bots", () => {
     if (screenOn("orca")) void loadBots();

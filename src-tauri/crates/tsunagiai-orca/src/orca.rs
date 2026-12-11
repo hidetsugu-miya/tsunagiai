@@ -1524,6 +1524,23 @@ pub(crate) fn folder_launch_args(
     ))
 }
 
+/// Marks the home of a bot read (A-65), as Orca's own menu 「既読マークを付ける」 does. The id is a word of the command line, so it is checked first.
+pub(crate) fn folder_read_args(
+    workspace_id: &str,
+    environment: Option<&str>,
+) -> Result<Vec<String>, String> {
+    if !is_plain_folder_id(workspace_id) {
+        return Err("ボットのフォルダの id が正しくありません".into());
+    }
+    let mut args = args_of(&["worktree", "set", "--worktree"]);
+    args.extend([
+        format!("folder:{workspace_id}"),
+        "--read".into(),
+        "--json".into(),
+    ]);
+    Ok(with_environment(args, environment))
+}
+
 pub(crate) fn is_plain_folder_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
@@ -7783,7 +7800,26 @@ mod tests {
     fn an_id_of_a_folder_workspace_that_is_not_one_plain_word_is_refused() {
         for id in ["", "a b", "a;b", "a/b", "a\nb", &"a".repeat(129)] {
             assert!(folder_launch_args(id, None).is_err(), "{id}");
+            assert!(folder_read_args(id, None).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_marked_read_by_its_folder_selector_with_the_environment_last() {
+        assert_eq!(
+            folder_read_args("0a1b-2c", None).unwrap(),
+            [
+                "worktree",
+                "set",
+                "--worktree",
+                "folder:0a1b-2c",
+                "--read",
+                "--json"
+            ]
+        );
+        let args = folder_read_args("0a1b-2c", Some("Studio")).unwrap();
+        assert_eq!(args.last().unwrap(), "--environment=Studio");
+        assert_eq!(args[3], "folder:0a1b-2c");
     }
 
     #[test]

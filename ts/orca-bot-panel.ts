@@ -6,9 +6,10 @@ import { periodMs } from "./e2e-timers.js";
 import { logError, showFailure } from "./error-card.js";
 import { formatDate } from "./format.js";
 import { confirmDeleteBot } from "./hint.js";
-import { LOOK_AROUND_SVG, SETTINGS_SVG } from "./icons.js";
+import { LOOK_AROUND_SVG, MORE_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke, type OrcaBotUpdates } from "./ipc.js";
 import { screenOn } from "./menu-state.js";
+import { type BotMenuHost, openBotMenu } from "./orca-bot-menu.js";
 import { holdFilesOnly } from "./orca-files.js";
 import { switchButton } from "./settings-ui.js";
 
@@ -39,9 +40,10 @@ const SERVICES: [string, string][] = [
   ["github", "GitHub"],
 ];
 
-// What the panel asks of the screen that holds it: a redraw, a file of the bot's folder in the editor, the end of the bot's home, and the projects of a place for the bound project.
+// What the panel asks of the screen that holds it: a redraw, a file of the bot's folder in the editor, the end of the bot's home, the projects of a place for the bound project, and the absolute path of a bot's folder.
 interface BotPanelHost {
   redraw: () => void;
+  pathOf: (bot: OrcaBot) => string | null;
   openFile: (bot: OrcaBot, relative: string) => void;
   closeHome: (bot: OrcaBot) => void;
   projects: (environment: string | null) => { key: string; name: string }[];
@@ -49,8 +51,11 @@ interface BotPanelHost {
 
 let bots: OrcaBot[] = [];
 const opened = new Map<string, string>();
-let host: BotPanelHost = { redraw: () => {}, openFile: () => {}, closeHome: () => {}, projects: () => [] };
+let host: BotPanelHost = { redraw: () => {}, pathOf: () => null, openFile: () => {}, closeHome: () => {}, projects: () => [] };
 let reloadBots: () => void = () => {};
+let openBot: (bot: OrcaBot, settings: boolean) => void = () => {};
+// The bot whose settings the next start of its panel shows: the menu of a row that is not the open bot's asks for them.
+let settingsOnOpen: string | null = null;
 
 let current: OrcaBot | null = null;
 let panel: OrcaBotPanel | null = null;
@@ -71,6 +76,15 @@ export function initBotPanel(on: BotPanelHost) {
 // The list of bots is read again after a bot is deleted.
 export function onBotsStale(reload: () => void) {
   reloadBots = reload;
+}
+
+// The press of a bot's row, which the list of bots holds: the menu opens the bot with it.
+export function onBotOpen(open: (bot: OrcaBot, settings: boolean) => void) {
+  openBot = open;
+}
+
+export function showSettingsOnOpen(bot: OrcaBot | null) {
+  settingsOnOpen = bot === null ? null : keyOf(bot.environment, bot.id);
 }
 
 // The list of bots is read again at a start and after a bot is made; the panel follows it, and a bot gone from it ends the panel.
@@ -178,7 +192,36 @@ async function change(updates: OrcaBotUpdates) {
     drawPanel();
     return;
   }
+  // The list of 「ボット」 holds `paused` and the name too.
+  reloadBots();
   if (current?.id === bot.id) await read();
+}
+
+const isCurrent = (bot: OrcaBot) => current?.id === bot.id && current.environment === bot.environment;
+
+function showSettings(bot: OrcaBot) {
+  if (!isCurrent(bot)) {
+    openBot(bot, true);
+    return;
+  }
+  settings = true;
+  drawPanel();
+}
+
+// The menu of a bot, from the right click of its row (`at`) or from the dots of its panel.
+export function openBotMenuOf(anchor: Element, bot: OrcaBot, at?: { x: number; y: number }) {
+  const host_: BotMenuHost = {
+    // The panel's own read is newer than the list's, when it is the open bot's.
+    paused: (isCurrent(bot) ? panel?.paused : undefined) ?? bot.paused,
+    path: host.pathOf(bot),
+    settings: () => showSettings(bot),
+    changed: () => {
+      reloadBots();
+      if (isCurrent(bot)) void read();
+    },
+    remove: () => void remove(bot),
+  };
+  openBotMenu(anchor, bot, host_, at);
 }
 
 async function remove(bot: OrcaBot) {
@@ -301,7 +344,14 @@ function drawHead(bot: OrcaBot, read: OrcaBotPanel | null) {
     settings = !settings;
     drawPanel();
   };
-  $("orca-bot-head").replaceChildren(icon, text, gear);
+  const more = tag("button", "icon-btn orca-bot-more");
+  more.id = "orca-bot-more";
+  more.type = "button";
+  more.setAttribute("aria-label", "メニュー");
+  more.setAttribute("aria-haspopup", "menu");
+  more.innerHTML = MORE_SVG;
+  more.onclick = () => openBotMenuOf(more, bot);
+  $("orca-bot-head").replaceChildren(icon, text, gear, more);
 }
 
 function drawTabs() {
@@ -368,7 +418,8 @@ function begin(bot: OrcaBot) {
   current = bot;
   panel = null;
   tab = "home";
-  settings = false;
+  settings = settingsOnOpen === keyOf(bot.environment, bot.id);
+  settingsOnOpen = null;
   drawn = "";
   readFailed = false;
   void read();

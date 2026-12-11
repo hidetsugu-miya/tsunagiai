@@ -494,6 +494,7 @@ pub fn run() {
             orca_bots::orca_bot_panel,
             orca_bots::orca_bot_update,
             orca_bots::orca_bot_delete,
+            orca_bots::orca_bot_mark_read,
             orca::orca_project_add,
             orca::orca_project_add_here,
             orca::orca_close,

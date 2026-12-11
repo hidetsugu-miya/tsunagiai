@@ -469,6 +469,8 @@ export interface Commands {
   orca_bot_update: { args: { environment: string | null; botId: string; updates: OrcaBotUpdates }; result: null };
   // A-65: deletes the bot in that place's Orca and takes it off the app's record; `deleteFolder` removes the bot's folder too. Never run twice. A failure carries the message.
   orca_bot_delete: { args: { environment: string | null; botId: string; deleteFolder: boolean }; result: null };
+  // A-65: marks the bot's home read in that place's Orca (`worktree set --read`). A failure carries the message.
+  orca_bot_mark_read: { args: { environment: string | null; botId: string }; result: null };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

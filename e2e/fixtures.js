@@ -192,6 +192,7 @@ const answers = {
   orca_bot_panel: { name: "example-bot", lastSay: null, items: [], lookAround: { on: true, every: "every-4h" }, tidyUp: null, chats: [], connectorStatus: null, connectors: [], agent: null, agents: [], paused: false, permissionMode: null, projectId: null, itemsStale: "5", notifications: { needsPermission: true, taskComplete: true, couldNotFinish: true }, members: 0, memoryFiles: 0, tools: 0, skills: 0 },
   orca_bot_update: null,
   orca_bot_delete: null,
+  orca_bot_mark_read: null,
   orca_pairing_status: { paired: false },
   orca_pairing_save: { paired: true },
   orca_pairing_revoke: { paired: false },

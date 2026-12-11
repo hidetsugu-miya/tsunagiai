@@ -1,6 +1,6 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
 import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
-import { CARD, callsOf, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
+import { CARD, callsOf, copiedTexts, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, stubClipboard, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
 import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -550,5 +550,118 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     await waitForText(CARD, "Orca が断りました");
     await expect($("#orca-bot-panel")).toBeDisplayed();
     await waitForCount(ROWS, 1);
+  });
+
+  const ITEMS = ["名前を変更", "ボットの設定…", "ボットを一時停止", "パスのコピー", "既読マークを付ける", "ボットを削除"];
+  const MENU_ITEMS = '.menu button[role="menuitem"]';
+  const rightClickBot = (id: string) =>
+    browser.execute((botId) => {
+      const row = document.querySelector(`#orca-bot-list [data-bot-id="${botId}"]`)!;
+      const r = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 10, clientY: r.top + 10 }));
+    }, id);
+  const menuItem = async (index: number) => (await $$(MENU_ITEMS))[index];
+  const openedMenu = async (panel: unknown = answer()) => {
+    await pressBot(panel);
+    await waitForText("#orca-bot-body", "請求書に返信する");
+    await rightClickBot("b1");
+    await waitForCount(MENU_ITEMS, ITEMS.length);
+  };
+
+  it("shows the items of Orca's own menu on a right click of the row and on the dots of the panel", async () => {
+    await openedMenu();
+    expect(await textsOf(MENU_ITEMS)).toEqual(ITEMS);
+    await $("#orca-bot-more").click();
+    await waitForCount(MENU_ITEMS, ITEMS.length);
+    expect(await textsOf(MENU_ITEMS)).toEqual(ITEMS);
+  });
+
+  it("renames the bot through orca_bot_update with the name that was typed, and reads the list of bots again", async () => {
+    await openedMenu();
+    const update = await mock("orca_bot_update", null);
+    const list = await mock("orca_bots_list", [withFolder()]);
+    await (await menuItem(0)).click();
+    await expect($("#orca-bot-rename-modal")).toBeDisplayed();
+    await expect($("#orca-bot-rename-ok")).toBeDisabled();
+    await $("#orca-bot-rename-input").setValue("sorter");
+    await $("#orca-bot-rename-ok").click();
+    expect(await waitForCalls(update)).toEqual([{ environment: null, botId: "b1", updates: { name: "sorter" } }]);
+    await waitForCalls(list);
+    await expect($("#orca-bot-rename-modal")).not.toExist();
+  });
+
+  it("pauses the bot, and resumes it when the panel says it is paused", async () => {
+    await openedMenu();
+    const pause = await mock("orca_bot_update", null);
+    await (await menuItem(2)).click();
+    expect(await waitForCalls(pause)).toEqual([{ environment: null, botId: "b1", updates: { paused: true } }]);
+    await openedMenu({ ...answer(), paused: true });
+    expect((await textsOf(MENU_ITEMS))[2]).toBe("ボットを再開");
+    const resume = await mock("orca_bot_update", null);
+    await (await menuItem(2)).click();
+    expect(await waitForCalls(resume)).toEqual([{ environment: null, botId: "b1", updates: { paused: false } }]);
+  });
+
+  it("copies the absolute path of the bot's folder", async () => {
+    await openedMenu();
+    await stubClipboard();
+    await (await menuItem(3)).click();
+    await browser.waitUntil(async () => (await copiedTexts()).length === 1, { timeoutMsg: "the path was never copied" });
+    expect(await copiedTexts()).toEqual([HOME]);
+  });
+
+  it("marks the bot's home read through orca_bot_mark_read, and shows a card when Orca refuses", async () => {
+    await openedMenu();
+    const read = await mock("orca_bot_mark_read", null);
+    await (await menuItem(4)).click();
+    expect(await waitForCalls(read)).toEqual([{ environment: null, botId: "b1" }]);
+    await rightClickBot("b1");
+    await waitForCount(MENU_ITEMS, ITEMS.length);
+    await mock("orca_bot_mark_read", rejects("Orca が断りました"));
+    await (await menuItem(4)).click();
+    await waitForText(CARD, "Orca が断りました");
+  });
+
+  it("deletes the bot from the menu only after the confirmation, keeping its folder", async () => {
+    await openedMenu();
+    const del = await mock("orca_bot_delete", null);
+    await (await menuItem(5)).click();
+    await expect($(".pop-confirm")).toBeDisplayed();
+    expect(await callsOf(del)).toEqual([]);
+    await mock("orca_bots_list", []);
+    await $(".pop-confirm .text-btn.danger").click();
+    expect(await waitForCalls(del)).toEqual([{ environment: null, botId: "b1", deleteFolder: false }]);
+    await waitForCount(ROWS, 0);
+    await expect($("#orca-bot-panel")).not.toBeDisplayed();
+  });
+
+  it("opens the bot with its settings shown when the settings are chosen on a row that is not open", async () => {
+    await openOrca(withHome(), { orca_bots_list: [withFolder()], orca_terminal_read: ["$"], orca_files_ignored: fileRootIgnored, ...timers({ orcaClock: 600000 }) });
+    await waitForCount(ROWS, 1);
+    const [open] = await mocks({ orca_bot_open: { handle: "term_bot", path: HOME, projectKey: KEY }, orca_bot_panel: answer(), orca_files_list: fileRoot() });
+    await rightClickBot("b1");
+    await waitForCount(MENU_ITEMS, ITEMS.length);
+    await (await menuItem(1)).click();
+    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
+    await waitForText("#orca-bot-body", "設定");
+    await expect(tab("home")).not.toBeDisplayed();
+  });
+
+  it("shows the settings of the open bot without opening it again", async () => {
+    await openedMenu();
+    const opens = (await callsOf("orca_bot_open")).length;
+    await (await menuItem(1)).click();
+    await waitForText("#orca-bot-body", "設定");
+    expect(await callsOf("orca_bot_open")).toHaveLength(opens);
+  });
+
+  it("passes the saved environment of a bot that its PC made to the menu's commands", async () => {
+    await openOrca(undefined, { orca_bots_list: [bot("b7", "reviewer", null, "pc-a")] });
+    await waitForCount(ROWS, 1);
+    const read = await mock("orca_bot_mark_read", null);
+    await rightClickBot("b7");
+    await waitForCount(MENU_ITEMS, ITEMS.length);
+    await (await menuItem(4)).click();
+    expect(await waitForCalls(read)).toEqual([{ environment: "pc-a", botId: "b7" }]);
   });
 });

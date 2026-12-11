@@ -132,6 +132,7 @@ export const POPOUT_SVG = icon("popout", '<rect x="3" y="7" width="13" height="1
 export const PUSHPIN_SVG = icon("pushpin", '<path d="M9 4h6l-1 6 4 3H6l4-3-1-6zM12 13v7"/>');
 export const POPOUT_RESTORE_SVG = icon("popout-restore", '<rect x="8" y="4" width="13" height="16" rx="2"/><path d="M3 12h10M9 8l4 4-4 4"/>');
 export const PLAY_SVG = icon("play", '<path d="M7 5l12 7-12 7z"/>');
+export const PAUSE_SVG = icon("pause", '<path d="M8 5v14M16 5v14"/>');
 export const FORMAT_SVG = icon("format", '<path d="M4 6h16M8 12h12M4 18h14"/>');
 export const FLAG_SVG = icon("flag", '<path d="M5 4v17"/><path d="M5 5h12l-2.5 4.5L17 14H5"/>');
 export const SESSION_SVG = icon("session", '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>');
