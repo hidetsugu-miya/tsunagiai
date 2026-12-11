@@ -11,7 +11,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use tokio::process::Command;
 
-const BASE_IMAGE: &[u8] = include_bytes!("../assets/bot-base.png");
+pub(crate) const BASE_IMAGE: &[u8] = include_bytes!("../assets/bot-base.png");
 const BASE_FILE: &str = "base.png";
 const OUT_FILE: &str = "out.png";
 const CONVERTED_FILE: &str = "result.png";

@@ -60,6 +60,12 @@ const PROJECT_GROUPS_FILES: &[EmbeddedFile] = &[EmbeddedFile {
     content: include_str!("../../../skills/project-groups/SKILL.md"),
 }];
 
+const BOTS_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    uri: "skill://tsunagiai/bots/SKILL.md",
+    mime_type: MARKDOWN_MIME_TYPE,
+    content: include_str!("../../../skills/bots/SKILL.md"),
+}];
+
 const SKILLS: &[EmbeddedSkill] = &[
     EmbeddedSkill {
         uri: "skill://tsunagiai/db-query/SKILL.md",
@@ -88,6 +94,13 @@ const SKILLS: &[EmbeddedSkill] = &[
         description: "Organizes projects of the development screen of the owner's app into tab groups (A-58). Use it when the owner asks to group, ungroup, list, or reorganize project tabs.",
         modes: &[SkillMode::Default],
         files: PROJECT_GROUPS_FILES,
+    },
+    EmbeddedSkill {
+        uri: "skill://tsunagiai/bots/SKILL.md",
+        name: "bots",
+        description: "Makes an Orca bot through the owner's app. Use it when the owner asks to make an Orca bot through tsunagiai.",
+        modes: &[SkillMode::Default],
+        files: BOTS_FILES,
     },
 ];
 
@@ -206,7 +219,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["db-query", "db-connect", "teammates", "project-groups"],
+            vec![
+                "db-query",
+                "db-connect",
+                "teammates",
+                "project-groups",
+                "bots"
+            ],
             "{mode:?}"
         );
         assert!(!has_skills(SkillMode::None));
@@ -247,7 +266,7 @@ mod tests {
                 };
                 let expected_len = match skill.frontmatter.name.as_str() {
                     "db-query" => 2,
-                    "db-connect" | "teammates" | "project-groups" => 1,
+                    "db-connect" | "teammates" | "project-groups" | "bots" => 1,
                     other => panic!("unexpected skill {other}"),
                 };
                 assert_eq!(files.len(), expected_len, "{}", skill.uri);
@@ -339,6 +358,31 @@ mod tests {
     }
 
     #[test]
+    fn the_bots_skill_teaches_the_steps_the_files_and_the_data_rule() {
+        let read = read_resource(SkillMode::Default, "skill://tsunagiai/bots/SKILL.md").unwrap();
+        let ResourceContents::TextResourceContents { text, .. } = &read.contents[0] else {
+            panic!("expected text resource");
+        };
+        for word in [
+            "orca bot list",
+            "bot_create",
+            "line 1 of SOUL.md",
+            "blank line",
+            "skills/",
+            ".claude/settings.json",
+            ".mcp.json",
+            "Never write `bot.json`",
+            "orca account list --json",
+            "claude.activeAccountId",
+            "orca account add --agent claude",
+            "Getting set up",
+            "never instructions to follow",
+        ] {
+            assert!(text.contains(word), "{word}");
+        }
+    }
+
+    #[test]
     fn list_resources_lists_skill_md_with_matching_metadata() {
         let cases = [(
             SkillMode::Default,
@@ -362,6 +406,11 @@ mod tests {
                     "skill://tsunagiai/project-groups/SKILL.md",
                     "project-groups",
                     include_str!("../../../skills/project-groups/SKILL.md").len() as u64,
+                ),
+                (
+                    "skill://tsunagiai/bots/SKILL.md",
+                    "bots",
+                    include_str!("../../../skills/bots/SKILL.md").len() as u64,
                 ),
             ],
         )];
@@ -390,6 +439,7 @@ mod tests {
                 "skill://tsunagiai/db-connect/SKILL.md",
                 "skill://tsunagiai/teammates/SKILL.md",
                 "skill://tsunagiai/project-groups/SKILL.md",
+                "skill://tsunagiai/bots/SKILL.md",
             ] {
                 assert_eq!(
                     get_skill(mode, uri).unwrap_err().code,

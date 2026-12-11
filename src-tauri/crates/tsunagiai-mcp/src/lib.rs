@@ -7948,7 +7948,13 @@ mod tests {
                 "default",
                 (None, false),
                 SkillMode::Default,
-                vec!["db-query", "db-connect", "teammates", "project-groups"],
+                vec![
+                    "db-query",
+                    "db-connect",
+                    "teammates",
+                    "project-groups",
+                    "bots",
+                ],
             ),
             ("--calendar", (None, true), SkillMode::None, vec![]),
             (

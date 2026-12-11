@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 use ts_rs::TS;
 
 use crate::formation_server::PushRequest;
+use crate::orca_bot_image::BASE_IMAGE;
 use crate::orca_link::{connect_environment, environment_names, reason_of, WsLink};
 use crate::orca_pairing::connect_local;
 
@@ -388,8 +389,11 @@ fn record_environment_in(config: &Path, environment: &str, id: &str) -> Result<(
     })
 }
 
-/// A bot that the PC of `environment` made is recorded for that environment (`answer` is `pushed_answer`), so that the list shows it. A failure is only logged: the bot exists, and the PC would make it again (#2583).
+/// A bot that the PC of `environment` made is recorded for that environment (`answer` is `pushed_answer`), so that the list shows it. A failure is only logged: the bot exists, and the PC would make it again (#2583). The reason the base image failed (`avatarError` of `create_on`) is logged here too, because only this side holds the config folder.
 pub fn record_pushed(config: &Path, environment: &str, answer: &Value) {
+    if let Some(reason) = answer["avatarError"].as_str() {
+        log_avatar_failed(config, reason);
+    }
     let recorded = answer["id"]
         .as_str()
         .ok_or_else(|| "Orca の答えにボットの id がありません".to_owned())
@@ -472,6 +476,41 @@ async fn open() -> Result<WsLink, String> {
 
 async fn ask(link: &mut WsLink, method: &str, params: Value) -> Result<Value, String> {
     link.request(method, params).await.map_err(reason_of)
+}
+
+/// What the bot creation asks of an Orca; a fake answers it in the tests.
+trait Orca {
+    async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String>;
+}
+
+impl Orca for WsLink {
+    async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        ask(self, method, params).await
+    }
+}
+
+fn base_avatar_params(id: &str) -> Value {
+    json!({ "botId": id, "png": STANDARD.encode(BASE_IMAGE) })
+}
+
+/// `bots.create`, then the base image on the same connection. The second value is the reason the image failed: the bot exists then, so it is not an error, and the caller would make the bot twice.
+async fn create_via(link: &mut impl Orca, name: &str) -> Result<(Value, Option<String>), String> {
+    let answer = link.ask("bots.create", json!({ "name": name })).await?;
+    let Some(id) = created_id(&answer) else {
+        return Ok((answer, None));
+    };
+    let avatar_error = link
+        .ask("bots.avatar.upload", base_avatar_params(&id))
+        .await
+        .err();
+    Ok((answer, avatar_error))
+}
+
+fn log_avatar_failed(config: &Path, reason: &str) {
+    log_warn(
+        config,
+        &format!("ボットに基本の画像を登録できませんでした: {reason}"),
+    );
 }
 
 async fn avatar_read(link: &mut WsLink, id: &str) -> Option<String> {
@@ -566,13 +605,16 @@ async fn create_in(
     let purpose = check_purpose(purpose)?;
     let config = config.to_path_buf();
     let mut link = open().await?;
-    let answer = ask(&mut link, "bots.create", json!({ "name": name })).await?;
+    let (answer, avatar_error) = create_via(&mut link, &name).await?;
     let id = created_id(&answer).ok_or("Orca の答えにボットの id がありません")?;
     let folder = created_folder(&answer);
     let folder_path = folder_path_of(home, folder.as_deref());
     let home = home.map(Path::to_path_buf);
     let (record_id, log_config) = (id.clone(), config.clone());
     let after = tokio::task::spawn_blocking(move || {
+        if let Some(reason) = avatar_error {
+            log_avatar_failed(&config, &reason);
+        }
         after_create(
             &config,
             home.as_deref(),
@@ -662,11 +704,18 @@ fn pushed_answer(answer: &Value, name: &str) -> Result<Value, String> {
     }))
 }
 
-/// Makes the bot in the Orca of `environment` (the one of the connection of the push), and writes no file on this Mac itself (the caller records the id with `record_pushed`): the role is written by the PC. `params` is `CreateParams::checked`. Never run twice: each run makes a bot.
+/// Makes the bot in the Orca of `environment` (the one of the connection of the push), and writes no file on this Mac itself (the caller records the id with `record_pushed`): the role is written by the PC. A failed base image is the field `avatarError` of the answer, for `record_pushed` to log. `params` is `CreateParams::checked`. Never run twice: each run makes a bot.
 pub async fn create_on(environment: String, params: &CreateParams) -> Result<Value, String> {
     let mut link = connect_environment(environment).await?;
-    let answer = ask(&mut link, "bots.create", json!({ "name": params.name })).await?;
-    pushed_answer(&answer, &params.name)
+    let (answer, avatar_error) = create_via(&mut link, &params.name).await?;
+    with_avatar_error(pushed_answer(&answer, &params.name)?, avatar_error)
+}
+
+fn with_avatar_error(mut pushed: Value, avatar_error: Option<String>) -> Result<Value, String> {
+    if let Some(reason) = avatar_error {
+        pushed["avatarError"] = json!(reason);
+    }
+    Ok(pushed)
 }
 
 /// `pushed` is what `create_on` answered through the app. The answer is `created_json` with the folder under `home` of this PC, and the role is written there; a role that could not be written comes back as the second value for the caller to report, because the bot exists and the caller would make it twice.
@@ -968,6 +1017,95 @@ mod tests {
         assert_eq!(none_wanted, None);
         assert!(made_on_pc(Some(&home), &json!({"name": "n"}), "").is_err());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    struct Fake {
+        calls: Vec<(String, Value)>,
+        create: Result<Value, String>,
+        upload: Result<Value, String>,
+    }
+
+    impl Orca for Fake {
+        async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+            self.calls.push((method.to_owned(), params));
+            if method == "bots.create" {
+                self.create.clone()
+            } else {
+                self.upload.clone()
+            }
+        }
+    }
+
+    fn fake(create: Result<Value, String>, upload: Result<Value, String>) -> Fake {
+        Fake {
+            calls: Vec::new(),
+            create,
+            upload,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_base_cat_is_registered_for_the_new_bot_right_after_it_is_made() {
+        let mut orca = fake(Ok(json!({"bot": {"id": "b1", "name": "n"}})), Ok(json!({})));
+        let (answer, avatar_error) = create_via(&mut orca, "n").await.unwrap();
+        assert_eq!(created_id(&answer).as_deref(), Some("b1"));
+        assert_eq!(avatar_error, None);
+        let methods: Vec<&str> = orca.calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["bots.create", "bots.avatar.upload"]);
+        let upload = &orca.calls[1].1;
+        assert_eq!(upload["botId"], "b1");
+        let png = check_png(upload["png"].as_str().unwrap()).unwrap();
+        assert_eq!(png, BASE_IMAGE);
+    }
+
+    #[tokio::test]
+    async fn a_failed_image_leaves_the_answer_of_the_made_bot_on_this_mac_and_on_a_pc() {
+        let created = json!({"bot": {"id": "b1", "name": "n", "folder": "f1"}});
+        let mut orca = fake(Ok(created.clone()), Err("つながりません".into()));
+        let (answer, avatar_error) = create_via(&mut orca, "n").await.unwrap();
+        assert_eq!(answer, created);
+        assert_eq!(created_id(&answer).as_deref(), Some("b1"));
+        let pushed =
+            with_avatar_error(pushed_answer(&answer, "n").unwrap(), avatar_error.clone()).unwrap();
+        assert_eq!(pushed["id"], "b1");
+        assert_eq!(pushed["folderName"], "f1");
+        assert_eq!(pushed["avatarError"], "つながりません");
+        let config = temp("avatar-failed");
+        record_pushed(&config, "pc-a", &pushed);
+        let logged = crate::app_log::read(&config).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert!(
+            logged[0].message.contains("基本の画像"),
+            "{}",
+            logged[0].message
+        );
+        assert_eq!(
+            read_record_in(&config).environments,
+            pairs(&[("pc-a", &["b1"])])
+        );
+        log_avatar_failed(&config, &avatar_error.unwrap());
+        assert_eq!(crate::app_log::read(&config).unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn no_image_is_registered_when_the_bot_was_not_made() {
+        let mut failed = fake(Err("作れません".into()), Ok(json!({})));
+        assert_eq!(
+            create_via(&mut failed, "n").await.unwrap_err(),
+            "作れません"
+        );
+        assert_eq!(failed.calls.len(), 1);
+        let mut no_id = fake(Ok(json!({"bot": {}})), Ok(json!({})));
+        let (_, avatar_error) = create_via(&mut no_id, "n").await.unwrap();
+        assert_eq!(avatar_error, None);
+        assert_eq!(no_id.calls.len(), 1);
+    }
+
+    #[test]
+    fn an_answer_with_no_image_failure_is_the_pushed_answer_as_it_was() {
+        let pushed = json!({"id": "b1", "name": "n", "folderName": null});
+        assert_eq!(with_avatar_error(pushed.clone(), None).unwrap(), pushed);
     }
 
     #[test]
