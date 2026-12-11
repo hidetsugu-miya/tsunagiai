@@ -2910,7 +2910,7 @@ mod tests {
         let create = tools.iter().find(|t| t.name == "bot_create").unwrap();
         let text = create.description.as_deref().unwrap();
         for must in [
-            "one more bot",
+            "bot_name_taken",
             "1 to 40 characters",
             "up to 500 characters",
             "{id, name, folder}",
