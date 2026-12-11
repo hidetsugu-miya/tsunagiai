@@ -3804,7 +3804,7 @@ function featurePopoutTab(kind: PopoutFeatureKind): PopoutTab {
   };
 }
 
-async function popOutFeatureTab(kind: PopoutFeatureKind, at: PopoutPosition | null = null) {
+export async function popOutFeatureTab(kind: PopoutFeatureKind, at: PopoutPosition | null = null) {
   const entry = featurePopoutTab(kind);
   if (focusPopout(entry.tab)) return;
   // The changes gathered in a records tab live in this window's database.ts and are lost when the window is made (D-10).
@@ -3818,7 +3818,9 @@ async function popOutFeatureTab(kind: PopoutFeatureKind, at: PopoutPosition | nu
   openFeatureTabs = openFeatureTabs.filter((k) => k !== kind);
   if (wasInRight) rightTabIds = rightTabIds.filter((x) => x !== id);
   if (gt !== undefined && wasSelectedInPane) selectBesideGroupTab(gt, shown, wasInRight);
+  const onSettings = currentScreen() === "settings";
   await popOut(entry, at);
+  if (onSettings) return;
   drawGroupPanes(allUnifiedTabs());
   syncFocusedScreen(wasVisible);
   draw();

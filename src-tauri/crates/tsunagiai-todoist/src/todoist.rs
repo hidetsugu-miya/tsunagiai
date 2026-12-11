@@ -26,6 +26,7 @@ use crate::{
 
 const API_URL: &str = "https://api.todoist.com/api/v1";
 const WEB_TASK_URL: &str = "https://app.todoist.com/app/task";
+const WEB_PROJECT_URL: &str = "https://app.todoist.com/app/project";
 pub const TOKEN_USER: &str = "todoist";
 pub const CUSTOM_TOKEN_USER: &str = "custom";
 /// The token has a service of its own: under the Gmail accounts' one, a name from outside could reach it as an account.
@@ -383,6 +384,9 @@ pub struct ProjectItem {
     inbox: bool,
     parent_id: Option<String>,
     depth: u32,
+    /// Empty in a cache written before this field existed, for the custom provider, and for an ID `project_web_url` refuses.
+    #[serde(default)]
+    url: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
@@ -730,8 +734,13 @@ fn update_project_body(name: &str) -> Result<Value, String> {
 
 /// The reply of `POST /projects` as the screen's project. The reply has no depth, so a sub-project is given 1, which is exact under a top-level parent
 /// and short under a deeper one; the screen reads the list again after a change, which gives the true depth.
-fn created_project(reply: Value) -> Result<ProjectItem, String> {
+fn created_project(reply: Value, provider: TodoProvider) -> Result<ProjectItem, String> {
     let project: ApiProject = serde_json::from_value(reply).map_err(|e| e.to_string())?;
+    let url = if provider == TodoProvider::Todoist {
+        project_web_url(&project.id).unwrap_or_default()
+    } else {
+        String::new()
+    };
     Ok(ProjectItem {
         color: color_hex(&project.color).to_owned(),
         depth: u32::from(project.parent_id.is_some()),
@@ -739,6 +748,7 @@ fn created_project(reply: Value) -> Result<ProjectItem, String> {
         name: project.name,
         inbox: project.inbox_project,
         parent_id: project.parent_id,
+        url,
     })
 }
 
@@ -1170,6 +1180,11 @@ fn check_sync_status(text: &str, uuid: &str) -> Result<(), String> {
 fn task_web_url(id: &str) -> Result<String, String> {
     valid_id(id, "タスク ID")?;
     Ok(format!("{WEB_TASK_URL}/{id}"))
+}
+
+fn project_web_url(id: &str) -> Result<String, String> {
+    valid_id(id, "プロジェクト ID")?;
+    Ok(format!("{WEB_PROJECT_URL}/{id}"))
 }
 
 /// The body of a task update holding only the fields given; an empty `due_string` clears the due date, an empty `labels` removes every label, and `priority` is the UI numbering (1 is most urgent, 4 natural; flipped for Todoist's API).
@@ -1604,13 +1619,21 @@ fn build_todo_for<Tz: TimeZone>(
         labels: label_items(labels, &tasks),
         projects: projects
             .into_iter()
-            .map(|(p, depth)| ProjectItem {
-                color: color_hex(&p.color).to_owned(),
-                id: p.id,
-                name: p.name,
-                inbox: p.inbox_project,
-                parent_id: p.parent_id,
-                depth,
+            .map(|(p, depth)| {
+                let url = if provider == TodoProvider::Todoist {
+                    project_web_url(&p.id).unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                ProjectItem {
+                    color: color_hex(&p.color).to_owned(),
+                    id: p.id,
+                    name: p.name,
+                    inbox: p.inbox_project,
+                    parent_id: p.parent_id,
+                    depth,
+                    url,
+                }
             })
             .collect(),
         tasks: items,
@@ -3332,11 +3355,12 @@ pub async fn todoist_add_project(
     let dir = config_dir(&app).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let body = add_project_body(&name, parent_id.as_deref())
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let provider = load_settings(&dir).provider;
     let Some(reply) = request(&dir, &state, command, Method::POST, "/projects", Some(body)).await?
     else {
         return Ok(None);
     };
-    created_project(reply)
+    created_project(reply, provider)
         .map(Some)
         .map_err(|e| log_failure(command, TOKEN_USER, e))
 }
@@ -6276,19 +6300,26 @@ mod tests {
 
     #[test]
     fn a_created_project_takes_its_color_and_parent_from_the_reply() {
-        let top = created_project(json!({"id": "p1", "name": "買い物", "color": "berry_red", "parent_id": null, "inbox_project": false})).unwrap();
+        let top = created_project(
+            json!({"id": "p1", "name": "買い物", "color": "berry_red", "parent_id": null, "inbox_project": false}),
+            TodoProvider::Todoist,
+        )
+        .unwrap();
         assert_eq!(top.id, "p1");
         assert_eq!(top.name, "買い物");
         assert_eq!(top.color, color_hex("berry_red"));
         assert!(!top.inbox);
         assert_eq!((top.parent_id, top.depth), (None, 0));
+        assert_eq!(top.url, "https://app.todoist.com/app/project/p1");
         let sub = created_project(
             json!({"id": "p2", "name": "食品", "color": "unknown", "parent_id": "p1"}),
+            TodoProvider::Custom,
         )
         .unwrap();
         assert_eq!(sub.color, DEFAULT_COLOR);
         assert_eq!((sub.parent_id.as_deref(), sub.depth), (Some("p1"), 1));
-        assert!(created_project(json!({"name": "id がない"})).is_err());
+        assert_eq!(sub.url, "");
+        assert!(created_project(json!({"name": "id がない"}), TodoProvider::Todoist).is_err());
     }
 
     #[tokio::test]
@@ -6310,10 +6341,14 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        let project = created_project(reply).unwrap();
+        let project = created_project(reply, TodoProvider::Todoist).unwrap();
         assert_eq!(
-            (project.id.as_str(), project.parent_id.as_deref()),
-            ("p9", Some("p1"))
+            (
+                project.id.as_str(),
+                project.parent_id.as_deref(),
+                project.url.as_str()
+            ),
+            ("p9", Some("p1"), "https://app.todoist.com/app/project/p9")
         );
         let requests = seen.await.unwrap();
         assert!(requests[0].starts_with("POST /api/v1/projects "));
@@ -7095,7 +7130,7 @@ mod tests {
     fn custom_provider_omits_task_web_url_and_refuses_open() {
         let dir = temp_dir("open-url");
         let built_todoist = build_todo_for(
-            vec![],
+            vec![project("p1", "仕事", "berry_red", false, 1)],
             vec![],
             vec![task(json!({"id": "t1", "content": "A"}))],
             &[],
@@ -7108,9 +7143,13 @@ mod tests {
             built_todoist.tasks[0].url,
             "https://app.todoist.com/app/task/t1"
         );
+        assert_eq!(
+            built_todoist.projects[0].url,
+            "https://app.todoist.com/app/project/p1"
+        );
 
         let built_custom = build_todo_for(
-            vec![],
+            vec![project("p1", "仕事", "berry_red", false, 1)],
             vec![],
             vec![task(json!({"id": "t1", "content": "A"}))],
             &[],
@@ -7120,6 +7159,7 @@ mod tests {
             TodoProvider::Custom,
         );
         assert_eq!(built_custom.tasks[0].url, "");
+        assert_eq!(built_custom.projects[0].url, "");
 
         assert_eq!(
             open_task_url(&dir, "t1").unwrap(),

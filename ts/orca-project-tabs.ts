@@ -30,7 +30,7 @@ export const FEATURE_TAB_NAMES: Record<FeatureTabKind, string> = {
 
 export const featureTabId = (kind: FeatureTabKind) => `feat:${kind}`;
 
-const POPOUT_FEATURES = new Set<PopoutFeatureKind>(["mail", "calendar", "todo", "slack", "database"]);
+const POPOUT_FEATURES = new Set<PopoutFeatureKind>(["mail", "calendar", "todo", "slack", "database", "jira"]);
 export const isPopoutFeature = (kind: string | undefined): kind is PopoutFeatureKind => kind !== undefined && POPOUT_FEATURES.has(kind as PopoutFeatureKind);
 
 export interface GroupTab {

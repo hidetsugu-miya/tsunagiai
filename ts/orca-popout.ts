@@ -144,6 +144,28 @@ export function focusPopout(tab: string) {
   return true;
 }
 
+export async function restoreFeaturePopout(feature: PopoutFeatureKind) {
+  const tab = `feat:${feature}`;
+  const entry = windows.get(tab);
+  if (entry?.content.kind !== "feature") return;
+  try {
+    if (await invoke("orca_popout_request_restore", { tab })) return;
+  } catch (e) {
+    host.failed(e);
+    return;
+  }
+  windows.delete(tab);
+  try {
+    await invoke("orca_popout_end", { tab });
+  } catch (e) {
+    windows.set(tab, entry);
+    host.failed(e);
+    return;
+  }
+  host.returnFeature?.(entry);
+  host.changed();
+}
+
 export function reloadPopoutPreview(tab: string, replyTerminal: string | null) {
   const entry = windows.get(tab);
   if (entry?.content.kind !== "file") return false;

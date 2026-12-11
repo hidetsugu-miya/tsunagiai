@@ -41,6 +41,7 @@ import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFi
 import { mountCalendarEvent, rereadCalendarEvent, showCalendarEvent } from "./popout-calendar-event.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
+import { showJiraFeature } from "./popout-jira-feature.js";
 import { showMailFeature } from "./popout-mail-feature.js";
 import { showSlackFeature } from "./popout-slack-feature.js";
 import { rereadTodoFeature, showTodoFeature } from "./popout-todo-feature.js";
@@ -147,7 +148,8 @@ const shows: { [K in PopoutTab["content"]["kind"]]: (tab: PopoutTab & { content:
     else if (feature === "mail") showMailFeature({ fail });
     else if (feature === "calendar") showCalendarFeature();
     else if (feature === "slack") showSlackFeature();
-    else showDatabaseFeature();
+    else if (feature === "database") showDatabaseFeature();
+    else showJiraFeature();
   },
 };
 
@@ -539,6 +541,10 @@ async function init() {
   channel.onmessage = (page) => {
     if (page.kind === "close") {
       void closeWindow();
+      return;
+    }
+    if (page.kind === "restore") {
+      void restore();
       return;
     }
     if (page.kind === "reloadPreview") {

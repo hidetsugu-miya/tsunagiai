@@ -205,6 +205,7 @@ const answers = {
   orca_popout_main: [],
   orca_popout_open: "tab-1",
   orca_popout_focus: null,
+  orca_popout_request_restore: false,
   orca_popout_end: null,
   orca_popout_update: null,
   orca_popout_reload_preview: null,

@@ -9,7 +9,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutPage } from "../../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, isoDate, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, isoDate, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutRestore, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1736,6 +1736,53 @@ describe("orca: the window of a tab (A-46)", () => {
 
     it("asks the screen to put the tab back at once when nothing is gathered", async () => {
       await openUsers();
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+
+    it("asks before restoring when the main window sends PopoutPage::Restore while a change is gathered (#2621)", async () => {
+      await openUsers();
+      const restore = await mock("orca_popout_restore", null);
+      await $('#database-work [data-key="add"]').click();
+      await sendPopoutRestore();
+      await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
+      expect(await callsOf(restore)).toHaveLength(0);
+      await $('.pop[role="alertdialog"] .text-btn.danger').click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+  });
+
+  describe("a Jira feature tab (#2621)", () => {
+    const feat = popoutTab("feat:jira", "", "Jira", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "jira" } });
+
+    it("draws the Jira screen in #popout-feature with both local and saved-environment projects and asks to restore", async () => {
+      await openWindow(feat, {
+        orca_overview: {
+          state: "ready",
+          message: "",
+          target: "remote-pc",
+          environments: ["remote-pc"],
+          rows: [],
+          worktrees: [],
+          projects: [{ key: "p-remote", name: "RemoteApp", status: "idle", sessions: 0, atMs: 200, environment: "remote-pc" }],
+          terminals: [],
+          known: true,
+          local: {
+            state: "ready",
+            message: "",
+            rows: [],
+            worktrees: [],
+            projects: [{ key: "p-local", name: "LocalApp", status: "idle", sessions: 0, atMs: 100 }],
+            terminals: [],
+          },
+        },
+      });
+      await expect($("#popout-name")).toHaveText("Jira");
+      await expect($("#popout-feature #jira")).toBeDisplayed();
+      await expect($("#jira-project")).toBeDisplayed();
+      await browser.waitUntil(async () => (await count("#jira-project option")) === 2);
+      expect(await textsOf("#jira-project option")).toEqual(["RemoteApp (remote-pc)", "LocalApp"]);
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);

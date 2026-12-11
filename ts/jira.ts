@@ -152,9 +152,9 @@ async function refreshProjects() {
   let nextProjects = listedProjects();
   if (nextProjects.length === 0) {
     try {
-      const overview = await invoke("orca_overview", { scope: "screen", target: null });
+      const overview = await invoke("orca_overview", { scope: "full", target: null });
       if (seq !== loadSeq || !visible || !screenOn("jira")) return;
-      nextProjects = overview.projects;
+      nextProjects = [...(overview.local?.projects ?? []), ...overview.projects].sort((a, b) => b.atMs - a.atMs);
     } catch (e) {
       if (seq !== loadSeq) return;
       logError("jira", e);
@@ -170,6 +170,12 @@ async function refreshProjects() {
 
 export function showJira() {
   show("jira");
+  visible = true;
+  if (!screenOn("jira")) return;
+  void refreshProjects();
+}
+
+export function showJiraFeature() {
   visible = true;
   if (!screenOn("jira")) return;
   void refreshProjects();

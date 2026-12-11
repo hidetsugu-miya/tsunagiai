@@ -12,13 +12,15 @@ import { closeDatabaseForm } from "./database-form.js";
 import { logError } from "./error-card.js";
 import { closeHint, confirmDiscardChanges } from "./hint.js";
 import { hasNoAccount } from "./inbox.js";
+import { POPOUT_RESTORE_SVG, POPOUT_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { hideJira, showJira } from "./jira.js";
+import { openMenu } from "./menu.js";
 import { pauseLsp } from "./orca-lsp.js";
-import { focusPopout } from "./orca-popout.js";
+import { focusPopout, isFeatureAway, restoreFeaturePopout } from "./orca-popout.js";
 import { featureTabId } from "./orca-project-tabs.js";
 import { closeLabelEdit } from "./project-labels.js";
-import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
+import { afterScreenShown, isDatabaseMounted, isDevPaneVisible, popOutFeatureTab, showOrca, syncAppListToggle, syncWorkspaceScreen, watchFiles } from "./orca.js";
 import { applyMenu, everyScreenOn } from "./menu-state.js";
 import { loadSettings, selectSettingsTab, type SettingsTab } from "./settings.js";
 import { showSlackList } from "./slack-list.js";
@@ -235,6 +237,24 @@ export function initNav() {
   $("nav-orca").onclick = () => setScreen("orca");
   $("nav-database").onclick = () => setScreen("database");
   $("nav-jira").onclick = () => setScreen("jira");
+  for (const kind of ["mail", "calendar", "todo", "slack", "database", "jira"] as const) {
+    const btn = $<HTMLButtonElement>(`nav-${kind}`);
+    const head = btn.closest<HTMLElement>(".feat-head") ?? btn;
+    head.oncontextmenu = (e) => {
+      if (btn.disabled) return;
+      e.preventDefault();
+      const away = isFeatureAway(kind);
+      openMenu(
+        btn,
+        [
+          away
+            ? { label: "元のウィンドウに戻す", color: "var(--accent)", icon: POPOUT_RESTORE_SVG, current: false, pick: () => void restoreFeaturePopout(kind) }
+            : { label: "別ウィンドウで開く", color: "var(--accent)", icon: POPOUT_SVG, current: false, pick: () => void popOutFeatureTab(kind) },
+        ],
+        { at: { x: e.clientX, y: e.clientY } },
+      );
+    };
+  }
   for (const btn of $("left-nav").querySelectorAll<HTMLButtonElement>(".feat-fold")) {
     btn.onclick = () => {
       const sec = btn.closest<HTMLElement>(".feat-toggle");

@@ -1,4 +1,4 @@
-import { CLOSE_SVG, PLUS_SVG, SEARCH_SVG } from "../icons.js";
+import { CLOSE_SVG, MORE_SVG, PLUS_SVG, SEARCH_SVG } from "../icons.js";
 
 const todoDetailSection = (hidden: boolean) => `<section id="todo-detail"${hidden ? " hidden" : ""}></section>`;
 
@@ -20,6 +20,7 @@ const todoSection = (hidden: boolean) => `    <section id="todo" class="split-ma
         <div id="todo-body">
           <header data-tauri-drag-region="deep">
             <h1 id="todo-title">今日</h1>
+            <button id="todo-project-more" class="icon-btn" type="button" aria-label="プロジェクトの操作" hidden>${MORE_SVG}</button>
           </header>
           <div id="todo-main">
             <form id="todo-token" hidden>

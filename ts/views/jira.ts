@@ -1,4 +1,4 @@
-export const jiraHtml = `    <section id="jira" class="split-main" hidden>
+const jiraSection = (hidden: boolean) => `    <section id="jira" class="split-main"${hidden ? " hidden" : ""}>
       <aside id="jira-side" aria-label="チケット一覧">
         <header id="jira-side-head" data-tauri-drag-region="deep">
           <select id="jira-project" aria-label="プロジェクト"></select>
@@ -38,3 +38,6 @@ export const jiraHtml = `    <section id="jira" class="split-main" hidden>
         <div id="jira-body"></div>
       </div>
     </section>`;
+
+export const jiraHtml = jiraSection(true);
+export const jiraWindowHtml = jiraSection(false);
