@@ -28,6 +28,7 @@ import { closeFile, discardFiles, holdFiles, initOrcaEditor, openFile, refreshEd
 import { initFileDrops } from "./orca-attach.js";
 import { closeDefinition, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { closeDiff, openDiff, refreshDiffs, showDiffs } from "./orca-diff.js";
+import { onScreenChanged } from "./screen-bridge.js";
 import { type FilesContext, filesShown, initOrcaFiles, initOrcaFileSplits, moveRailMode, projectOptionId, refreshFiles, rereadChanges, syncFiles, toggleFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { openGroupEdit } from "./orca-project-tabs.js";
 import { botOfHome, initBotPanel, onBotsStale, setBots, syncBotPanel } from "./orca-bot-panel.js";
@@ -36,7 +37,7 @@ import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-
 import { renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
 import { showMail } from "./mail-window.js";
-import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupFilesOptions, groupOpenFiles, groupOpenFilesIn, groupProjects, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupHomeProject, groupFilesOptions, groupOpenFiles, groupOpenFilesIn, groupProjects, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { mountCalendarEvent, rereadCalendarEvent, showCalendarEvent } from "./popout-calendar-event.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
@@ -65,6 +66,14 @@ function activePickedWorktrees(): Map<string, FilesContext> {
     else pickedWorktrees.delete(id);
   }
   return out;
+}
+
+// A-65: the window of a single project's home closes with its bot, unless another bot's home is in the same project; a group's window stays, as the group's tab does on the screen.
+function closeBotHome(bot: OrcaBot, others: OrcaBot[]) {
+  if (current?.content.kind !== "group" || current.content.groupName !== null) return;
+  const project = groupHomeProject(bot);
+  if (project === undefined || others.some((o) => o.environment === bot.environment && groupHomeProject(o) === project)) return;
+  void closeWindow();
 }
 
 const fail = (e: unknown) => showFailure("orca-popout", e);
@@ -190,10 +199,19 @@ const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind
 
 const needsSessionPolling = () => current !== null && (current.content.kind === "claude" || current.content.kind === "terminal" || current.content.kind === "group");
 
-// A-65: the home of a bot that the group window shows. The list of bots is read by this page too, and the bot is the one whose home is the worktree of the tab that is selected (every bot's home is in the same project).
-function groupBot(tab: PopoutTab | null): { bot: OrcaBot; ctx: FilesContext } | null {
-  const here = tab?.content.kind === "group" ? groupFilesContext() : null;
-  const bot = here === null ? null : botOfHome(here.target, here.path);
+// A-65: the home of a bot that the window shows, whatever kind of tab it holds. The list of bots is read by this page too, and the bot is the one whose home is the worktree of the tab (every bot's home is in the same project).
+// A group window has a worktree only once the group has read the selected tab: before that its folder is a guess (the one the window was made with), and a bot of it would be read for nothing.
+function windowBot(tab: PopoutTab | null): { bot: OrcaBot; ctx: FilesContext } | null {
+  if (tab === null || !hasRightPane(tab)) return null;
+  const here =
+    tab.content.kind === "group"
+      ? groupActiveTabId() === null
+        ? null
+        : groupFilesContext()
+      : tab.files === null
+        ? null
+        : { target: tab.environment, path: tab.files.path, project: tab.project };
+  const bot = here === null ? null : botOfHome(here.target, here.path, here.project);
   const ctx = bot === null || here === null ? null : botFiles(bot, here.project);
   return bot === null || ctx === null ? null : { bot, ctx };
 }
@@ -205,9 +223,9 @@ const botFiles = (bot: OrcaBot, project: string): FilesContext | null =>
 function filesContextOf(tab: PopoutTab | null): FilesContext | null {
   if (!hasRightPane(tab)) return null;
   const pickedMap = activePickedWorktrees();
+  const held = windowBot(tab);
+  if (held !== null) return held.ctx;
   if (tab!.content.kind === "group") {
-    const held = groupBot(tab);
-    if (held !== null) return held.ctx;
     const ctx = groupFilesContext();
     if (ctx === null) return null;
     return pickedMap.get(projectOptionId(ctx.target, ctx.project)) ?? ctx;
@@ -220,7 +238,7 @@ function filesContextOf(tab: PopoutTab | null): FilesContext | null {
 
 function syncRightPane() {
   const show = hasRightPane(current);
-  const held = groupBot(current);
+  const held = windowBot(current);
   // The panel takes the place of the file pane and the rail, as in the window of the screen.
   syncBotPanel(held?.bot ?? null);
   $("orca-rail").hidden = !show || held !== null;
@@ -345,13 +363,16 @@ async function init() {
     },
     pathOf: () => null,
     openFile: (_bot, relative) => {
-      const held = groupBot(current);
-      if (held !== null) openGroupFile(held.ctx.path, relative, held.ctx);
+      const held = windowBot(current);
+      if (held === null) return;
+      if (current?.content.kind === "group") openGroupFile(held.ctx.path, relative, held.ctx);
+      else if (current?.files) void invoke("orca_popout_open_file", { path: current.files.path, relative }).catch(fail);
     },
-    closeHome: () => void closeWindow(),
+    closeHome: closeBotHome,
     projects: groupProjects,
   });
   onBotsStale(() => void loadBots());
+  onScreenChanged("bots", () => void loadBots());
   initOrcaTerminal(
     fail,
     (source, uri) => void openTerminalLink(source, uri, terminalOpenHandlers).catch(fail),
@@ -482,8 +503,9 @@ async function init() {
     refreshDiffs();
     if (current?.content.kind === "group") {
       refreshGroup();
-      void loadBots();
     }
+    // The list is read by the clock only while a bot's home is shown: every read logs a failed place.
+    if (windowBot(current) !== null) void loadBots();
     if (treeWatch() !== null) rereadChanges();
     else refreshFiles(true);
   };

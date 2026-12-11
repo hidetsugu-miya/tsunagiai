@@ -1,4 +1,5 @@
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
@@ -16,6 +17,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, rel
 import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import { isBotHome } from "./orca-bot-panel.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
 import { STATUS_LABELS } from "./orca-status.js";
@@ -667,6 +669,11 @@ export function groupFilesContext(): FilesContext | null {
     project: ref?.projectKey ?? groupTab.project,
     branch: groupTab.files.branch,
   };
+}
+
+// A-65: the project of a bot's home, which the window closes with when the bot is deleted.
+export function groupHomeProject(bot: OrcaBot): string | undefined {
+  return worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path, w.projectKey))?.projectKey;
 }
 
 export function groupActiveTabId(): string | null {

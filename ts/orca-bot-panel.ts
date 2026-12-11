@@ -104,14 +104,20 @@ export function rememberBotHome(bot: OrcaBot, path: string) {
 }
 
 // `path` is the worktree of a tab: the folder of the bot's home (`~/.orca/bots/{folder}`), or `folder:{id}` for a file of the file pane of the panel.
-export function isBotHome(bot: OrcaBot, path: string): boolean {
+// A folder named like a bot's under another `bots` folder (`~/work/bots/reviewer`) is a checkout, so the shape of the path alone does not make a home: it is under `.orca/bots` (the `botsRoot` of a real data folder), or the project of the worktree is a folder workspace group (`userData/bots` of the other data folders, bot-home.ts:89-94).
+export function isBotHome(bot: OrcaBot, path: string, project: string): boolean {
   if (bot.folderWorkspaceId !== null && path === folderWorktree(bot.folderWorkspaceId)) return true;
-  return bot.folder !== null && path.replaceAll("\\", "/").replace(/\/+$/, "").endsWith(`${BOTS_DIR}${bot.folder}`);
+  if (bot.folder === null) return false;
+  const home = path.replaceAll("\\", "/").replace(/\/+$/, "");
+  const root = home.slice(0, home.length - bot.folder.length);
+  if (!home.endsWith(`${BOTS_DIR}${bot.folder}`)) return false;
+  return root.endsWith(`/.orca${BOTS_DIR}`) || project.startsWith(FOLDER_PROJECT);
 }
 
-export function botOfHome(environment: string | null, path: string): OrcaBot | null {
+// `project` is the project key of the tab's worktree. The home that a press opened is known by its path, whatever the path looks like.
+export function botOfHome(environment: string | null, path: string, project: string): OrcaBot | null {
   const id = opened.get(keyOf(environment, path));
-  return bots.find((b) => b.environment === environment && b.folderWorkspaceId !== null && (b.id === id || isBotHome(b, path))) ?? null;
+  return bots.find((b) => b.environment === environment && b.folderWorkspaceId !== null && (b.id === id || isBotHome(b, path, project))) ?? null;
 }
 
 function status(text: string, kind: "ok" | "warn" | "off") {

@@ -1798,9 +1798,11 @@ function drawFiles(tabs: Tab[]) {
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
   // A-65: the home of a bot has its panel in the place of the file pane, and the file pane in it reads the bot's folder workspace, which is no path of this disk.
   // The bot is the one whose home is the worktree of the tab: every bot's home is in the same project.
-  const bot = worktree === null || project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfHome(target, worktree.path);
+  const bot = worktree === null || project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfHome(target, worktree.path, project);
   const folder = bot?.folderWorkspaceId ?? null;
   syncBotPanel(folder === null ? null : bot);
+  // The panes were drawn while the panel could still hold the file pane, which keeps the rail hidden; when no bot's home is shown the rail comes back.
+  if (folder === null && $("orca").dataset.devVisible === "true") $("orca-rail").hidden = false;
   const ctx: FilesContext | null = folder !== null && bot !== null ? { target, path: folderWorktree(folder), label: bot.name, project, branch: null } : worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
   syncFiles(ctx, ctx === null || project === "" ? new Set() : openedIn(target, project, ctx.path), filesGroupOptions(ctx));
 }
@@ -1817,11 +1819,13 @@ function openFile(relative: string, here?: FilesContext) {
 
 // A-65: a file of the bot's folder, by the folder workspace's selector (the panel's file pane reads the same one).
 function openBotFile(bot: OrcaBot, relative: string) {
-  if (bot.folderWorkspaceId === null || projectKey === null) return;
-  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project: projectKey, branch: null });
+  // The project of the bot's home, not the selected one: a window of another project may be open when the panel of a pop-out asks.
+  const project = homeOf(bot)?.projectKey ?? projectKey;
+  if (bot.folderWorkspaceId === null || project === null) return;
+  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project, branch: null });
 }
 
-const homeOf = (bot: OrcaBot) => mix.worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path));
+const homeOf = (bot: OrcaBot) => mix.worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path, w.projectKey));
 
 // A-65: a bot that was deleted has no home to show. The project of its home is the one of every bot, so it closes only when no other bot's home is in it; a home that sits in a group stays: the group's other projects are still there.
 function closeBotHome(bot: OrcaBot, others: OrcaBot[]) {

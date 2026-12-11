@@ -2064,6 +2064,28 @@ describe("orca: the window of a tab (A-46)", () => {
         expect((await waitForCalls("orca_bot_panel")).map((c) => (c as { botId: string }).botId)).toEqual(["b2"]);
       });
 
+      it("shows the panel of the bot in the window of its Claude Code tab, in the place of the rail", async () => {
+        const session = popoutTab("claude:term_bot", "term_bot", "mail-sorter", {
+          project: KEY,
+          files: { path: HOME, label: "bots", branch: null },
+          content: { kind: "claude", handle: "term_bot", path: HOME, stream: false, ended: false },
+        });
+        await openWindow(session, { ...homeFixtures(), orca_terminal_read: ["$ claude"] });
+        await expect($("#orca-bot-panel")).toBeDisplayed();
+        await expect($("#orca-rail")).not.toBeDisplayed();
+        expect(await waitForCalls("orca_bot_panel")).toEqual([{ environment: null, botId: "b1" }]);
+      });
+
+      it("keeps the rail in the window of a tab whose folder only looks like a bot's home", async () => {
+        const session = popoutTab("claude:term_c", "term_c", "reviewer", {
+          files: { path: "/home/example/work/bots/reviewer", label: "reviewer", branch: null },
+          content: { kind: "claude", handle: "term_c", path: "/home/example/work/bots/reviewer", stream: false, ended: false },
+        });
+        await openWindow(session, { ...homeFixtures(), orca_terminal_read: ["$ claude"] });
+        await expect($("#orca-rail")).toBeDisplayed();
+        await expect($("#orca-bot-panel")).not.toBeDisplayed();
+      });
+
       it("reads the files of the bot's folder workspace on the files tab of the panel", async () => {
         await openWindow(homeWindow(), homeFixtures());
         await $("#orca-bot-tab-files").click();

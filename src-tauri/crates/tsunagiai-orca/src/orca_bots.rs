@@ -1227,9 +1227,10 @@ async fn update_via(link: &mut impl Orca, id: &str, updates: Value) -> Result<()
         .map(|_| ())
 }
 
-/// Changes a setting of a bot (A-65): `bots.update` over the pairing connection of the place, with `updates` limited by `checked_updates`. The settings are read again by the panel.
+/// Changes a setting of a bot (A-65): `bots.update` over the pairing connection of the place, with `updates` limited by `checked_updates`. The settings are read again by the panel, and the other windows read the list of bots again.
 #[tauri::command]
 pub async fn orca_bot_update(
+    app: tauri::AppHandle,
     environment: Option<String>,
     bot_id: String,
     updates: Value,
@@ -1237,7 +1238,9 @@ pub async fn orca_bot_update(
     let id = check_bot_id(&bot_id)?;
     let updates = checked_updates(&updates)?;
     let mut link = link_of(environment.as_deref()).await?;
-    update_via(&mut link, &id, updates).await
+    update_via(&mut link, &id, updates).await?;
+    crate::screen_bridge::notify_changed(&app, BOTS_CHANGE);
+    Ok(())
 }
 
 async fn delete_via(link: &mut impl Orca, id: &str, delete_folder: bool) -> Result<(), String> {
@@ -1290,6 +1293,7 @@ pub async fn orca_bot_delete(
         }
     })
     .await;
+    crate::screen_bridge::notify_changed(&app, BOTS_CHANGE);
     Ok(())
 }
 
