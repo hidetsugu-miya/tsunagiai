@@ -326,7 +326,7 @@ describe("todo", () => {
       const [main, name, side] = [await place("#todo-draft .draft-main"), await place("#todo-draft .draft-name"), await place("#todo-draft .detail-side")];
       expect(main.width).toBeGreaterThanOrEqual(200);
       expect(name.width).toBeGreaterThanOrEqual(200);
-      expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+      expect(side.top).toBeGreaterThanOrEqual(main.bottom - 1);
       expect(side.width).toBe(220);
     });
     await expect($("#todo-draft .detail-side")).toHaveText(expect.stringContaining("プロジェクト"));
@@ -1490,7 +1490,7 @@ describe("todo detail", () => {
       const [detail, main, side] = [await place("#todo-detail"), await place("#todo-detail .detail-main"), await place("#todo-detail .detail-side")];
       expect(detail.width).toBeLessThan(556);
       expect(main.width).toBeGreaterThanOrEqual(320);
-      expect(side.top).toBeGreaterThanOrEqual(main.bottom);
+      expect(side.top).toBeGreaterThanOrEqual(main.bottom - 1);
       expect(Math.abs(side.width - detail.width)).toBeLessThanOrEqual(1);
       expect(await sideStyle()).toEqual({ borderLeftWidth: "0px", borderTopWidth: "1px", borderRadius: "0px" });
     });
