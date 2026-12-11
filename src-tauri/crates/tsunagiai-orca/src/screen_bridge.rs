@@ -70,7 +70,7 @@ const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
 const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
 /// Longer than `document_place::TIMEOUT`, so that the app's own error comes first.
 const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(130);
-/// Longer than the app's own wait for Orca (`bots.create` over the pairing connection: its handshake, 10 seconds, and its request, 15), so that the app's error comes first.
+/// Longer than the app's own wait for Orca (`bots.create` over the pairing connection: its handshake, 10 seconds, its creation, 15, and the image's registration, 15: 40 seconds), so that the app's error comes first.
 const BOT_TIMEOUT: Duration = Duration::from_secs(45);
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1917,6 +1917,7 @@ mod tests {
             assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
         }
         assert_eq!(call_limit(&bot("reviewer", None)), BOT_TIMEOUT);
+        assert!(BOT_TIMEOUT > Duration::from_secs(10 + 15 + 15));
         let pending = Arc::new(Pending::default());
         let (seen, emit) = screen(&pending, None);
         let answer = handle(&pending, emit, &LISTED, bot("reviewer", None)).await;
