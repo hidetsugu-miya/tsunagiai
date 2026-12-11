@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.12
+
+A-64: 保存した環境の PC から `bot_create` で作ったボットも、開発の画面の左の「ボット」の一覧に出るようにした。つなぎAIは PC ごとに作ったボットを覚え、その PC の Orca から名前とアイコンを読む。つながらない PC の分は飛ばし、ほかの分は出す。行にマウスを載せると、名前のあとに PC の名前が出る。この版より前に PC で作ったボットは一覧に出ない（#2583）。
+
 ## v0.119.11
 
 A-59: 保存した環境の PC から `tsunagiai-mcp` の `teammate_folder_remove` に `delete_branch_if_merged_into` を渡したときも、マージ済みのローカルブランチを消せるようにした。つなぎAIの接続を通して worktree を消したあと、その PC 上でリモート追跡ブランチを取り直し、マージ済みでほかの worktree が使っていないブランチだけを消す（#2580）。
