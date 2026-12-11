@@ -1123,8 +1123,8 @@ fn screen_of_push(
     if let Some(result) = terminal_open::terminal_fields_of_push(request, environment) {
         return result.map(|fields| (terminal_open::OPEN_TARGET, fields));
     }
-    // The app opens the release in this Mac's own checkout whatever the connection: no environment goes with it.
-    if let Some(result) = release_open::release_fields_of_push(request) {
+    // The app opens the release in this Mac's own checkout whatever the connection: the environment only places the caller's terminal, whose project group the terminal opens in.
+    if let Some(result) = release_open::release_fields_of_push(request, environment) {
         return result.map(|fields| (release_open::OPEN_TARGET, fields));
     }
     Err(REFUSED_PUSH.to_owned())
@@ -3417,7 +3417,8 @@ mod tests {
     }
 
     #[test]
-    fn screen_of_push_routes_release_open_with_no_fields_and_no_environment() {
+    fn screen_of_push_routes_release_open_with_the_callers_terminal_and_the_connections_environment(
+    ) {
         let release = PushRequest {
             method: "release.open".to_owned(),
             params: serde_json::json!({}),
@@ -3425,9 +3426,26 @@ mod tests {
         for environment in ["pc-a", "pc-b"] {
             assert_eq!(
                 screen_of_push(&release, environment).unwrap(),
-                ("release-open", BTreeMap::new())
+                (
+                    "release-open",
+                    BTreeMap::from([("environment".to_owned(), environment.to_owned())])
+                )
             );
         }
+        let with_terminal = PushRequest {
+            method: "release.open".to_owned(),
+            params: serde_json::json!({"terminal": "term_0e0f1a2b"}),
+        };
+        assert_eq!(
+            screen_of_push(&with_terminal, "pc-a").unwrap(),
+            (
+                "release-open",
+                BTreeMap::from([
+                    ("environment".to_owned(), "pc-a".to_owned()),
+                    ("terminal".to_owned(), "term_0e0f1a2b".to_owned()),
+                ])
+            )
+        );
         let spoofed = PushRequest {
             method: "release.open".to_owned(),
             params: serde_json::json!({"environment": "other-pc", "command": "secret-word"}),

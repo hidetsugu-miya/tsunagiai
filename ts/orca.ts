@@ -1950,18 +1950,62 @@ function openTerminal(fields: Fields) {
 
 const RELEASE_COMMAND = "git fetch origin main && git merge --ff-only origin/main && mise exec -- scripts/release-local.sh";
 
-// The request names nothing: the checkout and the command are chosen here, and the screen bridge refuses any field because the target takes none (A-60, #2550).
-function openRelease() {
+// The request names only the terminal of the session that asks and the place of that terminal (the environment is the app's: the connection of a PC's push names it, and the screen bridge refuses it from a client): the checkout and the command are chosen here, and Rust checks the terminal again (A-60, #2550).
+function openRelease(fields: Fields) {
+  const [terminal, environment] = [fields.terminal || null, fields.environment || null];
   if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
   if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
   const paths = mix.worktrees.filter((w) => placeOf(w) === null && w.isMain && !w.archived).map((w) => w.path);
-  void openReleaseTerminal(paths).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
+  void openReleaseTerminal(paths, terminal, environment).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
-async function openReleaseTerminal(paths: string[]) {
+// The checkout the release terminal needed in the caller's group leaves it again once the terminal is gone from the list, and goes back to `restore`, the group it was in before, when it was in one (that group is made again if it was dissolved by the move). The runs are only in memory, so an app that ends first leaves the checkout in the group.
+interface ReleaseRun {
+  handle: string | null;
+  projectKey: string;
+  path: string;
+  group: string;
+  restore: string | null;
+}
+const releaseRuns: ReleaseRun[] = [];
+
+async function openReleaseTerminal(paths: string[], terminal: string | null, environment: string | null) {
   const path = paths.length === 0 ? null : await invoke("orca_release_checkout", { paths });
   if (path === null) throw new Error("リリースするチェックアウトが一覧にありません");
-  await openCheckedTerminal(path, RELEASE_COMMAND, null);
+  const group = terminal === null ? null : await invoke("orca_release_group", { terminal, environment });
+  // A caller with no group (or a group that is gone) gets a window of its own; no group is made for it.
+  if (group === null || !projectGroups().some((g) => g.name === group)) return openCheckedTerminal(path, RELEASE_COMMAND, null);
+  const { projectKey } = await listedWorktree(path, null);
+  const held = groupOfProject(null, projectKey)?.name ?? null;
+  const run: ReleaseRun | null = held === group ? null : { handle: null, projectKey, path, group, restore: held };
+  if (run !== null) await addProjectToGroup(group, { environment: null, path });
+  try {
+    // The shell ends only when the release did, so a failure stays on the screen.
+    await openCheckedTerminal(path, `${RELEASE_COMMAND} && exit`, null, inGroup(run));
+  } catch (e) {
+    if (run !== null && run.handle === null) void leaveGroup(run);
+    throw e;
+  }
+}
+
+function endReleaseRuns() {
+  if (releaseRuns.length === 0 || !listRead(null)) return;
+  const held = liveHandles();
+  for (const run of releaseRuns.filter((r) => r.handle !== null && !held.has(r.handle))) void leaveGroup(run);
+}
+
+async function leaveGroup(run: ReleaseRun) {
+  const at = releaseRuns.indexOf(run);
+  if (at !== -1) releaseRuns.splice(at, 1);
+  // Another tab of the checkout, or a checkout the owner moved to another group meanwhile, is left as it is.
+  if (groupOfProject(null, run.projectKey)?.name !== run.group || tabsOf(run.projectKey, null).some((t) => t.path === run.path)) return;
+  const project = { environment: null, path: run.path };
+  try {
+    if (run.restore !== null) await addProjectToGroup(run.restore, project);
+    else await removeProjectFromGroup(run.group, project);
+  } catch (e) {
+    logError("orca", e);
+  }
 }
 
 async function refreshPlace(environment: string | null) {
@@ -1979,14 +2023,46 @@ export async function openAccountAddTerminal(environment: string | null) {
   await openCheckedTerminal(path, ACCOUNT_ADD_COMMAND, environment);
 }
 
-async function openCheckedTerminal(path: string, command: string, environment: string | null) {
-  const findWorktree = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
-  let worktree = findWorktree();
+async function listedWorktree(path: string, environment: string | null): Promise<OrcaWorktree> {
+  const find = () => mix.worktrees.find((w) => w.path === path && placeOf(w) === environment);
+  let worktree = find();
   if (worktree === undefined) {
     await refreshPlace(environment);
-    worktree = findWorktree();
+    worktree = find();
   }
   if (worktree === undefined) throw new Error("そのフォルダは、一覧のプロジェクトにありません");
+  return worktree;
+}
+
+// Where the new terminal is shown, and whether it is still there to send its command to.
+interface TerminalPlace {
+  show(tab: Tab): void | Promise<void>;
+  alive(tab: Tab): boolean;
+}
+
+const inWindow: TerminalPlace = {
+  show: async (tab) => {
+    const entry = popoutTab(tab, tab.projectKey);
+    if (entry === null) throw new Error("開いたターミナルを別ウィンドウにできませんでした");
+    await popOutTab(entry);
+  },
+  alive: (tab) => isAway(tab.id),
+};
+
+// The tab of the caller's group: that tab is selected, or the window of the group comes to the front when the group is in one (A-58).
+const inGroup = (run: ReleaseRun | null): TerminalPlace => ({
+  show: (tab) => {
+    if (run !== null) {
+      run.handle = tab.handle;
+      releaseRuns.push(run);
+    }
+    selectSession(tab.projectKey, tab.id, worktreeOfTab(tab));
+  },
+  alive: (tab) => tab.handle !== null && liveHandles().has(tab.handle),
+});
+
+async function openCheckedTerminal(path: string, command: string, environment: string | null, place: TerminalPlace = inWindow) {
+  const worktree = await listedWorktree(path, environment);
   const launched = await invoke("orca_terminal_create", { path, environment });
   const handle = launched.handle?.trim() ?? "";
   if (handle === "") throw new Error("開いたターミナルのハンドルを取得できませんでした");
@@ -2000,10 +2076,8 @@ async function openCheckedTerminal(path: string, command: string, environment: s
     await sleep(TERMINAL_POLL_MS);
   }
   if (tab === undefined) throw new Error("開いたターミナルが一覧に現れませんでした");
-  const entry = popoutTab(tab, worktree.projectKey);
-  if (entry === null) throw new Error("開いたターミナルを別ウィンドウにできませんでした");
-  await popOutTab(entry);
-  if (!isAway(tab.id)) return;
+  await place.show(tab);
+  if (!place.alive(tab)) return;
   const inputArgs = environment === null ? { handle, text: `${command}\r` } : { handle, text: `${command}\r`, environment };
   const inputDeadline = Date.now() + TERMINAL_WAIT_MS;
   while (true) {
@@ -2011,7 +2085,7 @@ async function openCheckedTerminal(path: string, command: string, environment: s
       await invoke("orca_terminal_input", inputArgs);
       return;
     } catch (e) {
-      if (!isAway(tab.id)) return;
+      if (!place.alive(tab)) return;
       if (Date.now() >= inputDeadline) throw e;
       await sleep(TERMINAL_POLL_MS);
     }
@@ -2091,6 +2165,7 @@ function settle() {
     forgetGone();
   }
   void forgetTitles();
+  endReleaseRuns();
   claimStarted();
   forgetProjectTabs();
   void maybeRestoreSelection();
@@ -4084,9 +4159,9 @@ export function initOrca() {
     write: openTerminal,
   });
   registerDraftTarget("release-open", {
-    names: [],
+    names: ["terminal", "environment"],
     isOpen: () => true,
-    read: () => ({}),
+    read: () => ({ terminal: "", environment: "" }),
     write: openRelease,
   });
   initStartMenu({

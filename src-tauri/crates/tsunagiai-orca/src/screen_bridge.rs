@@ -1182,8 +1182,26 @@ mod tests {
         ] {
             assert!(check(&bad, &RULES).is_err(), "{bad:?}");
         }
-        // The request to open the release carries no field at all, not even an environment (A-60).
+        // The request to open the release carries the terminal of the caller and no other field, not even an environment (A-60).
         assert!(check(&write("release-open", &[]), &RULES).is_ok());
+        assert!(check(
+            &write("release-open", &[("terminal", "term_0e0f1a2b")]),
+            &RULES
+        )
+        .is_ok());
+        assert!(check(
+            &write("release-open", &[("terminal", "not-a-terminal")]),
+            &RULES
+        )
+        .is_err());
+        assert!(check(
+            &write(
+                "release-open",
+                &[("terminal", "term_0e0f1a2b"), ("environment", "x")]
+            ),
+            &RULES
+        )
+        .is_err());
         for name in ["environment", "path", "command", "extra"] {
             assert!(
                 check(&write("release-open", &[(name, "x")]), &RULES).is_err(),

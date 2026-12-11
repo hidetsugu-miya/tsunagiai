@@ -481,6 +481,7 @@ pub fn run() {
             orca::orca_start,
             orca::orca_terminal_create,
             release_open::orca_release_checkout,
+            release_open::orca_release_group,
             orca::orca_agents_installed,
             orca::orca_agent_launch,
             orca::orca_worktree_create,

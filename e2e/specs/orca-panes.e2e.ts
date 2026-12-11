@@ -2965,75 +2965,172 @@ describe("orca: AI opens an aws login terminal in a popout window (A-60)", () =>
   });
 });
 
-describe("orca: AI opens the terminal of the release in a popout window (A-60, #2550)", () => {
+describe("orca: AI opens the terminal of the release in the group of its session (A-60, #2550, #2588)", () => {
   const checkout = "/work/example-app";
   const command = "git fetch origin main && git merge --ff-only origin/main && mise exec -- scripts/release-local.sh";
   const handle = "term_release";
-  const withCreated = () => orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh", { handle })] });
+  const caller = "term_example-api";
+  const api = { environment: null, path: "/work/example-api" };
+  const app = { environment: null, path: checkout };
+  const group = (name: string, ...projects: { environment: null; path: string }[]) => ({ name, color: "green", projects });
+  const withCreated = () => orcaOverview([], worktrees(), { terminals: [orcaTerminal("example-app", "zsh", { handle })] });
+  const without = () => orcaOverview([], worktrees());
   const NONE = "リリースするチェックアウトが一覧にありません";
+  const GROUP_TAB = '.orca-ptab[data-group="feature-dev"] .orca-ptab-btn';
 
-  it("asks which checkout is this repository's, then creates the terminal, pops it out and sends the fixed command in order", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()));
-    await pickProject("example-app");
-    const [which, create, popout, input] = await mocks({
+  // The group that Rust answers for the caller, and the answer of the add that the screen asks for.
+  async function stage(groups: ReturnType<typeof group>[], answer: string | null = "feature-dev", added: ReturnType<typeof group>[] = [group("feature-dev", api, app)]) {
+    await openOrca(without(), { ...timers({ orcaClock: 1000 }), project_groups: groups });
+    await mocks({
       orca_release_checkout: checkout,
+      orca_release_group: answer,
+      project_group_add_project: added,
+      project_group_remove_project: [group("feature-dev", api)],
       orca_terminal_create: { paneKey: null, handle },
       orca_popout_open: "tab-1",
       orca_terminal_input: null,
+      orca_overview: withCreated(),
     });
-    await mock("orca_overview", withCreated());
+  }
+  // The terminal is gone from Orca's list: the clock reads it.
+  async function ends() {
+    await mock("orca_overview", without());
+    await waitForCalls("orca_overview", 1);
+    await settle();
+  }
 
-    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+  it("opens the terminal as a tab of the group of the session that asked, adds the checkout to that group, sends the command with the exit after it, and opens no window", async () => {
+    await stage([group("feature-dev", api)]);
 
-    expect(await waitForCalls(input, 1)).toEqual([{ handle, text: `${command}\r` }]);
-    const asked = (await callsOf(which)) as { paths: string[] }[];
-    expect(asked).toHaveLength(1);
-    expect([...asked[0].paths].sort()).toEqual(["/work/example-api", "/work/example-app"]);
-    expect(await callsOf(create)).toEqual([{ path: checkout, environment: null }]);
-    expect(await callsOf(popout)).toHaveLength(1);
+    expect(await askScreen("write", "release-open", { terminal: caller })).toEqual({ ok: true });
+
+    expect(await waitForCalls("orca_terminal_input", 1)).toEqual([{ handle, text: `${command} && exit\r` }]);
+    expect(await callsOf("orca_release_group")).toEqual([{ terminal: caller, environment: null }]);
+    expect(await callsOf("project_group_add_project")).toEqual([{ name: "feature-dev", project: app }]);
+    expect(await callsOf("orca_terminal_create")).toEqual([{ path: checkout, environment: null }]);
+    expect(await callsOf("orca_popout_open")).toEqual([]);
+    await expect($(GROUP_TAB)).toHaveAttribute("aria-selected", "true");
     expect(await count(CARD)).toBe(0);
   });
 
-  it("refuses a request with a field and calls nothing", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()));
-    const [which, create, popout, input] = await mocks({
-      orca_release_checkout: checkout,
-      orca_terminal_create: { paneKey: null, handle },
-      orca_popout_open: "tab-1",
-      orca_terminal_input: null,
-    });
-
-    expect(await askScreen("write", "release-open", { environment: "other-pc" })).toEqual({ ok: false, error: "欄 environment はありません（）" });
-    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "欄 command はありません（）" });
+  it("takes the checkout out of the group when the terminal has left the list, and not before", async () => {
+    await stage([group("feature-dev", api)]);
+    await askScreen("write", "release-open", { terminal: caller });
+    await waitForCalls("orca_terminal_input", 1);
+    await mock("orca_overview", withCreated());
+    await waitForCalls("orca_overview", 1);
     await settle();
-    for (const command of [which, create, popout, input]) expect(await callsOf(command)).toEqual([]);
+    expect(await callsOf("project_group_remove_project")).toEqual([]);
+
+    await ends();
+
+    expect(await waitForCalls("project_group_remove_project", 1)).toEqual([{ name: "feature-dev", project: app }]);
+    // The only add is the one that put the checkout in the group: it has no group to go back to.
+    expect(await callsOf("project_group_add_project")).toEqual([{ name: "feature-dev", project: app }]);
+  });
+
+  it("leaves the checkout in its group while a terminal that ended is still in the list", async () => {
+    await stage([group("feature-dev", api)]);
+    await askScreen("write", "release-open", { terminal: caller });
+    await waitForCalls("orca_terminal_input", 1);
+    await mock("orca_overview", orcaOverview([], worktrees(), { terminals: [orcaTerminal("example-app", "zsh", { handle, ended: true })] }));
+    await waitForCalls("orca_overview", 2);
+    await settle();
+    expect(await callsOf("project_group_remove_project")).toEqual([]);
+  });
+
+  it("leaves a checkout that another tab still holds in the group", async () => {
+    await stage([group("feature-dev", api)]);
+    await askScreen("write", "release-open", { terminal: caller });
+    await waitForCalls("orca_terminal_input", 1);
+    await mock("orca_overview", orcaOverview([orcaRow("example-app", "main", "Write the docs")], worktrees()));
+    await waitForCalls("orca_overview", 1);
+    await settle();
+    expect(await callsOf("project_group_remove_project")).toEqual([]);
+  });
+
+  it("adds nothing and removes nothing when the checkout is in the group already", async () => {
+    await stage([group("feature-dev", api, app)]);
+
+    await askScreen("write", "release-open", { terminal: caller });
+
+    expect(await waitForCalls("orca_terminal_input", 1)).toEqual([{ handle, text: `${command} && exit\r` }]);
+    await ends();
+    expect(await callsOf("project_group_add_project")).toEqual([]);
+    expect(await callsOf("project_group_remove_project")).toEqual([]);
+    expect(await callsOf("orca_popout_open")).toEqual([]);
+  });
+
+  it("puts the checkout back in the group it was in before, when the terminal has left the list", async () => {
+    await stage([group("feature-dev", api), group("releases", app, { environment: null, path: "/work/example-web" })]);
+    await askScreen("write", "release-open", { terminal: caller });
+    await waitForCalls("orca_terminal_input", 1);
+    expect(await callsOf("project_group_add_project")).toEqual([{ name: "feature-dev", project: app }]);
+
+    await ends();
+
+    expect(await waitForCalls("project_group_add_project", 2)).toEqual([
+      { name: "feature-dev", project: app },
+      { name: "releases", project: app },
+    ]);
+    expect(await callsOf("project_group_remove_project")).toEqual([]);
+  });
+
+  it("opens a window of its own and makes no group when the session that asked is in no group or in one that is gone", async () => {
+    for (const answer of [null, "vanished"]) {
+      await stage([group("feature-dev", api)], answer);
+
+      await askScreen("write", "release-open", { terminal: caller });
+
+      expect(await waitForCalls("orca_terminal_input", 1)).toEqual([{ handle, text: `${command}\r` }]);
+      expect(await callsOf("orca_popout_open")).toHaveLength(1);
+      expect(await callsOf("project_group_add_project")).toEqual([]);
+    }
+  });
+
+  it("opens a window of its own and does not ask for a group when the request has no terminal", async () => {
+    await stage([group("feature-dev", api)]);
+
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+
+    expect(await waitForCalls("orca_terminal_input", 1)).toEqual([{ handle, text: `${command}\r` }]);
+    expect(await callsOf("orca_release_group")).toEqual([]);
+    expect(await callsOf("orca_popout_open")).toHaveLength(1);
+    const asked = (await callsOf("orca_release_checkout")) as { paths: string[] }[];
+    expect(asked).toHaveLength(1);
+    expect([...asked[0].paths].sort()).toEqual(["/work/example-api", "/work/example-app"]);
+    expect(await callsOf("orca_terminal_create")).toEqual([{ path: checkout, environment: null }]);
+    expect(await count(CARD)).toBe(0);
+  });
+
+  it("refuses a request with a field it does not have and calls nothing", async () => {
+    await stage([group("feature-dev", api)]);
+
+    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "欄 command はありません（terminal、environment）" });
+    await settle();
+    for (const name of ["orca_release_checkout", "orca_release_group", "orca_terminal_create", "orca_popout_open", "orca_terminal_input"]) expect(await callsOf(name)).toEqual([]);
   });
 
   it("shows a card and opens no terminal when no checkout of the list is this repository's", async () => {
-    await openOrca(orcaOverview(sample(), worktrees()));
-    const [which, create, popout, input] = await mocks({
-      orca_release_checkout: null,
-      orca_terminal_create: { paneKey: null, handle },
-      orca_popout_open: "tab-1",
-      orca_terminal_input: null,
-    });
+    await stage([group("feature-dev", api)]);
+    await mock("orca_release_checkout", null);
 
-    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+    expect(await askScreen("write", "release-open", { terminal: caller })).toEqual({ ok: true });
 
     await waitForCard(NONE);
-    expect(await callsOf(which)).toHaveLength(1);
-    for (const command of [create, popout, input]) expect(await callsOf(command)).toEqual([]);
+    expect(await callsOf("orca_release_checkout")).toHaveLength(1);
+    for (const name of ["orca_release_group", "orca_terminal_create", "orca_popout_open", "orca_terminal_input"]) expect(await callsOf(name)).toEqual([]);
   });
 
   it("shows a card without asking which checkout when the list has no main worktree of this Mac", async () => {
-    await openOrca(orcaOverview(sample(), [orcaWorktree("example-app", "feat/a", { path: "/work/example-app-feat", isMain: false })]));
-    const [which, create] = await mocks({ orca_release_checkout: checkout, orca_terminal_create: { paneKey: null, handle } });
+    await openOrca(orcaOverview([], [orcaWorktree("example-app", "feat/a", { path: "/work/example-app-feat", isMain: false })]));
+    await mocks({ orca_release_checkout: checkout, orca_terminal_create: { paneKey: null, handle } });
 
-    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+    expect(await askScreen("write", "release-open", { terminal: caller })).toEqual({ ok: true });
 
     await waitForCard(NONE);
-    expect(await callsOf(which)).toEqual([]);
-    expect(await callsOf(create)).toEqual([]);
+    expect(await callsOf("orca_release_checkout")).toEqual([]);
+    expect(await callsOf("orca_terminal_create")).toEqual([]);
   });
 });
 
