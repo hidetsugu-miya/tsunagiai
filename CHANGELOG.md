@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.9
+
+開発の仕組み: `scripts/release-local.sh` のビルド・署名・`op` での取得を高速化した。ビルドの優先度指定を `taskpolicy -b` から `nice -n 10` に変更し、`tauri build` 側の二重署名と二重パッケージ化を省き、`op item get` の 5 回呼び出しを 1 回にまとめた（#2574）。アプリの動作や画面の変更はない。
+
 ## v0.119.8
 
 A-64: `tsunagiai-mcp` に `bot_create` を足した。Claude Code から名前と役割を渡すと、つなぎAIがこの Mac の Orca にボットを作り、ボットの id、名前、フォルダのパスを返す。作ったボットは開発の画面の左の一覧にすぐ出る。保存した環境の PC からは使えない（#2571）。
