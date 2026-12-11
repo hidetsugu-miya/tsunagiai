@@ -1,5 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
+import type { MergedCodexAccount } from "../../ts/bindings/MergedCodexAccount";
 import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, databaseProfile, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, textsOf, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
@@ -18,7 +19,7 @@ const formatLocalTime = (unixSecs: number) => {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount => ({ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: later(3), machines: ["my-mac"], ...over });
-const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
+const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null, codexAccounts: MergedCodexAccount[] = []): AiUsageAll => ({ claudeAccounts, codexAccounts, antigravity });
 
 describe("sidebar", () => {
   it("keeps the AI usage heading and settings button visible with no usage, shows no Claude avatar, and the footer right is the version then settings", async () => {
@@ -1759,5 +1760,121 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#ai-settings-pane-close").click();
     await expect($("#ai-settings-pane")).not.toBeDisplayed();
     await expect($("#ai-usage-settings-btn")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  const codex = (over: Partial<MergedCodexAccount> = {}): MergedCodexAccount => ({
+    accountId: "c1",
+    email: "codex@example.com",
+    planType: "Plus",
+    usedPercent: 34,
+    resetsAt: r3,
+    machines: ["Studio"],
+    ...over,
+  });
+
+  it("draws Codex rows between Claude and Antigravity, falls back to Codex when email is empty, expands Week/5hour, shows Today/Budget pills, and marks >= 80% hot (#2649)", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", usedPercent: 20, resetsAt: r1 })],
+        antigravity({ usedPercent: 15, resetsAt: r4 }),
+        [
+          codex({
+            accountId: "c1",
+            email: "codex@example.com",
+            planType: "Plus",
+            usedPercent: 34,
+            resetsAt: r3,
+            session: { usedPercent: 25, resetsAt: s1 },
+            dayBudget: { today: 10, todayLevel: "intact", reserve: 16, reserveLevel: "low" },
+          }),
+          codex({
+            accountId: "c2",
+            email: "",
+            planType: "",
+            usedPercent: 82,
+            resetsAt: r2,
+            dayBudget: { today: 0, todayLevel: "out", reserve: 4, reserveLevel: "out" },
+          }),
+        ],
+      ),
+    });
+    await waitForCount(".ai-tile", 4);
+    expect(await drawn()).toEqual(["AI 使用量", "claude@example.com ●", "codex@example.com", "Codex", "Antigravity"]);
+    expect((await lines()).map((t) => [t.key, t.hot, t.stat])).toEqual([
+      ["claude:u1", false, null],
+      ["codex:c1", false, { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "10%", pctClasses: ["ai-pct", "ai-level-intact"] }],
+      ["codex:c2", true, { label: "Budget", labelClasses: ["ai-stat-label", "ai-stat-budget"], pct: "4%", pctClasses: ["ai-pct", "ai-level-out"] }],
+      ["antigravity", false, null],
+    ]);
+    expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="codex"] .ai-icon svg').length)).toBe(2);
+    await expect(tileOf("codex:c1")).toHaveAttribute("aria-label", "Codex: codex@example.com");
+    await expect(tileOf("codex:c2")).toHaveAttribute("aria-label", "Codex: Codex");
+
+    await openAccounts("codex:c1", "codex:c2");
+    const rows = await lines();
+    expect(rows[1].subs.map((x) => [x.label, x.when, x.pct])).toEqual([
+      ["Week", formatLocal(r3), "34%"],
+      ["5hour", formatLocalTime(s1), "25%"],
+    ]);
+    expect(rows[2].subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])).toEqual([["Week", formatLocal(r2), "82%", true]]);
+  });
+
+  it("opens the popup of a Codex account with its plan and rows, and 設定を開く opens the AI usage tab (#2649)", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll([], null, [
+        codex({
+          accountId: "c1",
+          email: "codex@example.com",
+          planType: "Pro",
+          usedPercent: 45,
+          resetsAt: r3,
+          machines: ["Studio", "Laptop"],
+          session: { usedPercent: 20, resetsAt: s1 },
+          dayBudget: { today: 8, todayLevel: "cutting", reserve: 12, reserveLevel: "low" },
+        }),
+        codex({
+          accountId: "c2",
+          email: "",
+          planType: "",
+          usedPercent: 12,
+          resetsAt: r2,
+          machines: ["Studio"],
+        }),
+      ]),
+    });
+    await waitForCount(".ai-tile", 2);
+
+    await tileOf("codex:c1").click();
+    const popup = $("#account-popup");
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".avatar.codex")).toExist();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-plan")).toHaveText("Codex ・ Pro プラン");
+    await expect(popup.$(".status")).not.toExist();
+    expect(await popupRows()).toEqual([
+      ["5hour", `20%${formatLocalTime(s1)} まで`],
+      ["Today", "8%"],
+      ["Budget", "12%"],
+      ["Week", "45%"],
+      ["Limit", formatLocal(r3)],
+      ["PC", "Studio、Laptop"],
+    ]);
+
+    await tileOf("codex:c2").click();
+    await expect(popup.$(".popup-email")).toHaveText("Codex");
+    await expect(popup.$(".popup-plan")).toHaveText("Codex");
+    expect(await popupRows()).toEqual([
+      ["Week", "12%"],
+      ["Limit", formatLocal(r2)],
+      ["PC", "Studio"],
+    ]);
+
+    await popup.$("button=設定を開く").click();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-settings-tab-usage")).toHaveAttribute("aria-selected", "true");
+    await expect($("#ai-settings-panel-usage")).toBeDisplayed();
+    await expect(popup).not.toBeDisplayed();
   });
 });

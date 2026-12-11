@@ -2,11 +2,12 @@ import type { AiUsageAll } from "./bindings/AiUsageAll";
 import type { DayBudget } from "./bindings/DayBudget";
 import type { MergedAntigravity } from "./bindings/MergedAntigravity";
 import type { MergedClaudeAccount } from "./bindings/MergedClaudeAccount";
+import type { MergedCodexAccount } from "./bindings/MergedCodexAccount";
 import type { SessionUsage } from "./bindings/SessionUsage";
 import { getClaude } from "./claude.js";
 import { $, el, span, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, GAUGE_SVG, SETTINGS_SVG } from "./icons.js";
+import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CODEX_SVG, GAUGE_SVG, SETTINGS_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 
 const AI_USAGE_MS = 60_000;
@@ -17,7 +18,7 @@ let hotPercent = 80;
 let sessionStepPercent = 10;
 let settingsOpen = false;
 let onSettingsToggle: (() => void) | null = null;
-let onSettingsOpenTab: ((tab: "claude" | "antigravity") => void) | null = null;
+let onSettingsOpenTab: ((tab: "usage" | "claude" | "antigravity") => void) | null = null;
 
 export function setAiUsageThresholds(hot: number, step: number) {
   if (hotPercent === hot && sessionStepPercent === step) return;
@@ -31,7 +32,7 @@ export function syncAiSettingsButton(open: boolean) {
   document.getElementById("ai-usage-settings-btn")?.setAttribute("aria-expanded", String(open));
 }
 
-export function setAiSettingsHandlers(toggle: () => void, openTab: (tab: "claude" | "antigravity") => void) {
+export function setAiSettingsHandlers(toggle: () => void, openTab: (tab: "usage" | "claude" | "antigravity") => void) {
   onSettingsToggle = toggle;
   onSettingsOpenTab = openTab;
 }
@@ -83,7 +84,7 @@ export async function refreshAiUsage() {
 
 interface Shown {
   key: string;
-  kind: "claude" | "antigravity";
+  kind: "claude" | "codex" | "antigravity";
   name: string;
   email: string;
   plan: string | null;
@@ -103,6 +104,16 @@ const claudeShown = (a: MergedClaudeAccount): Shown => ({
   session: a.session ?? null,
   dayBudget: a.dayBudget ?? null,
 });
+const codexShown = (a: MergedCodexAccount): Shown => ({
+  ...a,
+  key: `codex:${a.accountId || a.email.toLowerCase()}`,
+  kind: "codex",
+  name: a.email || "Codex",
+  plan: a.planType || null,
+  profiles: [],
+  session: a.session ?? null,
+  dayBudget: a.dayBudget ?? null,
+});
 const antigravityShown = (a: MergedAntigravity): Shown => ({
   ...a,
   key: "antigravity",
@@ -115,7 +126,17 @@ const antigravityShown = (a: MergedAntigravity): Shown => ({
   dayBudget: a.dayBudget ?? null,
 });
 
-const shownAll = (): Shown[] => (all ? [...all.claudeAccounts.map(claudeShown), ...(all.antigravity ? [antigravityShown(all.antigravity)] : [])] : []);
+const shownAll = (): Shown[] =>
+  all
+    ? [
+        ...all.claudeAccounts.map(claudeShown),
+        ...all.codexAccounts.map(codexShown),
+        ...(all.antigravity ? [antigravityShown(all.antigravity)] : []),
+      ]
+    : [];
+
+const iconOf = (kind: Shown["kind"]) => (kind === "claude" ? CLAUDE_SVG : kind === "codex" ? CODEX_SVG : AGENT_SVG);
+const serviceLabelOf = (kind: Shown["kind"]) => (kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : "Antigravity");
 
 // Empty with an API key, and while Claude cannot be used (A-4), so no tile is logged in then.
 function loggedInEmail(): string {
@@ -181,13 +202,13 @@ function tileOf(s: Shown) {
   tile.dataset.key = s.key;
   tile.dataset.kind = s.kind;
   tile.dataset.focus = `tile:${s.key}`;
-  tile.setAttribute("aria-label", `${s.kind === "claude" ? "Claude" : "Antigravity"}: ${s.name}${login ? "（ログイン中）" : ""}`);
+  tile.setAttribute("aria-label", `${serviceLabelOf(s.kind)}: ${s.name}${login ? "（ログイン中）" : ""}`);
   tile.setAttribute("aria-haspopup", "dialog");
   tile.setAttribute("aria-controls", "account-popup");
   tile.setAttribute("aria-expanded", String(s.key === openKey));
   const icon = span("ai-icon", "");
   icon.setAttribute("aria-hidden", "true");
-  icon.innerHTML = s.kind === "claude" ? CLAUDE_SVG : AGENT_SVG;
+  icon.innerHTML = iconOf(s.kind);
   const name = span("ai-name", "");
   name.append(span("ai-name-text", s.name));
   if (login) name.append(tag("i", "ai-login"));
@@ -278,11 +299,13 @@ const kv = (key: string, value: Node | string) => {
 
 function popupOf(s: Shown, nowMs: number) {
   const avatar = el(`avatar ${s.kind}`);
-  avatar.innerHTML = s.kind === "claude" ? CLAUDE_SVG : AGENT_SVG;
+  avatar.innerHTML = iconOf(s.kind);
   const head: Node[] = [avatar, el("popup-email", s.kind === "claude" ? s.email : s.name)];
   if (s.kind === "claude") {
     head.push(el("popup-plan", s.plan ? `Claude ・ ${s.plan} プラン` : "Claude"));
     head.push(isLoggedIn(s) ? tag("span", "status ok", "ログイン中") : tag("span", "status off", "未使用"));
+  } else if (s.kind === "codex") {
+    head.push(el("popup-plan", s.plan ? `Codex ・ ${s.plan} プラン` : "Codex"));
   }
   const sessionRow = s.session
     ? (() => {
@@ -319,7 +342,7 @@ function popupOf(s: Shown, nowMs: number) {
   const open = tag("button", "text-btn", "設定を開く");
   open.onclick = () => {
     closeUsagePopup();
-    onSettingsOpenTab?.(s.kind);
+    onSettingsOpenTab?.(s.kind === "codex" ? "usage" : s.kind);
   };
   return [...head, rows, open];
 }

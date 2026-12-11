@@ -21,6 +21,7 @@ async function openTab(tab: Tab) {
 // A-48 (#1763, #1810): the one Claude account that `claudeReady` names, so that its row in the Orca list dock can show the login dot (`loginDot`).
 const usageOfClaude: AiUsageAll = {
   claudeAccounts: [{ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: Math.floor(Date.now() / 1000) + 3 * 24 * 3600, machines: ["my-mac"] }],
+  codexAccounts: [],
   antigravity: null,
 };
 const withUsage = { ai_usage_all: usageOfClaude };
@@ -844,7 +845,7 @@ describe("settings: Claude", () => {
     await expect(errSw).toBeDisabled();
 
     const set = await mock("ai_usage_launchd_set", holds);
-    const usage = await mock("ai_usage_all", { claudeAccounts: [], antigravity: null });
+    const usage = await mock("ai_usage_all", { claudeAccounts: [], codexAccounts: [], antigravity: null });
     await localSw.click();
     expect(await waitForCalls(set)).toEqual([{ environment: null, enabled: false }]);
     await expect(localSw).toBeDisabled();
@@ -855,7 +856,7 @@ describe("settings: Claude", () => {
     await waitForCalls(usage);
 
     const setRemote = await mock("ai_usage_launchd_set", true);
-    const usage2 = await mock("ai_usage_all", { claudeAccounts: [], antigravity: null });
+    const usage2 = await mock("ai_usage_all", { claudeAccounts: [], codexAccounts: [], antigravity: null });
     await remoteSw.click();
     expect(await waitForCalls(setRemote)).toEqual([{ environment: "PC 1", enabled: true }]);
     await expect(remoteSw).toHaveAttribute("aria-checked", "true");
