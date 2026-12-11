@@ -418,15 +418,18 @@ impl Channel {
         self.open(Kind::Binary, frame)
     }
 
-    pub fn auth_frame(&mut self, device_token: &str) -> String {
-        let text = json!({
+    pub fn auth_frame(&mut self, device_token: &str, capabilities: &[&str]) -> String {
+        let mut auth = json!({
             "type": "e2ee_auth",
             "v": 2,
             "transcriptHashB64": STANDARD.encode(self.schedule.transcript_hash),
             "deviceToken": device_token,
-        })
-        .to_string();
-        self.seal_text(&text)
+        });
+        // Left out when empty, not sent as `[]`: a connection that claims nothing keeps the exact shape it always had.
+        if !capabilities.is_empty() {
+            auth["clientCapabilities"] = json!(capabilities);
+        }
+        self.seal_text(&auth.to_string())
     }
 
     /// `classifyPairedE2EEV2AuthReply`: authenticated only for the exact reply that echoes this session's transcript hash.
@@ -854,13 +857,49 @@ mod tests {
     }
 
     #[test]
+    fn the_auth_carries_client_capabilities_only_when_some_are_claimed() {
+        let p = pair();
+        let mut channel = p.client.accept_ready(&p.ready().to_string()).unwrap();
+        let desktop = p.desktop_schedule();
+        let frame = STANDARD
+            .decode(channel.auth_frame("secret-token", &["agent-session.structured.v1"]))
+            .unwrap();
+        let auth = open_frame(
+            &desktop.mobile_to_desktop,
+            &desktop.session_id,
+            Direction::MobileToDesktop,
+            Kind::Text,
+            0,
+            &frame,
+        )
+        .unwrap();
+        let auth: Value = serde_json::from_slice(&auth).unwrap();
+        assert!(is_exact(
+            &auth,
+            &[
+                "type",
+                "v",
+                "transcriptHashB64",
+                "deviceToken",
+                "clientCapabilities"
+            ]
+        ));
+        assert_eq!(
+            auth["clientCapabilities"],
+            json!(["agent-session.structured.v1"])
+        );
+    }
+
+    #[test]
     fn both_sides_agree_on_the_keys_and_frames_pass_both_ways() {
         let p = pair();
         let mut channel = p.client.accept_ready(&p.ready().to_string()).unwrap();
         let desktop = p.desktop_schedule();
         assert_eq!(channel.schedule.session_id, desktop.session_id);
         assert_eq!(channel.schedule.transcript_hash, desktop.transcript_hash);
-        let frame = STANDARD.decode(channel.auth_frame("secret-token")).unwrap();
+        let frame = STANDARD
+            .decode(channel.auth_frame("secret-token", &[]))
+            .unwrap();
         let auth = open_frame(
             &desktop.mobile_to_desktop,
             &desktop.session_id,

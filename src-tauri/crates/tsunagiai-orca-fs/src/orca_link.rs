@@ -266,6 +266,16 @@ impl WsLink {
         device_token: &str,
         public_key_b64: &str,
     ) -> Result<Self, String> {
+        Self::connect_claiming(url, device_token, public_key_b64, &[]).await
+    }
+
+    /// `capabilities` are the client capabilities Orca reads from the auth (`clientCapabilities`); a paired computer cannot add them later, because Orca takes `runtime.clientCapabilities.update` from a phone only.
+    pub async fn connect_claiming(
+        url: &str,
+        device_token: &str,
+        public_key_b64: &str,
+        capabilities: &[&str],
+    ) -> Result<Self, String> {
         let handshake = Handshake::new(public_key_b64).map_err(str::to_owned)?;
         timeout(HANDSHAKE_DEADLINE, async {
             let config = WebSocketConfig::default()
@@ -282,7 +292,7 @@ impl WsLink {
             let ready = Self::next_text(&mut read).await?;
             let mut sealed = handshake.accept_ready(&ready).map_err(str::to_owned)?;
             write
-                .send(Message::text(sealed.auth_frame(device_token)))
+                .send(Message::text(sealed.auth_frame(device_token, capabilities)))
                 .await
                 .map_err(|_| "接続先に送れません")?;
             let reply = Self::next_text(&mut read).await?;
@@ -470,6 +480,13 @@ async fn unix_request(_: &str, _: &str, _: &str, _: Value) -> Result<Value, Link
 
 /// No token is in the error.
 pub async fn connect_environment(environment: String) -> Result<WsLink, String> {
+    connect_environment_claiming(environment, &[]).await
+}
+
+pub async fn connect_environment_claiming(
+    environment: String,
+    capabilities: &[&str],
+) -> Result<WsLink, String> {
     let pairing = tokio::task::spawn_blocking(move || load_pairing(Some(&environment)))
         .await
         .map_err(|e| e.to_string())??;
@@ -478,7 +495,7 @@ pub async fn connect_environment(environment: String) -> Result<WsLink, String> 
             url,
             device_token,
             public_key_b64,
-        } => WsLink::connect(&url, &device_token, &public_key_b64).await,
+        } => WsLink::connect_claiming(&url, &device_token, &public_key_b64, capabilities).await,
         Pairing::Unix { .. } => Err("接続先の登録（ペアリング）が見つかりません".into()),
     }
 }

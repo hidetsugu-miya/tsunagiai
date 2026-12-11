@@ -275,6 +275,10 @@ fn local_route(
 }
 
 pub async fn connect_local() -> Result<WsLink, String> {
+    connect_local_claiming(&[]).await
+}
+
+pub async fn connect_local_claiming(capabilities: &[&str]) -> Result<WsLink, String> {
     let (url, record) = blocking(|| {
         let runtime = orca_dir()
             .ok_or_else(|| "設定フォルダが見つかりません".to_owned())
@@ -287,7 +291,13 @@ pub async fn connect_local() -> Result<WsLink, String> {
         local_route(read_record()?, runtime)
     })
     .await?;
-    WsLink::connect(&url, &record.device_token, &record.public_key_b64).await
+    WsLink::connect_claiming(
+        &url,
+        &record.device_token,
+        &record.public_key_b64,
+        capabilities,
+    )
+    .await
 }
 
 pub async fn is_paired() -> Result<bool, String> {
