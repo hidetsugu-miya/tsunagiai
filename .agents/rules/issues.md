@@ -143,6 +143,17 @@ Bad:  a bug fix that changes what the screen shows beyond its requirement is fil
 Bad:  the issue does not record the options, the plan or the prototype that its scope asks for
 ```
 
+### Settle how Orca behaves from Orca's source, and cite it in the issue
+
+Orca is open source (`https://github.com/stablyai/orca`). Before an issue or a plan says how Orca names, keys, stores or answers something (a selector, a project key, a schema, an RPC and who may call it, what its own screen does), read that code at the tag of the installed version (`defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString`), and write the path and line it was read from in the issue's verification (at the owner's instruction, 2026-12-11).
+A guess, a sample of one answer, or the minified bundle in `/Applications/Orca.app` is not enough: the shape of one answer does not show which fields are shared and which are unique.
+Pass the same paths to the implementer, so that it follows Orca's code too.
+
+```text
+Good: the plan says a bot's home is found by its worktree `folder:{folderWorkspaceId}`, citing the Orca file and line that does the same
+Bad:  the plan takes `folder-workspace:{folderWorkspaceId}` for a bot's project key from one sample, and every bot turns out to share the key of Orca's "Bots" group (#2604)
+```
+
 ### Stop an issue whose decision is missing, and ask the owner
 
 A product decision that an issue does not settle, or a design decision or a real-machine check that its body does not carry, found while it is implemented, is a defect of the issue, because an issue is made only once these are settled: stop that issue and ask the owner (at the owner's instruction, 2026-11-21; #1207. It replaces the route of 2026-11-19, #1035, which dropped the issue from the run).
