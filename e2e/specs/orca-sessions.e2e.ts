@@ -391,7 +391,9 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
   const openSettings = async (panel: unknown = answer()) => {
     await pressBot(panel);
     await waitForText("#orca-bot-body", "請求書に返信する");
-    await $("#orca-bot-settings").click();
+    await $("#orca-bot-more").click();
+    await waitForCount('.menu button[role="menuitem"]', 6);
+    await (await $$('.menu button[role="menuitem"]'))[1].click();
     await waitForText("#orca-bot-body", "設定");
   };
   // Value, then `change`, as the user does: the real WebView's select popup is not driven.
@@ -409,15 +411,35 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     );
   const updates = async () => (await waitForCalls("orca_bot_update")).map((c) => (c as { updates: unknown }).updates);
 
-  it("reads the panel of the bot that was pressed and shows its last words and the home tab", async () => {
+  it("reads the panel of the bot that was pressed and shows the home tab, with no last words in the head", async () => {
     await pressBot();
     expect(await waitForCalls("orca_bot_panel")).toEqual([{ environment: null, botId: "b1" }]);
     await expect(tab("home")).toHaveAttribute("aria-selected", "true");
-    await waitForText("#orca-bot-head", "今朝の返信を三件下書きしました");
     await waitForText("#orca-bot-body", "請求書に返信する");
     await waitForText("#orca-bot-body", "確認待ち");
     expect(await textsOf("#orca-bot-body .orca-bot-section h4")).toEqual(["項目", "自動化"]);
     expect(await textsOf("#orca-bot-body .orca-bot-section:last-child .orca-bot-row")).toEqual(["メモリーを整理毎晩オフ", "見回り4時間ごとオン"]);
+  });
+
+  it("shows no gear and no last words in the head, and only the dots as its button", async () => {
+    await pressBot();
+    await waitForText("#orca-bot-body", "請求書に返信する");
+    await expect($("#orca-bot-settings")).not.toExist();
+    await expect($(".orca-bot-say")).not.toExist();
+    expect(await $("#orca-bot-head").getText()).not.toContain("今朝の返信を三件下書きしました");
+    await waitForCount("#orca-bot-head button", 1);
+    await expect($("#orca-bot-more")).toBeDisplayed();
+  });
+
+  it("draws the four tabs as icon buttons that name themselves with aria-label", async () => {
+    await pressBot();
+    const labels = { home: "ホーム", connectors: "コネクター", chats: "チャット", files: "ファイル" };
+    for (const [id, label] of Object.entries(labels)) {
+      await expect(tab(id)).toHaveAttribute("aria-label", label);
+      await expect(tab(id)).toHaveAttribute("role", "tab");
+      await expect($(`#orca-bot-tab-${id} svg`)).toExist();
+      expect(await tab(id).getText()).toBe("");
+    }
   });
 
   it("switches between the four tabs, and the connectors and the chats show what Orca answered", async () => {
@@ -524,7 +546,7 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     });
   });
 
-  it("opens the settings from the gear, shows what Orca answered and goes back", async () => {
+  it("opens the settings from the dots, shows what Orca answered and goes back", async () => {
     await openSettings();
     await expect(tab("home")).not.toBeDisplayed();
     expect(await textsOf("#orca-bot-body .orca-bot-crumb")).toEqual(["‹ mail-sorter / 設定"]);

@@ -6,7 +6,7 @@ import { periodMs } from "./e2e-timers.js";
 import { logError, showFailure } from "./error-card.js";
 import { formatDate } from "./format.js";
 import { confirmDeleteBot } from "./hint.js";
-import { LOOK_AROUND_SVG, MORE_SVG, SETTINGS_SVG } from "./icons.js";
+import { COMMENT_SVG, FOLDER_SVG, HOME_SVG, LOOK_AROUND_SVG, MORE_SVG, PLUG_SVG } from "./icons.js";
 import { invoke, type OrcaBotUpdates } from "./ipc.js";
 import { screenOn } from "./menu-state.js";
 import { type BotMenuHost, openBotMenu } from "./orca-bot-menu.js";
@@ -16,11 +16,11 @@ import { switchButton } from "./settings-ui.js";
 
 type PanelTab = "home" | "connectors" | "chats" | "files";
 
-const TABS: [PanelTab, string][] = [
-  ["home", "ホーム"],
-  ["connectors", "コネクター"],
-  ["chats", "チャット"],
-  ["files", "ファイル"],
+const TABS: [PanelTab, string, string][] = [
+  ["home", "ホーム", HOME_SVG],
+  ["connectors", "コネクター", PLUG_SVG],
+  ["chats", "チャット", COMMENT_SVG],
+  ["files", "ファイル", FOLDER_SVG],
 ];
 const READ_MS = 10000;
 // Orca gives every bot's home the repoId of its project group (`folderWorkspaceRepoId(projectGroupId)`, src/shared/folder-workspaces/folder-workspace-worktree.ts:18-20 and :95 of Orca), shared by all bots, so a project says nothing of which bot it is.
@@ -353,17 +353,6 @@ function drawHead(bot: OrcaBot, read: OrcaBotPanel | null) {
   const text = tag("div", "orca-bot-head-text");
   text.append(name);
   if (bot.environment !== null) text.append(tag("div", "orca-bot-row-note", bot.environment));
-  if (read?.lastSay != null) text.append(tag("div", "orca-bot-say", read.lastSay));
-  const gear = tag("button", "icon-btn orca-bot-gear");
-  gear.id = "orca-bot-settings";
-  gear.type = "button";
-  gear.setAttribute("aria-label", "設定");
-  gear.setAttribute("aria-pressed", String(settings));
-  gear.innerHTML = SETTINGS_SVG;
-  gear.onclick = () => {
-    settings = !settings;
-    drawPanel();
-  };
   const more = tag("button", "icon-btn orca-bot-more");
   more.id = "orca-bot-more";
   more.type = "button";
@@ -371,17 +360,19 @@ function drawHead(bot: OrcaBot, read: OrcaBotPanel | null) {
   more.setAttribute("aria-haspopup", "menu");
   more.innerHTML = MORE_SVG;
   more.onclick = () => openBotMenuOf(more, bot);
-  $("orca-bot-head").replaceChildren(icon, text, gear, more);
+  $("orca-bot-head").replaceChildren(icon, text, more);
 }
 
 function drawTabs() {
   const strip = $("orca-bot-tabs");
   if (strip.children.length === 0) {
-    for (const [id, label] of TABS) {
-      const button = tag("button", "orca-bot-tab", label);
+    for (const [id, label, svg] of TABS) {
+      const button = tag("button", "orca-bot-tab");
       button.type = "button";
       button.id = `orca-bot-tab-${id}`;
       button.setAttribute("role", "tab");
+      button.setAttribute("aria-label", label);
+      button.innerHTML = svg;
       button.onclick = () => {
         tab = id;
         drawPanel();
