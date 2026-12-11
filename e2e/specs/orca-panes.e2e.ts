@@ -3025,7 +3025,8 @@ describe("orca: AI opens the terminal of the release in the group of its session
     await ends();
 
     expect(await waitForCalls("project_group_remove_project", 1)).toEqual([{ name: "feature-dev", project: app }]);
-    expect(await callsOf("project_group_add_project")).toEqual([]);
+    // The only add is the one that put the checkout in the group: it has no group to go back to.
+    expect(await callsOf("project_group_add_project")).toEqual([{ name: "feature-dev", project: app }]);
   });
 
   it("leaves the checkout in its group while a terminal that ended is still in the list", async () => {
@@ -3105,7 +3106,7 @@ describe("orca: AI opens the terminal of the release in the group of its session
   it("refuses a request with a field it does not have and calls nothing", async () => {
     await stage([group("feature-dev", api)]);
 
-    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "欄 command はありません（）" });
+    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "欄 command はありません（terminal、environment）" });
     await settle();
     for (const name of ["orca_release_checkout", "orca_release_group", "orca_terminal_create", "orca_popout_open", "orca_terminal_input"]) expect(await callsOf(name)).toEqual([]);
   });
