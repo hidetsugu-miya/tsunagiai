@@ -1249,8 +1249,8 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(Some);
             }
             if let Some(parsed) = crate::orca_bots::CreateParams::of_push(&request) {
-                return bot_answer(
-                    environment,
+                let made = bot_answer(
+                    environment.clone(),
                     parsed,
                     |environment, params| async move {
                         crate::orca_bots::create_on(environment, &params).await
@@ -1260,8 +1260,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                         crate::screen_bridge::notify_changed(&app, crate::orca_bots::BOTS_CHANGE);
                     },
                 )
-                .await
-                .map(Some);
+                .await;
+                if let Err(reason) = &made {
+                    crate::orca_bots::log_pushed_failed(&config, &environment, reason);
+                }
+                return made.map(Some);
             }
             if let Some(parsed) = crate::orca_bot_chat::by_id::SendPush::of_push(&request) {
                 return crate::orca_bot_chat::by_id::answer_send_push(

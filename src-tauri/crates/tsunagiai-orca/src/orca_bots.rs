@@ -4,7 +4,7 @@
 //! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes no `SOUL.md` on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`). The app records the id for that environment (`record_pushed`), and the list reads each recorded environment's Orca (#2583).
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use ts_rs::TS;
 
+use crate::app_log::LogLevel;
+use crate::bot_log::{self, Subject};
 use crate::formation_server::PushRequest;
 use crate::orca::{
     blocking, check_listed, folder_read_args, is_plain_folder_id, message_of, project_key_of,
@@ -32,7 +34,17 @@ use crate::orca_pairing::connect_local;
 
 const RECORD_FILE: &str = "tsunagiai-bots.json";
 const SOUL_FILE: &str = "SOUL.md";
-const LOG_SOURCE: &str = "orca-bots";
+/// The operations of the log: each line is written to the source `bot:{op}` (A-64, A-65, A-28).
+const OP_LIST: &str = "list";
+const OP_OPEN: &str = "open";
+const OP_MARK_READ: &str = "mark-read";
+const OP_PANEL: &str = "panel";
+const OP_UPDATE: &str = "update";
+const OP_DELETE: &str = "delete";
+const OP_CREATE: &str = "create";
+const OP_AVATAR: &str = "avatar";
+/// Names the bot of a line about a bot that was not made, or whose id is not usable.
+const NO_BOT: &str = "-";
 /// The name of the part of the bot's row that `bots.chatTree` gives, as `fresh_failures` keeps it.
 const CHAT_PART: &str = "チャット";
 /// The method of the push that a PC's `tsunagiai-mcp` gives the app to make a bot in that PC's own Orca (A-64).
@@ -209,19 +221,51 @@ fn write_role(home: Option<&Path>, folder: Option<&str>, role: &str) -> Result<(
     }
 }
 
-fn log_warn(config: &Path, message: &str) {
-    let _ = crate::app_log::write(config, crate::app_log::LogLevel::Warn, LOG_SOURCE, message);
+fn subject(config: &Path, bot: &str, environment: Option<&str>) -> Subject {
+    Subject::new(Some(config.to_owned()), bot, environment)
+}
+
+/// Logs how an operation ended and gives the result back. `detail` follows 完了 or 失敗 and holds no text of the owner's.
+fn report<T>(
+    log: &Subject,
+    op: &str,
+    what: &str,
+    detail: &str,
+    result: Result<T, String>,
+) -> Result<T, String> {
+    match &result {
+        Ok(_) => log.info(op, &format!("{what} 完了{detail}")),
+        Err(reason) => log.error(op, &format!("{what} 失敗{detail}"), reason),
+    }
+    result
+}
+
+/// The names of the keys of an update and nothing else: a value may be a new name of the bot.
+fn keys_of(updates: &Value) -> String {
+    let mut keys: Vec<&str> = updates
+        .as_object()
+        .map(|map| map.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    keys.join(",")
+}
+
+/// True when the read of `key` ended otherwise than at its last read, so a read that is repeated every few seconds is logged when it starts to work or to fail, not at every read.
+fn outcome_changed(last: &mut HashMap<String, bool>, key: &str, ok: bool) -> bool {
+    last.insert(key.to_owned(), ok) != Some(ok)
 }
 
 /// The bot exists once Orca answered, so a failure here is logged and never returned: the screen would let the owner make the same bot again.
 fn after_create(config: &Path, home: Option<&Path>, id: &str, folder: Option<&str>, role: &str) {
+    let log = subject(config, id, None);
     if let Err(e) = record_in(config, id) {
-        log_warn(config, &format!("ボットの id を記録できませんでした: {e}"));
+        log.warn(OP_CREATE, "ボットの id を記録できませんでした", &e);
     }
     if let Err(e) = write_role(home, folder, role) {
-        log_warn(
-            config,
-            &format!("ボットの役割を {SOUL_FILE} に書けませんでした: {e}"),
+        log.warn(
+            OP_CREATE,
+            &format!("ボットの役割を {SOUL_FILE} に書けませんでした"),
+            &e,
         );
     }
 }
@@ -421,20 +465,25 @@ fn record_environment_in(config: &Path, environment: &str, id: &str) -> Result<(
 
 /// A bot that the PC of `environment` made is recorded for that environment (`answer` is `pushed_answer`), so that the list shows it. A failure is only logged: the bot exists, and the PC would make it again (#2583). The reason the base image failed (`avatarError` of `create_on`) is logged here too, because only this side holds the config folder.
 pub fn record_pushed(config: &Path, environment: &str, answer: &Value) {
+    let id = answer["id"].as_str().and_then(|id| check_bot_id(id).ok());
+    let log = subject(config, id.as_deref().unwrap_or(NO_BOT), Some(environment));
     if let Some(reason) = answer["avatarError"].as_str() {
-        log_avatar_failed(config, reason);
+        log_avatar_failed(&log, reason);
     }
     let recorded = answer["id"]
         .as_str()
         .ok_or_else(|| "Orca の答えにボットの id がありません".to_owned())
         .and_then(check_bot_id)
         .and_then(|id| record_environment_in(config, environment, &id));
-    if let Err(e) = recorded {
-        log_warn(
-            config,
-            &format!("保存した環境「{environment}」のボットの id を記録できませんでした: {e}"),
-        );
+    match recorded {
+        Ok(()) => log.info(OP_CREATE, "作成 完了"),
+        Err(e) => log.warn(OP_CREATE, "ボットの id を記録できませんでした", &e),
     }
+}
+
+/// The creation that a PC asked for failed before the bot existed. `reason` is a text of the app, never of the request (`CreateParams::of_push`).
+pub fn log_pushed_failed(config: &Path, environment: &str, reason: &str) {
+    subject(config, NO_BOT, Some(environment)).error(OP_CREATE, "作成 失敗", reason);
 }
 
 /// Where the recorded bots are read: this Mac (`environment` is none) or a saved environment's Orca.
@@ -536,10 +585,11 @@ async fn create_via(link: &mut impl Orca, name: &str) -> Result<(Value, Option<S
     Ok((answer, avatar_error))
 }
 
-fn log_avatar_failed(config: &Path, reason: &str) {
-    log_warn(
-        config,
-        &format!("ボットに基本の画像を登録できませんでした: {reason}"),
+fn log_avatar_failed(log: &Subject, reason: &str) {
+    log.warn(
+        OP_AVATAR,
+        "ボットに基本の画像を登録できませんでした",
+        reason,
     );
 }
 
@@ -578,20 +628,20 @@ async fn with_chats(
     (bot, false)
 }
 
-/// The chat part of a row failed once, and is not logged at every read of the list: the bots whose read failed now and did not at the last read, `reads` being each bot's id, name and whether it failed.
+/// The chat part of a row failed once, and is not logged at every read of the list: the bots whose read failed now and did not at the last read, `reads` being each bot's id and whether it failed. The answer is their ids.
 fn fresh_chat_failures(
     seen: &mut HashSet<String>,
     environment: Option<&str>,
-    reads: &[(String, String, bool)],
+    reads: &[(String, bool)],
 ) -> Vec<String> {
     reads
         .iter()
-        .filter(|(id, _, failed)| {
+        .filter(|(id, failed)| {
             let key = format!("{}\0{id}", environment.unwrap_or_default());
             let parts: &[&'static str] = if *failed { &[CHAT_PART] } else { &[] };
             !fresh_failures(seen, &key, parts).is_empty()
         })
-        .map(|(_, name, _)| name.clone())
+        .map(|(id, _)| id.clone())
         .collect()
 }
 
@@ -612,7 +662,7 @@ async fn read_place(place: &Place, config: &Path) -> Result<Vec<OrcaBot>, String
         let avatar = avatar_read(&mut link, &bot.id).await;
         let session = row_of(&answer, &bot.id).and_then(|row| row["chatSessionId"].as_str());
         let (bot, failed) = with_chats(&mut link, OrcaBot { avatar, ..bot }, session, now).await;
-        reads.push((bot.id.clone(), bot.name.clone(), failed));
+        reads.push((bot.id.clone(), failed));
         bots.push(bot);
     }
     let fresh = fresh_chat_failures(
@@ -622,11 +672,13 @@ async fn read_place(place: &Place, config: &Path) -> Result<Vec<OrcaBot>, String
     );
     if !fresh.is_empty() {
         let config = config.to_owned();
+        let environment = place.environment.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            for name in fresh {
-                log_warn(
-                    &config,
-                    &format!("ボット「{name}」のチャットを一覧で読めませんでした"),
+            for id in fresh {
+                subject(&config, &id, environment.as_deref()).warn(
+                    OP_LIST,
+                    "チャットを一覧で読めませんでした",
+                    "",
                 );
             }
         })
@@ -670,14 +722,19 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     .await;
     let (bots, unread) = assemble(reads);
     messages.extend(unread);
-    if !messages.is_empty() {
-        let _ = tokio::task::spawn_blocking(move || {
-            for message in &messages {
-                log_warn(&config, message);
-            }
-        })
-        .await;
-    }
+    let found = bots.len();
+    let _ = tokio::task::spawn_blocking(move || {
+        for message in &messages {
+            bot_log::write(&config, LogLevel::Warn, OP_LIST, message);
+        }
+        bot_log::write(
+            &config,
+            LogLevel::Info,
+            OP_LIST,
+            &format!("一覧 完了 bots={found}"),
+        );
+    })
+    .await;
     Ok(bots)
 }
 
@@ -717,11 +774,17 @@ fn open_home_with(workspace_id: &str, ps: &Value) -> Result<OrcaBotOpened, Strin
 /// The project and the worktree of the bot's home (A-65, A-66). The folder workspace of `botId` is read from Orca's list, never taken from the page.
 #[tauri::command]
 pub async fn orca_bot_open(
+    app: tauri::AppHandle,
     environment: Option<String>,
     bot_id: String,
 ) -> Result<OrcaBotOpened, String> {
-    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
-    blocking(move || open_home(&workspace, environment.as_deref())).await?
+    let log = Subject::of_app(&app, &bot_id, environment.as_deref());
+    let opened = async {
+        let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+        blocking(move || open_home(&workspace, environment.as_deref())).await?
+    }
+    .await;
+    report(&log, OP_OPEN, "ホームを開く", "", opened)
 }
 
 /// The `folderWorkspaceId` of the bot in `bots.list` of that place's Orca, never taken from the page.
@@ -744,9 +807,18 @@ fn mark_read(workspace_id: &str, environment: Option<&str>) -> Result<(), String
 
 /// Marks the home of a bot read (A-65): `worktree set --read` on `folder:{id}`, which the app's own bot menu offers as Orca's does. The folder workspace is read from Orca's list, never taken from the page.
 #[tauri::command]
-pub async fn orca_bot_mark_read(environment: Option<String>, bot_id: String) -> Result<(), String> {
-    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
-    blocking(move || mark_read(&workspace, environment.as_deref())).await?
+pub async fn orca_bot_mark_read(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+    bot_id: String,
+) -> Result<(), String> {
+    let log = Subject::of_app(&app, &bot_id, environment.as_deref());
+    let marked = async {
+        let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+        blocking(move || mark_read(&workspace, environment.as_deref())).await?
+    }
+    .await;
+    report(&log, OP_MARK_READ, "既読", "", marked)
 }
 
 const PANEL_ROWS_MAX: usize = 100;
@@ -1126,6 +1198,8 @@ fn fresh_failures(
 
 static PANEL_FAILED: std::sync::LazyLock<Mutex<HashSet<String>>> =
     std::sync::LazyLock::new(Mutex::default);
+static PANEL_OUTCOME: std::sync::LazyLock<Mutex<HashMap<String, bool>>> =
+    std::sync::LazyLock::new(Mutex::default);
 
 /// The panel of a bot (A-65): its row of `bots.list`, its chats, its items and its tidy-up, over the pairing connection of the place (this Mac, or the saved environment). A part that cannot be read is empty and logged once; the others are answered. Read again by the screen while the panel is shown.
 #[tauri::command]
@@ -1134,31 +1208,41 @@ pub async fn orca_bot_panel(
     environment: Option<String>,
     bot_id: String,
 ) -> Result<OrcaBotPanel, String> {
-    let id = check_bot_id(&bot_id)?;
-    let mut link = match &environment {
-        None => open().await?,
-        Some(name) => connect_environment(name.clone()).await?,
-    };
-    let (panel, failed) = panel_via(&mut link, &id).await?;
-    let config = config_of(&app)?;
-    let key = format!("{}\0{id}", environment.as_deref().unwrap_or_default());
-    let fresh = fresh_failures(
-        &mut PANEL_FAILED.lock().unwrap_or_else(|e| e.into_inner()),
-        &key,
-        &failed,
-    );
-    if !fresh.is_empty() {
-        let _ = tokio::task::spawn_blocking(move || {
-            for part in fresh {
-                log_warn(
-                    &config,
-                    &format!("ボットのパネルの「{part}」を読めませんでした"),
-                );
-            }
-        })
-        .await;
+    let log = Subject::of_app(&app, &bot_id, environment.as_deref());
+    let read = async {
+        let id = check_bot_id(&bot_id)?;
+        let mut link = link_of(environment.as_deref()).await?;
+        panel_via(&mut link, &id).await
     }
-    Ok(panel)
+    .await;
+    let key = format!("{}\0{bot_id}", environment.as_deref().unwrap_or_default());
+    let changed = outcome_changed(
+        &mut PANEL_OUTCOME.lock().unwrap_or_else(|e| e.into_inner()),
+        &key,
+        read.is_ok(),
+    );
+    match read {
+        Err(reason) => {
+            if changed {
+                log.error(OP_PANEL, "パネルを読む 失敗", &reason);
+            }
+            Err(reason)
+        }
+        Ok((panel, failed)) => {
+            if changed {
+                log.info(OP_PANEL, "パネルを読む 完了");
+            }
+            let fresh = fresh_failures(
+                &mut PANEL_FAILED.lock().unwrap_or_else(|e| e.into_inner()),
+                &key,
+                &failed,
+            );
+            for part in fresh {
+                log.warn(OP_PANEL, &format!("「{part}」を読めませんでした"), "");
+            }
+            Ok(panel)
+        }
+    }
 }
 
 const BAD_UPDATES: &str = "ボットの設定の形式が正しくありません";
@@ -1287,10 +1371,17 @@ pub async fn orca_bot_update(
     bot_id: String,
     updates: Value,
 ) -> Result<(), String> {
-    let id = check_bot_id(&bot_id)?;
-    let updates = checked_updates(&updates)?;
-    let mut link = link_of(environment.as_deref()).await?;
-    update_via(&mut link, &id, updates).await?;
+    let log = Subject::of_app(&app, &bot_id, environment.as_deref());
+    let mut detail = String::new();
+    let done = async {
+        let id = check_bot_id(&bot_id)?;
+        let updates = checked_updates(&updates)?;
+        detail = format!(" keys={}", keys_of(&updates));
+        let mut link = link_of(environment.as_deref()).await?;
+        update_via(&mut link, &id, updates).await
+    }
+    .await;
+    report(&log, OP_UPDATE, "設定の変更", &detail, done)?;
     crate::screen_bridge::notify_changed(&app, BOTS_CHANGE);
     Ok(())
 }
@@ -1332,15 +1423,29 @@ pub async fn orca_bot_delete(
     bot_id: String,
     delete_folder: bool,
 ) -> Result<(), String> {
-    let id = check_bot_id(&bot_id)?;
     let config = config_of(&app)?;
-    let mut link = link_of(environment.as_deref()).await?;
-    delete_via(&mut link, &id, delete_folder).await?;
+    let log = subject(&config, &bot_id, environment.as_deref());
+    let deleted = async {
+        let id = check_bot_id(&bot_id)?;
+        let mut link = link_of(environment.as_deref()).await?;
+        delete_via(&mut link, &id, delete_folder).await?;
+        Ok(id)
+    }
+    .await;
+    let id = report(
+        &log,
+        OP_DELETE,
+        "削除",
+        &format!(" folder={delete_folder}"),
+        deleted,
+    )?;
+    let forget_log = log.clone();
     let _ = tokio::task::spawn_blocking(move || {
         if let Err(e) = forget_in(&config, environment.as_deref(), &id) {
-            log_warn(
-                &config,
-                &format!("消したボットの id を記録から外せませんでした: {e}"),
+            forget_log.warn(
+                OP_DELETE,
+                "消したボットの id を記録から外せませんでした",
+                &e,
             );
         }
     })
@@ -1362,6 +1467,20 @@ async fn create_in(
     name: &str,
     purpose: &str,
 ) -> Result<Created, String> {
+    let made = make_bot(config, home, name, purpose).await;
+    match &made {
+        Ok(created) => subject(config, &created.bot.id, None).info(OP_CREATE, "作成 完了"),
+        Err(reason) => subject(config, NO_BOT, None).error(OP_CREATE, "作成 失敗", reason),
+    }
+    made
+}
+
+async fn make_bot(
+    config: &Path,
+    home: Option<&Path>,
+    name: &str,
+    purpose: &str,
+) -> Result<Created, String> {
     let name = check_name(name)?;
     let purpose = check_purpose(purpose)?;
     let config = config.to_path_buf();
@@ -1374,7 +1493,7 @@ async fn create_in(
     let (record_id, log_config) = (id.clone(), config.clone());
     let after = tokio::task::spawn_blocking(move || {
         if let Some(reason) = avatar_error {
-            log_avatar_failed(&config, &reason);
+            log_avatar_failed(&subject(&config, &record_id, None), &reason);
         }
         after_create(
             &config,
@@ -1386,9 +1505,10 @@ async fn create_in(
     })
     .await;
     if let Err(e) = after {
-        log_warn(
-            &log_config,
-            &format!("ボットの後始末が終わりませんでした: {e}"),
+        subject(&log_config, &id, None).warn(
+            OP_CREATE,
+            "ボットの後始末が終わりませんでした",
+            &e.to_string(),
         );
     }
     Ok(Created {
@@ -1540,9 +1660,15 @@ pub async fn orca_bot_avatar_upload(
     bot_id: String,
     png: String,
 ) -> Result<OrcaBot, String> {
-    let id = check_bot_id(&bot_id)?;
-    check_png(&png)?;
     let config = config_of(&app)?;
+    let log = subject(&config, &bot_id, None);
+    let uploaded = upload_avatar(config, &bot_id, &png).await;
+    report(&log, OP_AVATAR, "画像の登録", "", uploaded)
+}
+
+async fn upload_avatar(config: PathBuf, bot_id: &str, png: &str) -> Result<OrcaBot, String> {
+    let id = check_bot_id(bot_id)?;
+    check_png(png)?;
     let mut link = open().await?;
     ask(
         &mut link,
@@ -1585,6 +1711,91 @@ mod tests {
 
     fn encoded(bytes: &[u8]) -> String {
         STANDARD.encode(bytes)
+    }
+
+    /// The lines of the log, in the order of their source and then their time.
+    fn logged(config: &Path) -> Vec<(LogLevel, String, String)> {
+        let mut lines: Vec<_> = crate::app_log::read(config)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.level, e.source, e.message))
+            .collect();
+        lines.sort_by(|a, b| a.1.cmp(&b.1));
+        lines
+    }
+
+    #[test]
+    fn a_success_is_logged_as_info_and_a_failure_as_error_under_the_source_of_the_operation() {
+        let config = temp("report");
+        let log = subject(
+            &config,
+            "0f3a9c1e-77b2-4d0a-9a55-5a2d8f41c0aa",
+            Some("pc-a"),
+        );
+        assert_eq!(report(&log, OP_OPEN, "ホームを開く", "", Ok(1)), Ok(1));
+        assert_eq!(
+            report::<()>(
+                &log,
+                OP_DELETE,
+                "削除",
+                " folder=true",
+                Err("つながりません".into())
+            ),
+            Err("つながりません".to_owned())
+        );
+        assert_eq!(
+            logged(&config),
+            [
+                (
+                    LogLevel::Error,
+                    "bot:delete".to_owned(),
+                    "削除 失敗 folder=true bot=0f3a9c1e place=pc-a: つながりません".to_owned()
+                ),
+                (
+                    LogLevel::Info,
+                    "bot:open".to_owned(),
+                    "ホームを開く 完了 bot=0f3a9c1e place=pc-a".to_owned()
+                ),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn the_log_of_an_update_names_its_keys_and_never_a_value() {
+        let updates = json!({"notifications": {"taskComplete": true}, "name": "秘密の名前"});
+        assert_eq!(keys_of(&updates), "name,notifications");
+        assert_eq!(keys_of(&json!("秘密の名前")), "");
+    }
+
+    #[test]
+    fn a_read_that_is_repeated_is_logged_only_when_its_outcome_changes() {
+        let mut last = HashMap::new();
+        assert!(outcome_changed(&mut last, "a", true));
+        assert!(!outcome_changed(&mut last, "a", true));
+        assert!(outcome_changed(&mut last, "b", true));
+        assert!(outcome_changed(&mut last, "a", false));
+        assert!(!outcome_changed(&mut last, "a", false));
+        assert!(outcome_changed(&mut last, "a", true));
+    }
+
+    #[test]
+    fn a_creation_that_a_pc_asked_for_and_failed_is_logged_with_no_bot_and_the_place() {
+        let config = temp("pushed-failed");
+        log_pushed_failed(
+            &config,
+            "pc-a",
+            "Orca がエラーを返しました（runtime_error）",
+        );
+        assert_eq!(
+            logged(&config),
+            [(
+                LogLevel::Error,
+                "bot:create".to_owned(),
+                "作成 失敗 bot=- place=pc-a: Orca がエラーを返しました（runtime_error）".to_owned()
+            )]
+        );
+        let _ = std::fs::remove_dir_all(&config);
     }
 
     #[test]
@@ -1832,19 +2043,28 @@ mod tests {
         assert_eq!(pushed["avatarError"], "つながりません");
         let config = temp("avatar-failed");
         record_pushed(&config, "pc-a", &pushed);
-        let logged = crate::app_log::read(&config).unwrap();
-        assert_eq!(logged.len(), 1);
-        assert!(
-            logged[0].message.contains("基本の画像"),
-            "{}",
-            logged[0].message
+        assert_eq!(
+            logged(&config),
+            [
+                (
+                    LogLevel::Warn,
+                    "bot:avatar".to_owned(),
+                    "ボットに基本の画像を登録できませんでした bot=b1 place=pc-a: つながりません"
+                        .to_owned()
+                ),
+                (
+                    LogLevel::Info,
+                    "bot:create".to_owned(),
+                    "作成 完了 bot=b1 place=pc-a".to_owned()
+                ),
+            ]
         );
         assert_eq!(
             read_record_in(&config).environments,
             pairs(&[("pc-a", &["b1"])])
         );
-        log_avatar_failed(&config, &avatar_error.unwrap());
-        assert_eq!(crate::app_log::read(&config).unwrap().len(), 2);
+        log_avatar_failed(&subject(&config, "b1", None), &avatar_error.unwrap());
+        assert_eq!(logged(&config).len(), 3);
         let _ = std::fs::remove_dir_all(&config);
     }
 
@@ -1951,9 +2171,20 @@ mod tests {
         let config = home.join("config");
         after_create(&config, Some(&home), "b2", Some("../b1"), "秘密の指示");
         assert_eq!(read_record_in(&config).mac, vec!["b2"]);
-        let logged = crate::app_log::read(&config).unwrap();
-        assert_eq!(logged.len(), 1);
-        assert!(!logged[0].message.contains("秘密の指示"));
+        let lines = logged(&config);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            (lines[0].0, lines[0].1.as_str()),
+            (LogLevel::Warn, "bot:create")
+        );
+        assert!(
+            lines[0]
+                .2
+                .starts_with("ボットの役割を SOUL.md に書けませんでした bot=b2 place=local: "),
+            "{}",
+            lines[0].2
+        );
+        assert!(!lines[0].2.contains("秘密の指示"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -2261,7 +2492,14 @@ mod tests {
             pairs(&[("pc-a", &["b1"])])
         );
         assert!(read_record_in(&dir).mac.is_empty());
-        assert!(crate::app_log::read(&dir).unwrap().is_empty());
+        assert_eq!(
+            logged(&dir),
+            [(
+                LogLevel::Info,
+                "bot:create".to_owned(),
+                "作成 完了 bot=b1 place=pc-a".to_owned()
+            )]
+        );
         for bad in [
             json!({"name": "n"}),
             json!({"id": ""}),
@@ -2273,7 +2511,14 @@ mod tests {
             read_record_in(&dir).environments,
             pairs(&[("pc-a", &["b1"])])
         );
-        assert_eq!(crate::app_log::read(&dir).unwrap().len(), 3);
+        let lines = logged(&dir);
+        assert_eq!(lines.len(), 4);
+        let warns: Vec<_> = lines
+            .iter()
+            .filter(|line| line.0 == LogLevel::Warn)
+            .collect();
+        assert_eq!(warns.len(), 3);
+        assert!(warns.iter().all(|line| line.2.contains("bot=- place=pc-b")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2513,16 +2758,16 @@ mod tests {
 
     #[test]
     fn a_chat_part_that_fails_is_named_once_and_again_only_after_it_read() {
-        let read = |failed: bool| vec![("b1".to_owned(), "mail".to_owned(), failed)];
+        let read = |failed: bool| vec![("b1".to_owned(), failed)];
         let mut seen = HashSet::new();
-        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["mail"]);
+        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["b1"]);
         assert!(fresh_chat_failures(&mut seen, None, &read(true)).is_empty());
         assert_eq!(
             fresh_chat_failures(&mut seen, Some("pc"), &read(true)),
-            ["mail"]
+            ["b1"]
         );
         assert!(fresh_chat_failures(&mut seen, None, &read(false)).is_empty());
-        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["mail"]);
+        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["b1"]);
     }
 
     #[test]

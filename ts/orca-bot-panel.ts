@@ -205,7 +205,7 @@ async function change(updates: OrcaBotUpdates) {
   try {
     await invoke("orca_bot_update", { environment: bot.environment, botId: bot.id, updates });
   } catch (e) {
-    showFailure("orca-bots", e);
+    showFailure("bot:screen", e);
     // The control shows the choice that Orca did not take: it is drawn again from what was read.
     drawn = "";
     drawnHead = "";
@@ -250,7 +250,7 @@ async function remove(bot: OrcaBot) {
   try {
     await invoke("orca_bot_delete", { environment: bot.environment, botId: bot.id, deleteFolder: false });
   } catch (e) {
-    showFailure("orca-bots", e);
+    showFailure("bot:screen", e);
     deleting = false;
     return;
   }
@@ -426,7 +426,7 @@ async function read() {
     drawPanel();
   } catch (e) {
     // A read of the background: a failure is in the log only (A-28), once until it reads again.
-    if (mine === readSeq && !readFailed) logError("orca-bots", e);
+    if (mine === readSeq && !readFailed) logError("bot:screen", e);
     if (mine === readSeq) readFailed = true;
   }
 }

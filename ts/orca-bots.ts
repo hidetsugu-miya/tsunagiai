@@ -52,7 +52,7 @@ export async function openBotChat(bot: OrcaBot, chatId: string | null, title?: s
     showSettingsOnOpen(settings ? bot : null);
     showBotChat(opened, bot, chatId, title);
   } catch (e) {
-    showFailure("orca-bots", e);
+    showFailure("bot:screen", e);
   } finally {
     opening = false;
   }
@@ -154,7 +154,7 @@ async function loadBots() {
     const bots = await invoke("orca_bots_list");
     if (seq === loadSeq) drawBots(bots);
   } catch (e) {
-    if (seq === loadSeq) logError("orca-bots", e);
+    if (seq === loadSeq) logError("bot:screen", e);
   }
 }
 
@@ -271,8 +271,8 @@ function openBotModal(opener: HTMLElement) {
       image = png;
       drawPreview();
     } catch (e) {
-      if (alive) showFailure("orca-bots", e);
-      else logError("orca-bots", e);
+      if (alive) showFailure("bot:screen", e);
+      else logError("bot:screen", e);
     } finally {
       if (alive) {
         working = false;
@@ -292,7 +292,7 @@ function openBotModal(opener: HTMLElement) {
     try {
       bot = await invoke("orca_bot_create", { name: botName, purpose: purpose.value.trim() });
     } catch (e) {
-      showFailure("orca-bots", e);
+      showFailure("bot:screen", e);
       creating = false;
       if (alive) {
         working = false;
@@ -304,7 +304,7 @@ function openBotModal(opener: HTMLElement) {
     try {
       if (png !== null) await invoke("orca_bot_avatar_upload", { botId: bot.id, png });
     } catch (e) {
-      showFailure("orca-bots", e);
+      showFailure("bot:screen", e);
     }
     creating = false;
     await loadBots();
