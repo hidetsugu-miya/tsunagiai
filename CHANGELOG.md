@@ -3,6 +3,16 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.121.3
+
+A-64: Orca のストリームで `runtime.clientEvents.subscribe` を購読し、この Mac と保存した環境の PC の Orca でボットの作成・名前変更・アイコン更新・設定変更・削除が起きたとき、左の一覧とポップアウトをリアルタイムに読み直すようにした。再接続時にも 1 回読み直す（#2622）。
+
+A-48: 開発画面左下の「AI 使用量」に Codex を追加した。`tsunagiai-mcp --fetch-ai-usage` が `codex app-server --stdio` から使用量を取得し、保存した環境の PC を含めてアカウントごとに集約して Claude と Antigravity のあいだに出す。メールアドレス（未取得時は「Codex」）、Today・Budget ピル、展開時の Week・5hour、ポップアップ（プランや「設定を開く」から「使用量」タブへの遷移）に対応する（#2649）。
+
+A-48: 「AI 使用量」の Claude・Codex・Antigravity のアカウント行を、右クリックメニュー（「名前を変更」／「元の名前に戻す」）からのインライン編集と、詳細ポップアップの見出し横の編集ボタンからリネームできるようにした。リネーム後はポップアップに元のメールアドレスも併記し、設定はこの Mac の `ai-usage-settings.json` に保存する（#2624）。
+
+A-48: 「AI 使用量」のアカウント行をドラッグで好きな順へ並び替えられるようにした（Escape で元に戻す）。並び順はこの Mac の `ai-usage-settings.json` に保存し、新規アカウントは既定順（Claude → Codex → Antigravity）で末尾に足す（#2650）。
+
 ## v0.121.2
 
 A-28 / A-64 / A-65 / A-66: ボットの操作をアプリのログに残すようにした。Home Chat の開閉と送信・承認・回答・中止・モデルの切り替え、`bot_send` と `bot_read`、ボットの一覧・作成・画像・設定・削除・既読・パネルの読み込みについて、成功と失敗を `bot:` で始まる場所に 1 行ずつ書く。失敗の行には Orca が返した理由も書く（画面に出すのは今までどおりコードだけ）。ボットは id の先頭 8 文字で示し、会話の本文、答え、選んだ値は書かない。画面が書くボットのログの場所も `bot:screen` と `bot:chat-screen` にそろえた（#2646、#2647）。
