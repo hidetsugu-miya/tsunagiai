@@ -629,7 +629,7 @@ fn number_end(bytes: &[u8], from: usize) -> Option<usize> {
     if matches!(bytes.get(i), Some(b'+' | b'-')) {
         i += 1;
     }
-    let end = if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'x' | b'X')) {
+    let end = if bytes.get(i) == Some(&b'0') && matches!(bytes.get(i + 1), Some(b'x')) {
         let mut at = i + 2;
         while bytes.get(at).is_some_and(u8::is_ascii_hexdigit) {
             at += 1;
@@ -1066,8 +1066,11 @@ fn show_create_table_columns(
     }
 }
 
-/// `SHOW TABLE STATUS [{FROM|IN} db] [LIKE '…' | WHERE …]`: the `WHERE` only picks rows, and the columns are the standard ones whatever it says.
-pub fn is_show_table_status(statement: &str) -> bool {
+/// `SHOW TABLE STATUS [{FROM|IN} db] [LIKE '…' | WHERE …]`: the `WHERE` only picks rows, and the columns are the standard ones whatever it says. Not so when a column of `information_schema` is hidden on the connection: its `Comment` is the `TABLE_COMMENT` of the table, which that hiding must keep.
+pub fn is_show_table_status(statement: &str, masks: &[MaskedColumn]) -> bool {
+    if hides_information_schema(masks) {
+        return false;
+    }
     let bytes = statement.as_bytes();
     let mut i = skip_trivia(bytes, 0);
     for word in ["SHOW", "TABLE", "STATUS"] {
@@ -1139,11 +1142,19 @@ fn show_table_status_columns(
         .collect()
 }
 
+/// A hidden column of `information_schema` itself: the statistics and `SHOW TABLE STATUS` are worked out from its tables, so no exception is made for them then.
+fn hides_information_schema(masks: &[MaskedColumn]) -> bool {
+    masks
+        .iter()
+        .any(|m| m.database.eq_ignore_ascii_case("information_schema"))
+}
+
 /// The calls that cannot bring a value in from outside the table: MySQL 8 gives the statistics of `information_schema.TABLES` (`TABLE_ROWS`, `DATA_LENGTH`) no origin, so they cannot be shown by it.
 const STATISTIC_FUNCTIONS: [&str; 13] = [
     "ROUND", "FLOOR", "CEIL", "CEILING", "TRUNCATE", "ABS", "SUM", "AVG", "MIN", "MAX", "COUNT",
     "IFNULL", "COALESCE",
 ];
+const STATEMENT_WORDS: [&str; 4] = ["TABLE", "VALUES", "SELECT", "WITH"];
 const AFTER_TABLE: [&str; 5] = ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT"];
 const NOT_AN_ALIAS: [&str; 22] = [
     "JOIN",
@@ -1250,6 +1261,13 @@ fn is_statistic_item(item: &str) -> bool {
             }
             _ if is_word(b) => {
                 let end = word_end(bytes, i);
+                // A word that starts a statement of its own (`(TABLE customers LIMIT 1)`, MySQL 8.0.19) brings a value in from another table.
+                if STATEMENT_WORDS
+                    .iter()
+                    .any(|w| item[i..end].eq_ignore_ascii_case(w))
+                {
+                    return false;
+                }
                 if bytes.get(skip_trivia(bytes, end)) == Some(&b'(') {
                     let listed = STATISTIC_FUNCTIONS
                         .iter()
@@ -1274,8 +1292,16 @@ fn is_statistic_item(item: &str) -> bool {
 }
 
 /// A per-item mask of the statistics of one shown table of `information_schema` (`SELECT table_name, ROUND((data_length + index_length) / 1024 / 1024, 2) FROM information_schema.tables`): a plain statement whose only `FROM` is that table, so every column the items name is of that table, whose columns are shown already, and the items hold no call that is not listed.
-pub fn information_schema_columns(statement: &str) -> Option<Vec<bool>> {
-    if is_compound(statement) || scan(statement).0.iter().any(|w| w == "PROCEDURE") {
+pub fn information_schema_columns(statement: &str, masks: &[MaskedColumn]) -> Option<Vec<bool>> {
+    if hides_information_schema(masks) || is_compound(statement) {
+        return None;
+    }
+    // `TABLE t` and `VALUES ROW(…)` are statements of their own that a scalar subquery may hold, and no SELECT shows them.
+    if scan(statement)
+        .0
+        .iter()
+        .any(|w| matches!(w.as_str(), "PROCEDURE" | "TABLE" | "VALUES"))
+    {
         return None;
     }
     let select = select_items(statement)?;
@@ -1497,8 +1523,8 @@ async fn read_only(
     let count_flags = plain_count_columns(statement);
     let tabular_explain = is_tabular_explain(statement);
     let show_create = is_show_create_table(statement);
-    let statistic_flags = information_schema_columns(statement);
-    let table_status = is_show_table_status(statement);
+    let statistic_flags = information_schema_columns(statement, masks);
+    let table_status = is_show_table_status(statement, masks);
     // Only a connection that hides a column needs to know what the origins are worth.
     let columns = if masks.is_empty() {
         columns
@@ -2269,6 +2295,7 @@ mod tests {
             "SELECT 1e",
             "SELECT 0x",
             "SELECT 0xZZ",
+            "SELECT 0X1F",
             "SELECT --1",
             "SELECT 'a' || email FROM customers",
             "SELECT 'a' COLLATE utf8mb4_bin",
@@ -2350,13 +2377,15 @@ mod tests {
     ) {
         assert_eq!(
             information_schema_columns(
-                "SELECT table_name, table_rows, data_length, index_length FROM information_schema.tables WHERE table_schema = 'shop'"
+                "SELECT table_name, table_rows, data_length, index_length FROM information_schema.tables WHERE table_schema = 'shop'",
+                &[]
             ),
             Some(vec![true, true, true, true])
         );
         assert_eq!(
             information_schema_columns(
-                "SELECT table_name, ROUND((data_length + index_length) / 1024 / 1024, 2) AS mb FROM information_schema.tables"
+                "SELECT table_name, ROUND((data_length + index_length) / 1024 / 1024, 2) AS mb FROM information_schema.tables",
+                &[]
             ),
             Some(vec![true, true])
         );
@@ -2373,13 +2402,14 @@ mod tests {
             "SELECT /*+ NO_ICP(t) */ data_length FROM information_schema.tables t",
         ] {
             assert!(
-                information_schema_columns(sql).is_some_and(|f| f.iter().all(|&shown| shown)),
+                information_schema_columns(sql, &[]).is_some_and(|f| f.iter().all(|&shown| shown)),
                 "{sql}"
             );
         }
         assert_eq!(
             information_schema_columns(
-                "SELECT table_name, SLEEP(1), LOAD_FILE('/etc/passwd') FROM information_schema.tables"
+                "SELECT table_name, SLEEP(1), LOAD_FILE('/etc/passwd') FROM information_schema.tables",
+                &[]
             ),
             Some(vec![true, false, false])
         );
@@ -2411,8 +2441,12 @@ mod tests {
             "SELECT table_name FROM information_schema.tables UNION SELECT table_name FROM information_schema.tables",
             "SELECT data_length FROM information_schema.tables PROCEDURE ANALYSE()",
             "SELECT data_length, ROUND(data_length FROM information_schema.tables",
+            "SELECT table_name, (TABLE customers LIMIT 1) FROM information_schema.tables",
+            "SELECT table_name, (table customers) FROM information_schema.tables",
+            "SELECT table_name, (VALUES ROW(1)) FROM information_schema.tables",
+            "SELECT table_name FROM information_schema.tables WHERE table_name = (TABLE customers LIMIT 1)",
         ] {
-            assert_eq!(information_schema_columns(sql), None, "{sql}");
+            assert_eq!(information_schema_columns(sql, &[]), None, "{sql}");
         }
         for item in [
             "table_name",
@@ -2426,6 +2460,11 @@ mod tests {
             "data_length -- c",
             "CASE WHEN data_length > 0 THEN 1 ELSE 0 END",
             "SUM(ROUND(data_length))",
+            "table_name",
+            "tables.table_comment",
+            "\x60table\x60",
+            "'TABLE'",
+            "values_count",
         ] {
             assert!(is_statistic_item(item), "{item}");
         }
@@ -2456,6 +2495,12 @@ mod tests {
             "NOW()",
             "IF(1, 2, 3)",
             "GROUP_CONCAT(table_name)",
+            "(TABLE customers LIMIT 1)",
+            "(table customers)",
+            "(VALUES ROW(1))",
+            "(SELECT 1)",
+            "(WITH c AS (SELECT 1) SELECT 1)",
+            "data_length + (values row(1))",
         ] {
             assert!(!is_statistic_item(item), "{item}");
         }
@@ -2473,7 +2518,7 @@ mod tests {
             "SHOW TABLE STATUS WHERE Name = 'users'",
             "/* sizes */ SHOW TABLE STATUS FROM shop WHERE Rows > 10 AND Engine = 'InnoDB'",
         ] {
-            assert!(is_show_table_status(sql), "{sql}");
+            assert!(is_show_table_status(sql, &[]), "{sql}");
         }
         for sql in [
             "SHOW TABLES",
@@ -2490,7 +2535,7 @@ mod tests {
             "SELECT 1",
             "",
         ] {
-            assert!(!is_show_table_status(sql), "{sql}");
+            assert!(!is_show_table_status(sql, &[]), "{sql}");
         }
         let standard: Vec<(String, Source)> = TABLE_STATUS_COLUMNS
             .iter()
@@ -2517,6 +2562,44 @@ mod tests {
         let other = columns(&[("Name", Source::Other), ("Info", Source::Other)]);
         assert_eq!(show_table_status_columns(other.clone(), true), other);
         assert_eq!(show_table_status_columns(Vec::new(), true), Vec::new());
+    }
+
+    #[test]
+    fn a_hidden_column_of_information_schema_keeps_its_statistics_and_table_status_hidden() {
+        let shop = MaskedColumn {
+            database: "shop".to_owned(),
+            table: "customers".to_owned(),
+            column: "email".to_owned(),
+        };
+        let metadata = MaskedColumn {
+            database: "Information_Schema".to_owned(),
+            table: "tables".to_owned(),
+            column: "table_comment".to_owned(),
+        };
+        let stats = "SELECT table_name, COALESCE(table_comment, ''), MAX(table_comment), table_comment + 0, ROUND(data_length) FROM information_schema.tables";
+        assert_eq!(
+            information_schema_columns(stats, &[]),
+            Some(vec![true, true, true, true, true])
+        );
+        assert_eq!(
+            information_schema_columns(stats, std::slice::from_ref(&shop)),
+            Some(vec![true, true, true, true, true])
+        );
+        assert_eq!(
+            information_schema_columns(stats, std::slice::from_ref(&metadata)),
+            None
+        );
+        assert_eq!(
+            information_schema_columns(stats, &[shop.clone(), metadata.clone()]),
+            None
+        );
+        let status = "SHOW TABLE STATUS FROM shop";
+        assert!(is_show_table_status(status, &[]));
+        assert!(is_show_table_status(status, std::slice::from_ref(&shop)));
+        assert!(!is_show_table_status(
+            status,
+            std::slice::from_ref(&metadata)
+        ));
     }
 
     #[test]
