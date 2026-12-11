@@ -1,6 +1,7 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
-import { CARD, callsOf, emitEvent, holds, mock, mocks, orcaTerminal, orcaWorktree, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
-import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
+import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
+import { CARD, callsOf, emitEvent, holds, mock, mocks, orcaTerminal, orcaWorktree, rejects, release, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
+import { fileRoot, fileRootIgnored, filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
   const sampleSession = {
@@ -340,5 +341,90 @@ describe("orca: pressing a bot opens its terminal in the work pane (A-65)", () =
     await waitForCalls(open);
     await waitForText(CARD, "このボットのフォルダが Orca の一覧にありません");
     await expect(botRow("b1")).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("orca: the panel of a bot at the right of the work pane (A-65)", () => {
+  const HOME = "/home/example/.orca/bots/mail-sorter";
+  const KEY = "folder-workspace:u1";
+  const withFolder = (): OrcaBot => ({ ...bot("b1", "mail-sorter"), folderWorkspaceId: "u1" });
+  const answer = (): OrcaBotPanel => ({
+    name: "mail-sorter",
+    lastSay: "今朝の返信を三件下書きしました",
+    items: [{ uid: "i1", title: "請求書に返信する", status: "needs_you" }],
+    lookAround: { on: true, every: "every-4h" },
+    tidyUp: { on: false, every: "night" },
+    chats: [{ chatId: "c1", title: "Home Chat", preview: "今朝の返信を三件下書きしました", lastActiveAt: 1_700_000_000_000, unread: true }],
+    connectorStatus: "signed-out",
+    connectors: [
+      { source: "slack", linked: true },
+      { source: "google", linked: false },
+      { source: "linear", linked: false },
+      { source: "github", linked: true },
+    ],
+  });
+  const withHome = () =>
+    orcaOverview(sample(), [...worktrees(), orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY })], {
+      terminals: [orcaTerminal("bots", "claude", { handle: "term_bot", projectKey: KEY, path: HOME })],
+    });
+  const pressBot = async (panel: unknown = answer()) => {
+    await openOrca(withHome(), { orca_bots_list: [withFolder()], orca_terminal_read: ["$"], orca_files_ignored: fileRootIgnored, ...timers({ orcaClock: 600000 }) });
+    await waitForCount(ROWS, 1);
+    await mocks({ orca_bot_open: { handle: "term_bot", path: HOME, projectKey: KEY }, orca_bot_panel: panel, orca_files_list: fileRoot() });
+    await $('#orca-bot-list [data-bot-id="b1"]').click();
+    await expect($("#orca-bot-panel")).toBeDisplayed();
+  };
+  const tab = (id: string) => $(`#orca-bot-tab-${id}`);
+
+  it("reads the panel of the bot that was pressed and shows its last words and the home tab", async () => {
+    await pressBot();
+    expect(await waitForCalls("orca_bot_panel")).toEqual([{ environment: null, botId: "b1" }]);
+    await expect(tab("home")).toHaveAttribute("aria-selected", "true");
+    await waitForText("#orca-bot-head", "今朝の返信を三件下書きしました");
+    await waitForText("#orca-bot-body", "請求書に返信する");
+    await waitForText("#orca-bot-body", "確認待ち");
+    expect(await textsOf("#orca-bot-body .orca-bot-section h4")).toEqual(["項目", "自動化"]);
+    expect(await textsOf("#orca-bot-body .orca-bot-section:last-child .orca-bot-row")).toEqual(["メモリーを整理毎晩オフ", "見回り4時間ごとオン"]);
+  });
+
+  it("switches between the four tabs, and the connectors and the chats show what Orca answered", async () => {
+    await pressBot();
+    await waitForText("#orca-bot-body", "請求書に返信する");
+    await tab("connectors").click();
+    await expect(tab("connectors")).toHaveAttribute("aria-selected", "true");
+    await expect(tab("home")).toHaveAttribute("aria-selected", "false");
+    expect(await textsOf("#orca-bot-body .orca-bot-row")).toEqual(["サインイン未サインイン", "Slack連携済み", "Google未連携", "Linear未連携", "GitHub連携済み"]);
+    await tab("chats").click();
+    await waitForText("#orca-bot-body", "Home Chat");
+    await expect($("#orca-bot-body .orca-bot-row")).toHaveAttribute("data-unread", "true");
+    await tab("files").click();
+    await expect($("#orca-bot-files")).toBeDisplayed();
+    await expect($("#orca-bot-body")).not.toBeDisplayed();
+  });
+
+  it("lists the files of the bot's folder workspace on the files tab, selected as folder:{id}", async () => {
+    await pressBot();
+    const calls = await waitForCalls("orca_files_list");
+    expect(calls.map((c) => (c as { path: string }).path)).toEqual(["folder:u1"]);
+    await tab("files").click();
+    await waitForCount("#orca-files-tree .orca-file", 4);
+    await expect($("#orca-files")).toBeDisplayed();
+    await expect($("#orca-rail")).not.toBeDisplayed();
+  });
+
+  it("shows no card and keeps the tabs when the read of the panel fails", async () => {
+    await pressBot(rejects("読めません"));
+    await waitForCalls("orca_bot_panel");
+    await expect(tab("chats")).toBeDisplayed();
+    await tab("chats").click();
+    await expect($(CARD)).not.toBeDisplayed();
+  });
+
+  it("takes the panel away and gives the file pane back when another project is selected", async () => {
+    await pressBot();
+    await selectProject("example-app");
+    await expect($("#orca-bot-panel")).not.toBeDisplayed();
+    expect(await $("#orca-bot-files #orca-files").isExisting()).toBe(false);
+    await expect($("#orca-rail")).toBeDisplayed();
   });
 });

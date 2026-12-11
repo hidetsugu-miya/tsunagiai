@@ -1235,6 +1235,15 @@ pub fn check_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// `check_path`, and also the `folder:{id}` of a bot's home (A-65), which the file calls take as the worktree.
+fn check_file_worktree(path: &str) -> Result<(), String> {
+    if folder_id_of(path).is_some() {
+        Ok(())
+    } else {
+        check_path(path)
+    }
+}
+
 /// An argument cannot hold a NUL; on a saved environment the path is on that server, which the CLI documents as absolute too.
 fn check_project_path(path: &str) -> Result<(), String> {
     if path.trim().is_empty() {
@@ -1504,12 +1513,7 @@ pub(crate) fn folder_launch_args(
     workspace_id: &str,
     environment: Option<&str>,
 ) -> Result<Vec<String>, String> {
-    let plain = !workspace_id.is_empty()
-        && workspace_id.len() <= 128
-        && workspace_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !plain {
+    if !is_plain_folder_id(workspace_id) {
         return Err("ボットのフォルダの id が正しくありません".into());
     }
     let command = claude_command(None, None, None, None, None)?;
@@ -1518,6 +1522,21 @@ pub(crate) fn folder_launch_args(
         &command,
         environment,
     ))
+}
+
+pub(crate) fn is_plain_folder_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The id of a home folder workspace named `folder:{id}`, which a file call takes in the place of a worktree's path (A-65): Orca's `path:` selector does not reach a folder workspace.
+pub(crate) fn folder_id_of(worktree: &str) -> Option<&str> {
+    worktree
+        .strip_prefix("folder:")
+        .filter(|id| is_plain_folder_id(id))
 }
 
 fn agents_args(environment: Option<&str>) -> Vec<String> {
@@ -2718,11 +2737,29 @@ fn worktree_confirmation(
     path: &str,
     environment: Option<&str>,
 ) -> Result<(String, String), String> {
-    check_path(path)?;
+    check_file_worktree(path)?;
     check_listed(environment)?;
     let (ps, _) = read_lists(environment, false);
     let ps = ps.map_err(message_of)?;
+    if let Some(id) = folder_id_of(path) {
+        return confirmed_of_folder(&ps, id)
+            .ok_or_else(|| "このボットのフォルダが Orca の一覧にありません".into());
+    }
     confirm_in(&ps, &mut git_worktrees(), environment, path, Instant::now())
+}
+
+/// The `hostId` and the project key of the row of `worktree ps` that is the folder workspace `id`, found by its `worktreeId` `folder:{id}` (A-65): the row of a bot's home is no worktree of a path that the file calls accept.
+fn confirmed_of_folder(ps: &Value, id: &str) -> Option<(String, String)> {
+    let worktree_id = format!("folder:{id}");
+    let home = ps["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| text_of(w, "worktreeId") == Some(worktree_id.as_str()))?;
+    Some((
+        host_of(home).to_owned(),
+        project_key_of(home).unwrap_or_default(),
+    ))
 }
 
 fn confirm_in(
@@ -2951,7 +2988,7 @@ pub fn worktree_host_cached(
 ) -> Result<(String, String), String> {
     type Confirming = Flights<(Option<String>, String), Result<(String, String), String>>;
     static CONFIRMING: OnceLock<Confirming> = OnceLock::new();
-    check_path(path)?;
+    check_file_worktree(path)?;
     if let Some(confirmed) = worktree_hosts().get(environment, path, Instant::now()) {
         return Ok(confirmed);
     }
@@ -7747,6 +7784,44 @@ mod tests {
         for id in ["", "a b", "a;b", "a/b", "a\nb", &"a".repeat(129)] {
             assert!(folder_launch_args(id, None).is_err(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_worktree_of_a_bots_home_is_its_folder_id_and_no_other_value_is() {
+        assert_eq!(folder_id_of("folder:0a1b-2c"), Some("0a1b-2c"));
+        for bad in [
+            "folder:",
+            "folder:a b",
+            "folder:a/b",
+            "/work/a",
+            "path:folder:a",
+            "folder:a\nb",
+        ] {
+            assert_eq!(folder_id_of(bad), None, "{bad}");
+        }
+        assert!(check_file_worktree("folder:u1").is_ok());
+        assert!(check_file_worktree("/work/a").is_ok());
+        assert!(check_file_worktree("folder:a/b").is_err());
+        assert!(check_file_worktree("work/a").is_err());
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_confirmed_by_its_worktree_id_with_its_host_and_project() {
+        let ps = json!({"worktrees": [
+            {"path": "/work/a", "worktreeId": "ra::/work/a", "repoId": "ra", "hostId": "local"},
+            {"path": "/home/u/.orca/bots/mail", "worktreeId": "folder:u1", "repoId": "folder-workspace:u1"},
+            {"path": "/home/u/.orca/bots/two", "worktreeId": "folder:u2", "repoId": "folder-workspace:u2", "hostId": "ssh:x"},
+        ]});
+        assert_eq!(
+            confirmed_of_folder(&ps, "u1"),
+            Some(("local".to_owned(), "folder-workspace:u1".to_owned()))
+        );
+        assert_eq!(
+            confirmed_of_folder(&ps, "u2").map(|(host, _)| host),
+            Some("ssh:x".to_owned())
+        );
+        assert_eq!(confirmed_of_folder(&ps, "u3"), None);
+        assert_eq!(confirmed_of_folder(&Value::Null, "u1"), None);
     }
 
     #[test]

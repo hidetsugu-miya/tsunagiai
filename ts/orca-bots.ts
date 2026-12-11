@@ -6,6 +6,7 @@ import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { openBotHome } from "./orca.js";
+import { rememberBotHome, setBots } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
@@ -33,6 +34,7 @@ async function openBot(bot: OrcaBot) {
     for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
       row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
     }
+    rememberBotHome(bot, opened.projectKey);
     openBotHome(opened, bot.environment);
   } catch (e) {
     showFailure("orca-bots", e);
@@ -65,6 +67,7 @@ function botRow(bot: OrcaBot) {
 
 function drawBots(bots: OrcaBot[]) {
   $("orca-bot-list").replaceChildren(...bots.map(botRow));
+  setBots(bots);
 }
 
 // A read of the background: a failure is in the log only (A-28).

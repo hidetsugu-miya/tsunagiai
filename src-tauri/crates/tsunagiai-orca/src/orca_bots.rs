@@ -4,6 +4,7 @@
 //! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes no `SOUL.md` on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`). The app records the id for that environment (`record_pushed`), and the list reads each recorded environment's Orca (#2583).
 
 use std::{
+    collections::HashSet,
     fmt,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -226,12 +227,16 @@ fn created_name(answer: &Value) -> Option<String> {
 }
 
 /// Each row of `bots.list` with no image, a row with no id left out.
-fn listed(answer: &Value) -> Vec<OrcaBot> {
-    let rows = answer
+fn rows_of(answer: &Value) -> Option<&Vec<Value>> {
+    answer
         .as_array()
         .or_else(|| answer["bots"].as_array())
-        .or_else(|| answer.pointer("/result/bots").and_then(Value::as_array));
-    rows.into_iter()
+        .or_else(|| answer.pointer("/result/bots").and_then(Value::as_array))
+}
+
+fn listed(answer: &Value) -> Vec<OrcaBot> {
+    rows_of(answer)
+        .into_iter()
         .flatten()
         .filter_map(|row| {
             let id = row["id"].as_str()?;
@@ -678,6 +683,246 @@ pub async fn orca_bot_open(
         .and_then(|bot| bot.folder_workspace_id)
         .ok_or("Orca の一覧にこのボットのフォルダがありません")?;
     blocking(move || open_home(&workspace, environment.as_deref())).await?
+}
+
+const PANEL_ROWS_MAX: usize = 100;
+/// Orca's defaults for a bot that never changed the setting (`LOOK_AROUND_DEFAULTS`, `botTidyUp`).
+const LOOK_AROUND_EVERY: &str = "every-4h";
+const TIDY_UP_EVERY: &str = "night";
+
+/// One automation of a bot: whether it is on and how often (`every` is Orca's own word, which the screen names).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotSchedule {
+    pub on: bool,
+    pub every: String,
+}
+
+/// An item of the bot (`status` is Orca's: `planned`, `working`, `waiting`, `needs_you`, `done` or `canceled`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotItem {
+    pub uid: String,
+    pub title: String,
+    pub status: String,
+}
+
+/// A chat of the bot that is not closed; `last_active_at` is Orca's milliseconds.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotChat {
+    pub chat_id: String,
+    pub title: String,
+    pub preview: String,
+    pub last_active_at: Option<f64>,
+    pub unread: bool,
+}
+
+/// Whether the bot is linked to a service (`source` is `slack`, `google`, `linear` or `github`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotConnector {
+    pub source: String,
+    pub linked: bool,
+}
+
+/// What the panel beside the work pane shows of a bot (A-65). A part that could not be read is empty (`None`, or no rows), and the others are still answered.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotPanel {
+    pub name: String,
+    pub last_say: Option<String>,
+    pub items: Vec<OrcaBotItem>,
+    pub look_around: OrcaBotSchedule,
+    pub tidy_up: Option<OrcaBotSchedule>,
+    pub chats: Vec<OrcaBotChat>,
+    pub connector_status: Option<String>,
+    pub connectors: Vec<OrcaBotConnector>,
+}
+
+/// The row of `bots.list` of the bot `id`.
+fn row_of<'a>(answer: &'a Value, id: &str) -> Option<&'a Value> {
+    rows_of(answer)?.iter().find(|row| row["id"] == id)
+}
+
+fn schedule_of(setting: &Value, every: &str) -> OrcaBotSchedule {
+    OrcaBotSchedule {
+        on: setting["on"].as_bool().unwrap_or(true),
+        every: setting["every"].as_str().unwrap_or(every).to_owned(),
+    }
+}
+
+/// A bot that never changed the setting looks around with Orca's defaults.
+fn look_around_of(row: &Value) -> OrcaBotSchedule {
+    schedule_of(&row["lookAround"], LOOK_AROUND_EVERY)
+}
+
+/// `None` when the answer holds no setting: nothing is shown instead of a guess.
+fn tidy_up_of(answer: &Value) -> Option<OrcaBotSchedule> {
+    let setting = &answer["tidyUp"]["setting"];
+    setting
+        .is_object()
+        .then(|| schedule_of(setting, TIDY_UP_EVERY))
+}
+
+fn linked(row: &Value, key: &str) -> bool {
+    !row[key].is_null() && row[key] != false
+}
+
+fn connectors_of(row: &Value) -> Vec<OrcaBotConnector> {
+    ["slack", "google", "linear", "github"]
+        .iter()
+        .map(|source| OrcaBotConnector {
+            source: (*source).to_owned(),
+            linked: linked(row, source),
+        })
+        .collect()
+}
+
+/// The chats that are open, up to `PANEL_ROWS_MAX`, their titles and previews cut to one plain line.
+fn chats_of(answer: &Value) -> Vec<OrcaBotChat> {
+    answer["chats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|chat| chat["closed"] != true)
+        .filter_map(|chat| {
+            Some(OrcaBotChat {
+                chat_id: chat["chatId"].as_str()?.to_owned(),
+                title: crate::orca::plain_line(chat["title"].as_str().unwrap_or_default()),
+                preview: crate::orca::plain_line(chat["preview"].as_str().unwrap_or_default()),
+                last_active_at: chat["lastActiveAt"].as_f64(),
+                unread: chat["unread"] == true,
+            })
+        })
+        .take(PANEL_ROWS_MAX)
+        .collect()
+}
+
+/// The last thing the bot said in its Home Chat: the preview of the chat `chat_session_id` names, else of the chat that Orca marks `home`.
+fn last_say_of(answer: &Value, chat_session_id: Option<&str>) -> Option<String> {
+    let chats = answer["chats"].as_array()?;
+    let home = chats
+        .iter()
+        .find(|chat| chat_session_id.is_some() && chat["chatId"].as_str() == chat_session_id)
+        .or_else(|| chats.iter().find(|chat| chat["origin"] == "home"))?;
+    let say = crate::orca::plain_line(home["preview"].as_str()?);
+    (!say.is_empty()).then_some(say)
+}
+
+fn items_of(answer: &Value) -> Vec<OrcaBotItem> {
+    answer["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(OrcaBotItem {
+                uid: item["uid"].as_str()?.to_owned(),
+                title: crate::orca::plain_line(item["title"].as_str().unwrap_or_default()),
+                status: item["status"].as_str()?.to_owned(),
+            })
+        })
+        .take(PANEL_ROWS_MAX)
+        .collect()
+}
+
+/// The panel of the bot `id` and the names of the parts that could not be read. Only the row of `bots.list` is needed: without it there is no panel.
+async fn panel_via(
+    link: &mut impl Orca,
+    id: &str,
+) -> Result<(OrcaBotPanel, Vec<&'static str>), String> {
+    let list = link.ask("bots.list", json!({})).await?;
+    let row = row_of(&list, id).ok_or("Orca の一覧にこのボットがありません")?;
+    let params = json!({ "botId": id });
+    let mut failed = Vec::new();
+    let mut part = |name: &'static str, read: Result<Value, String>| match read {
+        Ok(answer) => answer,
+        Err(_) => {
+            failed.push(name);
+            Value::Null
+        }
+    };
+    let chats = part("チャット", link.ask("bots.chatTree", params.clone()).await);
+    let items = part(
+        "項目",
+        link.ask("bots.items.owner.list", params.clone()).await,
+    );
+    let tidy = part("メモリー整理", link.ask("bots.tidyUp.get", params).await);
+    let panel = OrcaBotPanel {
+        name: row["name"].as_str().unwrap_or(id).to_owned(),
+        last_say: last_say_of(&chats, row["chatSessionId"].as_str()),
+        items: items_of(&items),
+        look_around: look_around_of(row),
+        tidy_up: tidy_up_of(&tidy),
+        chats: chats_of(&chats),
+        connector_status: list["connectorStatus"].as_str().map(str::to_owned),
+        connectors: connectors_of(row),
+    };
+    Ok((panel, failed))
+}
+
+/// The parts of `bot` that failed now and did not fail at the last read: the panel is read again every few seconds, and one failure is logged once, not at every read. A part that reads again is forgotten, so its next failure is logged.
+fn fresh_failures(
+    seen: &mut HashSet<String>,
+    bot: &str,
+    failed: &[&'static str],
+) -> Vec<&'static str> {
+    let own = format!("{bot}\0");
+    seen.retain(|key| {
+        !key.starts_with(&own) || failed.iter().any(|part| *key == format!("{own}{part}"))
+    });
+    failed
+        .iter()
+        .copied()
+        .filter(|part| seen.insert(format!("{own}{part}")))
+        .collect()
+}
+
+static PANEL_FAILED: std::sync::LazyLock<Mutex<HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// The panel of a bot (A-65): its row of `bots.list`, its chats, its items and its tidy-up, over the pairing connection of the place (this Mac, or the saved environment). A part that cannot be read is empty and logged once; the others are answered. Read again by the screen while the panel is shown.
+#[tauri::command]
+pub async fn orca_bot_panel(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+    bot_id: String,
+) -> Result<OrcaBotPanel, String> {
+    let id = check_bot_id(&bot_id)?;
+    let mut link = match &environment {
+        None => open().await?,
+        Some(name) => connect_environment(name.clone()).await?,
+    };
+    let (panel, failed) = panel_via(&mut link, &id).await?;
+    let config = config_of(&app)?;
+    let key = format!("{}\0{id}", environment.as_deref().unwrap_or_default());
+    let fresh = fresh_failures(
+        &mut PANEL_FAILED.lock().unwrap_or_else(|e| e.into_inner()),
+        &key,
+        &failed,
+    );
+    if !fresh.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for part in fresh {
+                log_warn(
+                    &config,
+                    &format!("ボットのパネルの「{part}」を読めませんでした"),
+                );
+            }
+        })
+        .await;
+    }
+    Ok(panel)
 }
 
 /// The bot that `create_in` made, with the absolute path of its folder when Orca's answer named one.
@@ -1693,5 +1938,215 @@ mod tests {
         let (bots, unread) = assemble(vec![(None, Err("x".into()))]);
         assert!(bots.is_empty());
         assert!(unread[0].contains("この Mac"));
+    }
+
+    fn list_answer() -> Value {
+        json!({
+            "bots": [
+                {"id": "b1", "name": "mail", "chatSessionId": "c1", "slack": null, "linear": {"workspace": "w"}, "github": null, "google": true},
+                {"id": "b2", "name": "other", "chatSessionId": "c9", "lookAround": {"on": false, "every": "mornings", "weekdaysOnly": true, "focus": ""}},
+            ],
+            "connectorStatus": "signed-out",
+        })
+    }
+
+    fn chat_tree() -> Value {
+        json!({"chats": [
+            {"chatId": "c0", "title": "Side", "origin": "chat", "preview": "x", "lastActiveAt": 1.0, "unread": true, "closed": false},
+            {"chatId": "c1", "title": "Home Chat", "origin": "home", "preview": "こんにちは\n二行目", "lastActiveAt": 1796977767354.0, "unread": false, "closed": false},
+            {"chatId": "c2", "title": "Old", "preview": "gone", "closed": true},
+            {"title": "no id"},
+        ]})
+    }
+
+    #[test]
+    fn the_connectors_are_linked_by_the_fields_of_the_row_of_the_bot() {
+        let list = list_answer();
+        let got: Vec<(String, bool)> = connectors_of(row_of(&list, "b1").unwrap())
+            .into_iter()
+            .map(|c| (c.source, c.linked))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("slack", false),
+                ("google", true),
+                ("linear", true),
+                ("github", false)
+            ]
+            .map(|(s, l)| (s.to_owned(), l))
+        );
+        assert!(row_of(&list, "b3").is_none());
+    }
+
+    #[test]
+    fn a_bot_that_never_changed_the_look_around_has_orcas_defaults_and_one_that_did_keeps_its_own()
+    {
+        let list = list_answer();
+        assert_eq!(
+            look_around_of(row_of(&list, "b1").unwrap()),
+            OrcaBotSchedule {
+                on: true,
+                every: "every-4h".into()
+            }
+        );
+        assert_eq!(
+            look_around_of(row_of(&list, "b2").unwrap()),
+            OrcaBotSchedule {
+                on: false,
+                every: "mornings".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_tidy_up_is_read_from_its_setting_and_is_none_when_the_answer_has_none() {
+        let answer = json!({"tidyUp": {"setting": {"on": true, "every": "week"}}});
+        assert_eq!(
+            tidy_up_of(&answer),
+            Some(OrcaBotSchedule {
+                on: true,
+                every: "week".into()
+            })
+        );
+        assert_eq!(
+            tidy_up_of(&json!({"tidyUp": {"setting": {"on": false}}}))
+                .unwrap()
+                .every,
+            "night"
+        );
+        assert_eq!(tidy_up_of(&Value::Null), None);
+    }
+
+    #[test]
+    fn the_chats_leave_out_a_closed_one_and_one_with_no_id_and_the_last_say_is_the_home_chats_first_line(
+    ) {
+        let tree = chat_tree();
+        let chats = chats_of(&tree);
+        assert_eq!(
+            chats.iter().map(|c| c.chat_id.as_str()).collect::<Vec<_>>(),
+            ["c0", "c1"]
+        );
+        assert!(chats[0].unread);
+        assert_eq!(chats[1].preview, "こんにちは");
+        assert_eq!(chats[1].last_active_at, Some(1796977767354.0));
+        assert_eq!(
+            last_say_of(&tree, Some("c1")).as_deref(),
+            Some("こんにちは")
+        );
+        assert_eq!(
+            last_say_of(&tree, Some("zz")).as_deref(),
+            Some("こんにちは")
+        );
+        assert_eq!(last_say_of(&tree, None).as_deref(), Some("こんにちは"));
+        assert_eq!(last_say_of(&json!({"chats": []}), Some("c1")), None);
+        assert_eq!(last_say_of(&Value::Null, None), None);
+    }
+
+    #[test]
+    fn the_items_keep_their_uid_title_and_status_and_drop_a_row_without_them() {
+        let answer = json!({"items": [
+            {"uid": "i1", "number": 1, "title": "返信する", "status": "needs_you"},
+            {"title": "no uid", "status": "working"},
+            {"uid": "i3", "title": "no status"},
+        ]});
+        assert_eq!(
+            items_of(&answer),
+            vec![OrcaBotItem {
+                uid: "i1".into(),
+                title: "返信する".into(),
+                status: "needs_you".into()
+            }]
+        );
+        assert!(items_of(&Value::Null).is_empty());
+    }
+
+    struct Panel {
+        failing: Vec<&'static str>,
+    }
+
+    impl Orca for Panel {
+        async fn ask(&mut self, method: &str, _params: Value) -> Result<Value, String> {
+            if self.failing.contains(&method) {
+                return Err("読めません".into());
+            }
+            Ok(match method {
+                "bots.list" => list_answer(),
+                "bots.chatTree" => chat_tree(),
+                "bots.items.owner.list" => {
+                    json!({"items": [{"uid": "i1", "title": "t", "status": "working"}]})
+                }
+                _ => json!({"tidyUp": {"setting": {"on": true, "every": "night"}}}),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_panel_gathers_every_read_of_the_bot() {
+        let (panel, failed) = panel_via(&mut Panel { failing: vec![] }, "b1")
+            .await
+            .unwrap();
+        assert!(failed.is_empty());
+        assert_eq!(panel.name, "mail");
+        assert_eq!(panel.last_say.as_deref(), Some("こんにちは"));
+        assert_eq!(panel.items.len(), 1);
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.tidy_up.unwrap().every, "night");
+        assert_eq!(panel.connector_status.as_deref(), Some("signed-out"));
+    }
+
+    #[tokio::test]
+    async fn a_read_that_fails_leaves_its_part_empty_and_the_other_parts_are_answered() {
+        let failing = vec!["bots.items.owner.list", "bots.tidyUp.get"];
+        let (panel, failed) = panel_via(&mut Panel { failing }, "b1").await.unwrap();
+        assert_eq!(failed, ["項目", "メモリー整理"]);
+        assert!(panel.items.is_empty());
+        assert_eq!(panel.tidy_up, None);
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.last_say.as_deref(), Some("こんにちは"));
+        let (panel, failed) = panel_via(
+            &mut Panel {
+                failing: vec!["bots.chatTree"],
+            },
+            "b1",
+        )
+        .await
+        .unwrap();
+        assert_eq!(failed, ["チャット"]);
+        assert!(panel.chats.is_empty());
+        assert_eq!(panel.last_say, None);
+        assert_eq!(panel.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn no_panel_is_made_when_the_list_fails_or_does_not_hold_the_bot() {
+        assert!(panel_via(
+            &mut Panel {
+                failing: vec!["bots.list"]
+            },
+            "b1"
+        )
+        .await
+        .is_err());
+        assert!(panel_via(&mut Panel { failing: vec![] }, "b9")
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn a_failed_part_is_told_once_until_it_reads_again() {
+        let mut seen = HashSet::new();
+        assert_eq!(
+            fresh_failures(&mut seen, "a", &["項目", "チャット"]),
+            ["項目", "チャット"]
+        );
+        assert!(fresh_failures(&mut seen, "a", &["項目", "チャット"]).is_empty());
+        assert_eq!(fresh_failures(&mut seen, "b", &["項目"]), ["項目"]);
+        assert!(fresh_failures(&mut seen, "a", &["チャット"]).is_empty());
+        assert_eq!(
+            fresh_failures(&mut seen, "a", &["項目", "チャット"]),
+            ["項目"]
+        );
+        assert!(fresh_failures(&mut seen, "b", &["項目"]).is_empty());
     }
 }

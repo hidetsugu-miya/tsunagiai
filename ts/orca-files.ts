@@ -12,6 +12,7 @@ import { confirmDelete, confirmDeleteMany, confirmRevert } from "./hint.js";
 import { CHEVRON_SVG, CLOSE_SVG, COPY_PATH_SVG, DELETE_SVG, DIFF_SVG, DOWNLOAD_SVG, FILE_SVG, FOLDER_SVG, MINUS_CIRCLE_SVG, MOVE_SVG, OPEN_SVG, PLUS_SVG, RETURN_SVG, SEARCH_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { openMenu } from "./menu.js";
+import { isFolderWorktree } from "./orca-folder.js";
 import { closeBranchDialog, openBranchDialog } from "./orca-branch.js";
 import type { DiffCommit } from "./orca-diff.js";
 import { checkHistory, initHistory, refreshHistory, reloadHistory, syncHistory } from "./orca-history.js";
@@ -131,7 +132,26 @@ export function syncContainerVisibility() {
   $("orca-files-split").hidden = !open;
 }
 
+// A-65: while the panel of a bot holds this pane, it is the one file tree of the bot's folder, and the rail does not move it.
+let held: { top: FilesMode | null; bottom: FilesMode | null; mode: FilesMode } | null = null;
+
+export function holdFilesOnly(on: boolean) {
+  if (on === (held !== null)) return;
+  if (held === null) {
+    held = { top: topMode, bottom: bottomMode, mode };
+    topMode = "files";
+    bottomMode = null;
+    mode = "files";
+  } else {
+    ({ top: topMode, bottom: bottomMode, mode } = held);
+    held = null;
+  }
+  syncContainerVisibility();
+  syncModes();
+}
+
 export function toggleFiles() {
+  if (held !== null) return;
   if (filesShown()) {
     topMode = null;
     bottomMode = null;
@@ -143,6 +163,7 @@ export function toggleFiles() {
 }
 
 export function toggleRailMode(zone: "top" | "bottom", next: FilesMode) {
+  if (held !== null) return;
   if (zone === "top") {
     topMode = topMode === next ? null : next;
     if (topMode !== null && bottomMode === topMode) bottomMode = null;
@@ -158,7 +179,7 @@ export function toggleRailMode(zone: "top" | "bottom", next: FilesMode) {
 }
 
 export function moveRailMode(moved: FilesMode, from: "top" | "bottom", to: "top" | "bottom") {
-  if (from === to) return;
+  if (from === to || held !== null) return;
   if (from === "top" && topMode === moved) {
     topMode = null;
     bottomMode = moved;
@@ -394,6 +415,7 @@ function drawSoon() {
 }
 
 async function markIgnored(here: FilesContext, mine: number, dir: string, read: OrcaDir) {
+  if (isFolderWorktree(here.path)) return;
   let paths: string[];
   try {
     paths = await invoke("orca_files_ignored", { path: here.path, paths: read.entries.map((e) => e.path), environment: here.target });
@@ -435,6 +457,7 @@ async function markChanges(here: FilesContext, mine: number, listed: Listed[]) {
 }
 
 async function markGroup(here: FilesContext, mine: number, group: Listed[]) {
+  if (isFolderWorktree(here.path)) return;
   let answer: OrcaGitChange[];
   try {
     answer = await invoke("orca_files_changes", { path: here.path, paths: group.flatMap((l) => l.read.entries.map((e) => e.path)), environment: here.target });
@@ -563,7 +586,7 @@ export function refreshFiles(clock = false) {
   if (isModeOpen("files") && !clock) invalidateAllFiles(true);
 }
 
-export const treeWatch = () => (isModeOpen("files") && context !== null ? { target: context.target, path: context.path } : null);
+export const treeWatch = () => (isModeOpen("files") && context !== null && !isFolderWorktree(context.path) ? { target: context.target, path: context.path } : null);
 
 // Orca's watch tells of what changes there (a build writes there without a pause), and it is not read.
 function inIgnored(dir: string) {
@@ -1229,10 +1252,15 @@ function openRowMenu(anchor: Element, relative: string, isDirectory: boolean) {
   const del = { ...menuItem(selected.size > 1 ? `${selected.size} 件を削除` : "削除", DELETE_SVG, () => askDelete(anchor)), danger: true };
   if (selected.size > 1) return openMenu(anchor, [del]);
   const rename = { ...menuItem("移動・名前の変更", MOVE_SVG, () => startRename(relative, isDirectory)), divider: true };
-  const [path, from] = [copy("パスのコピー", `${here.path.replace(/\/+$/, "")}/${relative}`, "パスをコピーしました"), copy("相対パスをコピー", relative, "相対パスをコピーしました")];
+  // The folder of a bot has no path on this disk and no git: only the relative path, the download and the file operations are offered (A-65).
+  const folder = isFolderWorktree(here.path);
+  const [path, from] = [folder ? null : copy("パスのコピー", `${here.path.replace(/\/+$/, "")}/${relative}`, "パスをコピーしました"), copy("相対パスをコピー", relative, "相対パスをコピーしました")];
   const git = gitItems(here, anchor, relative, isDirectory);
-  if (isDirectory) openMenu(anchor, [...createItems(relative), { ...path, divider: true }, from, ...git, rename, del]);
-  else openMenu(anchor, [path, from, ...(here.target === null ? [] : [menuItem("ダウンロード", DOWNLOAD_SVG, () => void download(here, relative))]), menuItem("差分を表示", DIFF_SVG, () => openDiff(relative, here)), ...(/\.html?$/i.test(relative) ? [menuItem("ブラウザで開く", OPEN_SVG, () => void openInBrowser(here, relative))] : []), ...git, rename, del]);
+  if (isDirectory) openMenu(anchor, [...createItems(relative), ...(path === null ? [{ ...from, divider: true }] : [{ ...path, divider: true }, from]), ...git, rename, del]);
+  else {
+    const view = folder ? [] : [menuItem("差分を表示", DIFF_SVG, () => openDiff(relative, here)), ...(/\.html?$/i.test(relative) ? [menuItem("ブラウザで開く", OPEN_SVG, () => void openInBrowser(here, relative))] : [])];
+    openMenu(anchor, [...(path === null ? [] : [path]), from, ...(here.target === null ? [] : [menuItem("ダウンロード", DOWNLOAD_SVG, () => void download(here, relative))]), ...view, ...git, rename, del]);
+  }
 }
 
 function openRootMenu(e: MouseEvent) {

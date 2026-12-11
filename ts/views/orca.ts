@@ -79,6 +79,13 @@ export const orcaSessionModalHtml = `        <div id="orca-session-modal" class=
           </div>
         </div>`;
 
+export const orcaBotPanelHtml = `      <aside id="orca-bot-panel" aria-label="ボット" hidden>
+        <header id="orca-bot-head"></header>
+        <div id="orca-bot-tabs" role="tablist"></div>
+        <div id="orca-bot-body"></div>
+        <div id="orca-bot-files" hidden></div>
+      </aside>`;
+
 export const orcaHtml = `    <section id="orca" class="split-main" hidden>
       <div id="orca-body">
       <div id="orca-session" class="split-main">
@@ -88,6 +95,7 @@ export const orcaHtml = `    <section id="orca" class="split-main" hidden>
         <div id="orca-stash" hidden></div>
 ${orcaSessionModalHtml}
 ${orcaFilesHtml}
+${orcaBotPanelHtml}
       </div>
       </div>
     </section>`;

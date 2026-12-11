@@ -332,7 +332,10 @@ export function placeFilesPaneIn(paneId: GroupPaneId) {
   const split = $("orca-files-split");
   const files = $("orca-files");
   const rail = $("orca-rail");
-  if (files.parentElement !== target.body || rail.parentElement !== target.body) target.body.append(split, files, rail);
+  // A-65: while the panel of a bot holds the file pane, the panel sits where the pane did.
+  const inPanel = files.parentElement === $("orca-bot-files");
+  const side = inPanel ? $("orca-bot-panel") : files;
+  if (side.parentElement !== target.body || split.parentElement !== target.body || rail.parentElement !== target.body) target.body.append(split, side, rail);
 }
 
 let auxPressHandler: ((paneId: GroupPaneId, zone: RailZone, mode: FilesMode) => void) | null = null;
@@ -407,7 +410,7 @@ const none = (why: NoDropReason): GroupDropTarget => ({ kind: "none", why });
 function workAreaOf(p: GroupPaneEl): DOMRect {
   const body = p.body.getBoundingClientRect();
   let right = body.right;
-  for (const id of ["orca-files-split", "orca-files", "orca-rail"]) {
+  for (const id of ["orca-files-split", "orca-files", "orca-bot-panel", "orca-rail"]) {
     const el = document.getElementById(id);
     if (el !== null && el.parentElement === p.body && !el.hidden) right = Math.min(right, el.getBoundingClientRect().left);
   }

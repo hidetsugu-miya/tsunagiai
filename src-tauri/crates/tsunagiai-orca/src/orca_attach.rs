@@ -221,8 +221,13 @@ fn is_missing(error: &CallError) -> bool {
     error.detail.starts_with("ENOENT")
 }
 
+/// The selector of the worktree: `path:{path}`, and for the home of a bot (A-65) its `folder:{id}` as it is, because `path:` does not reach a folder workspace.
 pub fn worktree_params(path: &str, host_id: Option<&str>, mut params: Value) -> Value {
-    params["worktree"] = json!(format!("path:{path}"));
+    params["worktree"] = if crate::orca::folder_id_of(path).is_some() {
+        json!(path)
+    } else {
+        json!(format!("path:{path}"))
+    };
     if let Some(host_id) = host_id {
         params["expectedExecutionHostId"] = json!(host_id);
     }
@@ -669,6 +674,22 @@ mod tests {
             shown: shown.into(),
             detail: detail.into(),
         }
+    }
+
+    #[test]
+    fn a_worktree_is_selected_by_its_path_and_the_home_of_a_bot_by_its_folder_id() {
+        assert_eq!(
+            worktree_params("/work/a", None, json!({"relativePath": "x"})),
+            json!({"relativePath": "x", "worktree": "path:/work/a"})
+        );
+        assert_eq!(
+            worktree_params("folder:u1", Some("local"), json!({})),
+            json!({"worktree": "folder:u1", "expectedExecutionHostId": "local"})
+        );
+        assert_eq!(
+            worktree_params("folder:a b", None, json!({}))["worktree"],
+            "path:folder:a b"
+        );
     }
 
     #[derive(Default)]

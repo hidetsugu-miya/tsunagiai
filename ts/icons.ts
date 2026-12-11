@@ -84,6 +84,7 @@ export const ROWS_SVG = icon("rows", '<rect x="3" y="4" width="18" height="16" r
 export const UP_SVG = icon("up", '<path d="m6 15 6-6 6 6"/>');
 export const DOWN_SVG = icon("down", '<path d="m6 9 6 6 6-6"/>');
 export const RELOAD_SVG = icon("reload", '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>');
+export const LOOK_AROUND_SVG = icon("look-around", '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M12 7v5l3 2"/>');
 export const BOT_SVG = icon("bot", '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="1"/><path d="M9 13h.01M15 13h.01M9.5 17h5"/>');
 export const CODE_SVG = icon("code", '<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>');
 export const EYE_SVG = icon("eye", '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>');

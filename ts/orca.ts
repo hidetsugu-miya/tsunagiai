@@ -44,6 +44,8 @@ import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp
 import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, initOrcaFileSplits, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncContainerVisibility, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
+import { botOfProject, initBotPanel, syncBotPanel } from "./orca-bot-panel.js";
+import { folderWorktree } from "./orca-folder.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
@@ -1627,6 +1629,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   } else {
     $("orca-files-split").hidden = true;
     $("orca-files").hidden = true;
+    $("orca-bot-panel").hidden = true;
     $("orca-rail").hidden = true;
   }
   syncAuxRails(devPanes, devPaneForFiles, pressAuxRailTool);
@@ -1791,8 +1794,12 @@ function drawFiles(tabs: Tab[]) {
   const project = worktree?.project ?? active?.key ?? "";
   // It is the git branch, not Orca's name of the worktree.
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
-  const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
-  syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
+  // A-65: the home of a bot has its panel in the place of the file pane, and the file pane in it reads the bot's folder workspace, which is no path of this disk.
+  const bot = project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfProject(target, project);
+  const folder = bot?.folderWorkspaceId ?? null;
+  syncBotPanel(folder === null ? null : bot);
+  const ctx: FilesContext | null = folder !== null && bot !== null ? { target, path: folderWorktree(folder), label: bot.name, project, branch: null } : worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
+  syncFiles(ctx, ctx === null || project === "" ? new Set() : openedIn(target, project, ctx.path), filesGroupOptions(ctx));
 }
 
 function openFile(relative: string, here?: FilesContext) {
@@ -4129,6 +4136,7 @@ export function initOrca() {
   });
   initSplit($("app-body"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initOrcaFileSplits($("orca-session"));
+  initBotPanel(draw);
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),
