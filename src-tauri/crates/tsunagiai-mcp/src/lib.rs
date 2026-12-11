@@ -692,7 +692,7 @@ struct TeammateFolderArgs {
 struct TeammateFolderRemoveArgs {
     /// The name that `teammate_folder` was called with.
     name: String,
-    /// A remote-tracking branch of origin, such as `refs/remotes/origin/feature/X`: the folder's branch is deleted too when it is merged into it (fetched just now) and no other worktree uses it. Left out: the branch is kept. Only for a folder of this Mac, never from the PC of a saved environment.
+    /// A remote-tracking branch of origin, such as `refs/remotes/origin/feature/X`: the folder's branch is deleted too when it is merged into it (fetched just now) and no other worktree uses it. Left out: the branch is kept.
     delete_branch_if_merged_into: Option<String>,
 }
 
