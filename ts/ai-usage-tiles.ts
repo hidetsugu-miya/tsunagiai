@@ -370,14 +370,16 @@ function pressDragAccount(e: PointerEvent, item: HTMLElement) {
     setTimeout(() => {
       suppressNextTileClick = false;
     }, 0);
-    const nextOrder = accounts()
+    const visibleOrder = accounts()
       .map((r) => r.dataset.account)
       .filter((k): k is string => Boolean(k));
     const prevOrder = shownAll().map((s) => s.key);
     drawnKey = "";
-    if (!release || (nextOrder.length === prevOrder.length && nextOrder.every((k, i) => k === prevOrder[i]))) {
+    if (!release || (visibleOrder.length === prevOrder.length && visibleOrder.every((k, i) => k === prevOrder[i]))) {
       drawUsage();
     } else {
+      const visible = new Set(visibleOrder);
+      const nextOrder = [...visibleOrder, ...accountOrder.filter((k) => !visible.has(k))];
       void saveAccountOrder(nextOrder);
     }
   };

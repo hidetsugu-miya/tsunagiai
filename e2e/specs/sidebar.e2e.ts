@@ -1904,7 +1904,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await rightClickTile("claude:u1");
     await expect($(".menu")).toBeDisplayed();
     expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更"]);
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await expect($(".ai-rename-input")).toBeDisplayed();
 
     // Escape cancels without calling ai_usage_account_name_set.
@@ -1919,7 +1919,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
 
     // Enter saves the custom name and updates tile text, aria-label, and toggle aria-label.
     await rightClickTile("claude:u1");
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await expect($(".ai-rename-input")).toBeDisplayed();
     await browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
@@ -1935,14 +1935,14 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await rightClickTile("claude:u1");
     await expect($(".menu")).toBeDisplayed();
     expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更", "元の名前に戻す"]);
-    await $('.menu [role="menuitem"]=元の名前に戻す').click();
+    await $('.menu button[role="menuitem"]:nth-child(2)').click();
     await waitForCalls("ai_usage_account_name_set", 2);
     await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
     await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: Claude@Example.com（ログイン中）");
 
     // Rename Antigravity, then clear to empty via inline edit to reset to default.
     await rightClickTile("antigravity");
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
       input.value = "AGY 仕事用";
@@ -1953,7 +1953,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect(tileOf("antigravity")).toHaveAttribute("aria-label", "Antigravity: AGY 仕事用");
 
     await rightClickTile("antigravity");
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
       input.value = "   ";
@@ -2034,7 +2034,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
 
     // Inline rename stays intact when ai_usage_all returns updated usage.
     await rightClickTile("claude:u1");
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await expect($(".ai-rename-input")).toBeDisplayed();
     await browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
@@ -2086,14 +2086,14 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await mock("ai_usage_account_name_set", rejects("設定ファイルを保存できません"));
 
     await rightClickTile("claude:u1");
-    await $('.menu [role="menuitem"]=名前を変更').click();
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
     await browser.execute(() => {
       const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
       input.value = "保存失敗テスト";
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
     await expect($(CARD)).toBeDisplayed();
-    await expect($(`${CARD} .error-card-text`)).toHaveText("設定ファイルを保存できません");
+    await expect($(CARD)).toHaveText("設定ファイルを保存できません");
     await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
   });
 
@@ -2150,8 +2150,19 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     expect(await accountKeys()).toEqual(["antigravity", "codex:c1", "claude:u1", "claude:u2", "codex:c2"]);
   });
 
-  it("reorders AI usage accounts by pointer drag, saves via ai_usage_account_order_set, and suppresses popup on drag click (#2650)", async () => {
+  it("reorders AI usage accounts by pointer drag, saves via ai_usage_account_order_set while keeping hidden keys, and suppresses popup on drag click (#2650)", async () => {
     await start({
+      ai_usage_settings: {
+        dailyPercent: 10,
+        reservePercent: 16,
+        todayLowPercent: 30,
+        reserveOutPercent: 5,
+        hotPercent: 80,
+        sessionStepPercent: 10,
+        fetchIntervalSecs: 180,
+        accountNames: {},
+        accountOrder: ["codex:c1", "claude:offline", "claude:u1", "antigravity"],
+      },
       ai_usage_all: usageAll(
         [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
         antigravity({ resetsAt: r4 }),
@@ -2159,12 +2170,12 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
       ),
     });
     await waitForCount(".ai-tile", 3);
-    expect(await accountKeys()).toEqual(["claude:u1", "codex:c1", "antigravity"]);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "codex:c1,claude:u1,antigravity");
 
-    const setOrder = await mock("ai_usage_account_order_set", ["antigravity", "claude:u1", "codex:c1"]);
-    await dragAccount("antigravity", "claude:u1", "before", true, true);
-    expect(await waitForCalls(setOrder)).toEqual([{ order: ["antigravity", "claude:u1", "codex:c1"] }]);
-    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,claude:u1,codex:c1");
+    const setOrder = await mock("ai_usage_account_order_set", ["antigravity", "codex:c1", "claude:u1", "claude:offline"]);
+    await dragAccount("antigravity", "codex:c1", "before", true, true);
+    expect(await waitForCalls(setOrder)).toEqual([{ order: ["antigravity", "codex:c1", "claude:u1", "claude:offline"] }]);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,codex:c1,claude:u1");
     await expect($("#account-popup")).not.toBeDisplayed();
 
     // A normal click still opens the popup after drag ends.
@@ -2207,7 +2218,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await dragAccount("antigravity", "claude:u1", "before", true);
     await waitForCalls(setOrder);
     await expect($(CARD)).toBeDisplayed();
-    await expect($(`${CARD} .error-card-text`)).toHaveText("並び順を保存できません");
+    await expect($(CARD)).toHaveText("並び順を保存できません");
     await browser.waitUntil(async () => (await accountKeys()).join() === "claude:u1,codex:c1,antigravity");
   });
 });
