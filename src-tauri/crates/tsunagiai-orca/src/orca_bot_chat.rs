@@ -26,8 +26,8 @@ pub mod by_id;
 pub mod write;
 
 use crate::{
-    orca_link::{backoff, connect_environment, reason_of, LinkError, WsLink},
-    orca_pairing::connect_local,
+    orca_link::{backoff, connect_environment_claiming, reason_of, LinkError, WsLink},
+    orca_pairing::connect_local_claiming,
 };
 
 /// The file `orca_bots.rs` writes the ids of the bots it made or gave an image to in.
@@ -872,10 +872,13 @@ async fn run_loop<F, Fut>(
     }
 }
 
+/// Orca refuses every `agentSession.*` call of a paired computer that does not claim structured sessions (`structured_agent_session_unsupported`, sent as `runtime_error`; #2640). Only this connection claims it: the session tabs that the other connections list change with it.
+const CLAIMS: &[&str] = &["agent-session.structured.v1"];
+
 async fn link_of(environment: Option<&str>) -> Result<WsLink, String> {
     match environment {
-        None => connect_local().await,
-        Some(name) => connect_environment(name.to_owned()).await,
+        None => connect_local_claiming(CLAIMS).await,
+        Some(name) => connect_environment_claiming(name.to_owned(), CLAIMS).await,
     }
 }
 
