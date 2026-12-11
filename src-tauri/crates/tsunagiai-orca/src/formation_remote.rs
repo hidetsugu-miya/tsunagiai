@@ -1150,7 +1150,7 @@ fn lsp_answer(
     Some(lsp_plugin::LspPush::of(request)?.and_then(|push| push.run(config, environment, listed)))
 }
 
-/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). Todo is read and added to for any PC that is connected, with no switch of its own (T-1, #2438: `todo.projects`, `todo.tasks` and `todo.add_task`, answered by `todo_answer`, which tells the Todo screen `todo` changed after an add). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). The request to open a preview gives no value back. Every other push is refused.
+/// The environment is the connection's, never a value of the request. The hidden columns of the database connection hide what they hide, and no push reads or writes them (D-11, #1730). A teammate is closed only when the app started it in that environment (A-59, #1996), and the talk, the state and the folders are only for the teammates and folders the app started in it (#2051). Mail is answered only when the owner turned on 「メールを読ませる」 for that environment (`Pin::mail`, read at each push by `mail_answer`, M-16, #2103). Todo is read and added to for any PC that is connected, with no switch of its own (T-1, #2438: `todo.projects`, `todo.tasks` and `todo.add_task`, answered by `todo_answer`, which tells the Todo screen `todo` changed after an add). The open Slack thread is read from the screen `slack-thread` and only its field `thread` is answered, with no switch of that PC (S-7, #2284). A bot is made (`bot.create`, A-64, `bot_answer`) in the Orca of that environment, answering `{id, name, folderName}` and writing nothing on this Mac. The request to open a preview gives no value back. Every other push is refused.
 fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> PushHandler {
     Arc::new(move |request| {
         let (app, config, environment) = (app.clone(), config.clone(), environment.clone());
@@ -1248,6 +1248,13 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .unwrap_or_else(|| Err(REFUSED_PUSH.to_owned()))
                 .map(Some);
             }
+            if let Some(parsed) = crate::orca_bots::CreateParams::of_push(&request) {
+                return bot_answer(environment, parsed, |environment, params| async move {
+                    crate::orca_bots::create_on(environment, &params).await
+                })
+                .await
+                .map(Some);
+            }
             if let Some(parsed) = crate::document_place::PlaceParams::of_push(&request) {
                 return crate::document_place::place_and_open(&app, Some(environment), parsed?)
                     .await
@@ -1259,6 +1266,19 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                 .map(|()| None)
         })
     })
+}
+
+/// A bot is made in the Orca of the connection's environment, never of one the request names, and nothing is written on this Mac: the PC writes the role into its own `SOUL.md` (A-64). The name and the role are checked before Orca is asked.
+async fn bot_answer<Fut>(
+    environment: String,
+    parsed: Result<crate::orca_bots::CreateParams, String>,
+    create: impl FnOnce(String, crate::orca_bots::CreateParams) -> Fut,
+) -> Result<Value, String>
+where
+    Fut: Future<Output = Result<Value, String>>,
+{
+    let params = parsed?.checked()?;
+    create(environment, params).await
 }
 
 /// The name of the change that makes the Todo screen read its list again (`RULES.changes` of `screen_bridge`).
@@ -2206,6 +2226,70 @@ mod tests {
             assert_eq!(reason, "依頼を読めませんでした");
         }
         assert_eq!(told.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_bot_is_made_in_the_environment_of_the_connection_after_its_name_and_role_are_checked(
+    ) {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let create = |environment: String, params: crate::orca_bots::CreateParams| {
+            seen.borrow_mut().push((environment, params));
+            async { Ok(serde_json::json!({"id": "b1"})) }
+        };
+        let request = |params: Value| PushRequest {
+            method: crate::orca_bots::PUSH_METHOD.to_owned(),
+            params,
+        };
+        let parsed =
+            |params: Value| crate::orca_bots::CreateParams::of_push(&request(params)).unwrap();
+        assert_eq!(
+            bot_answer(
+                "pc-a".to_owned(),
+                parsed(serde_json::json!({"name": " reviewer ", "role": "レビュー係"})),
+                create
+            )
+            .await,
+            Ok(serde_json::json!({"id": "b1"}))
+        );
+        assert_eq!(
+            *seen.borrow(),
+            [(
+                "pc-a".to_owned(),
+                crate::orca_bots::CreateParams {
+                    name: "reviewer".into(),
+                    role: "レビュー係".into()
+                }
+            )]
+        );
+        for params in [
+            serde_json::json!({"name": ""}),
+            serde_json::json!({"name": "a\nb"}),
+            serde_json::json!({"name": "a", "role": "a\tb"}),
+            serde_json::json!({"name": "a", "environment": "pc-b"}),
+        ] {
+            assert!(bot_answer("pc-a".to_owned(), parsed(params), create)
+                .await
+                .is_err());
+        }
+        assert_eq!(seen.borrow().len(), 1);
+        let reason = bot_answer(
+            "pc-a".to_owned(),
+            parsed(serde_json::json!({"name": "secret-name", "environment": "pc-b"})),
+            create,
+        )
+        .await
+        .unwrap_err();
+        assert!(!reason.contains("secret-name"), "{reason}");
+        assert!(
+            crate::orca_bots::CreateParams::of_push(&request(Value::Null))
+                .unwrap()
+                .is_err()
+        );
+        assert!(crate::orca_bots::CreateParams::of_push(&PushRequest {
+            method: "document.place".to_owned(),
+            params: serde_json::json!({"name": "a"}),
+        })
+        .is_none());
     }
 
     #[test]

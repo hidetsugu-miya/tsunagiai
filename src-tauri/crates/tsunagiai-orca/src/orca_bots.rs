@@ -1,6 +1,7 @@
 //! The Orca bots that the app made or gave an image to (A-64): listed, made and given an image over the pairing connection to this Mac's Orca.
 //! Not over the CLI's route: Orca refuses `bots.create` from a caller that names itself `caller.orca-cli.v1`, and this connection does not (#2526).
 //! The files of a bot are Orca's: the one thing written under `~/.orca/bots/` is the first line of `SOUL.md` (the role), as Orca's `--purpose` does, because `bots.create` takes no role.
+//! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes nothing on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`).
 
 use std::{
     path::{Path, PathBuf},
@@ -8,17 +9,21 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 #[cfg(test)]
 use ts_rs::TS;
 
-use crate::orca_link::{reason_of, WsLink};
+use crate::formation_server::PushRequest;
+use crate::orca_link::{connect_environment, reason_of, WsLink};
 use crate::orca_pairing::connect_local;
 
 const RECORD_FILE: &str = "tsunagiai-bots.json";
 const SOUL_FILE: &str = "SOUL.md";
 const LOG_SOURCE: &str = "orca-bots";
+/// The method of the push that a PC's `tsunagiai-mcp` gives the app to make a bot in that PC's own Orca (A-64).
+pub const PUSH_METHOD: &str = "bot.create";
+const UNREADABLE_REQUEST: &str = "ボットを作る依頼の形式が正しくありません";
 const NAME_MAX: usize = 40;
 const PURPOSE_MAX: usize = 500;
 const ID_MAX: usize = 128;
@@ -168,6 +173,18 @@ fn write_role_in(home: &Path, folder: &str, role: &str) -> Result<(), String> {
     tsunagiai_core::fs::write_atomic(&dir, SOUL_FILE, &with_role(&existing, role))
 }
 
+/// A role that is empty writes nothing.
+fn write_role(home: Option<&Path>, folder: Option<&str>, role: &str) -> Result<(), String> {
+    if role.is_empty() {
+        return Ok(());
+    }
+    match (home, folder) {
+        (Some(home), Some(folder)) => write_role_in(home, folder, role),
+        (None, _) => Err("ホームフォルダが分かりません".to_owned()),
+        (_, None) => Err("Orca の答えにボットのフォルダがありません".to_owned()),
+    }
+}
+
 fn log_warn(config: &Path, message: &str) {
     let _ = crate::app_log::write(config, crate::app_log::LogLevel::Warn, LOG_SOURCE, message);
 }
@@ -177,15 +194,7 @@ fn after_create(config: &Path, home: Option<&Path>, id: &str, folder: Option<&st
     if let Err(e) = record_in(config, id) {
         log_warn(config, &format!("ボットの id を記録できませんでした: {e}"));
     }
-    if role.is_empty() {
-        return;
-    }
-    let written = match (home, folder) {
-        (Some(home), Some(folder)) => write_role_in(home, folder, role),
-        (None, _) => Err("ホームフォルダが分かりません".to_owned()),
-        (_, None) => Err("Orca の答えにボットのフォルダがありません".to_owned()),
-    };
-    if let Err(e) = written {
+    if let Err(e) = write_role(home, folder, role) {
         log_warn(
             config,
             &format!("ボットの役割を {SOUL_FILE} に書けませんでした: {e}"),
@@ -383,6 +392,91 @@ fn created_json(created: &Created) -> String {
     .to_string()
 }
 
+/// What a PC of a saved environment gives the app to make a bot in its own Orca. The environment is not in it: the app knows it from the connection a push came through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateParams {
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+}
+
+impl CreateParams {
+    /// Both values checked and trimmed, before anything is sent or asked of Orca.
+    pub fn checked(&self) -> Result<Self, String> {
+        Ok(Self {
+            name: check_name(&self.name)?,
+            role: check_purpose(&self.role)?,
+        })
+    }
+
+    pub fn to_push(&self) -> Result<PushRequest, String> {
+        Ok(PushRequest {
+            method: PUSH_METHOD.into(),
+            params: serde_json::to_value(self.checked()?).map_err(|e| e.to_string())?,
+        })
+    }
+
+    /// The reason quotes nothing of the request: what the PC sent is data.
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        if request.method != PUSH_METHOD {
+            return None;
+        }
+        Some(
+            serde_json::from_value::<Self>(request.params.clone())
+                .map_err(|_| UNREADABLE_REQUEST.to_owned()),
+        )
+    }
+}
+
+/// The answer of a push: `folderName` is null when Orca named no folder or a name that is not one plain name.
+fn pushed_answer(answer: &Value, name: &str) -> Result<Value, String> {
+    let id = created_id(answer).ok_or("Orca の答えにボットの id がありません")?;
+    let folder = created_folder(answer).filter(|folder| check_folder(folder).is_ok());
+    Ok(json!({
+        "id": id,
+        "name": created_name(answer).unwrap_or_else(|| name.to_owned()),
+        "folderName": folder,
+    }))
+}
+
+/// Makes the bot in the Orca of `environment` (the one of the connection of the push), and writes nothing on this Mac: the role is written by the PC. `params` is `CreateParams::checked`. Never run twice: each run makes a bot.
+pub async fn create_on(environment: String, params: &CreateParams) -> Result<Value, String> {
+    let mut link = connect_environment(environment).await?;
+    let answer = ask(&mut link, "bots.create", json!({ "name": params.name })).await?;
+    pushed_answer(&answer, &params.name)
+}
+
+/// `pushed` is what `create_on` answered through the app. The answer is `created_json` with the folder under `home` of this PC, and the role is written there; a role that could not be written comes back as the second value for the caller to report, because the bot exists and the caller would make it twice.
+pub fn made_on_pc(
+    home: Option<&Path>,
+    pushed: &Value,
+    role: &str,
+) -> Result<(String, Option<String>), String> {
+    let id = pushed["id"]
+        .as_str()
+        .ok_or("つなぎAIの答えにボットの id がありません")?;
+    let id = check_bot_id(id)?;
+    let name = pushed["name"].as_str().unwrap_or(&id).to_owned();
+    let folder = pushed["folderName"].as_str();
+    let warning = write_role(home, folder, role)
+        .err()
+        .map(|e| format!("ボットの役割を {SOUL_FILE} に書けませんでした: {e}"));
+    let created = Created {
+        bot: OrcaBot {
+            id,
+            name,
+            avatar: None,
+        },
+        folder: folder_path_of(home, folder),
+    };
+    Ok((created_json(&created), warning))
+}
+
+pub fn create_failed(reason: &str) -> String {
+    format!("つなぎAIにボットの作成を頼めませんでした: {reason}。この PC には何も作っていません")
+}
+
 /// Never run twice: each run makes a bot.
 #[tauri::command]
 pub async fn orca_bot_create(
@@ -530,6 +624,132 @@ mod tests {
             serde_json::from_str::<Value>(&created_json(&without)).unwrap(),
             json!({"id": "b1", "name": "n", "folder": null})
         );
+    }
+
+    #[test]
+    fn the_push_is_built_with_the_checked_values_and_read_back() {
+        let params = CreateParams {
+            name: " reviewer ".into(),
+            role: "レビュー係".into(),
+        };
+        let request = params.to_push().unwrap();
+        assert_eq!(request.method, "bot.create");
+        assert_eq!(
+            request.params,
+            json!({"name": "reviewer", "role": "レビュー係"})
+        );
+        assert_eq!(
+            CreateParams::of_push(&request).unwrap().unwrap(),
+            params.checked().unwrap()
+        );
+        assert!(CreateParams {
+            name: String::new(),
+            role: String::new()
+        }
+        .to_push()
+        .is_err());
+        assert!(CreateParams {
+            name: "a".into(),
+            role: "a\tb".into()
+        }
+        .to_push()
+        .is_err());
+    }
+
+    #[test]
+    fn another_method_is_no_bot_push_and_unreadable_params_are_refused_without_quoting_them() {
+        let other = PushRequest {
+            method: "document.place".into(),
+            params: json!({"name": "a"}),
+        };
+        assert!(CreateParams::of_push(&other).is_none());
+        for params in [
+            json!({"name": "秘密", "environment": "pc-b"}),
+            json!({"role": "r"}),
+            json!("秘密"),
+        ] {
+            let reason = CreateParams::of_push(&PushRequest {
+                method: PUSH_METHOD.into(),
+                params,
+            })
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(reason, UNREADABLE_REQUEST);
+        }
+        let no_role = CreateParams::of_push(&PushRequest {
+            method: PUSH_METHOD.into(),
+            params: json!({"name": "a"}),
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(no_role.role, "");
+    }
+
+    #[test]
+    fn the_answer_of_a_push_holds_the_id_the_name_and_the_folder_name_or_null() {
+        assert_eq!(
+            pushed_answer(
+                &json!({"bot": {"id": "b1", "name": "n2", "folder": "f1"}}),
+                "n"
+            )
+            .unwrap(),
+            json!({"id": "b1", "name": "n2", "folderName": "f1"})
+        );
+        assert_eq!(
+            pushed_answer(&json!({"id": "b1"}), "n").unwrap(),
+            json!({"id": "b1", "name": "n", "folderName": null})
+        );
+        assert_eq!(
+            pushed_answer(&json!({"id": "b1", "folder": "../x"}), "n").unwrap()["folderName"],
+            Value::Null
+        );
+        assert!(pushed_answer(&json!({"bot": {}}), "n").is_err());
+    }
+
+    #[test]
+    fn a_bot_made_on_a_pc_answers_the_folder_of_that_pc_and_gets_its_role_there() {
+        let home = temp("pc-made");
+        std::fs::create_dir_all(home.join(".orca/bots/f1")).unwrap();
+        let pushed = json!({"id": "b1", "name": "n", "folderName": "f1"});
+        let (answer, warning) = made_on_pc(Some(&home), &pushed, "役割").unwrap();
+        assert_eq!(warning, None);
+        assert_eq!(
+            serde_json::from_str::<Value>(&answer).unwrap(),
+            json!({"id": "b1", "name": "n", "folder": home.join(".orca/bots/f1").to_string_lossy()})
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join(".orca/bots/f1/SOUL.md")).unwrap(),
+            "役割\n"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_role_that_cannot_be_written_is_a_warning_and_the_bot_is_still_answered() {
+        let home = temp("pc-warn");
+        let pushed = json!({"id": "b1", "name": "n", "folderName": "gone"});
+        let (answer, warning) = made_on_pc(Some(&home), &pushed, "秘密の指示").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["id"], "b1");
+        let warning = warning.unwrap();
+        assert!(warning.contains("SOUL.md"), "{warning}");
+        assert!(!warning.contains("秘密の指示"), "{warning}");
+        assert!(!home.join(".orca").exists());
+        let (_, no_home) = made_on_pc(None, &pushed, "r").unwrap();
+        assert!(no_home.is_some());
+        let (_, no_folder) =
+            made_on_pc(Some(&home), &json!({"id": "b1", "name": "n"}), "r").unwrap();
+        assert!(no_folder.is_some());
+        let (_, none_wanted) = made_on_pc(None, &pushed, "").unwrap();
+        assert_eq!(none_wanted, None);
+        assert!(made_on_pc(Some(&home), &json!({"name": "n"}), "").is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_failed_push_says_nothing_was_made_on_this_pc() {
+        let text = create_failed("つながりません");
+        assert!(text.contains("つながりません"));
+        assert!(text.ends_with("この PC には何も作っていません"));
     }
 
     #[test]

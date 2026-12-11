@@ -20,7 +20,7 @@ use tsunagiai_orca::{
     ai_usage, document_place, formation,
     formation_server::{self, PushRequest},
     lsp::{self, LspServerSettings},
-    lsp_plugin, mcp_auth, orca_preview,
+    lsp_plugin, mcp_auth, orca_bots, orca_preview,
     project_groups::{self, Caller, GroupOp},
     release_open,
     screen_bridge::{self, Request as ScreenRequest},
@@ -941,17 +941,6 @@ fn refuse_db_on_pc(remote_pc: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A bot is made in the Orca of the app's own Mac (A-64), so nothing is sent from the PC of a saved environment.
-fn refuse_bot_on_pc(remote_pc: bool) -> Result<(), String> {
-    if remote_pc {
-        return Err(
-            "この PC からは使えません（ボットはつなぎAIのこの Mac の Orca にだけ作れます）。何もしていません"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
 /// Mail is written on the app's own Mac only, so nothing is read or done on the PC of a saved environment (M-16).
 fn refuse_mail_write(remote_pc: bool) -> Result<(), String> {
     if remote_pc {
@@ -1508,12 +1497,45 @@ impl Tsunagiai {
         self.document_place_with_terminal(a, terminal).await
     }
 
+    /// `home` is this PC's: the bot's folder and its `SOUL.md` are on the PC whose Orca made the bot, so the app writes nothing of them.
+    async fn bot_create_on_pc(
+        &self,
+        name: String,
+        role: Option<String>,
+        home: Option<&std::path::Path>,
+    ) -> Result<String, String> {
+        let params = orca_bots::CreateParams {
+            name,
+            role: role.unwrap_or_default(),
+        }
+        .checked()?;
+        let push = params.to_push()?;
+        let pushed = match formation_server::push_to_daemon_result(&self.dir, &push).await {
+            Ok(Some(pushed)) => pushed,
+            Ok(None) => {
+                return Err(orca_bots::create_failed(
+                    "つなぎAIがボットを返しませんでした",
+                ))
+            }
+            Err(reason) => return Err(orca_bots::create_failed(&reason)),
+        };
+        let (answer, warning) = orca_bots::made_on_pc(home, &pushed, &params.role)?;
+        if let Some(warning) = warning {
+            eprintln!("{warning}");
+        }
+        Ok(answer)
+    }
+
     #[tool(
-        description = "Make an Orca bot in the Orca of the Mac that runs the app (つなぎAI), through the app (A-64): the bot of the 「ボット」 list of the development screen, which then reads its list again. Every call makes one more bot, and a call that is repeated makes a second bot with the same name, so call it once. `name` is 1 to 40 characters with no control character. `role` (optional) is what the bot is for, written as the first line of its SOUL.md: up to 500 characters, new lines allowed and no other control character. No image is taken (the owner gives the bot an image in the app). Answers {id, name, folder}: `folder` is the absolute path of the bot's folder under ~/.orca/bots/ on that Mac, where its skills and SOUL.md are, or null when Orca's answer had no folder name. A bot belongs to the Orca of the Mac that runs the app, so on the PC of a saved environment it is refused at once, in Japanese, and nothing is sent. It fails, in Japanese, when a value breaks a rule above, or when the app is not running, Orca is not running or not paired with the app, or Orca refuses the request.",
+        description = "Make an Orca bot in the Orca of the Mac that runs the app (つなぎAI), through the app (A-64): the bot of the 「ボット」 list of the development screen, which then reads its list again. Every call makes one more bot, and a call that is repeated makes a second bot with the same name, so call it once. `name` is 1 to 40 characters with no control character. `role` (optional) is what the bot is for, written as the first line of its SOUL.md: up to 500 characters, new lines allowed and no other control character. No image is taken (the owner gives the bot an image in the app). Answers {id, name, folder}: `folder` is the absolute path of the bot's folder under ~/.orca/bots/ on that Mac, where its skills and SOUL.md are, or null when Orca's answer had no folder name. On the PC of a saved environment the bot is made in the Orca of that PC, not of the Mac of the app: the app is asked through the connection it keeps to this PC, and `folder` is the folder under ~/.orca/bots/ of this PC, whose SOUL.md gets the role written here. It fails, in Japanese, when a value breaks a rule above, or when the app is not running or not connected to this PC, Orca is not running or not paired with the app, or Orca refuses the request; nothing is made on this PC then.",
         annotations(destructive_hint = false)
     )]
     async fn bot_create(&self, Parameters(a): Parameters<BotCreateArgs>) -> Result<String, String> {
-        refuse_bot_on_pc(formation_server::is_remote_pc(&self.dir))?;
+        if formation_server::is_remote_pc(&self.dir) {
+            return self
+                .bot_create_on_pc(a.name, a.role, dirs::home_dir().as_deref())
+                .await;
+        }
         let mut fields = screen_bridge::request_app(
             &self.dir,
             &ScreenRequest::BotCreate {
@@ -7181,14 +7203,140 @@ mod tests {
             seen
         }
 
+        fn home(name: &str) -> std::path::PathBuf {
+            let home =
+                std::path::PathBuf::from("/tmp").join(format!("bch-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(home.join(".orca/bots/f1")).unwrap();
+            home
+        }
+
+        /// The daemon of a saved environment's PC: it keeps the one request it is sent and answers `reply`.
+        fn daemon(server: &Tsunagiai, reply: &'static str) -> tokio::task::JoinHandle<Vec<u8>> {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut text = Vec::new();
+                stream.read_to_end(&mut text).await.unwrap();
+                stream.write_all(reply.as_bytes()).await.unwrap();
+                text
+            })
+        }
+
         #[tokio::test]
-        async fn on_the_pc_of_a_saved_environment_it_is_refused_and_nothing_is_sent() {
+        async fn on_the_pc_of_a_saved_environment_the_app_is_asked_and_the_folder_and_the_role_are_of_this_pc(
+        ) {
             let server = server("remote", true);
+            let home = home("remote");
             let seen = recording(&server, ok_answer());
-            let error = server.bot_create(args("reviewer", None)).await.unwrap_err();
-            assert!(error.contains("この PC からは使えません"), "{error}");
-            assert!(error.contains("何もしていません"), "{error}");
+            let daemon = daemon(
+                &server,
+                r#"{"ok": true, "result": {"id": "b1", "name": "reviewer", "folderName": "f1"}}"#,
+            );
+            let answer = server
+                .bot_create_on_pc("reviewer".into(), Some("レビュー係".into()), Some(&home))
+                .await
+                .unwrap();
+            let folder = home.join(".orca/bots/f1");
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&answer).unwrap(),
+                serde_json::json!({
+                    "id": "b1",
+                    "name": "reviewer",
+                    "folder": folder.to_string_lossy(),
+                })
+            );
+            assert_eq!(
+                std::fs::read_to_string(folder.join("SOUL.md")).unwrap(),
+                "レビュー係\n"
+            );
+            let sent: serde_json::Value = serde_json::from_slice(&daemon.await.unwrap()).unwrap();
+            assert_eq!(
+                sent,
+                serde_json::json!({
+                    "method": "bot.create",
+                    "params": {"name": "reviewer", "role": "レビュー係"}
+                })
+            );
             assert!(seen.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn with_no_role_no_soul_is_written_and_a_folder_name_that_fails_the_check_gives_null()
+        {
+            let server_plain = server("plain", true);
+            let home_plain = home("plain");
+            daemon(
+                &server_plain,
+                r#"{"ok": true, "result": {"id": "b1", "name": "n", "folderName": "f1"}}"#,
+            );
+            server_plain
+                .bot_create_on_pc("n".into(), None, Some(&home_plain))
+                .await
+                .unwrap();
+            assert!(!home_plain.join(".orca/bots/f1/SOUL.md").exists());
+
+            let server_bad = server("bad-folder", true);
+            let home_bad = home("bad-folder");
+            daemon(
+                &server_bad,
+                r#"{"ok": true, "result": {"id": "b1", "name": "n", "folderName": "../f1"}}"#,
+            );
+            let answer = server_bad
+                .bot_create_on_pc("n".into(), Some("役割".into()), Some(&home_bad))
+                .await
+                .unwrap();
+            let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(answer["folder"], serde_json::Value::Null);
+            assert_eq!(answer["id"], "b1");
+            assert!(!home_bad.join(".orca/bots/f1/SOUL.md").exists());
+            assert!(!home_bad.join(".orca/SOUL.md").exists());
+        }
+
+        #[tokio::test]
+        async fn a_refusal_of_the_app_and_no_daemon_are_the_error_and_nothing_is_made_on_this_pc() {
+            let refused = server("remote-refused", true);
+            let home_refused = home("remote-refused");
+            daemon(
+                &refused,
+                r#"{"ok": false, "error": "Orca が動いていません"}"#,
+            );
+            let error = refused
+                .bot_create_on_pc("n".into(), Some("役割".into()), Some(&home_refused))
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains("つなぎAIにボットの作成を頼めませんでした"),
+                "{error}"
+            );
+            assert!(error.contains("Orca が動いていません"), "{error}");
+            assert!(error.contains("この PC には何も作っていません"), "{error}");
+            assert!(!home_refused.join(".orca/bots/f1/SOUL.md").exists());
+
+            let none = server("remote-none", true);
+            let home_none = home("remote-none");
+            let error = none
+                .bot_create_on_pc("n".into(), Some("役割".into()), Some(&home_none))
+                .await
+                .unwrap_err();
+            assert!(error.contains("この PC には何も作っていません"), "{error}");
+            assert!(!home_none.join(".orca/bots/f1/SOUL.md").exists());
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_a_value_that_breaks_a_rule_is_refused_before_anything_is_pushed() {
+            let server = server("remote-rules", true);
+            let home = home("remote-rules");
+            for (name, role) in [("", None), ("a\nb", None), ("n", Some("a\tb".to_owned()))] {
+                let error = server
+                    .bot_create_on_pc(name.into(), role, Some(&home))
+                    .await
+                    .unwrap_err();
+                assert!(!error.contains("頼めませんでした"), "{error}");
+            }
         }
 
         #[tokio::test]
