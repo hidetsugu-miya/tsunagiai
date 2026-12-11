@@ -607,7 +607,19 @@ describe("calendar: drag and drop events", () => {
 
   it("handles times before 10:00 when editing and dragging", async () => {
     await openCalendar();
+    // The press on the event scrolls #cal-scroll, and the hidden window may deliver that scroll event late; the form then follows the event, and the option moves from under the pointer (#2637).
+    await browser.execute(() => {
+      const scroll = document.getElementById("cal-scroll")!;
+      scroll.dataset.handled = String(scroll.scrollTop);
+      scroll.addEventListener("scroll", () => (scroll.dataset.handled = String(scroll.scrollTop)));
+    });
     await openEdit("Team sync");
+    await browser.waitUntil(() =>
+      browser.execute(() => {
+        const scroll = document.getElementById("cal-scroll")!;
+        return scroll.dataset.handled === String(scroll.scrollTop);
+      }),
+    );
     await $('.cal-create [aria-label="日時を変更"]').click();
     await $('.cal-create [aria-label="開始時刻"]').click();
     const opt = $('//div[contains(@class, "cal-create-time-menu") and not(@hidden)]//button[contains(., "08:30")]');
