@@ -3003,8 +3003,8 @@ describe("orca: AI opens the terminal of the release in a popout window (A-60, #
       orca_terminal_input: null,
     });
 
-    expect(await askScreen("write", "release-open", { environment: "other-pc" })).toEqual({ ok: false, error: "この依頼に欄はありません" });
-    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "この依頼に欄はありません" });
+    expect(await askScreen("write", "release-open", { environment: "other-pc" })).toEqual({ ok: false, error: "欄 environment はありません（）" });
+    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "欄 command はありません（）" });
     await settle();
     for (const command of [which, create, popout, input]) expect(await callsOf(command)).toEqual([]);
   });

@@ -1918,9 +1918,8 @@ function openTerminal(fields: Fields) {
 
 const RELEASE_COMMAND = "git fetch origin main && git merge --ff-only origin/main && mise exec -- scripts/release-local.sh";
 
-// The request names nothing: the checkout and the command are chosen here, and a field is refused (A-60, #2550).
-function openRelease(fields: Fields) {
-  if (Object.keys(fields).length > 0) throw new Error("この依頼に欄はありません");
+// The request names nothing: the checkout and the command are chosen here, and the screen bridge refuses any field because the target takes none (A-60, #2550).
+function openRelease() {
   if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
   if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
   const paths = mix.worktrees.filter((w) => placeOf(w) === null && w.isMain && !w.archived).map((w) => w.path);
