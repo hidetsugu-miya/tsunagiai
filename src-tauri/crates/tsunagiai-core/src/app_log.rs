@@ -314,6 +314,90 @@ pub fn read(dir: &Path) -> Result<Vec<LogEntry>, String> {
     read_at(dir, Utc::now())
 }
 
+const LIMIT_DEFAULT: usize = 50;
+const LIMIT_MAX: usize = 200;
+
+/// What a reader asks of the log: the same three values for `tsunagiai-mcp` and for the push of a saved environment's PC.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LogQuery {
+    /// A prefix of the place (`source`), 1 to 64 characters.
+    pub source: Option<String>,
+    /// The lightest weight to show: `error` the errors only, `warn` the warnings and the errors, `info` all.
+    pub level: Option<LogLevel>,
+    /// How many of the newest lines, 1 to 200. Left out: 50.
+    pub limit: Option<usize>,
+}
+
+impl LogQuery {
+    /// The values as a caller outside Rust gives them: a text for the weight, and a number that may be negative, which is out of range as 0 is.
+    pub fn from_values(
+        source: Option<String>,
+        level: Option<&str>,
+        limit: Option<i64>,
+    ) -> Result<Self, String> {
+        let level = level
+            .map(|level| match level {
+                "error" => Ok(LogLevel::Error),
+                "warn" => Ok(LogLevel::Warn),
+                "info" => Ok(LogLevel::Info),
+                _ => Err("level は error、warn、info のどれかにしてください".to_owned()),
+            })
+            .transpose()?;
+        let query = Self {
+            source,
+            level,
+            limit: limit.map(|n| usize::try_from(n).unwrap_or(0)),
+        };
+        query.check()?;
+        Ok(query)
+    }
+
+    /// Answers the number of lines to keep.
+    pub fn check(&self) -> Result<usize, String> {
+        if let Some(source) = &self.source {
+            let length = source.chars().count();
+            if length == 0 || length > SOURCE_MAX || source.chars().any(char::is_control) {
+                return Err(format!(
+                    "source は制御文字を含まない 1 文字以上 {SOURCE_MAX} 文字以下にしてください"
+                ));
+            }
+        }
+        match self.limit {
+            None => Ok(LIMIT_DEFAULT),
+            Some(n) if (1..=LIMIT_MAX).contains(&n) => Ok(n),
+            Some(_) => Err(format!("limit は 1 以上 {LIMIT_MAX} 以下にしてください")),
+        }
+    }
+}
+
+/// `entries` are the newest first, as `read` answers them, and so are the lines kept.
+pub fn select(entries: Vec<LogEntry>, query: &LogQuery) -> Result<Vec<LogEntry>, String> {
+    let limit = query.check()?;
+    let weight = |level: LogLevel| match level {
+        LogLevel::Error => 0,
+        LogLevel::Warn => 1,
+        LogLevel::Info => 2,
+    };
+    Ok(entries
+        .into_iter()
+        .filter(|e| query.level.is_none_or(|l| weight(e.level) <= weight(l)))
+        .filter(|e| {
+            query
+                .source
+                .as_deref()
+                .is_none_or(|prefix| e.source.starts_with(prefix))
+        })
+        .take(limit)
+        .collect())
+}
+
+/// The query is checked before the file is read.
+pub fn read_selected(dir: &Path, query: &LogQuery) -> Result<Vec<LogEntry>, String> {
+    query.check()?;
+    select(read(dir)?, query)
+}
+
 fn read_at(dir: &Path, now: DateTime<Utc>) -> Result<Vec<LogEntry>, String> {
     let path = log_path(dir);
     match std::fs::read(&path) {
@@ -371,6 +455,174 @@ mod tests {
             std::env::temp_dir().join(format!("tsunagiai-app-log-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn lines(specs: &[(LogLevel, &str)]) -> Vec<LogEntry> {
+        specs
+            .iter()
+            .enumerate()
+            .map(|(i, (level, source))| LogEntry {
+                time: format!("2026-11-01T00:00:{i:02}.000Z"),
+                level: *level,
+                source: (*source).to_owned(),
+                message: format!("m{i}"),
+            })
+            .collect()
+    }
+
+    fn messages(entries: &[LogEntry]) -> Vec<&str> {
+        entries.iter().map(|e| e.message.as_str()).collect()
+    }
+
+    fn mixed() -> Vec<LogEntry> {
+        lines(&[
+            (LogLevel::Info, "orca:tab"),
+            (LogLevel::Warn, "orca:files"),
+            (LogLevel::Error, "inbox:load"),
+            (LogLevel::Error, "orca"),
+            (LogLevel::Info, "slack"),
+        ])
+    }
+
+    #[test]
+    fn a_query_with_nothing_keeps_the_newest_fifty_in_the_order_given() {
+        let many: Vec<LogEntry> = (0..60)
+            .map(|i| LogEntry {
+                time: "2026-11-01T00:00:00.000Z".to_owned(),
+                level: LogLevel::Info,
+                source: "s".to_owned(),
+                message: format!("m{i}"),
+            })
+            .collect();
+        let kept = select(many, &LogQuery::default()).unwrap();
+        assert_eq!(kept.len(), 50);
+        assert_eq!(kept[0].message, "m0");
+        assert_eq!(kept[49].message, "m49");
+    }
+
+    #[test]
+    fn the_source_is_matched_from_its_start() {
+        let query = LogQuery {
+            source: Some("orca".to_owned()),
+            ..LogQuery::default()
+        };
+        assert_eq!(
+            messages(&select(mixed(), &query).unwrap()),
+            ["m0", "m1", "m3"]
+        );
+        let query = LogQuery {
+            source: Some("files".to_owned()),
+            ..LogQuery::default()
+        };
+        assert!(select(mixed(), &query).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_level_error_keeps_errors_warn_keeps_warnings_and_errors_and_info_keeps_all() {
+        let keep = |level| {
+            let query = LogQuery {
+                level: Some(level),
+                ..LogQuery::default()
+            };
+            select(mixed(), &query)
+                .unwrap()
+                .iter()
+                .map(|e| e.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keep(LogLevel::Error), ["m2", "m3"]);
+        assert_eq!(keep(LogLevel::Warn), ["m1", "m2", "m3"]);
+        assert_eq!(keep(LogLevel::Info).len(), 5);
+    }
+
+    #[test]
+    fn the_limit_counts_the_lines_that_passed_the_other_filters() {
+        let query = LogQuery {
+            source: Some("orca".to_owned()),
+            limit: Some(2),
+            ..LogQuery::default()
+        };
+        assert_eq!(messages(&select(mixed(), &query).unwrap()), ["m0", "m1"]);
+    }
+
+    #[test]
+    fn a_value_out_of_range_is_refused_in_japanese() {
+        for query in [
+            LogQuery {
+                source: Some(String::new()),
+                ..LogQuery::default()
+            },
+            LogQuery {
+                source: Some("a".repeat(65)),
+                ..LogQuery::default()
+            },
+            LogQuery {
+                source: Some("a\nb".to_owned()),
+                ..LogQuery::default()
+            },
+            LogQuery {
+                limit: Some(0),
+                ..LogQuery::default()
+            },
+            LogQuery {
+                limit: Some(201),
+                ..LogQuery::default()
+            },
+        ] {
+            let error = select(mixed(), &query).unwrap_err();
+            assert!(error.contains("にしてください"), "{error}");
+        }
+        let edge = LogQuery {
+            source: Some("あ".repeat(64)),
+            limit: Some(200),
+            ..LogQuery::default()
+        };
+        assert!(select(mixed(), &edge).is_ok());
+    }
+
+    #[test]
+    fn values_from_outside_are_checked_and_a_negative_limit_is_out_of_range() {
+        let query = LogQuery::from_values(Some("orca".into()), Some("warn"), Some(3)).unwrap();
+        assert_eq!(query.level, Some(LogLevel::Warn));
+        assert_eq!(query.limit, Some(3));
+        for (level, limit) in [
+            (Some("fatal"), None),
+            (Some("ERROR"), None),
+            (None, Some(-1)),
+        ] {
+            let error = LogQuery::from_values(None, level, limit).unwrap_err();
+            assert!(error.contains("にしてください"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_query_from_json_refuses_a_key_it_does_not_know() {
+        let ok: LogQuery = serde_json::from_str(r#"{"source":"orca","level":"warn"}"#).unwrap();
+        assert_eq!(ok.level, Some(LogLevel::Warn));
+        assert!(serde_json::from_str::<LogQuery>(r#"{"offset":1}"#).is_err());
+    }
+
+    #[test]
+    fn a_selected_read_answers_the_newest_first_from_a_temporary_folder() {
+        let dir = temp_dir("selected");
+        write(&dir, LogLevel::Info, "orca:tab", "first").unwrap();
+        write(&dir, LogLevel::Error, "orca:files", "second").unwrap();
+        write(&dir, LogLevel::Error, "slack", "third").unwrap();
+        let query = LogQuery {
+            source: Some("orca".to_owned()),
+            level: Some(LogLevel::Error),
+            ..LogQuery::default()
+        };
+        let kept = read_selected(&dir, &query).unwrap();
+        assert_eq!(messages(&kept), ["second"]);
+        let all = read_selected(&dir, &LogQuery::default()).unwrap();
+        assert_eq!(messages(&all), ["third", "second", "first"]);
+        let bad = LogQuery {
+            limit: Some(0),
+            ..LogQuery::default()
+        };
+        assert!(read_selected(&dir, &bad).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
