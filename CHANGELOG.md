@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.7
+
+A-59: `teammate_status` が、Orca の更新などで端末がタブから外れたチームメイトを「Orca の一覧にありません」と答えていたのを直した。タブから外れても動いているチームメイトは、Orca の一覧と同じ規則で見つけ、状態と画面の終わりを返す（#2568）。
+
 ## v0.119.6
 
 D-11: 伏せる列がある接続の `db_query` で、値を運ばない列を返すようにした。件数だけの `UNION ALL`、文に書いたリテラル、`COUNT(式)` と `COUNT(DISTINCT …)`、`information_schema` の表の統計（行数や大きさ）とその計算、`SHOW TABLE STATUS` が、`＊＊＊` でなく値で返る。伏せた列の値と、それから計算した値は伏せたまま（#2564）。
