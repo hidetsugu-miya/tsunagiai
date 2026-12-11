@@ -20,7 +20,8 @@ let closeOpenModal: (() => void) | null = null;
 function botRow(bot: OrcaBot) {
   const row = tag("div", "orca-bot");
   row.dataset.botId = bot.id;
-  row.title = bot.name;
+  row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
+  if (bot.environment !== null) row.dataset.environment = bot.environment;
   if (bot.avatar !== null) {
     const icon = tag("img", "orca-bot-icon");
     icon.src = bot.avatar;
