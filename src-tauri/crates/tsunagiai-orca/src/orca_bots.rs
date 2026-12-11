@@ -643,22 +643,43 @@ fn live_terminal_in(terminals: &Value, worktree_id: &str) -> Option<String> {
         })
 }
 
-/// Call it in a thread of `blocking`. A terminal is made only when the home has no live one, and once.
+/// Call it in a thread of `blocking`. A terminal is made only when the home has no live one, and once. The terminal, made or found, is recorded as a teammate of the bot's place (#2605).
 fn open_home(workspace_id: &str, environment: Option<&str>) -> Result<OrcaBotOpened, String> {
     check_listed(environment)?;
+    open_home_with(
+        workspace_id,
+        environment,
+        || {
+            let (ps, terminals) = read_lists(environment, true);
+            Ok((ps.map_err(message_of)?, terminals.map_err(message_of)?))
+        },
+        write,
+        |handle| crate::teammate::record_bot_terminal(handle, environment),
+    )
+}
+
+/// `read` gives `worktree ps` and `terminal list`, `launch` runs the terminal create once, and `record` is told the terminal that is answered, never failing the open.
+fn open_home_with(
+    workspace_id: &str,
+    environment: Option<&str>,
+    read: impl FnOnce() -> Result<(Value, Value), String>,
+    launch: impl FnOnce(&[String]) -> Result<Value, String>,
+    record: impl FnOnce(&str),
+) -> Result<OrcaBotOpened, String> {
     let worktree_id = format!("folder:{workspace_id}");
-    let (ps, terminals) = read_lists(environment, true);
-    let ps = ps.map_err(message_of)?;
-    let terminals = terminals.map_err(message_of)?;
+    let (ps, terminals) = read()?;
     let (path, project_key) =
         home_of(&ps, &worktree_id).ok_or("このボットのフォルダが Orca の一覧にありません")?;
     let handle = match live_terminal_in(&terminals, &worktree_id) {
         Some(handle) => Some(handle),
         None => {
             let args = folder_launch_args(workspace_id, environment)?;
-            created_of(&write(&args)?).handle
+            created_of(&launch(&args)?).handle
         }
     };
+    if let Some(handle) = &handle {
+        record(handle);
+    }
     Ok(OrcaBotOpened {
         handle,
         path,
@@ -1206,9 +1227,10 @@ async fn update_via(link: &mut impl Orca, id: &str, updates: Value) -> Result<()
         .map(|_| ())
 }
 
-/// Changes a setting of a bot (A-65): `bots.update` over the pairing connection of the place, with `updates` limited by `checked_updates`. The settings are read again by the panel.
+/// Changes a setting of a bot (A-65): `bots.update` over the pairing connection of the place, with `updates` limited by `checked_updates`. The settings are read again by the panel, and the other windows read the list of bots again.
 #[tauri::command]
 pub async fn orca_bot_update(
+    app: tauri::AppHandle,
     environment: Option<String>,
     bot_id: String,
     updates: Value,
@@ -1216,7 +1238,9 @@ pub async fn orca_bot_update(
     let id = check_bot_id(&bot_id)?;
     let updates = checked_updates(&updates)?;
     let mut link = link_of(environment.as_deref()).await?;
-    update_via(&mut link, &id, updates).await
+    update_via(&mut link, &id, updates).await?;
+    crate::screen_bridge::notify_changed(&app, BOTS_CHANGE);
+    Ok(())
 }
 
 async fn delete_via(link: &mut impl Orca, id: &str, delete_folder: bool) -> Result<(), String> {
@@ -1269,6 +1293,7 @@ pub async fn orca_bot_delete(
         }
     })
     .await;
+    crate::screen_bridge::notify_changed(&app, BOTS_CHANGE);
     Ok(())
 }
 
@@ -2036,6 +2061,81 @@ mod tests {
         );
         assert_eq!(live_terminal_in(&terminals, "folder:u3"), None);
         assert_eq!(live_terminal_in(&Value::Null, "folder:u1"), None);
+    }
+
+    fn open_with(
+        terminals: &Value,
+        environment: Option<&str>,
+    ) -> (Result<OrcaBotOpened, String>, Vec<Vec<String>>, Vec<String>) {
+        let launched = std::cell::RefCell::new(Vec::new());
+        let recorded = std::cell::RefCell::new(Vec::new());
+        let opened = open_home_with(
+            "u1",
+            environment,
+            || Ok((home_ps(), terminals.clone())),
+            |args| {
+                launched.borrow_mut().push(args.to_vec());
+                Ok(json!({"terminal": {"handle": "term_new"}}))
+            },
+            |handle| recorded.borrow_mut().push(handle.to_owned()),
+        );
+        (opened, launched.into_inner(), recorded.into_inner())
+    }
+
+    #[test]
+    fn a_terminal_made_for_the_home_is_recorded_once() {
+        let (opened, launched, recorded) = open_with(&json!({"terminals": []}), None);
+        assert_eq!(opened.unwrap().handle.as_deref(), Some("term_new"));
+        assert_eq!(launched.len(), 1);
+        assert_eq!(recorded, ["term_new"]);
+    }
+
+    #[test]
+    fn a_live_terminal_that_is_found_is_recorded_and_no_new_one_is_made() {
+        let terminals = json!({"terminals": [
+            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": ""},
+        ]});
+        let (opened, launched, recorded) = open_with(&terminals, Some("pc-a"));
+        assert_eq!(opened.unwrap().handle.as_deref(), Some("term_bot"));
+        assert!(launched.is_empty());
+        assert_eq!(recorded, ["term_bot"]);
+    }
+
+    #[test]
+    fn nothing_is_recorded_when_orca_answers_no_terminal() {
+        let mut recorded = Vec::new();
+        let opened = open_home_with(
+            "u1",
+            None,
+            || Ok((home_ps(), json!({"terminals": []}))),
+            |_| Ok(json!({})),
+            |handle| recorded.push(handle.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(opened.handle, None);
+        assert!(recorded.is_empty());
+    }
+
+    #[test]
+    fn a_home_that_is_not_listed_or_a_failed_launch_records_nothing() {
+        let mut recorded = Vec::new();
+        let missing = open_home_with(
+            "u9",
+            None,
+            || Ok((home_ps(), json!({"terminals": []}))),
+            |_| panic!("no terminal is made"),
+            |handle| recorded.push(handle.to_owned()),
+        );
+        assert!(missing.is_err());
+        let failed = open_home_with(
+            "u1",
+            None,
+            || Ok((home_ps(), json!({"terminals": []}))),
+            |_| Err("作れません".to_owned()),
+            |handle| recorded.push(handle.to_owned()),
+        );
+        assert_eq!(failed, Err("作れません".to_owned()));
+        assert!(recorded.is_empty());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // `orca_popout_open` is called through the app's own bridge, the fixtures of the page being cut off for it.
 // The red button, the pin that keeps the window on top and the end of the main window are checked by hand (`tauri dev`), as WebDriver cannot press them.
+import type { OrcaBot } from "../../ts/bindings/OrcaBot";
 import type { OrcaDiffRow } from "../../ts/bindings/OrcaDiffRow";
 import type { OrcaFileDiff } from "../../ts/bindings/OrcaFileDiff";
 import type { OrcaFileText } from "../../ts/bindings/OrcaFileText";
@@ -2020,6 +2021,84 @@ describe("orca: the window of a tab (A-46)", () => {
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+
+    describe("the panel of a bot (A-65)", () => {
+      const HOME = "/home/example/.orca/bots/mail-sorter";
+      const OTHER_HOME = "/home/example/.orca/bots/reviewer";
+      // Orca gives every bot's home the project of its group of bots, so the key is shared and says nothing of the bot.
+      const KEY = "folder-workspace:g1";
+      const bot: OrcaBot = { id: "b1", name: "mail-sorter", avatar: null, environment: null, folder: "mail-sorter", folderWorkspaceId: "u1", paused: false, agent: null };
+      const other: OrcaBot = { ...bot, id: "b2", name: "reviewer", folder: "reviewer", folderWorkspaceId: "u2" };
+      const homeWindow = (): PopoutTab => ({
+        ...groupPopout(),
+        tab: `solo:${KEY}`,
+        project: KEY,
+        title: "bots",
+        files: { path: HOME, label: "bots", branch: null },
+        content: { kind: "group", groupId: `solo:${KEY}`, groupName: null, color: null, projects: [{ environment: null, projectKey: KEY }], streamed: [] },
+      });
+      const homeFixtures = (selected = "orca:term_bot") => ({
+        orca_overview: orcaOverview([], [orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY }), orcaWorktree("bots", "reviewer", { path: OTHER_HOME, projectKey: KEY })], {
+          terminals: [orcaTerminal("bots", "claude", { handle: "term_bot", projectKey: KEY, path: HOME }), orcaTerminal("bots", "claude", { handle: "term_other", projectKey: KEY, path: OTHER_HOME })],
+        }),
+        orca_panes: { root: { kind: "pane", id: "p1", tabs: ["orca:term_bot", "orca:term_other"], selected }, focus: "p1" },
+        orca_terminal_read: ["$ ready"],
+        orca_bots_list: [bot, other],
+        orca_files_list: { entries: [{ name: "README.md", path: "README.md", isDirectory: false, ignored: false, icon: "markdown" }], total: 1 },
+        orca_files_ignored: [],
+        jira_connection_get: null,
+      });
+
+      it("shows the panel of the bot at the right of the window of its home, in the place of the rail", async () => {
+        await openWindow(homeWindow(), homeFixtures());
+        await expect($("#orca-bot-panel")).toBeDisplayed();
+        await expect($("#orca-rail")).not.toBeDisplayed();
+        await expect($("#orca-bot-tab-home")).toHaveAttribute("aria-selected", "true");
+        expect(await waitForCalls("orca_bot_panel")).toEqual([{ environment: null, botId: "b1" }]);
+      });
+
+      it("shows the bot of the selected tab when two bots are in the project of the window", async () => {
+        await openWindow(homeWindow(), homeFixtures("orca:term_other"));
+        await expect($("#orca-bot-panel")).toBeDisplayed();
+        expect((await waitForCalls("orca_bot_panel")).map((c) => (c as { botId: string }).botId)).toEqual(["b2"]);
+      });
+
+      it("shows the panel of the bot in the window of its Claude Code tab, in the place of the rail", async () => {
+        const session = popoutTab("claude:term_bot", "term_bot", "mail-sorter", {
+          project: KEY,
+          files: { path: HOME, label: "bots", branch: null },
+          content: { kind: "claude", handle: "term_bot", path: HOME, stream: false, ended: false },
+        });
+        await openWindow(session, { ...homeFixtures(), orca_terminal_read: ["$ claude"] });
+        await expect($("#orca-bot-panel")).toBeDisplayed();
+        await expect($("#orca-rail")).not.toBeDisplayed();
+        expect(await waitForCalls("orca_bot_panel")).toEqual([{ environment: null, botId: "b1" }]);
+      });
+
+      it("keeps the rail in the window of a tab whose folder only looks like a bot's home", async () => {
+        const session = popoutTab("claude:term_c", "term_c", "reviewer", {
+          files: { path: "/home/example/work/bots/reviewer", label: "reviewer", branch: null },
+          content: { kind: "claude", handle: "term_c", path: "/home/example/work/bots/reviewer", stream: false, ended: false },
+        });
+        await openWindow(session, { ...homeFixtures(), orca_terminal_read: ["$ claude"] });
+        await expect($("#orca-rail")).toBeDisplayed();
+        await expect($("#orca-bot-panel")).not.toBeDisplayed();
+      });
+
+      it("reads the files of the bot's folder workspace on the files tab of the panel", async () => {
+        await openWindow(homeWindow(), homeFixtures());
+        await $("#orca-bot-tab-files").click();
+        await expect($("#orca-bot-files")).toBeDisplayed();
+        await waitForCount('#orca-files-tree .orca-file[data-path="README.md"]', 1);
+        expect((await callsOf("orca_files_list")).map((c) => (c as { path: string }).path)).toContain("folder:u1");
+      });
+
+      it("keeps the rail and shows no panel in the window of a project that is no bot's home", async () => {
+        await openWindow(groupPopout(), { ...claudeFixtures(), orca_bots_list: [bot] });
+        await expect($("#orca-rail")).toBeDisplayed();
+        await expect($("#orca-bot-panel")).not.toBeDisplayed();
+      });
     });
 
     it("renders group tabs with role=presentation, close labels, disabled close on handleless Claude tab, and file attributes matching the main window (#2479)", async () => {

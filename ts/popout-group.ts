@@ -1,4 +1,5 @@
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
 import type { OrcaProject } from "./bindings/OrcaProject";
 import type { OrcaProjectRef } from "./bindings/OrcaProjectRef";
@@ -16,6 +17,7 @@ import { closeFile, dirtyIds, discardFiles, filesOf, goTo, nameOf, openFile, rel
 import { type FilesContext, type FilesProjectOption, projectOptionId } from "./orca-files.js";
 import { createPaneTree, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
+import { isBotHome } from "./orca-bot-panel.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { initStartMenu, openStartMenu, readAgents, type StartKind, type StartMenuHost } from "./orca-start-menu.js";
 import { STATUS_LABELS } from "./orca-status.js";
@@ -669,6 +671,19 @@ export function groupFilesContext(): FilesContext | null {
   };
 }
 
+// A-65: the project of a bot's home, which the window closes with when the bot is deleted.
+export function groupHomeProject(bot: OrcaBot): string | undefined {
+  return worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path, w.projectKey))?.projectKey;
+}
+
+// A-65: the context of the tab that the layout of the window selects, and none before the layout is known: `activeTab` falls back to the first tab, which nobody chose, and a bot read for it would be the wrong one.
+export function groupSelectedContext(): FilesContext | null {
+  if (groupTab === null) return null;
+  const selected = focusedTab(layoutOf(groupTab.environment, groupTab.project));
+  if (selected === null || findTab(groupTab.environment, groupTab.project, workTabs(), selected) === undefined) return null;
+  return groupFilesContext();
+}
+
 export function groupActiveTabId(): string | null {
   return activeTab()?.id ?? null;
 }
@@ -683,10 +698,17 @@ function openedIn(target: string | null, project: string, path: string): Set<str
   return new Set(filesOf(target, project).filter((f) => !f.outside && f.path === path).map((f) => f.relative));
 }
 
+export function groupOpenFilesIn(ctx: FilesContext | null): Set<string> {
+  return ctx === null ? new Set() : openedIn(ctx.target, ctx.project, ctx.path);
+}
+
 export function groupOpenFiles(): Set<string> {
-  const ctx = groupFilesContext();
-  if (ctx === null) return new Set();
-  return openedIn(ctx.target, ctx.project, ctx.path);
+  return groupOpenFilesIn(groupFilesContext());
+}
+
+// A-65: the projects of a place that the settings of a bot's panel offer to bind the bot to.
+export function groupProjects(environment: string | null): { key: string; name: string }[] {
+  return projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name }));
 }
 
 export function groupFilesOptions(activeCtx: FilesContext | null, picked?: Map<string, FilesContext>): FilesProjectOption[] {

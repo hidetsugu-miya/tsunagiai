@@ -34,7 +34,7 @@ async function openBot(bot: OrcaBot, settings = false) {
     for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
       row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
     }
-    rememberBotHome(bot, opened.projectKey);
+    rememberBotHome(bot, opened.path);
     showSettingsOnOpen(settings ? bot : null);
     openBotHome(opened, bot.environment);
   } catch (e) {
