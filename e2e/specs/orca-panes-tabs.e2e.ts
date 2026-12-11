@@ -2729,7 +2729,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       await expect($("#todo")).toBeDisplayed();
     });
 
-    for (const feature of ["mail", "calendar", "slack", "database"] as const) {
+    for (const feature of ["mail", "calendar", "slack", "database", "jira"] as const) {
       it(`offers 「別ウィンドウで開く」 on the ${feature} feature tab and pops it out (#2303)`, async () => {
         await openOrca(all(), { project_groups: GROUPS });
         await open("example-app");

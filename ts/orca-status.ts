@@ -2,7 +2,7 @@
 import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import { tag } from "./dom.js";
-import { ACTIVITY_SVG, ASK_SVG, CALENDAR_SVG, DATABASE_SVG, DEFINITION_SVG, DIFF_SVG, FILE_SVG, INBOX_SVG, LOCK_SVG, MAIL_SVG, SLACK_SVG, TASK_SVG, TODO_SVG } from "./icons.js";
+import { ACTIVITY_SVG, ASK_SVG, CALENDAR_SVG, DATABASE_SVG, DEFINITION_SVG, DIFF_SVG, FILE_SVG, INBOX_SVG, LOCK_SVG, MAIL_SVG, SLACK_SVG, TASK_SVG, TICKET_SVG, TODO_SVG } from "./icons.js";
 
 export const STATUS_LABELS: Record<OrcaStatus, string> = { question: "入力待ち", failed: "失敗", working: "作業中", monitoring: "監視中", interrupted: "中断", done: "完了", idle: "動いていない" };
 
@@ -29,6 +29,7 @@ const FEATURE_ICONS: Record<PopoutFeatureKind, string> = {
   todo: TASK_SVG,
   slack: SLACK_SVG,
   database: DATABASE_SVG,
+  jira: TICKET_SVG,
 };
 
 export const featureIcon = (kind: PopoutFeatureKind) => documentIcon(FEATURE_ICONS[kind]);

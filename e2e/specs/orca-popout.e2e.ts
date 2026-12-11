@@ -1742,6 +1742,20 @@ describe("orca: the window of a tab (A-46)", () => {
     });
   });
 
+  describe("a Jira feature tab (#2621)", () => {
+    const feat = popoutTab("feat:jira", "", "Jira", { project: "__feature__", label: "", files: null, content: { kind: "feature", feature: "jira" } });
+
+    it("draws the Jira screen in #popout-feature and asks the screen to put the tab back on restore", async () => {
+      await openWindow(feat, { orca_overview: { state: "ready", projects: [], sessions: [] } });
+      await expect($("#popout-name")).toHaveText("Jira");
+      await expect($("#popout-feature #jira")).toBeDisplayed();
+      await expect($("#jira-project")).toBeDisplayed();
+      const restore = await mock("orca_popout_restore", null);
+      await $("#popout-restore").click();
+      expect(await waitForCalls(restore)).toHaveLength(1);
+    });
+  });
+
   describe("a mail thread (M-15)", () => {
     const mailTab = (id = "t1", title = "First unread"): PopoutTab => ({
       tab: `mail:${account}/${id}`,

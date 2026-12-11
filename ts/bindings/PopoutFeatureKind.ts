@@ -3,4 +3,4 @@
 /**
  * The feature tab of the main screen (A-46, A-57) shown in a window of its own.
  */
-export type PopoutFeatureKind = "mail" | "calendar" | "todo" | "slack" | "database";
+export type PopoutFeatureKind = "mail" | "calendar" | "todo" | "slack" | "database" | "jira";

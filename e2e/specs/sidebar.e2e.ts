@@ -1,6 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
-import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, databaseProfile, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
+import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, databaseProfile, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, textsOf, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
   browser.execute(() => [...document.querySelectorAll<HTMLElement>("#footer-right > *")].filter((e) => e.offsetParent !== null).map((e) => e.id));
@@ -585,6 +585,46 @@ describe("sidebar", () => {
 
     await $("#nav-mail").click();
     await expect($('#orca-ptabs .orca-ptab[data-feature="mail"]')).toExist();
+  });
+
+  it("opens a right-click menu on mail..jira in #left-nav to pop out and restore, skipping orca and disabled items (A-5, #2621)", async () => {
+    const rightClick = (selector: string) =>
+      browser.execute(
+        (s, once) => {
+          if (!window.__e2e_once__(once)) return;
+          const el = document.querySelector(s)!;
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 10, clientY: r.top + 10 }));
+        },
+        selector,
+        onceId(),
+      );
+    const MENU = '.menu[role="menu"]';
+
+    await boot({ inbox: inbox(), todoist_load: todoData(), claude_status: claudeReady, accounts: [] });
+    // orca has no context menu
+    await rightClick("#nav-orca");
+    await expect($(MENU)).not.toExist();
+    // disabled calendar has no context menu when no Google account is linked
+    await expect($("#nav-calendar")).toBeDisabled();
+    await rightClick("#nav-calendar");
+    await expect($(MENU)).not.toExist();
+
+    // Pop out Jira and then restore it from the left-nav right-click menu
+    const opened = await mock("orca_popout_open", "tab-1");
+    const ended = await mock("orca_popout_end", null);
+    await rightClick("#nav-jira");
+    await expect($(MENU)).toBeDisplayed();
+    expect(await textsOf(`${MENU} > button`)).toEqual(["別ウィンドウで開く"]);
+    await $(`${MENU} > button:nth-child(1)`).click();
+    expect(await waitForCalls(opened, 1)).toMatchObject([{ tab: { tab: "feat:jira", project: "__feature__", content: { kind: "feature", feature: "jira" } } }]);
+
+    await rightClick("#nav-jira");
+    await expect($(MENU)).toBeDisplayed();
+    expect(await textsOf(`${MENU} > button`)).toEqual(["元のウィンドウに戻す"]);
+    await $(`${MENU} > button:nth-child(1)`).click();
+    expect(await waitForCalls(ended, 1)).toEqual([{ tab: "feat:jira" }]);
+    await expect($('#orca-ptabs .orca-ptab[data-feature="jira"]')).toExist();
   });
 
   it("fills every svg of the page with its shape from the name in data-svg", async () => {

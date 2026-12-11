@@ -175,6 +175,12 @@ export function showJira() {
   void refreshProjects();
 }
 
+export function showJiraFeature() {
+  visible = true;
+  if (!screenOn("jira")) return;
+  void refreshProjects();
+}
+
 export function hideJira() {
   visible = false;
   list.sync(false, currentPlace);

@@ -147,6 +147,7 @@ pub enum PopoutFeatureKind {
     Todo,
     Slack,
     Database,
+    Jira,
 }
 
 impl PopoutFeatureKind {
@@ -157,6 +158,7 @@ impl PopoutFeatureKind {
             Self::Todo => "todo",
             Self::Slack => "slack",
             Self::Database => "database",
+            Self::Jira => "jira",
         }
     }
 }
@@ -3009,6 +3011,7 @@ mod tests {
             PopoutFeatureKind::Todo,
             PopoutFeatureKind::Slack,
             PopoutFeatureKind::Database,
+            PopoutFeatureKind::Jira,
         ] {
             let valid = feature_tab(kind);
             assert!(check(&valid).is_ok(), "{kind:?}");
