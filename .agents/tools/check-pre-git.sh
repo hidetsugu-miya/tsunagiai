@@ -248,4 +248,8 @@ echo main-change > "$main/main-change.txt"
 git -C "$main" add main-change.txt
 git -C "$main" commit -q -m "main change"
 check 2 "main の checkout で push（記録なし）" "$main" "git push origin main"
+# 別のリポジトリへの git -C が先にあっても、同じコマンドの tsunagiai への push は検査する（#2546）
+check 2 "別のリポジトリへの git -C commit の後ろに tsunagiai への push" "$main" "git -C $other commit -m x && git push origin main"
+check 2 "別のリポジトリで起動し、別のリポジトリへの commit の後ろに git -C で tsunagiai へ push" "$other" "git commit -m x && git -C $main push origin main"
+check 0 "別のリポジトリへの commit と push だけなら通す" "$main" "git -C $other commit -m x && git -C $other push origin main"
 exit $fail

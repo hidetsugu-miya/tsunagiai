@@ -25,14 +25,28 @@ if [[ $rest =~ $cd_re ]]; then
   dir=${dir/#\~/$HOME}
   case "$dir" in /*) cwd=$dir ;; *) cwd="$cwd/$dir" ;; esac
 fi
-if [[ $cmd =~ git[[:space:]]+-C[[:space:]]+([^[:space:]]+)[[:space:]]+(commit|tag|push) ]]; then
-  dir=${BASH_REMATCH[1]//[\"\']/}
-  case "$dir" in /*) cwd=$dir ;; *) cwd="$cwd/$dir" ;; esac
-fi
-top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
-  || top=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# Every `git [-C DIR] commit|tag|push` of the command is resolved, and the command passes unchecked only when none of them is on this repository: taking the first one alone let a foreign `git -C` in front hide a push of this repository behind it (#2546).
+dirs=()
+git_re='git([[:space:]]+-C[[:space:]]+([^[:space:]]+))?[[:space:]]+(commit|tag|push)'
+rest=$cmd
+while [[ $rest =~ $git_re ]]; do
+  dir=${BASH_REMATCH[2]:-}
+  dir=${dir//[\"\']/}
+  case "$dir" in '') dir=$cwd ;; /*) ;; *) dir="$cwd/$dir" ;; esac
+  dirs+=("$dir")
+  rest=${rest#*"${BASH_REMATCH[0]}"}
+done
+[[ $cmd =~ git-commit-run[[:space:]]+commit ]] && dirs+=("$cwd")
+[ "${#dirs[@]}" -gt 0 ] || dirs+=("$cwd")
+hook_common=$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+top=
+for dir in "${dirs[@]}"; do
+  t=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) \
+    || t=$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2>/dev/null) || continue
+  [ "$(git -C "$t" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$hook_common" ] && { top=$t; break; }
+done
 # Not gated: the public words and the records are this repository's, and another private repository holds the words by design (guard-public.sh `file` compares the same way).
-[ "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] || exit 0
+[ -n "$top" ] || exit 0
 hook_log_begin
 cd "$top" || exit 0
 
