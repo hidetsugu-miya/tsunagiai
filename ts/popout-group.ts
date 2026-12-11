@@ -676,6 +676,14 @@ export function groupHomeProject(bot: OrcaBot): string | undefined {
   return worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path, w.projectKey))?.projectKey;
 }
 
+// A-65: the context of the tab that the layout of the window selects, and none before the layout is known: `activeTab` falls back to the first tab, which nobody chose, and a bot read for it would be the wrong one.
+export function groupSelectedContext(): FilesContext | null {
+  if (groupTab === null) return null;
+  const selected = focusedTab(layoutOf(groupTab.environment, groupTab.project));
+  if (selected === null || findTab(groupTab.environment, groupTab.project, workTabs(), selected) === undefined) return null;
+  return groupFilesContext();
+}
+
 export function groupActiveTabId(): string | null {
   return activeTab()?.id ?? null;
 }

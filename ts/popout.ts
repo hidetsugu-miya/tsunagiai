@@ -37,7 +37,7 @@ import { focusRail, initOrcaRail, setRailLayout, syncRailPressed } from "./orca-
 import { renderPaneSessionBar, syncSessionPolling } from "./orca-sessions.js";
 import { initLsp } from "./orca-lsp.js";
 import { showMail } from "./mail-window.js";
-import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupHomeProject, groupFilesOptions, groupOpenFiles, groupOpenFilesIn, groupProjects, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
+import { askEndGroup, cleanupGroup, discardGroupFiles, groupActiveTabId, groupFilesContext, groupHomeProject, groupFilesOptions, groupOpenFiles, groupOpenFilesIn, groupProjects, groupSelectedContext, openGroupDefinition, openGroupDiff, openGroupFile, openGroupPlace, openGroupPreview, redrawGroup, refreshGroup, showGroup } from "./popout-group.js";
 import { mountCalendarEvent, rereadCalendarEvent, showCalendarEvent } from "./popout-calendar-event.js";
 import { showCalendarFeature } from "./popout-calendar-feature.js";
 import { showDatabaseFeature } from "./popout-database-feature.js";
@@ -200,14 +200,12 @@ const hasRightPane = (tab: PopoutTab | null) => tab !== null && tab.content.kind
 const needsSessionPolling = () => current !== null && (current.content.kind === "claude" || current.content.kind === "terminal" || current.content.kind === "group");
 
 // A-65: the home of a bot that the window shows, whatever kind of tab it holds. The list of bots is read by this page too, and the bot is the one whose home is the worktree of the tab (every bot's home is in the same project).
-// A group window has a worktree only once the group has read the selected tab: before that its folder is a guess (the one the window was made with), and a bot of it would be read for nothing.
+// A group window has a worktree only once its layout selects a tab: before that the first tab stands in, and a bot read for it would be the wrong one.
 function windowBot(tab: PopoutTab | null): { bot: OrcaBot; ctx: FilesContext } | null {
   if (tab === null || !hasRightPane(tab)) return null;
   const here =
     tab.content.kind === "group"
-      ? groupActiveTabId() === null
-        ? null
-        : groupFilesContext()
+      ? groupSelectedContext()
       : tab.files === null
         ? null
         : { target: tab.environment, path: tab.files.path, project: tab.project };

@@ -484,7 +484,10 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     });
     await openOrca(ov, { orca_bots_list: [withFolder()], orca_terminal_read: ["$"], orca_files_ignored: fileRootIgnored, ...timers({ orcaClock: 600000 }) });
     await mocks({ orca_files_list: fileRoot() });
+    await selectProject("example-app");
+    await expect($('.orca-tabs [data-tab="orca:term_look"] [role="tab"]')).toBeDisplayed();
     await $('.orca-tabs [data-tab="orca:term_look"] [role="tab"]').click();
+    await expect($('.orca-tabs [data-tab="orca:term_look"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
     await expect($("#orca-rail")).toBeDisplayed();
     await expect($("#orca-bot-panel")).not.toBeDisplayed();
   });
