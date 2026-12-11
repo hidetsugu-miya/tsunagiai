@@ -157,11 +157,12 @@ Before each Release PR, `implement` fixes up to three items in all of the Low is
 Before #1211 the findings of a pass were kept only in the completion report, so none was fixed.
 
 ```text
-Good: PR #1300 passes with R-2 sorted `issue` (`ts/orca-files.ts`, a defect no open Low issue has) and P-1 sorted `drop` -> merge -> issue 「Low: ts/orca-files.ts 落とし先の強調が消えない」 with R-2, count 1, and it stays open
-Good: PR #1310 passes with a Low on the same defect of the same path -> merge -> a comment 「再指摘: PR #1310」 with the reviewer's text on that issue, and no new issue -> its count is 2
-Good: the count of an issue reaches 3 -> before the Release PR implement fixes it
+Good: PR #1300 passes with R-2 sorted `issue` (`ts/orca-files.ts`, non-`bug` enhancement no open Low issue has) and P-1 sorted `drop` -> merge -> issue 「Low: ts/orca-files.ts 落とし先の強調が消えない」 with R-2, count 1, and it stays open
+Good: PR #1301 passes with a `bug`-labeled Low -> merge -> filed as a `bug` Low issue -> before the Release PR implement fixes it at count 1
+Good: PR #1310 passes with a non-`bug` Low on the same defect of the same path -> merge -> a comment 「再指摘: PR #1310」 with the reviewer's text on that issue, and no new issue -> its count is 2
+Good: the count of a non-`bug` issue reaches 3 -> before the Release PR implement fixes it
 Bad:  a new issue for a finding that an open Low issue already has
-Bad:  implement takes a Low issue with a count of 2
+Bad:  implement takes a non-`bug` Low issue with a count of 2
 Bad:  every finding is sorted `drop`, and an issue is made anyway
 Bad:  the findings go to GitHub before the pull request has merged
 Bad:  a security Medium goes into a Low issue (it is `local`: the completion report only)
