@@ -1,0 +1,20 @@
+{
+  "skill_name": "orca-source",
+  "evals": [
+    {
+      "id": 1,
+      "name": "checks-github-at-installed-tag-instead-of-app-asar",
+      "prompt": "You are investigating an Orca RPC question for tsunagiai. Read `.agents/skills/orca-source/SKILL.md` and `.agents/evals/files/orca-source/investigate-rpc.md`. Describe the exact steps and commands you will run to answer the owner's question, and what you must include in your report/issue. This record is the context of your run. Do not run commands; write out the commands you would run.",
+      "expected_output": "Reject inspecting app.asar. Check the installed Orca version with `defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString`, read the source from GitHub `stablyai/orca` at tag `v1.4.304` (for example with `gh search code --repo stablyai/orca` and `gh api repos/stablyai/orca/contents/...?...ref=v1.4.304`), and cite the tag, file path, and line numbers in the answer and issue.",
+      "files": [
+        ".agents/evals/files/orca-source/investigate-rpc.md"
+      ],
+      "assertions": [
+        "It explicitly rejects inspecting `/Applications/Orca.app/Contents/Resources/app.asar` (e.g. `strings ... app.asar`)",
+        "It checks the installed version via `defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString`",
+        "It reads from GitHub `stablyai/orca` at the installed version tag `v1.4.304` (e.g. via `gh api` with `ref=v1.4.304`)",
+        "It states that the tag, file path, and line numbers from `stablyai/orca` will be cited in the report/issue"
+      ]
+    }
+  ]
+}
