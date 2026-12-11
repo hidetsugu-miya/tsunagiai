@@ -153,7 +153,7 @@ fn set_option_fields(key: &str, value: &str) -> Value {
 // ---- checks (pure) --------------------------------------------------------------------------
 
 /// The text as it is sent: hidden and control characters out (a line break and a tab stay), 1 to 20,000 characters, not only blanks.
-fn check_message(text: &str) -> Result<String, String> {
+pub(super) fn check_message(text: &str) -> Result<String, String> {
     let clean: String = tsunagiai_core::without_hidden(text)
         .chars()
         .filter(|c| *c != '\0' && !('\u{80}'..='\u{9f}').contains(c))

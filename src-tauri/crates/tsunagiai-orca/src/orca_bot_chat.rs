@@ -22,6 +22,7 @@ use tokio::{
 #[cfg(test)]
 use ts_rs::TS;
 
+pub mod by_id;
 pub mod write;
 
 use crate::{
@@ -886,7 +887,16 @@ async fn ensure_recorded(
     environment: Option<&str>,
     bot_id: &str,
 ) -> Result<(), String> {
-    let path = crate::auth::config_dir(app)?.join(RECORD_FILE);
+    ensure_recorded_in(&crate::auth::config_dir(app)?, environment, bot_id).await
+}
+
+/// `config` is the config folder, so a caller with no `AppHandle` (the push of a saved environment's PC) asks the same question.
+async fn ensure_recorded_in(
+    config: &std::path::Path,
+    environment: Option<&str>,
+    bot_id: &str,
+) -> Result<(), String> {
+    let path = config.join(RECORD_FILE);
     let text =
         tokio::task::spawn_blocking(move || std::fs::read_to_string(path).unwrap_or_default())
             .await

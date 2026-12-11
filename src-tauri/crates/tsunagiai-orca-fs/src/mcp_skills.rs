@@ -98,7 +98,7 @@ const SKILLS: &[EmbeddedSkill] = &[
     EmbeddedSkill {
         uri: "skill://tsunagiai/bots/SKILL.md",
         name: "bots",
-        description: "Makes an Orca bot through the owner's app. Use it when the owner asks to make an Orca bot through tsunagiai.",
+        description: "Makes an Orca bot through the owner's app, and talks with a bot's Home Chat. Use it when the owner asks to make an Orca bot through tsunagiai, or to send to or read a bot.",
         modes: &[SkillMode::Default],
         files: BOTS_FILES,
     },

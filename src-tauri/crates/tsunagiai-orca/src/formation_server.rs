@@ -126,6 +126,13 @@ const BOT_CREATE_ACK_TIMEOUT: Duration = BOT_CREATE_ACK;
 #[cfg(test)]
 const BOT_CREATE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const BOT_CREATE_WAIT: Duration = Duration::from_secs(50);
+/// The app connects to the PC's Orca (handshake 10s) and, for a send, makes three requests (`bots.chat.open`, the read of the fence and `agentSession.send`, 15s each: 55s worst case, A-66, #2635).
+const BOT_CHAT_ACK: Duration = Duration::from_secs(60);
+#[cfg(not(test))]
+const BOT_CHAT_ACK_TIMEOUT: Duration = BOT_CHAT_ACK;
+#[cfg(test)]
+const BOT_CHAT_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+const BOT_CHAT_WAIT: Duration = Duration::from_secs(65);
 const PUSH_QUEUE: usize = 8;
 /// A long push (`project_group.start`, up to 300 seconds) must not hold the ones behind it, so the daemon sends the next before the app has answered; the number kept in flight is bounded so a PC cannot start an unbounded number of jobs in the app (#1957).
 const PUSH_IN_FLIGHT: usize = 4;
@@ -807,6 +814,11 @@ fn waits(request: &PushRequest) -> PushWaits {
         PushWaits {
             ack: BOT_CREATE_ACK_TIMEOUT,
             whole: BOT_CREATE_WAIT,
+        }
+    } else if crate::orca_bot_chat::by_id::PUSH_METHODS.contains(&request.method.as_str()) {
+        PushWaits {
+            ack: BOT_CHAT_ACK_TIMEOUT,
+            whole: BOT_CHAT_WAIT,
         }
     } else if request.method == crate::mail_push::INBOX_METHOD
         || request.method == crate::mail_push::THREAD_METHOD
@@ -2737,6 +2749,12 @@ mod tests {
         // The handshake and the request of the connection to the PC's Orca (`orca_link`), with room to spare.
         assert!(BOT_CREATE_ACK > Duration::from_secs(10 + 15 + 15));
         assert!(BOT_CREATE_WAIT > BOT_CREATE_ACK);
+        for method in crate::orca_bot_chat::by_id::PUSH_METHODS {
+            let chat = waits(&request(method));
+            assert!(chat.ack > other.ack && chat.whole > chat.ack, "{method}");
+        }
+        assert!(BOT_CHAT_ACK > Duration::from_secs(10 + 15 + 15 + 15));
+        assert!(BOT_CHAT_WAIT > BOT_CHAT_ACK);
     }
 
     #[tokio::test]
