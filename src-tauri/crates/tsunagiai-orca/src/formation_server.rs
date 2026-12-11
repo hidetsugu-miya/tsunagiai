@@ -119,7 +119,7 @@ const PLACE_ACK_TIMEOUT: Duration = PLACE_ACK;
 #[cfg(test)]
 const PLACE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
 const PLACE_WAIT: Duration = Duration::from_secs(135);
-/// The app connects to the PC's Orca (the handshake, 10 seconds, and the request, 15) and asks it once (A-64).
+/// The app connects to the PC's Orca (handshake 10s) and makes two requests (`bots.create` and `bots.avatar.upload`, 15s each = 40s worst case, A-64).
 const BOT_CREATE_ACK: Duration = Duration::from_secs(45);
 #[cfg(not(test))]
 const BOT_CREATE_ACK_TIMEOUT: Duration = BOT_CREATE_ACK;
@@ -2735,7 +2735,7 @@ mod tests {
         let bot = waits(&request(crate::orca_bots::PUSH_METHOD));
         assert!(bot.ack > other.ack && bot.whole > bot.ack);
         // The handshake and the request of the connection to the PC's Orca (`orca_link`), with room to spare.
-        assert!(BOT_CREATE_ACK > Duration::from_secs(10 + 15));
+        assert!(BOT_CREATE_ACK > Duration::from_secs(10 + 15 + 15));
         assert!(BOT_CREATE_WAIT > BOT_CREATE_ACK);
     }
 

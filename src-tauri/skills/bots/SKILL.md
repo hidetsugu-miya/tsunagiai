@@ -5,7 +5,7 @@ description: Makes an Orca bot through the owner's app. Use it when the owner as
 
 # bots
 
-1. Run `orca bot list` first and look for a bot of the same name. Each `bot_create` call makes a new bot, a repeated name gets a folder like `name-2`, and no tool deletes or renames a bot, so ask the owner to delete an unwanted one in Orca's screen.
+1. Run `orca bot list` first and look for a bot of the same name. Orca refuses a name that is already taken (`bot_name_taken`), and no tool deletes or renames a bot, so ask the owner to delete an old one in Orca's screen before recreating it. Deleting a bot leaves its folder under `~/.orca/bots/`, so a new bot's folder name may have a suffix like `-2`; always use the `folder` that `bot_create` answers.
 2. Call bot_create(name, role) with a one-line role. Orca reads line 1 of SOUL.md as the bot's specialty. It answers {id, name, folder}; every bot made this way gets the base cat image.
 3. In the answered `folder`, keep line 1 of SOUL.md, leave a blank line after it, then write the body.
 4. Put the bot's abilities in that folder: `skills/`, `.claude/settings.json` (env, permissions, additionalDirectories) and `.mcp.json` (the tsunagiai server). Never write `bot.json`, which is Orca's.

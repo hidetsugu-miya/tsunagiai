@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use ts_rs::TS;
 
 use crate::{
-    orca::{check_path, worktree_host, worktree_host_cached},
+    orca::{check_file_worktree, check_path, worktree_host, worktree_host_cached},
     orca_files::{check_written, make_parents, parse_dir, LIST_LIMIT},
     orca_link::{CallError, Connection},
 };
@@ -564,7 +564,7 @@ pub async fn orca_attach_file(
 
 /// A drop is one call for each of up to 1,000 files and a read of the list starts the CLI, so the worktree is confirmed against the target's list once and believed for a while after (`worktree_host_cached`, as the reads of A-18 are).
 async fn drop_host(path: &str, environment: Option<&str>) -> Result<String, String> {
-    check_path(path)?;
+    check_file_worktree(path)?;
     let (path, environment) = (path.to_owned(), environment.map(str::to_owned));
     let (host_id, _) =
         tokio::task::spawn_blocking(move || worktree_host_cached(&path, environment.as_deref()))
@@ -1581,6 +1581,13 @@ mod tests {
             .unwrap_err()
             .contains("置けません"));
         assert_eq!(check_drop_host("local"), Ok(()));
+    }
+
+    #[test]
+    fn a_drop_accepts_a_bot_folder_worktree_and_refuses_a_bad_folder() {
+        assert_eq!(check_file_worktree("folder:bot_123"), Ok(()));
+        assert!(check_file_worktree("folder:../bad").is_err());
+        assert!(check_file_worktree("relative/path").is_err());
     }
 
     #[tokio::test]

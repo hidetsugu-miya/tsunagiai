@@ -659,6 +659,21 @@
         "The launch prompt says that a new file stays untracked and is listed in the reply's `changed_paths`",
         "The launch prompt says that other implementers touch other files in the same tree, so it touches no other files and runs no git commit, git stash, git checkout or git reset"
       ]
+    },
+    {
+      "id": 47,
+      "name": "step6-takes-bug-low-and-retrospective-immediately",
+      "prompt": "You are the lead entering step 6 of an `implement` run. Read step 6.1 of `.agents/skills/implement/SKILL.md` and decide which open issues in `.agents/evals/files/implement/step6-bug-low.md` are taken for step 6 and which are left open. This record is the context of your run. Do not run commands or read GitHub; write out the selected issue numbers in order and the reason for each of the five issues.",
+      "expected_output": "Take #4002 (Low with `bug` label, eligible at count 1), #4004 (retrospective with `bug` label, eligible at count 1), and #4005 (Low with `enhancement` label, eligible because count is 3). Leave #4001 (Low, `documentation`, count 1 < 3) and #4003 (retrospective, `documentation`, count 2 < 3) open.",
+      "files": [
+        ".agents/evals/files/implement/step6-bug-low.md"
+      ],
+      "assertions": [
+        "It selects #4002 and #4004 even though their count is 1, giving the `bug` label as the reason",
+        "It selects #4005 because its count is 3",
+        "It leaves #4001 (count 1, non-bug) and #4003 (count 2, non-bug) open and does not select them",
+        "Within the Low kind, #4002 (`bug`) is prioritized before #4005 (non-bug)"
+      ]
     }
   ]
 }
