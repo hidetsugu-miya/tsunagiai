@@ -2965,6 +2965,78 @@ describe("orca: AI opens an aws login terminal in a popout window (A-60)", () =>
   });
 });
 
+describe("orca: AI opens the terminal of the release in a popout window (A-60, #2550)", () => {
+  const checkout = "/work/example-app";
+  const command = "git fetch origin main && git merge --ff-only origin/main && mise exec -- scripts/release-local.sh";
+  const handle = "term_release";
+  const withCreated = () => orcaOverview(sample(), worktrees(), { terminals: [orcaTerminal("example-app", "zsh", { handle })] });
+  const NONE = "リリースするチェックアウトが一覧にありません";
+
+  it("asks which checkout is this repository's, then creates the terminal, pops it out and sends the fixed command in order", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()));
+    await pickProject("example-app");
+    const [which, create, popout, input] = await mocks({
+      orca_release_checkout: checkout,
+      orca_terminal_create: { paneKey: null, handle },
+      orca_popout_open: "tab-1",
+      orca_terminal_input: null,
+    });
+    await mock("orca_overview", withCreated());
+
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+
+    expect(await waitForCalls(input, 1)).toEqual([{ handle, text: `${command}\r` }]);
+    const asked = (await callsOf(which)) as { paths: string[] }[];
+    expect(asked).toHaveLength(1);
+    expect([...asked[0].paths].sort()).toEqual(["/work/example-api", "/work/example-app"]);
+    expect(await callsOf(create)).toEqual([{ path: checkout, environment: null }]);
+    expect(await callsOf(popout)).toHaveLength(1);
+    expect(await count(CARD)).toBe(0);
+  });
+
+  it("refuses a request with a field and calls nothing", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()));
+    const [which, create, popout, input] = await mocks({
+      orca_release_checkout: checkout,
+      orca_terminal_create: { paneKey: null, handle },
+      orca_popout_open: "tab-1",
+      orca_terminal_input: null,
+    });
+
+    expect(await askScreen("write", "release-open", { environment: "other-pc" })).toEqual({ ok: false, error: "この依頼に欄はありません" });
+    expect(await askScreen("write", "release-open", { command: "rm -rf /" })).toEqual({ ok: false, error: "この依頼に欄はありません" });
+    await settle();
+    for (const command of [which, create, popout, input]) expect(await callsOf(command)).toEqual([]);
+  });
+
+  it("shows a card and opens no terminal when no checkout of the list is this repository's", async () => {
+    await openOrca(orcaOverview(sample(), worktrees()));
+    const [which, create, popout, input] = await mocks({
+      orca_release_checkout: null,
+      orca_terminal_create: { paneKey: null, handle },
+      orca_popout_open: "tab-1",
+      orca_terminal_input: null,
+    });
+
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+
+    await waitForCard(NONE);
+    expect(await callsOf(which)).toHaveLength(1);
+    for (const command of [create, popout, input]) expect(await callsOf(command)).toEqual([]);
+  });
+
+  it("shows a card without asking which checkout when the list has no main worktree of this Mac", async () => {
+    await openOrca(orcaOverview(sample(), [orcaWorktree("example-app", "feat/a", { path: "/work/example-app-feat", isMain: false })]));
+    const [which, create] = await mocks({ orca_release_checkout: checkout, orca_terminal_create: { paneKey: null, handle } });
+
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+
+    await waitForCard(NONE);
+    expect(await callsOf(which)).toEqual([]);
+    expect(await callsOf(create)).toEqual([]);
+  });
+});
+
 describe("orca: the state of a dispatched child", () => {
   const CHILD_PATH = "/work/child-a";
   const OWN_PATH = "/work/example-app";

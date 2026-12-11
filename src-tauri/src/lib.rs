@@ -14,8 +14,8 @@ pub use tsunagiai_notion::notion;
 pub use tsunagiai_orca::{
     ai_usage, formation, formation_remote, formation_server, lsp, lsp_plugin, machine_stats,
     mcp_auth, orca, orca_account, orca_attach, orca_bot_image, orca_bots, orca_browse, orca_files,
-    orca_popout, orca_preview, orca_stream, orca_titles, project_groups, screen_bridge, sessions,
-    teammate,
+    orca_popout, orca_preview, orca_stream, orca_titles, project_groups, release_open,
+    screen_bridge, sessions, teammate,
 };
 pub use tsunagiai_orca_fs::{
     fonts, formation_assets, formation_image, mcp_skills, orca_diff, orca_e2ee, orca_handoff,
@@ -480,6 +480,7 @@ pub fn run() {
             orca::orca_send,
             orca::orca_start,
             orca::orca_terminal_create,
+            release_open::orca_release_checkout,
             orca::orca_agents_installed,
             orca::orca_agent_launch,
             orca::orca_worktree_create,
