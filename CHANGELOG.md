@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.121.1
+
+A-66: ボットの Home Chat を開くと「Orca がエラーを返しました（runtime_error）」と出て、会話が出なかったのを直した。`tsunagiai-mcp` の `bot_send` と `bot_read` も同じ理由で失敗していた（#2640）。
+
 ## v0.121.0
 
 A-66: 開発の画面で、ボットの Home Chat を使えるようにした。左の一覧のボットを押すと、作業ペインに「Home Chat」のタブが開く。ターミナルは作らない。Markdown のメッセージ、1 行にたたんだツールの呼び出し、新しいボットの知らせを出し、つなぎAI から送れる。許可と質問に答えられ、止める、モデルと effort の切り替え、前の会話の読み込みもできる。会話は自動で更新する。ボットのターミナルをチームメイトとして記録するのはやめた（#2630、#2631、#2632）。
