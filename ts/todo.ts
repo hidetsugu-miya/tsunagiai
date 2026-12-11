@@ -71,6 +71,8 @@ export function todoMode(mode: "token" | "list") {
   $("todo-pending").hidden = mode !== "list";
   $("todo-list").hidden = mode !== "list";
   $("todo-search").hidden = mode === "token";
+  const more = $("todo-project-more");
+  if (more && mode !== "list") more.hidden = true;
   if (mode !== "list") {
     stashDetail();
     closeDetailModal("todo-detail-modal");

@@ -215,13 +215,13 @@ function todo(): Todo {
   const late = (id: string, content: string, projectId: string, date: string, extra: Partial<TaskItem> = {}): TaskItem => ({ ...dated(task(id, content, projectId, "overdue"), date), ...extra });
   return {
     projects: [
-      { id: "p0", name: "Inbox", color: "#808080", inbox: true, parentId: null, depth: 0 },
-      { id: "p1", name: "請求まわり", color: "#1e7b52", inbox: false, parentId: null, depth: 0 },
-      { id: "p2", name: "ストア改修", color: "#246fe0", inbox: false, parentId: null, depth: 0 },
-      { id: "p3", name: "カート画面", color: "#eb8909", inbox: false, parentId: "p2", depth: 1 },
-      { id: "p4", name: "ログイン", color: "#7c5cd6", inbox: false, parentId: "p2", depth: 1 },
-      { id: "p5", name: "運用", color: "#0f9aa8", inbox: false, parentId: null, depth: 0 },
-      { id: "p6", name: "個人", color: "#d1453b", inbox: false, parentId: null, depth: 0 },
+      { id: "p0", name: "Inbox", color: "#808080", inbox: true, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p0" },
+      { id: "p1", name: "請求まわり", color: "#1e7b52", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p1" },
+      { id: "p2", name: "ストア改修", color: "#246fe0", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p2" },
+      { id: "p3", name: "カート画面", color: "#eb8909", inbox: false, parentId: "p2", depth: 1, url: "https://app.todoist.com/app/project/p3" },
+      { id: "p4", name: "ログイン", color: "#7c5cd6", inbox: false, parentId: "p2", depth: 1, url: "https://app.todoist.com/app/project/p4" },
+      { id: "p5", name: "運用", color: "#0f9aa8", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p5" },
+      { id: "p6", name: "個人", color: "#d1453b", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p6" },
     ],
     labels: [
       { name: "要確認", color: "#42A393" },

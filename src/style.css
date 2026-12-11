@@ -567,6 +567,8 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 #todo-body > header { padding-top: 0; padding-bottom: 0; }
 #todo-body > header .icon-btn:hover:not(:disabled) { background: var(--hover); }
 /* T-1: the three dots are drawn thick enough to show. */
+#todo-project-more { margin-left: auto; }
+#todo-project-more svg { stroke-width: 2.8; }
 #todo-search { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--header-btn); box-sizing: border-box; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: var(--muted); }
 #todo-search:focus-within { border-color: var(--accent); }
 #todo-search svg { flex: none; width: 14px; height: 14px; }

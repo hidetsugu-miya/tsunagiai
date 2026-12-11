@@ -5,7 +5,7 @@ import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, COMMENT_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, COMMENT_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, LINK_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -16,6 +16,7 @@ import { canMoveUnder, dueLabel, duePassedTodayTasks, editingField, inboxOf, inl
 import { clearSearch } from "./todo-search.js";
 import { addProject, archiveProject, cancelTodoReload, deleteProject, moveProject, moveTask, moveUnder, placeTask, renameProject, saveTask, setTaskDone } from "./todo-write.js";
 import { loadTodo, openTodoTab, renderTodo, todoMode } from "./todo.js";
+import { copyText } from "./view.js";
 import { showFailure } from "./error-card.js";
 
 function openView(view: string) {
@@ -192,21 +193,37 @@ function editProjectName(p: ProjectItem) {
   input.select();
 }
 
+function projectLinkMenuItem(p: ProjectItem): MenuItem {
+  const name = p.inbox ? "インボックス" : p.name;
+  return {
+    label: `${name}のリンクをコピー`,
+    color: "",
+    icon: LINK_SVG,
+    current: false,
+    pick: () => void copyText(p.url, "リンクをコピーしました"),
+  };
+}
+
 // 削除 asks first, as it cannot be undone.
 function openProjectActions(row: HTMLElement, p: ProjectItem, e: MouseEvent) {
+  if (p.inbox) {
+    if (p.url === "") return;
+    e.preventDefault();
+    openMenu(row, [projectLinkMenuItem(p)], { at: { x: e.clientX, y: e.clientY } });
+    return;
+  }
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
   const places = movePlaces(p);
-  openMenu(
-    row,
-    [
-      { label: "名前を変更", color: "", icon: EDIT_SVG, current: false, pick: () => editProjectName(p) },
-      { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
-      { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
-      { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#todo-projects .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
-    ],
-    { at },
+  const items: MenuItem[] = [];
+  if (p.url !== "") items.push(projectLinkMenuItem(p));
+  items.push(
+    { label: "名前を変更", color: "", icon: EDIT_SVG, current: false, pick: () => editProjectName(p) },
+    { label: "移動", color: "", icon: FOLDER_SVG, current: false, disabled: places.length === 0, pick: () => openMenu(row, places, { at }) },
+    { label: "アーカイブ", color: "", icon: ARCHIVE_SVG, current: false, pick: () => void archiveProject(p.id) },
+    { label: "削除", color: "", icon: DELETE_SVG, current: false, danger: true, pick: () => confirmDelete(document.querySelector<HTMLElement>(`#todo-projects .proj[data-view="${CSS.escape(p.id)}"]`) ?? row, p.name, () => void deleteProject(p.id)) },
   );
+  openMenu(row, items, { at });
 }
 
 export function renderProjects() {
@@ -259,8 +276,10 @@ export function renderProjects() {
   }
   placeDraft(lines, under);
   const focused = draft?.row.contains(document.activeElement);
+  const inboxBtn = projectButton("inbox", INBOX_SVG, "インボックス", counts.get(inbox?.id as string) ?? 0);
+  if (inbox) inboxBtn.oncontextmenu = (e) => openProjectActions(inboxBtn, inbox, e);
   $("todo-projects").replaceChildren(
-    projectButton("inbox", INBOX_SVG, "インボックス", counts.get(inbox?.id as string) ?? 0),
+    inboxBtn,
     projectButton("today", DAY_SVG, "今日", today),
     tag("h3", "", "プロジェクト"),
     ...lines,
@@ -831,7 +850,14 @@ function renderResults() {
 export function renderList() {
   todoMode("list");
   const view = todoState.view;
-  $("todo-title").textContent = view === "today" ? "今日" : view === "inbox" ? "インボックス" : projectOf(view)!.name;
+  const currentProject = view === "inbox" ? inboxOf() : view === "today" ? undefined : projectOf(view);
+  $("todo-title").textContent = view === "today" ? "今日" : view === "inbox" ? "インボックス" : currentProject!.name;
+  const more = $("todo-project-more");
+  if (more) {
+    const canCopy = currentProject !== undefined && currentProject.url !== "";
+    more.hidden = !canCopy;
+    more.onclick = canCopy ? () => openMenu(more, [projectLinkMenuItem(currentProject)]) : null;
+  }
   if (searching()) return renderResults();
   const showProject = view === "today";
   const tasks = viewTasks(view);

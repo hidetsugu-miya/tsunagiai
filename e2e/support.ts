@@ -486,11 +486,11 @@ export const todoData = (): Todo => {
   const seat = under(flights, task("k4", "Pick seat", "p1", "none"));
   return {
     projects: [
-      { id: "p0", name: "Inbox", color: "#808080", inbox: true, parentId: null, depth: 0 },
-      { id: "p1", name: "Work", color: "#1e7b52", inbox: false, parentId: null, depth: 0 },
-      { id: "p2", name: "Design", color: "#246fe0", inbox: false, parentId: "p1", depth: 1 },
-      { id: "p3", name: "Sketch", color: "#eb8909", inbox: false, parentId: "p2", depth: 2 },
-      { id: "p4", name: "Home", color: "#d1453b", inbox: false, parentId: null, depth: 0 },
+      { id: "p0", name: "Inbox", color: "#808080", inbox: true, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p0" },
+      { id: "p1", name: "Work", color: "#1e7b52", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p1" },
+      { id: "p2", name: "Design", color: "#246fe0", inbox: false, parentId: "p1", depth: 1, url: "https://app.todoist.com/app/project/p2" },
+      { id: "p3", name: "Sketch", color: "#eb8909", inbox: false, parentId: "p2", depth: 2, url: "https://app.todoist.com/app/project/p3" },
+      { id: "p4", name: "Home", color: "#d1453b", inbox: false, parentId: null, depth: 0, url: "https://app.todoist.com/app/project/p4" },
     ],
     labels: [
       { name: "Errand", color: "#42A393" },
