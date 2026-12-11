@@ -2096,4 +2096,118 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await expect($(`${CARD} .error-card-text`)).toHaveText("設定ファイルを保存できません");
     await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
   });
+
+  const accountKeys = () =>
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#ai-usage > .ai-account")].map((e) => e.dataset.account));
+
+  const dragAccount = (from: string, to: string, place: "before" | "after", release = true, clickAfter = false) =>
+    browser.execute(
+      (a, b, p, up, doClick, once) => {
+        if (!window.__e2e_once__(once)) return;
+        const rowOf = (k: string) => document.querySelector<HTMLElement>(`#ai-usage > .ai-account[data-account="${k}"]`)!;
+        const tile = rowOf(a).querySelector<HTMLElement>(".ai-tile")!;
+        const g = tile.getBoundingClientRect();
+        const x = g.left + g.width / 2;
+        const init = (y: number, buttons: number) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons, pointerId: 9, isPrimary: true });
+        tile.dispatchEvent(new PointerEvent("pointerdown", init(g.top + g.height / 2, 1)));
+        const t = rowOf(b).getBoundingClientRect();
+        const y = p === "before" ? t.top + 2 : t.bottom - 2;
+        document.dispatchEvent(new PointerEvent("pointermove", init(y, 1)));
+        if (up) {
+          document.dispatchEvent(new PointerEvent("pointerup", init(y, 0)));
+          if (doClick) tile.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        }
+      },
+      from,
+      to,
+      place,
+      release,
+      clickAfter,
+      onceId(),
+    );
+
+  it("displays AI usage accounts in saved accountOrder, appends unlisted accounts in default order, and ignores missing keys (#2650)", async () => {
+    await start({
+      ai_usage_settings: {
+        dailyPercent: 10,
+        reservePercent: 16,
+        todayLowPercent: 30,
+        reserveOutPercent: 5,
+        hotPercent: 80,
+        sessionStepPercent: 10,
+        fetchIntervalSecs: 180,
+        accountNames: {},
+        accountOrder: ["antigravity", "claude:missing", "codex:c1"],
+      },
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude1@example.com", resetsAt: r1 }), account({ accountUuid: "u2", email: "claude2@example.com", resetsAt: r2 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex1@example.com", resetsAt: r3 }), codex({ accountId: "c2", email: "codex2@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 5);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,codex:c1,claude:u1,claude:u2,codex:c2");
+    expect(await accountKeys()).toEqual(["antigravity", "codex:c1", "claude:u1", "claude:u2", "codex:c2"]);
+  });
+
+  it("reorders AI usage accounts by pointer drag, saves via ai_usage_account_order_set, and suppresses popup on drag click (#2650)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    expect(await accountKeys()).toEqual(["claude:u1", "codex:c1", "antigravity"]);
+
+    const setOrder = await mock("ai_usage_account_order_set", ["antigravity", "claude:u1", "codex:c1"]);
+    await dragAccount("antigravity", "claude:u1", "before", true, true);
+    expect(await waitForCalls(setOrder)).toEqual([{ order: ["antigravity", "claude:u1", "codex:c1"] }]);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,claude:u1,codex:c1");
+    await expect($("#account-popup")).not.toBeDisplayed();
+
+    // A normal click still opens the popup after drag ends.
+    await tileOf("antigravity").click();
+    await expect($("#account-popup")).toBeDisplayed();
+  });
+
+  it("cancels AI usage account drag on Escape and saves nothing for a same-position drop (#2650)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    const setOrder = await mock("ai_usage_account_order_set", ["claude:u1", "codex:c1", "antigravity"]);
+
+    await dragAccount("codex:c1", "codex:c1", "before", true);
+    await dragAccount("antigravity", "claude:u1", "before", false);
+    await browser.waitUntil(async () => (await accountKeys())[0] === "antigravity");
+    await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), onceId());
+    await browser.waitUntil(async () => (await accountKeys()).join() === "claude:u1,codex:c1,antigravity");
+    await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 9 })), onceId());
+    expect(await callsOf(setOrder)).toEqual([]);
+    expect(await accountKeys()).toEqual(["claude:u1", "codex:c1", "antigravity"]);
+  });
+
+  it("rolls back account order and shows an error card when ai_usage_account_order_set fails (#2650)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    const setOrder = await mock("ai_usage_account_order_set", rejects("並び順を保存できません"));
+
+    await dragAccount("antigravity", "claude:u1", "before", true);
+    await waitForCalls(setOrder);
+    await expect($(CARD)).toBeDisplayed();
+    await expect($(`${CARD} .error-card-text`)).toHaveText("並び順を保存できません");
+    await browser.waitUntil(async () => (await accountKeys()).join() === "claude:u1,codex:c1,antigravity");
+  });
 });

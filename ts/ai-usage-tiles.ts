@@ -19,6 +19,7 @@ const NONE = "—";
 let hotPercent = 80;
 let sessionStepPercent = 10;
 let accountNames: Record<string, string> = {};
+let accountOrder: string[] = [];
 let settingsOpen = false;
 let onSettingsToggle: (() => void) | null = null;
 let onSettingsOpenTab: ((tab: "usage" | "claude" | "antigravity") => void) | null = null;
@@ -32,6 +33,11 @@ export function setAiUsageThresholds(hot: number, step: number) {
 
 export function setAiUsageAccountNames(names: Record<string, string>) {
   accountNames = { ...names };
+  drawUsage();
+}
+
+export function setAiUsageAccountOrder(order: string[]) {
+  accountOrder = [...order];
   drawUsage();
 }
 
@@ -50,6 +56,9 @@ let reading = false;
 let openKey: string | null = null;
 let renamingKey: string | null = null;
 let popupEditingKey: string | null = null;
+let draggingAccount = false;
+let savingOrder = false;
+let suppressNextTileClick = false;
 // What the tiles were last drawn from, so that a read with nothing new leaves the buttons (and the focus on one) alone.
 let drawnKey = "";
 // What the open popup was last drawn from, so that a read with nothing new leaves its nodes (and the focus in it) alone.
@@ -152,14 +161,28 @@ const antigravityShown = (a: MergedAntigravity): Shown => {
   };
 };
 
-const shownAll = (): Shown[] =>
-  all
-    ? [
-        ...all.claudeAccounts.map(claudeShown),
-        ...all.codexAccounts.map(codexShown),
-        ...(all.antigravity ? [antigravityShown(all.antigravity)] : []),
-      ]
-    : [];
+const shownAll = (): Shown[] => {
+  if (!all) return [];
+  const defaults = [
+    ...all.claudeAccounts.map(claudeShown),
+    ...all.codexAccounts.map(codexShown),
+    ...(all.antigravity ? [antigravityShown(all.antigravity)] : []),
+  ];
+  if (accountOrder.length === 0) return defaults;
+  const byKey = new Map(defaults.map((s) => [s.key, s]));
+  const ordered: Shown[] = [];
+  for (const key of accountOrder) {
+    const item = byKey.get(key);
+    if (item) {
+      ordered.push(item);
+      byKey.delete(key);
+    }
+  }
+  for (const item of defaults) {
+    if (byKey.has(item.key)) ordered.push(item);
+  }
+  return ordered;
+};
 
 const iconOf = (kind: Shown["kind"]) => (kind === "claude" ? CLAUDE_SVG : kind === "codex" ? CODEX_SVG : AGENT_SVG);
 const serviceLabelOf = (kind: Shown["kind"]) => (kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : "Antigravity");
@@ -243,7 +266,14 @@ function tileOf(s: Shown) {
   const stat = statOf(s);
   if (stat) row.append(stat);
   tile.append(row);
-  tile.onclick = () => (openKey === s.key ? closeUsagePopup() : openPopup(s.key));
+  tile.onclick = () => {
+    if (suppressNextTileClick) {
+      suppressNextTileClick = false;
+      return;
+    }
+    if (openKey === s.key) closeUsagePopup();
+    else openPopup(s.key);
+  };
   return tile;
 }
 
@@ -273,6 +303,88 @@ async function saveAccountName(key: string, rawName: string) {
     drawUsage();
     showFailure("ai-usage", e);
   }
+}
+
+async function saveAccountOrder(nextOrder: string[]) {
+  const prev = [...accountOrder];
+  savingOrder = true;
+  accountOrder = [...nextOrder];
+  drawnKey = "";
+  drawUsage();
+  try {
+    const stored = await invoke("ai_usage_account_order_set", { order: nextOrder });
+    accountOrder = [...stored];
+  } catch (e) {
+    accountOrder = prev;
+    showFailure("ai-usage", e);
+  } finally {
+    savingOrder = false;
+    drawnKey = "";
+    drawUsage();
+  }
+}
+
+// By pointer events, not HTML5 drag and drop, which clashes with the window's file drop.
+function pressDragAccount(e: PointerEvent, item: HTMLElement) {
+  const pointer = e.pointerId;
+  const list = $("ai-usage");
+  const y0 = e.clientY;
+  let started = false;
+  const mine = (f: (e: PointerEvent) => void) => (e: PointerEvent) => e.pointerId === pointer && f(e);
+  const accounts = () => [...list.querySelectorAll<HTMLElement>(":scope > .ai-account")];
+  const middle = (r: Element) => {
+    const box = r.getBoundingClientRect();
+    return box.top + box.height / 2;
+  };
+  const move = mine((ev) => {
+    if (!started) {
+      if (Math.abs(ev.clientY - y0) < 4) return;
+      started = true;
+      draggingAccount = true;
+      item.classList.add("dragging");
+      closeUsagePopup();
+    }
+    ev.preventDefault();
+    const before = accounts().find((r) => r !== item && middle(r) > ev.clientY) ?? null;
+    if (item.nextElementSibling !== before) list.insertBefore(item, before);
+  });
+  const up = mine(() => end(true));
+  const cancel = mine(() => end(false));
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    if (started) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    end(false);
+  };
+  const end = (release: boolean) => {
+    document.removeEventListener("pointermove", move, true);
+    document.removeEventListener("pointerup", up, true);
+    document.removeEventListener("pointercancel", cancel, true);
+    document.removeEventListener("keydown", onKey, true);
+    item.classList.remove("dragging");
+    draggingAccount = false;
+    if (!started) return;
+    suppressNextTileClick = true;
+    setTimeout(() => {
+      suppressNextTileClick = false;
+    }, 0);
+    const nextOrder = accounts()
+      .map((r) => r.dataset.account)
+      .filter((k): k is string => Boolean(k));
+    const prevOrder = shownAll().map((s) => s.key);
+    drawnKey = "";
+    if (!release || (nextOrder.length === prevOrder.length && nextOrder.every((k, i) => k === prevOrder[i]))) {
+      drawUsage();
+    } else {
+      void saveAccountOrder(nextOrder);
+    }
+  };
+  document.addEventListener("pointermove", move, true);
+  document.addEventListener("pointerup", up, true);
+  document.addEventListener("pointercancel", cancel, true);
+  document.addEventListener("keydown", onKey, true);
 }
 
 function startInlineRename(s: Shown) {
@@ -342,6 +454,10 @@ function accountOf(s: Shown, nowMs: number) {
     drawUsage();
   };
   const tile = tileOf(s);
+  tile.onpointerdown = (e) => {
+    if (e.button !== 0 || renamingKey !== null || savingOrder) return;
+    pressDragAccount(e, box);
+  };
   box.oncontextmenu = (e) => {
     if (renamingKey === s.key) return;
     e.preventDefault();
@@ -571,7 +687,7 @@ function drawPopup(shown: Shown[], nowMs: number) {
 export function drawUsage() {
   const nowMs = Date.now();
   const shown = shownAll();
-  if (renamingKey === null) {
+  if (renamingKey === null && !draggingAccount) {
     const levels = shown.map((s) => (s.session ? sessionLevel(s.session, nowMs) : null));
     const key = JSON.stringify([shown, loggedInEmail(), [...openAccounts], sectionFolded, levels, hotPercent, sessionStepPercent]);
     if (key !== drawnKey) {

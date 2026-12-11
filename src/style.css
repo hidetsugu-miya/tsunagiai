@@ -1428,6 +1428,7 @@ textarea.orca-bot-input { border-radius: 12px; resize: none; }
 .ai-account:last-child { border-bottom: 0; }
 .ai-account.hot { background: var(--warn-bg); }
 .ai-account.hot .ai-name-text { color: var(--warn); font-weight: 700; }
+.ai-account.dragging { background: var(--soft); opacity: .85; user-select: none; }
 .ai-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ai-head .ai-tile { flex: 1 1 auto; width: auto; }
 .ai-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }

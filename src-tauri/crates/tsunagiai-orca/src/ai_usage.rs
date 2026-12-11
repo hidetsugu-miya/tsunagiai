@@ -74,6 +74,8 @@ pub struct AiUsageSettings {
     pub fetch_interval_secs: u32,
     #[serde(default)]
     pub account_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub account_order: Vec<String>,
 }
 
 impl Default for AiUsageSettings {
@@ -87,6 +89,7 @@ impl Default for AiUsageSettings {
             session_step_percent: DEFAULT_SESSION_STEP_PERCENT,
             fetch_interval_secs: START_INTERVAL_SECS,
             account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         }
     }
 }
@@ -191,6 +194,16 @@ fn read_settings_unlocked(config: &Path) -> AiUsageSettings {
             }
         }
     }
+    let mut account_order = Vec::new();
+    let mut seen_order = std::collections::HashSet::new();
+    if let Some(arr) = map.get("accountOrder").and_then(Value::as_array) {
+        for v in arr {
+            let Some(k) = v.as_str() else { continue };
+            if is_valid_account_key(k) && seen_order.insert(k.to_owned()) {
+                account_order.push(k.to_owned());
+            }
+        }
+    }
     AiUsageSettings {
         daily_percent,
         reserve_percent,
@@ -200,6 +213,7 @@ fn read_settings_unlocked(config: &Path) -> AiUsageSettings {
         session_step_percent,
         fetch_interval_secs,
         account_names,
+        account_order,
     }
 }
 
@@ -228,6 +242,7 @@ pub fn save_settings_preserving_names_in(
     let _guard = lock_settings();
     let prev = read_settings_unlocked(config);
     settings.account_names = prev.account_names;
+    settings.account_order = prev.account_order;
     write_settings_unlocked(config, &settings)?;
     let interval_changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
     Ok((settings, interval_changed))
@@ -261,6 +276,24 @@ pub fn set_account_name_in(
     }
     write_settings_unlocked(config, &settings)?;
     Ok(settings.account_names)
+}
+
+pub fn set_account_order_in(config: &Path, order: Vec<String>) -> Result<Vec<String>, String> {
+    let mut cleaned = Vec::with_capacity(order.len());
+    let mut seen = std::collections::HashSet::with_capacity(order.len());
+    for key in order {
+        if !is_valid_account_key(&key) {
+            return Err("アカウントキーが正しくありません".to_owned());
+        }
+        if seen.insert(key.clone()) {
+            cleaned.push(key);
+        }
+    }
+    let _guard = lock_settings();
+    let mut settings = read_settings_unlocked(config);
+    settings.account_order = cleaned;
+    write_settings_unlocked(config, &settings)?;
+    Ok(settings.account_order)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2679,6 +2712,17 @@ pub async fn ai_usage_account_name_set(
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn ai_usage_account_order_set(
+    app: tauri::AppHandle,
+    order: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let config = crate::auth::config_dir(&app)?;
+    tokio::task::spawn_blocking(move || set_account_order_in(&config, order))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
 #[tauri::command]
 pub async fn ai_usage_launchd_list(app: tauri::AppHandle) -> Vec<AiUsageLaunchdTarget> {
@@ -4677,6 +4721,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             session_step_percent: 15,
             fetch_interval_secs: 300,
             account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         };
         write_settings_in(&dir, &custom).unwrap();
         assert_eq!(read_settings_in(&dir), custom);
@@ -4808,6 +4853,87 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
     }
 
     #[test]
+    fn account_order_crud_validation_preservation_and_compat() {
+        let dir = temp_home("ai-usage-account-order");
+
+        // Backward compatibility: existing JSON without accountOrder reads empty vec.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 11, "reservePercent": 16, "fetchIntervalSecs": 180}"#,
+        )
+        .unwrap();
+        let initial = read_settings_in(&dir);
+        assert_eq!(initial.daily_percent, 11);
+        assert!(initial.account_order.is_empty());
+
+        // Set order deduplicating first-wins, preserving existing account_names.
+        set_account_name_in(&dir, "claude:u1", "会社 Claude").unwrap();
+        let saved_order = set_account_order_in(
+            &dir,
+            vec![
+                "antigravity".to_owned(),
+                "codex:c1".to_owned(),
+                "claude:u1".to_owned(),
+                "codex:c1".to_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(saved_order, vec!["antigravity", "codex:c1", "claude:u1"]);
+        let read_back = read_settings_in(&dir);
+        assert_eq!(read_back.account_order, saved_order);
+        assert_eq!(
+            read_back.account_names.get("claude:u1").map(String::as_str),
+            Some("会社 Claude")
+        );
+
+        // Saving other settings preserves account_order on disk and in returned value.
+        let (saved_settings, changed) = save_settings_preserving_names_in(
+            &dir,
+            AiUsageSettings {
+                hot_percent: 75,
+                ..AiUsageSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(saved_settings.account_order, saved_order);
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Renaming an account preserves account_order.
+        set_account_name_in(&dir, "codex:c1", "個人 Codex").unwrap();
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Validation: empty key, control chars, and > 200 chars are rejected.
+        assert!(set_account_order_in(&dir, vec!["".to_owned()]).is_err());
+        assert!(set_account_order_in(&dir, vec!["claude:\n1".to_owned()]).is_err());
+        assert!(set_account_order_in(&dir, vec!["k".repeat(201)]).is_err());
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Corrupt / duplicate / out-of-range entries on disk are ignored (first-wins).
+        let over_key = "k".repeat(201);
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            serde_json::json!({
+                "accountOrder": [
+                    "",
+                    "bad\tkey",
+                    over_key,
+                    123,
+                    "codex:c1",
+                    "antigravity",
+                    "codex:c1"
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let cleaned = read_settings_in(&dir);
+        assert_eq!(cleaned.account_order, vec!["codex:c1", "antigravity"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn day_budget_uses_custom_settings_and_plist_preserves_interval() {
         let resets_at = DateTime::parse_from_rfc3339("2026-12-10T12:00:00+09:00")
             .unwrap()
@@ -4825,6 +4951,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             session_step_percent: 10,
             fetch_interval_secs: 300,
             account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         };
         // cumulative for slot 3 = 9 + 12 + 12 = 33
         let b = day_budget_with_settings(28, resets_at, now, 9 * 3600, &settings).unwrap();
