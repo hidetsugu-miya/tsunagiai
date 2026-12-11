@@ -904,6 +904,7 @@ export const sendPopout = (action: PopoutAction, nth = -1) => deliver("orca_popo
 export const sendPopoutTab = (tab: PopoutTab, nth = -1) => deliver("orca_popout_attach", { kind: "tab", tab } satisfies PopoutPage, nth);
 export const sendPopoutTodoRead = (nth = -1) => deliver("orca_popout_attach", { kind: "todoRead" } satisfies PopoutPage, nth);
 export const sendPopoutClose = (nth = -1) => deliver("orca_popout_attach", { kind: "close" } satisfies PopoutPage, nth);
+export const sendPopoutRestore = (nth = -1) => deliver("orca_popout_attach", { kind: "restore" } satisfies PopoutPage, nth);
 export const popoutTab = (tab: string, handle: string, title: string, extra: Partial<PopoutTab> = {}): PopoutTab => ({
   tab,
   project: "proj_example-app",

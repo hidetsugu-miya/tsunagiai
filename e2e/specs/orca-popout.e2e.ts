@@ -9,7 +9,7 @@ import type { OrcaSaved } from "../../ts/bindings/OrcaSaved";
 import type { PopoutPage } from "../../ts/bindings/PopoutPage";
 import type { PopoutTab } from "../../ts/bindings/PopoutTab";
 import { ANTIGRAVITY, antigravity, beside, CLAUDE, charBoxes, claudeAgent, CONTENT, menuItems, noPane, openOrca, orcaOverview, pickItem, pressPlus, sample, SCRATCHPAD, selectProject, tabTitles, TERMINAL, typeIn, waitForText, worktrees } from "../orca-support";
-import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, isoDate, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopout, sendPopoutClose, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
+import { account, askScreen, boot, callsOf, calendarChoices, claudeReady, count, databaseCell, databaseProfile, databaseRecords, databaseTable, emitEvent, fire, holds, image, inbox, isoDate, mock, mocks, note, onceId, orcaRow, orcaTerminal, orcaWorktree, PNG, popoutTab, rejects, release, rowOf, sendPopoutClose, sendPopoutRestore, sendPopoutTab, sendPopoutTodoRead, sendTerm, setClock, settle, sideChannel, sideWorkspace, slackLoad, slackThread, slackTs, textsOf, threadDetail, threadLoaded, threadMessage, timeline, timelineMessage, timers, todoData, waitForText as waitForTextOf, waitForCalls, waitForCount, weekOfToday, CARD } from "../support";
 
 type Bridge = { __TAURI_INTERNALS__: { invoke: (command: string, args: object) => Promise<unknown> }; __TAURI__: { core: { Channel: new () => object } } };
 type RealSlot = { done: boolean; value?: unknown };
@@ -1745,7 +1745,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await openUsers();
       const restore = await mock("orca_popout_restore", null);
       await $('#database-work [data-key="add"]').click();
-      await sendPopout({ kind: "restore" });
+      await sendPopoutRestore();
       await expect($('.pop[role="alertdialog"]')).toBeDisplayed();
       expect(await callsOf(restore)).toHaveLength(0);
       await $('.pop[role="alertdialog"] .text-btn.danger').click();
