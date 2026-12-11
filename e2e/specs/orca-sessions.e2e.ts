@@ -573,6 +573,19 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     }
   });
 
+  it("keeps the body of the settings when a read changes only what the settings do not show", async () => {
+    await openSettings();
+    await browser.execute(() => {
+      (document.getElementById("orca-bot-set-agent") as HTMLElement & { kept?: boolean }).kept = true;
+    });
+    const other = answer();
+    await mock("orca_bot_update", null);
+    await mock("orca_bot_panel", { ...other, lastSay: "請求書を二件片づけました", chats: [{ ...other.chats[0], lastActiveAt: 1_700_000_100_000 }] });
+    await $("#orca-bot-set-active").click();
+    await waitForText("#orca-bot-head", "請求書を二件片づけました");
+    expect(await browser.execute(() => (document.getElementById("orca-bot-set-agent") as HTMLElement & { kept?: boolean }).kept)).toBe(true);
+  });
+
   it("shows a card when Orca refuses a change, and the choice goes back to what was read", async () => {
     await openSettings();
     await mock("orca_bot_update", rejects("Orca が断りました"));

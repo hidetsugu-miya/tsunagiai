@@ -69,6 +69,7 @@ let timer: number | null = null;
 let readSeq = 0;
 let readFailed = false;
 let drawn = "";
+let drawnHead = "";
 let settings = false;
 let deleting = false;
 
@@ -207,6 +208,7 @@ async function change(updates: OrcaBotUpdates) {
     showFailure("orca-bots", e);
     // The control shows the choice that Orca did not take: it is drawn again from what was read.
     drawn = "";
+    drawnHead = "";
     drawPanel();
     return;
   }
@@ -390,6 +392,11 @@ function drawTabs() {
   for (const [id] of TABS) $(`orca-bot-tab-${id}`).setAttribute("aria-selected", String(tab === id));
 }
 
+const settingsOf = (read: OrcaBotPanel | null) =>
+  read === null
+    ? null
+    : [read.name, read.agent, read.agents, read.paused, read.permissionMode, read.projectId, read.lookAround, read.tidyUp, read.itemsStale, read.notifications, read.members, read.memoryFiles, read.tools, read.skills, read.connectors];
+
 function drawPanel() {
   if (current === null) return;
   const bot = current;
@@ -398,9 +405,16 @@ function drawPanel() {
   $("orca-bot-files").hidden = settings || tab !== "files";
   $("orca-bot-body").hidden = !settings && tab === "files";
   const key = JSON.stringify([bot.id, bot.name, bot.avatar, bot.environment, tab, settings, panel]);
-  if (key === drawn) return;
-  drawn = key;
-  drawHead(bot, panel);
+  if (key !== drawnHead) {
+    drawnHead = key;
+    drawHead(bot, panel);
+  }
+  // The settings are drawn from the values they show only: the rest of a read (the chats, the items, the last words) changes every few seconds while a bot works, and would close a select that is open.
+  const bodyKey = settings ? JSON.stringify(["settings", bot.id, bot.name, bot.environment, settingsOf(panel)]) : key;
+  if (bodyKey === drawn) return;
+  // Only a select: a switch that was pressed may keep the focus, and it has to show the state that was read after the press.
+  if (settings && drawn !== "" && document.activeElement instanceof HTMLSelectElement && $("orca-bot-body").contains(document.activeElement)) return;
+  drawn = bodyKey;
   if (settings) {
     $("orca-bot-body").replaceChildren(settingsCrumb(bot, panel), ...(panel === null ? [] : settingsBody(bot, panel)));
     return;
@@ -439,6 +453,7 @@ function begin(bot: OrcaBot) {
   settings = settingsOnOpen === keyOf(bot.environment, bot.id);
   settingsOnOpen = null;
   drawn = "";
+  drawnHead = "";
   readFailed = false;
   void read();
   timer = window.setInterval(() => {
