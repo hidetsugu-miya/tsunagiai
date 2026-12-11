@@ -2074,7 +2074,7 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
         return { same: input?.dataset.same ?? null, value: input?.value ?? null };
       }),
     ).toEqual({ same: "popup", value: "ポップアップ入力中" });
-    await $("#account-popup .popup-edit-form button=キャンセル").click();
+    await $('#account-popup .popup-edit-form button[type="button"]').click();
     expect(await popupRows()).toEqual([["Week", "55%"], ["Limit", formatLocal(r1)], ["プロファイル", "work"], ["PC", "my-mac"]]);
   });
 
