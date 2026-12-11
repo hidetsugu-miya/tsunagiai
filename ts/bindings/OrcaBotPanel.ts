@@ -2,9 +2,10 @@
 import type { OrcaBotChat } from "./OrcaBotChat";
 import type { OrcaBotConnector } from "./OrcaBotConnector";
 import type { OrcaBotItem } from "./OrcaBotItem";
+import type { OrcaBotNotifications } from "./OrcaBotNotifications";
 import type { OrcaBotSchedule } from "./OrcaBotSchedule";
 
 /**
- * What the panel beside the work pane shows of a bot (A-65). A part that could not be read is empty (`None`, or no rows), and the others are still answered.
+ * What the panel beside the work pane shows of a bot (A-65). A part that could not be read is empty (`None`, or no rows), and the others are still answered. The settings of the bot are the row's: `permission_mode` and `project_id` are none for a bot that never changed them, and `items_stale` is Orca's days (`3`, `5`, `7`, `14`) or `never`, as text.
  */
-export type OrcaBotPanel = { name: string, lastSay: string | null, items: Array<OrcaBotItem>, lookAround: OrcaBotSchedule, tidyUp: OrcaBotSchedule | null, chats: Array<OrcaBotChat>, connectorStatus: string | null, connectors: Array<OrcaBotConnector>, };
+export type OrcaBotPanel = { name: string, lastSay: string | null, items: Array<OrcaBotItem>, lookAround: OrcaBotSchedule, tidyUp: OrcaBotSchedule | null, chats: Array<OrcaBotChat>, connectorStatus: string | null, connectors: Array<OrcaBotConnector>, agent: string | null, agents: Array<string>, paused: boolean, permissionMode: string | null, projectId: string | null, itemsStale: string, notifications: OrcaBotNotifications, members: number, memoryFiles: number, tools: number, skills: number, };

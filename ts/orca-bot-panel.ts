@@ -3,12 +3,14 @@ import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaBotPanel } from "./bindings/OrcaBotPanel";
 import { $, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { logError } from "./error-card.js";
+import { logError, showFailure } from "./error-card.js";
 import { formatDate } from "./format.js";
-import { LOOK_AROUND_SVG } from "./icons.js";
-import { invoke } from "./ipc.js";
+import { confirmDeleteBot } from "./hint.js";
+import { LOOK_AROUND_SVG, SETTINGS_SVG } from "./icons.js";
+import { invoke, type OrcaBotUpdates } from "./ipc.js";
 import { screenOn } from "./menu-state.js";
 import { holdFilesOnly } from "./orca-files.js";
+import { switchButton } from "./settings-ui.js";
 
 type PanelTab = "home" | "connectors" | "chats" | "files";
 
@@ -37,9 +39,18 @@ const SERVICES: [string, string][] = [
   ["github", "GitHub"],
 ];
 
+// What the panel asks of the screen that holds it: a redraw, a file of the bot's folder in the editor, the end of the bot's home, and the projects of a place for the bound project.
+interface BotPanelHost {
+  redraw: () => void;
+  openFile: (bot: OrcaBot, relative: string) => void;
+  closeHome: (bot: OrcaBot) => void;
+  projects: (environment: string | null) => { key: string; name: string }[];
+}
+
 let bots: OrcaBot[] = [];
 const opened = new Map<string, string>();
-let redraw: () => void = () => {};
+let host: BotPanelHost = { redraw: () => {}, openFile: () => {}, closeHome: () => {}, projects: () => [] };
+let reloadBots: () => void = () => {};
 
 let current: OrcaBot | null = null;
 let panel: OrcaBotPanel | null = null;
@@ -48,17 +59,24 @@ let timer: number | null = null;
 let readSeq = 0;
 let readFailed = false;
 let drawn = "";
+let settings = false;
+let deleting = false;
 
 const keyOf = (environment: string | null, id: string) => `${environment ?? ""}\0${id}`;
 
-export function initBotPanel(on: () => void) {
-  redraw = on;
+export function initBotPanel(on: BotPanelHost) {
+  host = on;
+}
+
+// The list of bots is read again after a bot is deleted.
+export function onBotsStale(reload: () => void) {
+  reloadBots = reload;
 }
 
 // The list of bots is read again at a start and after a bot is made; the panel follows it, and a bot gone from it ends the panel.
 export function setBots(next: OrcaBot[]) {
   bots = next;
-  redraw();
+  host.redraw();
 }
 
 export function rememberBotHome(bot: OrcaBot, projectKey: string) {
@@ -82,11 +100,12 @@ function row(...parts: HTMLElement[]) {
 
 function section(title: string, ...rows: HTMLElement[]) {
   const node = tag("section", "orca-bot-section");
-  node.append(tag("h4", "", title), ...rows);
+  if (title !== "") node.append(tag("h4", "", title));
+  node.append(...rows);
   return node;
 }
 
-function scheduleRow(name: string, on: boolean, every: string, icon?: string) {
+function rowLabel(name: string, icon?: string) {
   const label = tag("span", "orca-bot-row-name");
   if (icon !== undefined) {
     const mark = tag("span", "orca-bot-row-icon");
@@ -94,7 +113,11 @@ function scheduleRow(name: string, on: boolean, every: string, icon?: string) {
     label.append(mark);
   }
   label.append(name);
-  return row(label, tag("span", "orca-bot-row-note", SCHEDULE_NAMES[every] ?? every), on ? status("オン", "ok") : status("オフ", "off"));
+  return label;
+}
+
+function scheduleRow(name: string, on: boolean, every: string, icon?: string) {
+  return row(rowLabel(name, icon), tag("span", "orca-bot-row-note", SCHEDULE_NAMES[every] ?? every), on ? status("オン", "ok") : status("オフ", "off"));
 }
 
 function homeBody(read: OrcaBotPanel) {
@@ -123,6 +146,144 @@ function chatsBody(read: OrcaBotPanel) {
   });
 }
 
+const PERMISSIONS: [string, string][] = [
+  ["", "チャットと同じ"],
+  ["ask", "毎回確認"],
+  ["accept-edits", "編集を許可"],
+  ["auto", "自動"],
+  ["full-access", "フルアクセス"],
+];
+const STALE_DAYS: [string, string][] = [
+  ["3", "3日"],
+  ["5", "5日"],
+  ["7", "7日"],
+  ["14", "14日"],
+  ["never", "しない"],
+];
+const LOOK_AROUND_CHOICES: [string, string][] = ["every-4h", "every-2h", "twice-daily", "mornings"].map((every) => [every, SCHEDULE_NAMES[every]]);
+const TIDY_UP_CHOICES: [string, string][] = ["night", "week"].map((every) => [every, SCHEDULE_NAMES[every]]);
+const AGENT_NAMES: Record<string, string> = { claude: "Claude Code", antigravity: "Antigravity" };
+// A project of a bot's folder, or of an SSH host, is no project to bind a bot to.
+const NOT_BINDABLE = [FOLDER_PROJECT, "ssh:"];
+
+async function change(updates: OrcaBotUpdates) {
+  const bot = current;
+  if (bot === null) return;
+  try {
+    await invoke("orca_bot_update", { environment: bot.environment, botId: bot.id, updates });
+  } catch (e) {
+    showFailure("orca-bots", e);
+    // The control shows the choice that Orca did not take: it is drawn again from what was read.
+    drawn = "";
+    drawPanel();
+    return;
+  }
+  if (current?.id === bot.id) await read();
+}
+
+async function remove(bot: OrcaBot) {
+  if (deleting) return;
+  deleting = true;
+  try {
+    await invoke("orca_bot_delete", { environment: bot.environment, botId: bot.id, deleteFolder: false });
+  } catch (e) {
+    showFailure("orca-bots", e);
+    deleting = false;
+    return;
+  }
+  deleting = false;
+  host.closeHome(bot);
+  reloadBots();
+}
+
+function settingsCrumb(bot: OrcaBot, read: OrcaBotPanel | null) {
+  const back = tag("button", "orca-bot-crumb-back", `‹ ${read?.name ?? bot.name}`);
+  back.id = "orca-bot-settings-back";
+  back.type = "button";
+  back.onclick = () => {
+    settings = false;
+    drawPanel();
+  };
+  const node = tag("div", "orca-bot-crumb");
+  node.append(back, " / ", tag("b", "", "設定"));
+  return node;
+}
+
+function withCurrent(options: [string, string][], value: string): [string, string][] {
+  return options.some(([v]) => v === value) ? options : [...options, [value, value]];
+}
+
+function selectNode(id: string, label: string, options: [string, string][], value: string, pick: (value: string) => void) {
+  const node = tag("select", "orca-bot-select");
+  node.id = id;
+  node.setAttribute("aria-label", label);
+  for (const [v, text] of withCurrent(options, value)) {
+    const option = tag("option", "", text);
+    option.value = v;
+    node.append(option);
+  }
+  node.value = value;
+  node.onchange = () => pick(node.value);
+  return node;
+}
+
+function switchNode(id: string, label: string, checked: boolean, toggle: (on: boolean) => void) {
+  const node = switchButton({ checked, label, onClick: () => toggle(!checked) });
+  node.id = id;
+  return node;
+}
+
+const selectRow = (id: string, label: string, options: [string, string][], value: string, pick: (value: string) => void) => row(rowLabel(label), selectNode(id, label, options, value, pick));
+
+const switchRow = (id: string, label: string, checked: boolean, toggle: (on: boolean) => void) => row(rowLabel(label), switchNode(id, label, checked, toggle));
+
+const noteRow = (label: string, note: string) => row(rowLabel(label), tag("span", "orca-bot-row-note", note));
+
+function scheduleSetting(prefix: string, label: string, choices: [string, string][], setting: { on: boolean; every: string }, key: "lookAround" | "tidyUp", icon?: string) {
+  return row(
+    rowLabel(label, icon),
+    selectNode(`orca-bot-set-${prefix}-every`, `${label}の間隔`, choices, setting.every, (every) => void change({ [key]: { every } })),
+    switchNode(`orca-bot-set-${prefix}-on`, label, setting.on, (on) => void change({ [key]: { on } })),
+  );
+}
+
+function settingsBody(bot: OrcaBot, read: OrcaBotPanel) {
+  const agents: [string, string][] = read.agents.map((agent) => [agent, AGENT_NAMES[agent] ?? agent]);
+  const projects: [string, string][] = [["", "なし"], ...host.projects(bot.environment).filter((p) => !NOT_BINDABLE.some((prefix) => p.key.startsWith(prefix))).map((p): [string, string] => [p.key, p.name])];
+  const linked = read.connectors.filter((c) => c.linked).map((c) => SERVICES.find(([source]) => source === c.source)?.[1] ?? c.source);
+  const notify = (key: keyof OrcaBotPanel["notifications"]) => (on: boolean) => void change({ notifications: { ...read.notifications, [key]: on } });
+  const soul = tag("button", "orca-bot-row orca-bot-row-button");
+  soul.id = "orca-bot-soul";
+  soul.type = "button";
+  soul.append(rowLabel("ソウル"), tag("span", "orca-bot-row-note", "›"));
+  soul.onclick = () => host.openFile(bot, "SOUL.md");
+  const del = tag("button", "text-btn danger orca-bot-delete", "ボットを削除…");
+  del.id = "orca-bot-delete";
+  del.type = "button";
+  del.onclick = () => confirmDeleteBot(del, read.name, () => void remove(bot));
+  return [
+    section(
+      "Agent",
+      selectRow("orca-bot-set-agent", "Agent", agents, read.agent ?? "", (agent) => void change({ agent })),
+      selectRow("orca-bot-set-permission", "権限", PERMISSIONS, read.permissionMode ?? "", (mode) => void change({ permissionMode: mode === "" ? null : mode })),
+      noteRow("コンピュータ", bot.environment ?? "この Mac"),
+      switchRow("orca-bot-set-active", "アクティブ", !read.paused, (on) => void change({ paused: !on })),
+    ),
+    section("プロジェクト", selectRow("orca-bot-set-project", "プロジェクト", projects, read.projectId ?? "", (id) => void change({ projectId: id === "" ? null : id }))),
+    section("スケジュール", scheduleSetting("look", "見回り", LOOK_AROUND_CHOICES, read.lookAround, "lookAround", LOOK_AROUND_SVG), ...(read.tidyUp === null ? [] : [scheduleSetting("tidy", "メモリーのメンテナンス", TIDY_UP_CHOICES, read.tidyUp, "tidyUp")])),
+    section("項目", selectRow("orca-bot-set-stale", "停滞とみなすまで", STALE_DAYS, read.itemsStale, (days) => void change({ itemsStale: days === "never" ? "never" : Number(days) }))),
+    section("ソウルとメモリー", soul, noteRow("メモリー", `${read.memoryFiles} ファイル`)),
+    section("アクセス", noteRow("コネクター", linked.length === 0 ? "なし" : linked.join("、")), noteRow("質問できる人", read.members === 0 ? "自分のみ" : `${read.members} 人`), noteRow("ツール", String(read.tools)), noteRow("スキル", String(read.skills))),
+    section(
+      "通知",
+      switchRow("orca-bot-set-notify-permission", "許可が必要", read.notifications.needsPermission, notify("needsPermission")),
+      switchRow("orca-bot-set-notify-done", "タスク完了", read.notifications.taskComplete, notify("taskComplete")),
+      switchRow("orca-bot-set-notify-failed", "完了できませんでした", read.notifications.couldNotFinish, notify("couldNotFinish")),
+    ),
+    section("", del),
+  ];
+}
+
 function drawHead(bot: OrcaBot, read: OrcaBotPanel | null) {
   const icon = bot.avatar !== null ? Object.assign(tag("img", "orca-bot-icon"), { src: bot.avatar, alt: "" }) : tag("span", "orca-bot-icon orca-bot-initial", [...bot.name][0] ?? "");
   const name = tag("div", "orca-bot-head-name", read?.name ?? bot.name);
@@ -130,7 +291,17 @@ function drawHead(bot: OrcaBot, read: OrcaBotPanel | null) {
   text.append(name);
   if (bot.environment !== null) text.append(tag("div", "orca-bot-row-note", bot.environment));
   if (read?.lastSay != null) text.append(tag("div", "orca-bot-say", read.lastSay));
-  $("orca-bot-head").replaceChildren(icon, text);
+  const gear = tag("button", "icon-btn orca-bot-gear");
+  gear.id = "orca-bot-settings";
+  gear.type = "button";
+  gear.setAttribute("aria-label", "設定");
+  gear.setAttribute("aria-pressed", String(settings));
+  gear.innerHTML = SETTINGS_SVG;
+  gear.onclick = () => {
+    settings = !settings;
+    drawPanel();
+  };
+  $("orca-bot-head").replaceChildren(icon, text, gear);
 }
 
 function drawTabs() {
@@ -155,12 +326,17 @@ function drawPanel() {
   if (current === null) return;
   const bot = current;
   drawTabs();
-  $("orca-bot-files").hidden = tab !== "files";
-  $("orca-bot-body").hidden = tab === "files";
-  const key = JSON.stringify([bot.id, bot.name, bot.avatar, bot.environment, tab, panel]);
+  $("orca-bot-tabs").hidden = settings;
+  $("orca-bot-files").hidden = settings || tab !== "files";
+  $("orca-bot-body").hidden = !settings && tab === "files";
+  const key = JSON.stringify([bot.id, bot.name, bot.avatar, bot.environment, tab, settings, panel]);
   if (key === drawn) return;
   drawn = key;
   drawHead(bot, panel);
+  if (settings) {
+    $("orca-bot-body").replaceChildren(settingsCrumb(bot, panel), ...(panel === null ? [] : settingsBody(bot, panel)));
+    return;
+  }
   const body = tab === "home" ? (panel === null ? [] : homeBody(panel)) : tab === "connectors" ? (panel === null ? [] : connectorsBody(panel)) : tab === "chats" ? (panel === null ? [] : chatsBody(panel)) : [];
   $("orca-bot-body").replaceChildren(...body);
 }
@@ -192,6 +368,7 @@ function begin(bot: OrcaBot) {
   current = bot;
   panel = null;
   tab = "home";
+  settings = false;
   drawn = "";
   readFailed = false;
   void read();
@@ -206,6 +383,7 @@ function end() {
   readSeq++;
   current = null;
   panel = null;
+  settings = false;
   const files = $("orca-files");
   if (files.parentElement === $("orca-bot-files")) $("orca-bot-panel").before(files);
   $("orca-bot-panel").hidden = true;

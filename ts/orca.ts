@@ -44,6 +44,7 @@ import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp
 import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, initOrcaFileSplits, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncContainerVisibility, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
+import type { OrcaBot } from "./bindings/OrcaBot";
 import { botOfProject, initBotPanel, syncBotPanel } from "./orca-bot-panel.js";
 import { folderWorktree } from "./orca-folder.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
@@ -1810,6 +1811,19 @@ function openFile(relative: string, here?: FilesContext) {
   // The select asks Rust for the layout with the new tab in it (`runPaneOp` reads the tabs when it asks).
   chooseTab(id);
   draw();
+}
+
+// A-65: a file of the bot's folder, by the folder workspace's selector (the panel's file pane reads the same one).
+function openBotFile(bot: OrcaBot, relative: string) {
+  if (bot.folderWorkspaceId === null) return;
+  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project: `folder-workspace:${bot.folderWorkspaceId}`, branch: null });
+}
+
+// A-65: a bot that was deleted has no home to show. A home that sits in a group stays: the group's other projects are still there.
+function closeBotHome(bot: OrcaBot) {
+  const id = groupTabIdOf(null, bot.environment, `folder-workspace:${bot.folderWorkspaceId}`);
+  const tab = groupTabs().find((t) => t.id === id);
+  if (tab !== undefined) closeGroupTab(tab);
 }
 
 function askDefinition(query: DefinitionQuery) {
@@ -4136,7 +4150,12 @@ export function initOrca() {
   });
   initSplit($("app-body"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initOrcaFileSplits($("orca-session"));
-  initBotPanel(draw);
+  initBotPanel({
+    redraw: draw,
+    openFile: openBotFile,
+    closeHome: closeBotHome,
+    projects: (environment) => mix.projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name })),
+  });
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),

@@ -78,6 +78,11 @@ export function confirmDelete(button: Element, name: string, onConfirm: () => vo
   confirmPop(button, `${name} を削除`, "削除しますか？", `${name} を完全に削除します。元に戻せません。`, "削除", onConfirm, " pop-confirm");
 }
 
+// A-65: Orca keeps a deleted bot's folder with its soul and memory (`bots.delete` without `deleteFolder`, as Orca's own menu does), so the words do not say that it is gone for good.
+export function confirmDeleteBot(button: Element, name: string, onConfirm: () => void) {
+  confirmPop(button, `${name} を削除`, "削除しますか？", `${name} を削除します。フォルダはソウルとメモリーとともに残ります。`, "削除", onConfirm, " pop-confirm");
+}
+
 export function confirmCloseDraft(button: Element, onConfirm: () => void) {
   confirmPop(button, "書きかけを破棄して閉じる", "書きかけを破棄しますか？", "保存していない説明やコメントは、閉じると消えます。", "破棄して閉じる", onConfirm, " pop-confirm");
 }

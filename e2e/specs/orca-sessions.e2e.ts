@@ -1,7 +1,7 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
 import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
-import { CARD, callsOf, emitEvent, holds, mock, mocks, orcaTerminal, orcaWorktree, rejects, release, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
-import { fileRoot, fileRootIgnored, filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
+import { CARD, callsOf, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
+import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
   const sampleSession = {
@@ -362,6 +362,17 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
       { source: "linear", linked: false },
       { source: "github", linked: true },
     ],
+    agent: "claude",
+    agents: ["claude", "antigravity"],
+    paused: false,
+    permissionMode: "auto",
+    projectId: null,
+    itemsStale: "5",
+    notifications: { needsPermission: true, taskComplete: false, couldNotFinish: true },
+    members: 2,
+    memoryFiles: 3,
+    tools: 4,
+    skills: 1,
   });
   const withHome = () =>
     orcaOverview(sample(), [...worktrees(), orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY })], {
@@ -375,6 +386,26 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     await expect($("#orca-bot-panel")).toBeDisplayed();
   };
   const tab = (id: string) => $(`#orca-bot-tab-${id}`);
+  const openSettings = async (panel: unknown = answer()) => {
+    await pressBot(panel);
+    await waitForText("#orca-bot-body", "請求書に返信する");
+    await $("#orca-bot-settings").click();
+    await waitForText("#orca-bot-body", "設定");
+  };
+  // Value, then `change`, as the user does: the real WebView's select popup is not driven.
+  const pick = (id: string, value: string) =>
+    browser.execute(
+      (once, select, v) => {
+        if (!window.__e2e_once__(once)) return;
+        const node = document.getElementById(select) as HTMLSelectElement;
+        node.value = v;
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      onceId(),
+      id,
+      value,
+    );
+  const updates = async () => (await waitForCalls("orca_bot_update")).map((c) => (c as { updates: unknown }).updates);
 
   it("reads the panel of the bot that was pressed and shows its last words and the home tab", async () => {
     await pressBot();
@@ -426,5 +457,98 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     await expect($("#orca-bot-panel")).not.toBeDisplayed();
     expect(await $("#orca-bot-files #orca-files").isExisting()).toBe(false);
     await expect($("#orca-rail")).toBeDisplayed();
+  });
+
+  it("opens the settings from the gear, shows what Orca answered and goes back", async () => {
+    await openSettings();
+    await expect(tab("home")).not.toBeDisplayed();
+    expect(await textsOf("#orca-bot-body .orca-bot-crumb")).toEqual(["‹ mail-sorter / 設定"]);
+    const ids = ["agent", "permission", "project", "stale", "look-every", "tidy-every"].map((k) => `orca-bot-set-${k}`);
+    expect(await browser.execute((list) => list.map((id) => (document.getElementById(id) as HTMLSelectElement).value), ids)).toEqual(["claude", "auto", "", "5", "every-4h", "night"]);
+    const switches = ["active", "look-on", "tidy-on", "notify-permission", "notify-done", "notify-failed"].map((k) => `orca-bot-set-${k}`);
+    expect(await browser.execute((list) => list.map((id) => document.getElementById(id)!.getAttribute("aria-checked")), switches)).toEqual(["true", "true", "false", "true", "false", "true"]);
+    expect(await textsOf("#orca-bot-body .orca-bot-row-note")).toEqual(["この Mac", "›", "3 ファイル", "Slack、GitHub", "2 人", "4", "1"]);
+    await $("#orca-bot-settings-back").click();
+    await expect(tab("home")).toBeDisplayed();
+    await waitForText("#orca-bot-body", "請求書に返信する");
+  });
+
+  it("sends each switch and each choice of the settings to orca_bot_update with only what changed, and reads the panel again", async () => {
+    await openSettings();
+    const update = await mock("orca_bot_update", null);
+    const reads = (await callsOf("orca_bot_panel")).length;
+    await $("#orca-bot-set-active").click();
+    expect(await updates()).toEqual([{ paused: true }]);
+    expect((await callsOf(update))[0]).toEqual({ environment: null, botId: "b1", updates: { paused: true } });
+    await browser.waitUntil(async () => (await callsOf("orca_bot_panel")).length > reads, { timeoutMsg: "the panel was not read again" });
+    await mock("orca_bot_update", null);
+    await $("#orca-bot-set-tidy-on").click();
+    expect(await updates()).toEqual([{ tidyUp: { on: true } }]);
+    await mock("orca_bot_update", null);
+    await $("#orca-bot-set-notify-done").click();
+    expect(await updates()).toEqual([{ notifications: { needsPermission: true, taskComplete: true, couldNotFinish: true } }]);
+  });
+
+  it("sends the choice of a select as the value Orca takes, and none as null", async () => {
+    await openSettings();
+    const choices: [string, string, unknown][] = [
+      ["orca-bot-set-agent", "antigravity", { agent: "antigravity" }],
+      ["orca-bot-set-permission", "accept-edits", { permissionMode: "accept-edits" }],
+      ["orca-bot-set-permission", "", { permissionMode: null }],
+      ["orca-bot-set-project", "proj_example-api", { projectId: "proj_example-api" }],
+      ["orca-bot-set-stale", "14", { itemsStale: 14 }],
+      ["orca-bot-set-stale", "never", { itemsStale: "never" }],
+      ["orca-bot-set-look-every", "mornings", { lookAround: { every: "mornings" } }],
+      ["orca-bot-set-tidy-every", "week", { tidyUp: { every: "week" } }],
+    ];
+    for (const [id, value, sent] of choices) {
+      await mock("orca_bot_update", null);
+      await pick(id, value);
+      expect(await updates()).toEqual([sent]);
+    }
+  });
+
+  it("shows a card when Orca refuses a change, and the choice goes back to what was read", async () => {
+    await openSettings();
+    await mock("orca_bot_update", rejects("Orca が断りました"));
+    await pick("orca-bot-set-permission", "full-access");
+    await waitForText(CARD, "Orca が断りました");
+    await browser.waitUntil(async () => (await browser.execute(() => (document.getElementById("orca-bot-set-permission") as HTMLSelectElement).value)) === "auto", { timeoutMsg: "the choice stayed" });
+  });
+
+  it("opens SOUL.md of the bot's folder workspace in the editor from the soul row", async () => {
+    await openSettings();
+    const read = await mock("orca_file_read", fileText("# mail-sorter\n", "sig-1", "markdown"));
+    await $("#orca-bot-soul").click();
+    expect(await waitForCalls(read)).toEqual([{ path: "folder:u1", relative: "SOUL.md", environment: null }]);
+    await expect(selectedTab()).toHaveText("SOUL.md");
+  });
+
+  it("deletes the bot only after the confirmation, keeping its folder, and reads the list of bots again", async () => {
+    await openSettings();
+    const del = await mock("orca_bot_delete", null);
+    await $("#orca-bot-delete").click();
+    await expect($(".pop-confirm")).toBeDisplayed();
+    await $(".pop-confirm .text-btn:not(.danger)").click();
+    await waitForCount(".pop-confirm", 0);
+    expect(await callsOf(del)).toEqual([]);
+    await $("#orca-bot-delete").click();
+    const list = await mock("orca_bots_list", []);
+    await $(".pop-confirm .text-btn.danger").click();
+    expect(await waitForCalls(del)).toEqual([{ environment: null, botId: "b1", deleteFolder: false }]);
+    await waitForCalls(list);
+    await waitForCount(ROWS, 0);
+    await expect($("#orca-bot-panel")).not.toBeDisplayed();
+  });
+
+  it("shows a card and keeps the bot when the delete fails", async () => {
+    await openSettings();
+    const del = await mock("orca_bot_delete", rejects("Orca が断りました"));
+    await $("#orca-bot-delete").click();
+    await $(".pop-confirm .text-btn.danger").click();
+    await waitForCalls(del);
+    await waitForText(CARD, "Orca が断りました");
+    await expect($("#orca-bot-panel")).toBeDisplayed();
+    await waitForCount(ROWS, 1);
   });
 });

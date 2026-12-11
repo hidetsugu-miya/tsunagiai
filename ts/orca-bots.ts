@@ -6,7 +6,7 @@ import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { openBotHome } from "./orca.js";
-import { rememberBotHome, setBots } from "./orca-bot-panel.js";
+import { onBotsStale, rememberBotHome, setBots } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
@@ -255,6 +255,7 @@ function openBotModal(opener: HTMLElement) {
 export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
+  onBotsStale(() => void loadBots());
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
   onScreenChanged("bots", () => {
     if (screenOn("orca")) void loadBots();
