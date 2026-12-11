@@ -3,6 +3,7 @@
 // The files and the tree of a worktree whose disk is watched and ready (`orca-watch.ts`, A-18) are read when the watch tells a change, not by the clock, which asks only the marks of the tree (A-39).
 // A read in the background swaps the rows in place: the selection and the scroll position stay, and `show()` is never called by it.
 import type { GroupProject } from "./bindings/GroupProject";
+import type { OrcaBotOpened } from "./bindings/OrcaBotOpened";
 import type { OrcaDeleteEntry } from "./bindings/OrcaDeleteEntry";
 import type { OrcaLocal } from "./bindings/OrcaLocal";
 import type { OrcaOverview } from "./bindings/OrcaOverview";
@@ -43,6 +44,9 @@ import { ensureServer, initLsp, mayAsk, pauseLsp, syncServers } from "./orca-lsp
 import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown, initOrcaFiles, initOrcaFileSplits, moveRailMode, openFolders, projectOptionId, refreshFiles, rereadChanges, rereadScratchpad, syncContainerVisibility, syncFiles, toggleRailMode, treeWatch } from "./orca-files.js";
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
+import type { OrcaBot } from "./bindings/OrcaBot";
+import { botOfProject, initBotPanel, syncBotPanel } from "./orca-bot-panel.js";
+import { folderWorktree } from "./orca-folder.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
 import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstance, type TreeModel } from "./orca-pane-tree.js";
@@ -1626,6 +1630,7 @@ function drawGroupPanes(allTabs: GroupTab[]) {
   } else {
     $("orca-files-split").hidden = true;
     $("orca-files").hidden = true;
+    $("orca-bot-panel").hidden = true;
     $("orca-rail").hidden = true;
   }
   syncAuxRails(devPanes, devPaneForFiles, pressAuxRailTool);
@@ -1790,8 +1795,12 @@ function drawFiles(tabs: Tab[]) {
   const project = worktree?.project ?? active?.key ?? "";
   // It is the git branch, not Orca's name of the worktree.
   const branch = worktree === null ? null : branchOfWorktree(target, worktree.path, worktree.label);
-  const ctx: FilesContext | null = worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
-  syncFiles(ctx, worktree === null || project === "" ? new Set() : openedIn(target, project, worktree.path), filesGroupOptions(ctx));
+  // A-65: the home of a bot has its panel in the place of the file pane, and the file pane in it reads the bot's folder workspace, which is no path of this disk.
+  const bot = project === "" || $("orca").dataset.devVisible !== "true" ? null : botOfProject(target, project);
+  const folder = bot?.folderWorkspaceId ?? null;
+  syncBotPanel(folder === null ? null : bot);
+  const ctx: FilesContext | null = folder !== null && bot !== null ? { target, path: folderWorktree(folder), label: bot.name, project, branch: null } : worktree === null ? null : { target, path: worktree.path, label: worktree.label, project, branch };
+  syncFiles(ctx, ctx === null || project === "" ? new Set() : openedIn(target, project, ctx.path), filesGroupOptions(ctx));
 }
 
 function openFile(relative: string, here?: FilesContext) {
@@ -1802,6 +1811,19 @@ function openFile(relative: string, here?: FilesContext) {
   // The select asks Rust for the layout with the new tab in it (`runPaneOp` reads the tabs when it asks).
   chooseTab(id);
   draw();
+}
+
+// A-65: a file of the bot's folder, by the folder workspace's selector (the panel's file pane reads the same one).
+function openBotFile(bot: OrcaBot, relative: string) {
+  if (bot.folderWorkspaceId === null) return;
+  openFile(relative, { target: bot.environment, path: folderWorktree(bot.folderWorkspaceId), label: bot.name, project: `folder-workspace:${bot.folderWorkspaceId}`, branch: null });
+}
+
+// A-65: a bot that was deleted has no home to show. A home that sits in a group stays: the group's other projects are still there.
+function closeBotHome(bot: OrcaBot) {
+  const id = groupTabIdOf(null, bot.environment, `folder-workspace:${bot.folderWorkspaceId}`);
+  const tab = groupTabs().find((t) => t.id === id);
+  if (tab !== undefined) closeGroupTab(tab);
 }
 
 function askDefinition(query: DefinitionQuery) {
@@ -2407,6 +2429,22 @@ export function openInOrca(paneKey: string | null, environment: string | null, f
       claimStarted();
     }
     draw();
+  };
+  if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
+  else apply();
+}
+
+// A-65: the home of a bot is listed as a project like any other, and it opens as the tab of its one worktree (A-58). The terminal may have been made just now, so the list is read and its tab is selected once the list holds it, as after a start (A-16); the kind `agent` takes a Claude row and a plain terminal alike.
+export function openBotHome(opened: OrcaBotOpened, environment: string | null) {
+  if (focusAwayGroup(opened.projectKey, opened.path)) return;
+  if (guardDbForProject(opened.projectKey, () => openBotHome(opened, environment), opened.path)) return;
+  const apply = () => {
+    selectionSeq++;
+    setProject(opened.projectKey, true, opened.path);
+    started = opened.handle === null ? null : { kind: "agent", paneKey: null, handle: opened.handle, target: environment, until: Date.now() + START_WAIT_MS };
+    claimStarted();
+    draw();
+    reread(environment);
   };
   if (currentScreen() !== "orca") setScreen("orca", undefined, apply);
   else apply();
@@ -4112,6 +4150,13 @@ export function initOrca() {
   });
   initSplit($("app-body"), $("orca-split"), { side: "left", min: 0.15, max: 0.5, initial: 0.19, property: "--list-w" });
   initOrcaFileSplits($("orca-session"));
+  initBotPanel({
+    redraw: draw,
+    pathOf: (bot) => (bot.folderWorkspaceId === null ? null : projectPathOf(bot.environment, `folder-workspace:${bot.folderWorkspaceId}`)),
+    openFile: openBotFile,
+    closeHome: closeBotHome,
+    projects: (environment) => mix.projects.filter((p) => placeOf(p) === environment).map((p) => ({ key: p.key, name: p.name })),
+  });
   initOrcaEditor({
     changed: draw,
     error: (e) => showFailure("orca", e),

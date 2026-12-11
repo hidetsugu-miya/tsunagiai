@@ -5,10 +5,12 @@ import { logError, showFailure } from "./error-card.js";
 import { CLOSE_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
+import { openBotHome } from "./orca.js";
+import { NAME_MAX } from "./orca-bot-menu.js";
+import { onBotOpen, onBotsStale, openBotMenuOf, rememberBotHome, setBots, showSettingsOnOpen } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
 
 const DATA_URL = "data:image/png;base64,";
-const NAME_MAX = 40;
 const PURPOSE_MAX = 500;
 const PROMPT_MAX = 300;
 
@@ -16,9 +18,41 @@ let loadSeq = 0;
 // `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
 let creating = false;
 let closeOpenModal: (() => void) | null = null;
+// `orca_bot_open` may make a terminal, so a press while one is on its way makes no second.
+let opening = false;
+// The row that was pressed last is marked; a bot has the same id on no other place, so the id and the environment tell it.
+let pressedBot: { id: string; environment: string | null } | null = null;
+
+const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
+
+async function openBot(bot: OrcaBot, settings = false) {
+  if (opening) return;
+  opening = true;
+  try {
+    const opened = await invoke("orca_bot_open", { environment: bot.environment, botId: bot.id });
+    pressedBot = { id: bot.id, environment: bot.environment };
+    for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
+      row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
+    }
+    rememberBotHome(bot, opened.projectKey);
+    showSettingsOnOpen(settings ? bot : null);
+    openBotHome(opened, bot.environment);
+  } catch (e) {
+    showFailure("orca-bots", e);
+  } finally {
+    opening = false;
+  }
+}
 
 function botRow(bot: OrcaBot) {
-  const row = tag("div", "orca-bot");
+  const row = tag("button", "orca-bot");
+  row.type = "button";
+  row.setAttribute("aria-pressed", String(isPressed(bot)));
+  row.onclick = () => void openBot(bot);
+  row.oncontextmenu = (e) => {
+    e.preventDefault();
+    openBotMenuOf(row, bot, { x: e.clientX, y: e.clientY });
+  };
   row.dataset.botId = bot.id;
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;
@@ -38,6 +72,7 @@ function botRow(bot: OrcaBot) {
 
 function drawBots(bots: OrcaBot[]) {
   $("orca-bot-list").replaceChildren(...bots.map(botRow));
+  setBots(bots);
 }
 
 // A read of the background: a failure is in the log only (A-28).
@@ -225,6 +260,8 @@ function openBotModal(opener: HTMLElement) {
 export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
+  onBotsStale(() => void loadBots());
+  onBotOpen((bot, settings) => void openBot(bot, settings));
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
   onScreenChanged("bots", () => {
     if (screenOn("orca")) void loadBots();

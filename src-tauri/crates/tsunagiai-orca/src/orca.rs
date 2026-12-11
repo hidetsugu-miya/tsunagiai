@@ -642,7 +642,7 @@ fn host_of(worktree: &Value) -> &str {
     text_of(worktree, "hostId").unwrap_or(LOCAL_HOST)
 }
 
-fn project_key_of(worktree: &Value) -> Option<String> {
+pub(crate) fn project_key_of(worktree: &Value) -> Option<String> {
     match host_of(worktree) {
         LOCAL_HOST => text_of(worktree, "repoId").map(str::to_owned),
         host => Some(format!("ssh:{host}")),
@@ -919,7 +919,7 @@ fn live_worktrees(ps: &Value) -> impl Iterator<Item = (&Value, String)> {
 }
 
 /// Orca gives an ended terminal an `exitCause`, or says it is neither `connected` nor `writable` (`buildTerminalSummary`, Orca 1.4.266). A field that is absent is not `false`, so a terminal of a list that has neither field is live.
-fn ended_of(terminal: &Value) -> bool {
+pub(crate) fn ended_of(terminal: &Value) -> bool {
     !terminal["exitCause"].is_null()
         || (terminal["connected"] == false && terminal["writable"] == false)
 }
@@ -938,10 +938,18 @@ pub fn plain_terminals_of(ps: &Value, terminals: &Value, rows: &[OrcaRow]) -> Ve
                 .is_some_and(|h| rows.iter().any(|r| r.handle.as_deref() == Some(h)))
         })
         .filter_map(|t| {
-            let path = text_of(t, "worktreePath")?;
-            let (worktree, key) = worktrees
-                .iter()
-                .find(|(w, _)| text_of(w, "path") == Some(path))?;
+            // A terminal of a folder workspace (the home of a bot, A-65) has an empty `worktreePath`, so its `worktreeId` ties it to the row.
+            let (worktree, key) = match text_of(t, "worktreePath") {
+                Some(path) => worktrees
+                    .iter()
+                    .find(|(w, _)| text_of(w, "path") == Some(path))?,
+                None => {
+                    let id = text_of(t, "worktreeId")?;
+                    worktrees
+                        .iter()
+                        .find(|(w, _)| text_of(w, "worktreeId") == Some(id))?
+                }
+            };
             Some(OrcaTerminal {
                 handle: text_of(t, "handle")?.to_owned(),
                 title: text_of(t, "title").and_then(first_line).unwrap_or_default(),
@@ -949,7 +957,7 @@ pub fn plain_terminals_of(ps: &Value, terminals: &Value, rows: &[OrcaRow]) -> Ve
                     .unwrap_or_default()
                     .to_owned(),
                 project_key: key.clone(),
-                path: path.to_owned(),
+                path: text_of(worktree, "path")?.to_owned(),
                 ended: ended_of(t),
                 environment: None,
             })
@@ -1227,6 +1235,15 @@ pub fn check_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// `check_path`, and also the `folder:{id}` of a bot's home (A-65), which the file calls take as the worktree.
+fn check_file_worktree(path: &str) -> Result<(), String> {
+    if folder_id_of(path).is_some() {
+        Ok(())
+    } else {
+        check_path(path)
+    }
+}
+
 /// An argument cannot hold a NUL; on a saved environment the path is on that server, which the CLI documents as absolute too.
 fn check_project_path(path: &str) -> Result<(), String> {
     if path.trim().is_empty() {
@@ -1477,14 +1494,66 @@ pub fn screen_args(handle: &str, environment: Option<&str>) -> Vec<String> {
 /// No `--focus`: the screen selects the tab once the list holds it. A session started from the Orca screen (A-12) has no first prompt: the user types it in the terminal.
 /// `orca agent launch` is not used: it passes nothing to `claude`, so the first prompt, the session name (`-n`, A-59) and the plugin of the language servers (`--plugin-dir`, #1242) could not be given.
 fn launch_args(path: &str, command: &str, environment: Option<&str>) -> Vec<String> {
+    selector_launch_args(&format!("path:{path}"), command, environment)
+}
+
+fn selector_launch_args(selector: &str, command: &str, environment: Option<&str>) -> Vec<String> {
     let mut args = args_of(&["terminal", "create", "--worktree"]);
     args.extend([
-        format!("path:{path}"),
+        selector.to_owned(),
         "--command".into(),
         command.into(),
         "--json".into(),
     ]);
     with_environment(args, environment)
+}
+
+/// The home of a bot is a folder workspace, which Orca selects as `folder:{id}` and `path:` does not reach (A-65). The id is a word of the command line, so it is checked first.
+pub(crate) fn folder_launch_args(
+    workspace_id: &str,
+    environment: Option<&str>,
+) -> Result<Vec<String>, String> {
+    if !is_plain_folder_id(workspace_id) {
+        return Err("ボットのフォルダの id が正しくありません".into());
+    }
+    let command = claude_command(None, None, None, None, None)?;
+    Ok(selector_launch_args(
+        &format!("folder:{workspace_id}"),
+        &command,
+        environment,
+    ))
+}
+
+/// Marks the home of a bot read (A-65), as Orca's own menu 「既読マークを付ける」 does. The id is a word of the command line, so it is checked first.
+pub(crate) fn folder_read_args(
+    workspace_id: &str,
+    environment: Option<&str>,
+) -> Result<Vec<String>, String> {
+    if !is_plain_folder_id(workspace_id) {
+        return Err("ボットのフォルダの id が正しくありません".into());
+    }
+    let mut args = args_of(&["worktree", "set", "--worktree"]);
+    args.extend([
+        format!("folder:{workspace_id}"),
+        "--read".into(),
+        "--json".into(),
+    ]);
+    Ok(with_environment(args, environment))
+}
+
+pub(crate) fn is_plain_folder_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The id of a home folder workspace named `folder:{id}`, which a file call takes in the place of a worktree's path (A-65): Orca's `path:` selector does not reach a folder workspace.
+pub(crate) fn folder_id_of(worktree: &str) -> Option<&str> {
+    worktree
+        .strip_prefix("folder:")
+        .filter(|id| is_plain_folder_id(id))
 }
 
 fn agents_args(environment: Option<&str>) -> Vec<String> {
@@ -1850,7 +1919,7 @@ fn read_environments() -> Result<Vec<String>, RunError> {
 type Lists = (Result<Value, RunError>, Result<Value, RunError>);
 
 /// Run side by side: the answer waits for the slower one, not for both.
-fn read_lists(environment: Option<&str>, terminals: bool) -> Lists {
+pub(crate) fn read_lists(environment: Option<&str>, terminals: bool) -> Lists {
     std::thread::scope(|scope| {
         let list = scope.spawn(|| {
             if terminals {
@@ -2082,7 +2151,7 @@ fn made_worktree() -> std::sync::MutexGuard<'static, MadeWorktree> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn check_listed(environment: Option<&str>) -> Result<(), String> {
+pub(crate) fn check_listed(environment: Option<&str>) -> Result<(), String> {
     let Some(name) = environment else {
         return Ok(());
     };
@@ -2685,11 +2754,29 @@ fn worktree_confirmation(
     path: &str,
     environment: Option<&str>,
 ) -> Result<(String, String), String> {
-    check_path(path)?;
+    check_file_worktree(path)?;
     check_listed(environment)?;
     let (ps, _) = read_lists(environment, false);
     let ps = ps.map_err(message_of)?;
+    if let Some(id) = folder_id_of(path) {
+        return confirmed_of_folder(&ps, id)
+            .ok_or_else(|| "このボットのフォルダが Orca の一覧にありません".into());
+    }
     confirm_in(&ps, &mut git_worktrees(), environment, path, Instant::now())
+}
+
+/// The `hostId` and the project key of the row of `worktree ps` that is the folder workspace `id`, found by its `worktreeId` `folder:{id}` (A-65): the row of a bot's home is no worktree of a path that the file calls accept.
+fn confirmed_of_folder(ps: &Value, id: &str) -> Option<(String, String)> {
+    let worktree_id = format!("folder:{id}");
+    let home = ps["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| text_of(w, "worktreeId") == Some(worktree_id.as_str()))?;
+    Some((
+        host_of(home).to_owned(),
+        project_key_of(home).unwrap_or_default(),
+    ))
 }
 
 fn confirm_in(
@@ -2918,7 +3005,7 @@ pub fn worktree_host_cached(
 ) -> Result<(String, String), String> {
     type Confirming = Flights<(Option<String>, String), Result<(String, String), String>>;
     static CONFIRMING: OnceLock<Confirming> = OnceLock::new();
-    check_path(path)?;
+    check_file_worktree(path)?;
     if let Some(confirmed) = worktree_hosts().get(environment, path, Instant::now()) {
         return Ok(confirmed);
     }
@@ -7687,6 +7774,93 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_of_a_bots_home_is_created_in_its_folder_workspace_running_claude() {
+        assert_eq!(
+            folder_launch_args("0a1b-2c", None).unwrap(),
+            [
+                "terminal",
+                "create",
+                "--worktree",
+                "folder:0a1b-2c",
+                "--command",
+                "command claude",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            folder_launch_args("0a1b-2c", Some("Studio"))
+                .unwrap()
+                .last()
+                .unwrap(),
+            "--environment=Studio"
+        );
+    }
+
+    #[test]
+    fn an_id_of_a_folder_workspace_that_is_not_one_plain_word_is_refused() {
+        for id in ["", "a b", "a;b", "a/b", "a\nb", &"a".repeat(129)] {
+            assert!(folder_launch_args(id, None).is_err(), "{id}");
+            assert!(folder_read_args(id, None).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_marked_read_by_its_folder_selector_with_the_environment_last() {
+        assert_eq!(
+            folder_read_args("0a1b-2c", None).unwrap(),
+            [
+                "worktree",
+                "set",
+                "--worktree",
+                "folder:0a1b-2c",
+                "--read",
+                "--json"
+            ]
+        );
+        let args = folder_read_args("0a1b-2c", Some("Studio")).unwrap();
+        assert_eq!(args.last().unwrap(), "--environment=Studio");
+        assert_eq!(args[3], "folder:0a1b-2c");
+    }
+
+    #[test]
+    fn the_worktree_of_a_bots_home_is_its_folder_id_and_no_other_value_is() {
+        assert_eq!(folder_id_of("folder:0a1b-2c"), Some("0a1b-2c"));
+        for bad in [
+            "folder:",
+            "folder:a b",
+            "folder:a/b",
+            "/work/a",
+            "path:folder:a",
+            "folder:a\nb",
+        ] {
+            assert_eq!(folder_id_of(bad), None, "{bad}");
+        }
+        assert!(check_file_worktree("folder:u1").is_ok());
+        assert!(check_file_worktree("/work/a").is_ok());
+        assert!(check_file_worktree("folder:a/b").is_err());
+        assert!(check_file_worktree("work/a").is_err());
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_confirmed_by_its_worktree_id_with_its_host_and_project() {
+        let ps = json!({"worktrees": [
+            {"path": "/work/a", "worktreeId": "ra::/work/a", "repoId": "ra", "hostId": "local"},
+            {"path": "/home/u/.orca/bots/mail", "worktreeId": "folder:u1", "repoId": "folder-workspace:u1"},
+            {"path": "/home/u/.orca/bots/two", "worktreeId": "folder:u2", "repoId": "folder-workspace:u2", "hostId": "ssh:x"},
+        ]});
+        assert_eq!(
+            confirmed_of_folder(&ps, "u1"),
+            Some(("local".to_owned(), "folder-workspace:u1".to_owned()))
+        );
+        assert_eq!(
+            confirmed_of_folder(&ps, "u2").map(|(host, _)| host),
+            Some("ssh:x".to_owned())
+        );
+        assert_eq!(confirmed_of_folder(&ps, "u3"), None);
+        assert_eq!(confirmed_of_folder(&Value::Null, "u1"), None);
+    }
+
+    #[test]
     fn the_installed_agents_are_asked_for_with_the_environment_last() {
         assert_eq!(agents_args(None), ["agent", "installed", "--json"]);
         assert_eq!(
@@ -8519,6 +8693,35 @@ mod tests {
         assert!(plain_terminals_of(&Value::Null, &plain_doc(), &rows).is_empty());
         let all = plain_terminals_of(&projects_doc(), &plain_doc(), &[]);
         assert!(all.iter().any(|t| t.handle == "term_claude"));
+    }
+
+    #[test]
+    fn a_terminal_with_no_path_is_tied_to_its_row_by_the_worktree_id() {
+        let ps = json!({"worktrees": [
+            {"path": "/home/bots/mail", "repo": "Bots", "repoId": "folder-workspace:u1", "worktreeId": "folder:u1",
+             "displayName": "mail", "hostId": "local", "isArchived": false},
+            {"path": "/work/a", "repo": "alpha", "repoId": "ra", "worktreeId": "ra::/work/a", "displayName": "main",
+             "hostId": "local", "isArchived": false},
+        ]});
+        let terminals = json!({"terminals": [
+            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": "", "title": "claude"},
+            {"handle": "term_float", "worktreeId": "global-floating-terminal", "worktreePath": ""},
+            {"handle": "term_unknown", "worktreeId": "folder:other", "worktreePath": ""},
+            {"handle": "term_nothing", "worktreePath": ""},
+            {"handle": "term_sh", "worktreeId": "folder:u1", "worktreePath": "/work/a"},
+        ]});
+        let plain = plain_terminals_of(&ps, &terminals, &[]);
+        let seen: Vec<(&str, &str, &str)> = plain
+            .iter()
+            .map(|t| (t.handle.as_str(), t.project_key.as_str(), t.path.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("term_bot", "folder-workspace:u1", "/home/bots/mail"),
+                ("term_sh", "ra", "/work/a")
+            ]
+        );
     }
 
     #[test]

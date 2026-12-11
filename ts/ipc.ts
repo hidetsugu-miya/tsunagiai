@@ -109,6 +109,8 @@ import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaAccounts } from "./bindings/OrcaAccounts";
 import type { OrcaBot } from "./bindings/OrcaBot";
+import type { OrcaBotOpened } from "./bindings/OrcaBotOpened";
+import type { OrcaBotPanel } from "./bindings/OrcaBotPanel";
 import type { OrcaAgent } from "./bindings/OrcaAgent";
 import type { OrcaStarted } from "./bindings/OrcaStarted";
 import type { OrcaTermPath } from "./bindings/OrcaTermPath";
@@ -150,6 +152,18 @@ type Account = { account: string };
 // What Todoist says about an uploaded file (`file_name`, `file_url`, `file_type`, ...): it is handed back as the attachment of a comment, as it is.
 export type Upload = Record<string, unknown>;
 type Thread = { account: string; id: string };
+// A-65: what `orca_bot_update` may change of a bot; Rust sends nothing else to Orca.
+export type OrcaBotUpdates = {
+  name?: string;
+  agent?: string;
+  paused?: boolean;
+  permissionMode?: string | null;
+  projectId?: string | null;
+  notifications?: { needsPermission: boolean; taskComplete: boolean; couldNotFinish: boolean };
+  lookAround?: { on?: boolean; every?: string };
+  tidyUp?: { on?: boolean; every?: string };
+  itemsStale?: number | "never";
+};
 
 export interface Commands {
   login: { args: { loginHint: string | null }; result: string };
@@ -447,6 +461,16 @@ export interface Commands {
   orca_bot_image: { args: { prompt: string }; result: string };
   // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
   orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
+  // A-65: the bot's terminal in its home folder: the one that lives, else a new one running Claude (`environment` null is this Mac, else a saved environment). Answers the project and the worktree of the home. Never run twice. A failure carries the message.
+  orca_bot_open: { args: { environment: string | null; botId: string }; result: OrcaBotOpened };
+  // A-65: what the panel of a bot shows (its last words, items, automations, chats and connectors), read in that place's Orca; a part that cannot be read is empty. A failure carries the message.
+  orca_bot_panel: { args: { environment: string | null; botId: string }; result: OrcaBotPanel };
+  // A-65: changes settings of the bot (`updates` holds only the keys of `OrcaBotUpdates`, with Orca's choices). A failure carries the message.
+  orca_bot_update: { args: { environment: string | null; botId: string; updates: OrcaBotUpdates }; result: null };
+  // A-65: deletes the bot in that place's Orca and takes it off the app's record; `deleteFolder` removes the bot's folder too. Never run twice. A failure carries the message.
+  orca_bot_delete: { args: { environment: string | null; botId: string; deleteFolder: boolean }; result: null };
+  // A-65: marks the bot's home read in that place's Orca (`worktree set --read`). A failure carries the message.
+  orca_bot_mark_read: { args: { environment: string | null; botId: string }; result: null };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

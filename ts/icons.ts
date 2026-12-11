@@ -84,6 +84,7 @@ export const ROWS_SVG = icon("rows", '<rect x="3" y="4" width="18" height="16" r
 export const UP_SVG = icon("up", '<path d="m6 15 6-6 6 6"/>');
 export const DOWN_SVG = icon("down", '<path d="m6 9 6 6 6-6"/>');
 export const RELOAD_SVG = icon("reload", '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>');
+export const LOOK_AROUND_SVG = icon("look-around", '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M12 7v5l3 2"/>');
 export const BOT_SVG = icon("bot", '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3.5" r="1"/><path d="M9 13h.01M15 13h.01M9.5 17h5"/>');
 export const CODE_SVG = icon("code", '<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>');
 export const EYE_SVG = icon("eye", '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>');
@@ -131,6 +132,7 @@ export const POPOUT_SVG = icon("popout", '<rect x="3" y="7" width="13" height="1
 export const PUSHPIN_SVG = icon("pushpin", '<path d="M9 4h6l-1 6 4 3H6l4-3-1-6zM12 13v7"/>');
 export const POPOUT_RESTORE_SVG = icon("popout-restore", '<rect x="8" y="4" width="13" height="16" rx="2"/><path d="M3 12h10M9 8l4 4-4 4"/>');
 export const PLAY_SVG = icon("play", '<path d="M7 5l12 7-12 7z"/>');
+export const PAUSE_SVG = icon("pause", '<path d="M8 5v14M16 5v14"/>');
 export const FORMAT_SVG = icon("format", '<path d="M4 6h16M8 12h12M4 18h14"/>');
 export const FLAG_SVG = icon("flag", '<path d="M5 4v17"/><path d="M5 5h12l-2.5 4.5L17 14H5"/>');
 export const SESSION_SVG = icon("session", '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>');

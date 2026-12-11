@@ -4,6 +4,7 @@ import { CHEVRON_SVG, CODE_SVG, EDIT_SVG, EYE_SVG, LOCK_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import type { DefinitionQuery } from "./orca-definition.js";
 import { orcaDocHead } from "./orca-doc-head.js";
+import { isFolderWorktree } from "./orca-folder.js";
 import { openConfirmModal } from "./pane.js";
 import { loadCodeMirror, loadMilkdown, loadPele } from "./vendor-load.js";
 
@@ -378,6 +379,7 @@ async function readOutside(f: EditorFile) {
 }
 
 function lookServer(f: EditorFile) {
+  if (isFolderWorktree(f.path)) return;
   void invoke("lsp_server_for", { environment: f.target, project: f.project, language: f.language }).then(
     (server) => {
       if (f.server !== server) hideLink(f);
@@ -654,7 +656,7 @@ function create(id: string, target: string | null, project: string, path: string
   const picture = tag("div", "orca-edit-picture");
   picture.hidden = true;
   el.append(head, body, rich, preview, picture);
-  const html = !outside && /\.html$/i.test(nameOf(relative));
+  const html = !outside && !isFolderWorktree(path) && /\.html$/i.test(nameOf(relative));
   const image = !outside && IMAGE_NAME.test(nameOf(relative));
   body.hidden = image;
   const f: EditorFile = { id, target, project, path, relative, outside, language: "", server, jump: null, signature: "", crlf: false, read: "loading", save: "idle", dirty: false, blocked: false, timer: null, writing: null, held: false, rereading: false, again: false, placed: false, out: false, wantFocus: true, richBand, richFrame: null, markdown: false, mode: html ? "preview" : "rich", modes, sourceButton, richButton, html, image, picture, previewButton, reloadButton, preview, previewTurn: 0, previewFrame: null, replyTerminal: null, replyPending: false, cancelReplyConfirm: null, body, rich, view: null, richTurn: 0, richBase: "", richBefore: "", richPending: false, richTimer: null, richSync: null, richFirst: true, el, cm: null, edits: 0, state, where, link, hover: null, linkTimer: null, linkSeq: 0, linkBox: null, known: new Map(), knownEdits: 0 };
@@ -827,7 +829,7 @@ export function refreshEditors(skip: (target: string | null, path: string, relat
 }
 
 export function editorWorktrees() {
-  return [...files.values()].filter((f) => f.el.isConnected && !f.outside).map((f) => ({ target: f.target, path: f.path }));
+  return [...files.values()].filter((f) => f.el.isConnected && !f.outside && !isFolderWorktree(f.path)).map((f) => ({ target: f.target, path: f.path }));
 }
 
 export function rereadEditors(target: string | null, path: string, touched: (absolute: string) => boolean) {

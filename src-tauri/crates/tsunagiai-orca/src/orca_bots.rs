@@ -4,6 +4,7 @@
 //! A PC of a saved environment makes its bot in its own Orca: its `tsunagiai-mcp` pushes `bot.create`, the app asks that PC's Orca over the environment's pairing and writes no `SOUL.md` on this Mac, and the PC writes the role into its own `SOUL.md` (`made_on_pc`). The app records the id for that environment (`record_pushed`), and the list reads each recorded environment's Orca (#2583).
 
 use std::{
+    collections::HashSet,
     fmt,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -20,6 +21,11 @@ use serde_json::{json, Value};
 use ts_rs::TS;
 
 use crate::formation_server::PushRequest;
+use crate::orca::{
+    blocking, check_handle, check_listed, created_of, ended_of, folder_launch_args,
+    folder_read_args, is_plain_folder_id, message_of, project_key_of, read_lists, text_of, write,
+};
+use crate::orca_attach::worktree_params;
 use crate::orca_bot_image::BASE_IMAGE;
 use crate::orca_link::{connect_environment, environment_names, reason_of, WsLink};
 use crate::orca_pairing::connect_local;
@@ -45,7 +51,8 @@ pub const BOTS_CHANGE: &str = "bots";
 static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
 /// `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image. `environment` is the saved environment whose PC made the bot, null for a bot of this Mac.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+/// `folder`, `folder_workspace_id`, `paused` and `agent` are the fields of the row of `bots.list`; a bot just made has them empty until the list is read.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +61,10 @@ pub struct OrcaBot {
     pub name: String,
     pub avatar: Option<String>,
     pub environment: Option<String>,
+    pub folder: Option<String>,
+    pub folder_workspace_id: Option<String>,
+    pub paused: bool,
+    pub agent: Option<String>,
 }
 
 pub(crate) fn check_name(name: &str) -> Result<String, String> {
@@ -216,18 +227,31 @@ fn created_name(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The id and the name of each row of `bots.list`, a row with no id left out.
-fn listed(answer: &Value) -> Vec<(String, String)> {
-    let rows = answer
+/// Each row of `bots.list` with no image, a row with no id left out.
+fn rows_of(answer: &Value) -> Option<&Vec<Value>> {
+    answer
         .as_array()
         .or_else(|| answer["bots"].as_array())
-        .or_else(|| answer.pointer("/result/bots").and_then(Value::as_array));
-    rows.into_iter()
+        .or_else(|| answer.pointer("/result/bots").and_then(Value::as_array))
+}
+
+fn listed(answer: &Value) -> Vec<OrcaBot> {
+    rows_of(answer)
+        .into_iter()
         .flatten()
         .filter_map(|row| {
             let id = row["id"].as_str()?;
             let name = row["name"].as_str().unwrap_or(id);
-            Some((id.to_owned(), name.to_owned()))
+            let text = |key: &str| row[key].as_str().map(str::to_owned);
+            Some(OrcaBot {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                folder: text("folder"),
+                folder_workspace_id: text("folderWorkspaceId"),
+                paused: row["paused"] == true,
+                agent: text("agent"),
+                ..OrcaBot::default()
+            })
         })
         .collect()
 }
@@ -463,10 +487,10 @@ fn assemble(reads: Vec<Read>) -> (Vec<OrcaBot>, Vec<String>) {
 }
 
 /// The listed bots that the record names, in the order of the list.
-fn recorded(listed: Vec<(String, String)>, record: &[String]) -> Vec<(String, String)> {
+fn recorded(listed: Vec<OrcaBot>, record: &[String]) -> Vec<OrcaBot> {
     listed
         .into_iter()
-        .filter(|(id, _)| record.contains(id))
+        .filter(|bot| record.contains(&bot.id))
         .collect()
 }
 
@@ -532,14 +556,9 @@ async fn read_place(place: &Place) -> Result<Vec<OrcaBot>, String> {
     };
     let answer = ask(&mut link, "bots.list", json!({})).await?;
     let mut bots = Vec::new();
-    for (id, name) in recorded(listed(&answer), &place.ids) {
-        let avatar = avatar_read(&mut link, &id).await;
-        bots.push(OrcaBot {
-            id,
-            name,
-            avatar,
-            environment: None,
-        });
+    for bot in recorded(listed(&answer), &place.ids) {
+        let avatar = avatar_read(&mut link, &bot.id).await;
+        bots.push(OrcaBot { avatar, ..bot });
     }
     Ok(bots)
 }
@@ -588,6 +607,671 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     Ok(bots)
 }
 
+/// What the press of a bot's row opens (A-65): the project and the worktree that are the bot's home in Orca's list, and the terminal of Claude in it (`handle` is null when Orca's reply held none).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotOpened {
+    pub handle: Option<String>,
+    pub path: String,
+    pub project_key: String,
+}
+
+/// The row of `worktree ps` that is a bot's home: Orca lists it as a folder workspace whose `worktreeId` is `folder:{id}`.
+fn home_of(ps: &Value, worktree_id: &str) -> Option<(String, String)> {
+    let home = ps["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| text_of(w, "worktreeId") == Some(worktree_id))?;
+    Some((text_of(home, "path")?.to_owned(), project_key_of(home)?))
+}
+
+/// The first live terminal of the bot's home in Orca's list. A terminal of a folder workspace has an empty `worktreePath`, so it is found by its `worktreeId`.
+fn live_terminal_in(terminals: &Value, worktree_id: &str) -> Option<String> {
+    terminals["terminals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["orphaned"] != true && !ended_of(t))
+        .filter(|t| text_of(t, "worktreeId") == Some(worktree_id))
+        .find_map(|t| {
+            text_of(t, "handle")
+                .filter(|handle| check_handle(handle).is_ok())
+                .map(str::to_owned)
+        })
+}
+
+/// Call it in a thread of `blocking`. A terminal is made only when the home has no live one, and once.
+fn open_home(workspace_id: &str, environment: Option<&str>) -> Result<OrcaBotOpened, String> {
+    check_listed(environment)?;
+    let worktree_id = format!("folder:{workspace_id}");
+    let (ps, terminals) = read_lists(environment, true);
+    let ps = ps.map_err(message_of)?;
+    let terminals = terminals.map_err(message_of)?;
+    let (path, project_key) =
+        home_of(&ps, &worktree_id).ok_or("このボットのフォルダが Orca の一覧にありません")?;
+    let handle = match live_terminal_in(&terminals, &worktree_id) {
+        Some(handle) => Some(handle),
+        None => {
+            let args = folder_launch_args(workspace_id, environment)?;
+            created_of(&write(&args)?).handle
+        }
+    };
+    Ok(OrcaBotOpened {
+        handle,
+        path,
+        project_key,
+    })
+}
+
+/// The terminal of the bot in its home (A-65): the one that lives, else a new one running Claude. The folder workspace of `botId` is read from Orca's list, never taken from the page. Never run twice: each run may make a terminal.
+#[tauri::command]
+pub async fn orca_bot_open(
+    environment: Option<String>,
+    bot_id: String,
+) -> Result<OrcaBotOpened, String> {
+    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+    blocking(move || open_home(&workspace, environment.as_deref())).await?
+}
+
+/// The `folderWorkspaceId` of the bot in `bots.list` of that place's Orca, never taken from the page.
+async fn folder_workspace_of(environment: Option<&str>, bot_id: &str) -> Result<String, String> {
+    let id = check_bot_id(bot_id)?;
+    let mut link = link_of(environment).await?;
+    let answer = ask(&mut link, "bots.list", json!({})).await?;
+    listed(&answer)
+        .into_iter()
+        .find(|bot| bot.id == id)
+        .and_then(|bot| bot.folder_workspace_id)
+        .ok_or_else(|| "Orca の一覧にこのボットのフォルダがありません".to_owned())
+}
+
+/// Call it in a thread of `blocking`. Run once: the CLI is a write.
+fn mark_read(workspace_id: &str, environment: Option<&str>) -> Result<(), String> {
+    check_listed(environment)?;
+    write(&folder_read_args(workspace_id, environment)?).map(|_| ())
+}
+
+/// Marks the home of a bot read (A-65): `worktree set --read` on `folder:{id}`, which the app's own bot menu offers as Orca's does. The folder workspace is read from Orca's list, never taken from the page.
+#[tauri::command]
+pub async fn orca_bot_mark_read(environment: Option<String>, bot_id: String) -> Result<(), String> {
+    let workspace = folder_workspace_of(environment.as_deref(), &bot_id).await?;
+    blocking(move || mark_read(&workspace, environment.as_deref())).await?
+}
+
+const PANEL_ROWS_MAX: usize = 100;
+/// Orca's defaults for a bot that never changed the setting (`LOOK_AROUND_DEFAULTS`, `botTidyUp`, `itemsStale`).
+const LOOK_AROUND_EVERY: &str = "every-4h";
+const TIDY_UP_EVERY: &str = "night";
+const ITEMS_STALE_DEFAULT: &str = "5";
+const ITEMS_STALE_NEVER: &str = "never";
+const ITEMS_STALE_DAYS: [u64; 4] = [3, 5, 7, 14];
+/// The agents a bot may run on (Orca's `BOT_AGENTS`); the ones that this PC can run are what `bots.agentChoices` answers.
+const AGENT_CHOICES: [&str; 25] = [
+    "claude",
+    "codex",
+    "antigravity",
+    "grok",
+    "opencode",
+    "omp",
+    "pi",
+    "cursor",
+    "hermes",
+    "copilot",
+    "opencode2",
+    "kimi",
+    "kiro",
+    "aug",
+    "goose",
+    "kilo",
+    "mimo-code",
+    "gemini",
+    "droid",
+    "qwen-code",
+    "cline",
+    "devin",
+    "codebuddy",
+    "dsh",
+    "qoder-cn",
+];
+/// The folders of a bot's home that the settings count.
+const MEMORY_DIR: &str = "memory";
+const SKILLS_DIR: &str = "skills";
+const COUNT_LIMIT: u32 = 200;
+
+/// One automation of a bot: whether it is on and how often (`every` is Orca's own word, which the screen names).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotSchedule {
+    pub on: bool,
+    pub every: String,
+}
+
+/// An item of the bot (`status` is Orca's: `planned`, `working`, `waiting`, `needs_you`, `done` or `canceled`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotItem {
+    pub uid: String,
+    pub title: String,
+    pub status: String,
+}
+
+/// A chat of the bot that is not closed; `last_active_at` is Orca's milliseconds.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotChat {
+    pub chat_id: String,
+    pub title: String,
+    pub preview: String,
+    pub last_active_at: Option<f64>,
+    pub unread: bool,
+}
+
+/// Whether the bot is linked to a service (`source` is `slack`, `google`, `linear` or `github`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotConnector {
+    pub source: String,
+    pub linked: bool,
+}
+
+/// Which notifications of the bot are on (each is on for a bot that never changed it).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotNotifications {
+    pub needs_permission: bool,
+    pub task_complete: bool,
+    pub could_not_finish: bool,
+}
+
+/// What the panel beside the work pane shows of a bot (A-65). A part that could not be read is empty (`None`, or no rows), and the others are still answered. The settings of the bot are the row's: `permission_mode` and `project_id` are none for a bot that never changed them, and `items_stale` is Orca's days (`3`, `5`, `7`, `14`) or `never`, as text.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct OrcaBotPanel {
+    pub name: String,
+    pub last_say: Option<String>,
+    pub items: Vec<OrcaBotItem>,
+    pub look_around: OrcaBotSchedule,
+    pub tidy_up: Option<OrcaBotSchedule>,
+    pub chats: Vec<OrcaBotChat>,
+    pub connector_status: Option<String>,
+    pub connectors: Vec<OrcaBotConnector>,
+    pub agent: Option<String>,
+    pub agents: Vec<String>,
+    pub paused: bool,
+    pub permission_mode: Option<String>,
+    pub project_id: Option<String>,
+    pub items_stale: String,
+    pub notifications: OrcaBotNotifications,
+    pub members: u32,
+    pub memory_files: u32,
+    pub tools: u32,
+    pub skills: u32,
+}
+
+/// The row of `bots.list` of the bot `id`.
+fn row_of<'a>(answer: &'a Value, id: &str) -> Option<&'a Value> {
+    rows_of(answer)?.iter().find(|row| row["id"] == id)
+}
+
+fn schedule_of(setting: &Value, every: &str) -> OrcaBotSchedule {
+    OrcaBotSchedule {
+        on: setting["on"].as_bool().unwrap_or(true),
+        every: setting["every"].as_str().unwrap_or(every).to_owned(),
+    }
+}
+
+/// A bot that never changed the setting looks around with Orca's defaults.
+fn look_around_of(row: &Value) -> OrcaBotSchedule {
+    schedule_of(&row["lookAround"], LOOK_AROUND_EVERY)
+}
+
+/// `None` when the answer holds no setting: nothing is shown instead of a guess.
+fn tidy_up_of(answer: &Value) -> Option<OrcaBotSchedule> {
+    let setting = &answer["tidyUp"]["setting"];
+    setting
+        .is_object()
+        .then(|| schedule_of(setting, TIDY_UP_EVERY))
+}
+
+fn linked(row: &Value, key: &str) -> bool {
+    !row[key].is_null() && row[key] != false
+}
+
+fn connectors_of(row: &Value) -> Vec<OrcaBotConnector> {
+    ["slack", "google", "linear", "github"]
+        .iter()
+        .map(|source| OrcaBotConnector {
+            source: (*source).to_owned(),
+            linked: linked(row, source),
+        })
+        .collect()
+}
+
+/// The chats that are open, up to `PANEL_ROWS_MAX`, their titles and previews cut to one plain line.
+fn chats_of(answer: &Value) -> Vec<OrcaBotChat> {
+    answer["chats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|chat| chat["closed"] != true)
+        .filter_map(|chat| {
+            Some(OrcaBotChat {
+                chat_id: chat["chatId"].as_str()?.to_owned(),
+                title: crate::orca::plain_line(chat["title"].as_str().unwrap_or_default()),
+                preview: crate::orca::plain_line(chat["preview"].as_str().unwrap_or_default()),
+                last_active_at: chat["lastActiveAt"].as_f64(),
+                unread: chat["unread"] == true,
+            })
+        })
+        .take(PANEL_ROWS_MAX)
+        .collect()
+}
+
+/// The last thing the bot said in its Home Chat: the preview of the chat `chat_session_id` names, else of the chat that Orca marks `home`.
+fn last_say_of(answer: &Value, chat_session_id: Option<&str>) -> Option<String> {
+    let chats = answer["chats"].as_array()?;
+    let home = chats
+        .iter()
+        .find(|chat| chat_session_id.is_some() && chat["chatId"].as_str() == chat_session_id)
+        .or_else(|| chats.iter().find(|chat| chat["origin"] == "home"))?;
+    let say = crate::orca::plain_line(home["preview"].as_str()?);
+    (!say.is_empty()).then_some(say)
+}
+
+/// A notification is on unless the row says it is off.
+fn notifications_of(row: &Value) -> OrcaBotNotifications {
+    let on = |key: &str| row["notifications"][key] != false;
+    OrcaBotNotifications {
+        needs_permission: on("needsPermission"),
+        task_complete: on("taskComplete"),
+        could_not_finish: on("couldNotFinish"),
+    }
+}
+
+/// Orca's days (`3`, `5`, `7`, `14`) or `never` as text; a value that is none of these reads as Orca's default.
+fn items_stale_of(row: &Value) -> String {
+    match &row["itemsStale"] {
+        Value::Number(n) => n
+            .as_u64()
+            .filter(|days| ITEMS_STALE_DAYS.contains(days))
+            .map_or_else(|| ITEMS_STALE_DEFAULT.to_owned(), |days| days.to_string()),
+        Value::String(s) if s == ITEMS_STALE_NEVER => ITEMS_STALE_NEVER.to_owned(),
+        _ => ITEMS_STALE_DEFAULT.to_owned(),
+    }
+}
+
+/// The tools of the bot: its own and the ones it inherits.
+fn tools_of(answer: &Value) -> u32 {
+    let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
+    u32::try_from(count("own") + count("inherited")).unwrap_or(u32::MAX)
+}
+
+/// The agents that Orca offers a bot, each one plain word.
+fn agents_of(answer: &Value) -> Vec<String> {
+    answer["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|agent| AGENT_CHOICES.contains(agent))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The entries of a folder of the bot's home that `files.readDir` answered: all of them, or the files among them.
+fn entries_in(answer: &Value, files_only: bool) -> u32 {
+    let count = answer["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| !files_only || entry["isDirectory"] != true)
+        .count();
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// How many entries a folder of the bot's home holds. A folder that the bot does not have yet, and one that cannot be read, count as none: nothing is logged, because the settings only show the number.
+async fn count_in_home(
+    link: &mut impl Orca,
+    workspace_id: Option<&str>,
+    dir: &str,
+    files_only: bool,
+) -> u32 {
+    let Some(id) = workspace_id.filter(|id| is_plain_folder_id(id)) else {
+        return 0;
+    };
+    let params = worktree_params(
+        &format!("folder:{id}"),
+        None,
+        json!({"relativePath": dir, "limit": COUNT_LIMIT}),
+    );
+    link.ask("files.readDir", params)
+        .await
+        .map_or(0, |answer| entries_in(&answer, files_only))
+}
+
+fn items_of(answer: &Value) -> Vec<OrcaBotItem> {
+    answer["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(OrcaBotItem {
+                uid: item["uid"].as_str()?.to_owned(),
+                title: crate::orca::plain_line(item["title"].as_str().unwrap_or_default()),
+                status: item["status"].as_str()?.to_owned(),
+            })
+        })
+        .take(PANEL_ROWS_MAX)
+        .collect()
+}
+
+/// The panel of the bot `id` and the names of the parts that could not be read. Only the row of `bots.list` is needed: without it there is no panel.
+async fn panel_via(
+    link: &mut impl Orca,
+    id: &str,
+) -> Result<(OrcaBotPanel, Vec<&'static str>), String> {
+    let list = link.ask("bots.list", json!({})).await?;
+    let row = row_of(&list, id).ok_or("Orca の一覧にこのボットがありません")?;
+    let params = json!({ "botId": id });
+    let mut failed = Vec::new();
+    let mut part = |name: &'static str, read: Result<Value, String>| match read {
+        Ok(answer) => answer,
+        Err(_) => {
+            failed.push(name);
+            Value::Null
+        }
+    };
+    let chats = part("チャット", link.ask("bots.chatTree", params.clone()).await);
+    let items = part(
+        "項目",
+        link.ask("bots.items.owner.list", params.clone()).await,
+    );
+    let tidy = part(
+        "メモリー整理",
+        link.ask("bots.tidyUp.get", params.clone()).await,
+    );
+    let tools = part("ツール", link.ask("bots.tools.list", params).await);
+    let agents = part("Agent", link.ask("bots.agentChoices", json!({})).await);
+    let workspace = row["folderWorkspaceId"].as_str();
+    let memory_files = count_in_home(link, workspace, MEMORY_DIR, true).await;
+    let skills = count_in_home(link, workspace, SKILLS_DIR, false).await;
+    let panel = OrcaBotPanel {
+        name: row["name"].as_str().unwrap_or(id).to_owned(),
+        last_say: last_say_of(&chats, row["chatSessionId"].as_str()),
+        items: items_of(&items),
+        look_around: look_around_of(row),
+        tidy_up: tidy_up_of(&tidy),
+        chats: chats_of(&chats),
+        connector_status: list["connectorStatus"].as_str().map(str::to_owned),
+        connectors: connectors_of(row),
+        agent: row["agent"].as_str().map(str::to_owned),
+        agents: agents_of(&agents),
+        paused: row["paused"] == true,
+        permission_mode: row["permissionMode"].as_str().map(str::to_owned),
+        project_id: row["projectId"].as_str().map(str::to_owned),
+        items_stale: items_stale_of(row),
+        notifications: notifications_of(row),
+        members: u32::try_from(row["members"].as_array().map_or(0, Vec::len)).unwrap_or(u32::MAX),
+        memory_files,
+        tools: tools_of(&tools),
+        skills,
+    };
+    Ok((panel, failed))
+}
+
+/// The parts of `bot` that failed now and did not fail at the last read: the panel is read again every few seconds, and one failure is logged once, not at every read. A part that reads again is forgotten, so its next failure is logged.
+fn fresh_failures(
+    seen: &mut HashSet<String>,
+    bot: &str,
+    failed: &[&'static str],
+) -> Vec<&'static str> {
+    let own = format!("{bot}\0");
+    seen.retain(|key| {
+        !key.starts_with(&own) || failed.iter().any(|part| *key == format!("{own}{part}"))
+    });
+    failed
+        .iter()
+        .copied()
+        .filter(|part| seen.insert(format!("{own}{part}")))
+        .collect()
+}
+
+static PANEL_FAILED: std::sync::LazyLock<Mutex<HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// The panel of a bot (A-65): its row of `bots.list`, its chats, its items and its tidy-up, over the pairing connection of the place (this Mac, or the saved environment). A part that cannot be read is empty and logged once; the others are answered. Read again by the screen while the panel is shown.
+#[tauri::command]
+pub async fn orca_bot_panel(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+    bot_id: String,
+) -> Result<OrcaBotPanel, String> {
+    let id = check_bot_id(&bot_id)?;
+    let mut link = match &environment {
+        None => open().await?,
+        Some(name) => connect_environment(name.clone()).await?,
+    };
+    let (panel, failed) = panel_via(&mut link, &id).await?;
+    let config = config_of(&app)?;
+    let key = format!("{}\0{id}", environment.as_deref().unwrap_or_default());
+    let fresh = fresh_failures(
+        &mut PANEL_FAILED.lock().unwrap_or_else(|e| e.into_inner()),
+        &key,
+        &failed,
+    );
+    if !fresh.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for part in fresh {
+                log_warn(
+                    &config,
+                    &format!("ボットのパネルの「{part}」を読めませんでした"),
+                );
+            }
+        })
+        .await;
+    }
+    Ok(panel)
+}
+
+const BAD_UPDATES: &str = "ボットの設定の形式が正しくありません";
+const PROJECT_ID_MAX: usize = 256;
+const PERMISSION_MODES: [&str; 4] = ["ask", "accept-edits", "auto", "full-access"];
+const LOOK_AROUND_CHOICES: [&str; 4] = ["every-4h", "every-2h", "twice-daily", "mornings"];
+const TIDY_UP_CHOICES: [&str; 2] = ["night", "week"];
+const NOTIFICATION_KEYS: [&str; 3] = ["needsPermission", "taskComplete", "couldNotFinish"];
+
+fn one_of(value: &Value, choices: &[&str]) -> Result<Value, String> {
+    value
+        .as_str()
+        .filter(|text| choices.contains(text))
+        .map(|text| json!(text))
+        .ok_or_else(|| BAD_UPDATES.to_owned())
+}
+
+fn boolean(value: &Value) -> Result<Value, String> {
+    value
+        .is_boolean()
+        .then(|| value.clone())
+        .ok_or_else(|| BAD_UPDATES.to_owned())
+}
+
+/// `on` and `every` of an automation, each optional and at least one given.
+fn checked_schedule(value: &Value, every: &[&str]) -> Result<Value, String> {
+    let map = value
+        .as_object()
+        .filter(|map| !map.is_empty())
+        .ok_or(BAD_UPDATES)?;
+    let mut checked = serde_json::Map::new();
+    for (key, part) in map {
+        let part = match key.as_str() {
+            "on" => boolean(part)?,
+            "every" => one_of(part, every)?,
+            _ => return Err(BAD_UPDATES.into()),
+        };
+        checked.insert(key.clone(), part);
+    }
+    Ok(Value::Object(checked))
+}
+
+/// The three notifications, all of them: Orca's schema asks for each.
+fn checked_notifications(value: &Value) -> Result<Value, String> {
+    let map = value.as_object().ok_or(BAD_UPDATES)?;
+    if map.len() != NOTIFICATION_KEYS.len() {
+        return Err(BAD_UPDATES.into());
+    }
+    let mut checked = serde_json::Map::new();
+    for key in NOTIFICATION_KEYS {
+        checked.insert(key.to_owned(), boolean(map.get(key).ok_or(BAD_UPDATES)?)?);
+    }
+    Ok(Value::Object(checked))
+}
+
+fn checked_project_id(value: &Value) -> Result<Value, String> {
+    let id = value
+        .as_str()
+        .filter(|id| {
+            !id.is_empty()
+                && id.chars().count() <= PROJECT_ID_MAX
+                && !id.chars().any(char::is_control)
+        })
+        .ok_or(BAD_UPDATES)?;
+    Ok(json!(id))
+}
+
+fn checked_items_stale(value: &Value) -> Result<Value, String> {
+    match value {
+        Value::Number(n)
+            if n.as_u64()
+                .is_some_and(|days| ITEMS_STALE_DAYS.contains(&days)) =>
+        {
+            Ok(value.clone())
+        }
+        Value::String(s) if s == ITEMS_STALE_NEVER => Ok(value.clone()),
+        _ => Err(BAD_UPDATES.into()),
+    }
+}
+
+/// The `updates` of `bots.update` that the screen may send, limited to the keys and the choices of Orca (`bot-record-schemas.js`, `bot-look-around.js`, `bot-tidy-up.js`): the page's value is never sent as it came. `permissionMode` and `projectId` may be null, which gives the bot's own setting back to Orca's default.
+fn checked_updates(updates: &Value) -> Result<Value, String> {
+    let map = updates
+        .as_object()
+        .filter(|map| !map.is_empty())
+        .ok_or(BAD_UPDATES)?;
+    let mut checked = serde_json::Map::new();
+    for (key, value) in map {
+        let value = match key.as_str() {
+            "name" => json!(check_name(value.as_str().ok_or(BAD_UPDATES)?)?),
+            "agent" => one_of(value, &AGENT_CHOICES)?,
+            "paused" => boolean(value)?,
+            "permissionMode" if value.is_null() => Value::Null,
+            "permissionMode" => one_of(value, &PERMISSION_MODES)?,
+            "projectId" if value.is_null() => Value::Null,
+            "projectId" => checked_project_id(value)?,
+            "notifications" => checked_notifications(value)?,
+            "lookAround" => checked_schedule(value, &LOOK_AROUND_CHOICES)?,
+            "tidyUp" => checked_schedule(value, &TIDY_UP_CHOICES)?,
+            "itemsStale" => checked_items_stale(value)?,
+            _ => return Err(BAD_UPDATES.into()),
+        };
+        checked.insert(key.clone(), value);
+    }
+    Ok(Value::Object(checked))
+}
+
+async fn link_of(environment: Option<&str>) -> Result<WsLink, String> {
+    match environment {
+        None => open().await,
+        Some(name) => connect_environment(name.to_owned()).await,
+    }
+}
+
+async fn update_via(link: &mut impl Orca, id: &str, updates: Value) -> Result<(), String> {
+    link.ask("bots.update", json!({"botId": id, "updates": updates}))
+        .await
+        .map(|_| ())
+}
+
+/// Changes a setting of a bot (A-65): `bots.update` over the pairing connection of the place, with `updates` limited by `checked_updates`. The settings are read again by the panel.
+#[tauri::command]
+pub async fn orca_bot_update(
+    environment: Option<String>,
+    bot_id: String,
+    updates: Value,
+) -> Result<(), String> {
+    let id = check_bot_id(&bot_id)?;
+    let updates = checked_updates(&updates)?;
+    let mut link = link_of(environment.as_deref()).await?;
+    update_via(&mut link, &id, updates).await
+}
+
+async fn delete_via(link: &mut impl Orca, id: &str, delete_folder: bool) -> Result<(), String> {
+    link.ask(
+        "bots.delete",
+        json!({"botId": id, "deleteFolder": delete_folder}),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The record without `id` in the place of `environment` (none: this Mac). An environment keeps its place in the order even when it has no id left.
+fn without_id(mut record: Record, environment: Option<&str>, id: &str) -> Record {
+    let ids = match environment {
+        None => Some(&mut record.mac),
+        Some(name) => record
+            .environments
+            .iter_mut()
+            .find(|(known, _)| known == name)
+            .map(|(_, ids)| ids),
+    };
+    if let Some(ids) = ids {
+        ids.retain(|known| known != id);
+    }
+    record
+}
+
+fn forget_in(config: &Path, environment: Option<&str>, id: &str) -> Result<(), String> {
+    rewrite_record(config, |record| without_id(record, environment, id))
+}
+
+/// Deletes a bot (A-65): `bots.delete`, then the bot's id leaves the record of the app. The bot is gone once Orca answered, so a failure of the record is logged and never returned. `delete_folder` says whether Orca removes the bot's folder too. Never run twice.
+#[tauri::command]
+pub async fn orca_bot_delete(
+    app: tauri::AppHandle,
+    environment: Option<String>,
+    bot_id: String,
+    delete_folder: bool,
+) -> Result<(), String> {
+    let id = check_bot_id(&bot_id)?;
+    let config = config_of(&app)?;
+    let mut link = link_of(environment.as_deref()).await?;
+    delete_via(&mut link, &id, delete_folder).await?;
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Err(e) = forget_in(&config, environment.as_deref(), &id) {
+            log_warn(
+                &config,
+                &format!("消したボットの id を記録から外せませんでした: {e}"),
+            );
+        }
+    })
+    .await;
+    Ok(())
+}
+
 /// The bot that `create_in` made, with the absolute path of its folder when Orca's answer named one.
 pub struct Created {
     pub bot: OrcaBot,
@@ -634,8 +1318,7 @@ async fn create_in(
         bot: OrcaBot {
             id,
             name: created_name(&answer).unwrap_or(name),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         },
         folder: folder_path,
     })
@@ -737,8 +1420,7 @@ pub fn made_on_pc(
         bot: OrcaBot {
             id,
             name,
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         },
         folder: folder_path_of(home, folder),
     };
@@ -795,16 +1477,18 @@ pub async fn orca_bot_avatar_upload(
     tokio::task::spawn_blocking(move || record_in(&config, &record_id))
         .await
         .map_err(|e| e.to_string())??;
-    let name = ask(&mut link, "bots.list", json!({}))
+    let known = ask(&mut link, "bots.list", json!({}))
         .await
         .ok()
-        .and_then(|answer| listed(&answer).into_iter().find(|(known, _)| *known == id))
-        .map_or_else(|| id.clone(), |(_, name)| name);
+        .and_then(|answer| listed(&answer).into_iter().find(|bot| bot.id == id))
+        .unwrap_or_else(|| OrcaBot {
+            name: id.clone(),
+            id: id.clone(),
+            ..OrcaBot::default()
+        });
     Ok(OrcaBot {
-        id,
-        name,
         avatar: Some(format!("{DATA_URL}{}", png.trim())),
-        environment: None,
+        ..known
     })
 }
 
@@ -879,8 +1563,7 @@ mod tests {
         let bot = || OrcaBot {
             id: "b1".into(),
             name: "n".into(),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         };
         let with = Created {
             bot: bot(),
@@ -1266,8 +1949,12 @@ mod tests {
     fn the_list_is_read_from_an_array_or_from_bots_and_a_row_without_an_id_is_left_out() {
         let rows = json!([{"id": "a", "name": "A"}, {"name": "no id"}, {"id": "b"}]);
         let want = vec![
-            ("a".to_owned(), "A".to_owned()),
-            ("b".to_owned(), "b".to_owned()),
+            OrcaBot {
+                id: "a".into(),
+                name: "A".into(),
+                ..OrcaBot::default()
+            },
+            bot("b"),
         ];
         assert_eq!(listed(&rows), want);
         assert_eq!(listed(&json!({ "bots": rows })), want);
@@ -1276,19 +1963,79 @@ mod tests {
 
     #[test]
     fn only_the_recorded_bots_are_listed() {
-        let rows = vec![
-            ("a".to_owned(), "A".to_owned()),
-            ("b".to_owned(), "B".to_owned()),
-            ("c".to_owned(), "C".to_owned()),
-        ];
+        let rows = vec![bot("a"), bot("b"), bot("c")];
         let got = recorded(rows, &["c".to_owned(), "a".to_owned()]);
+        assert_eq!(got, vec![bot("a"), bot("c")]);
+    }
+
+    #[test]
+    fn a_listed_bot_carries_its_folder_its_workspace_its_pause_and_its_agent() {
+        let rows = json!([
+            {"id": "a", "name": "A", "folder": "mail-sorter", "folderWorkspaceId": "u1", "paused": true, "agent": "claude"},
+            {"id": "b", "name": "B", "paused": "yes", "folder": 3}
+        ]);
+        let got = listed(&rows);
+        assert_eq!(got[0].folder.as_deref(), Some("mail-sorter"));
+        assert_eq!(got[0].folder_workspace_id.as_deref(), Some("u1"));
+        assert!(got[0].paused);
+        assert_eq!(got[0].agent.as_deref(), Some("claude"));
+        assert_eq!(got[1].folder, None);
+        assert_eq!(got[1].folder_workspace_id, None);
+        assert!(!got[1].paused);
+        assert_eq!(got[1].agent, None);
+    }
+
+    fn home_ps() -> Value {
+        json!({"worktrees": [
+            {"path": "/work/a", "repoId": "ra", "worktreeId": "ra::/work/a", "hostId": "local"},
+            {"path": "/home/u/.orca/bots/mail", "repo": "Bots", "repoId": "folder-workspace:u1",
+             "worktreeId": "folder:u1", "hostId": "local", "botHome": true},
+            {"path": "/home/u/.orca/bots/other", "repoId": "folder-workspace:u2", "worktreeId": "folder:u2"},
+        ]})
+    }
+
+    #[test]
+    fn the_home_of_a_bot_is_the_row_of_its_folder_workspace_with_its_project() {
         assert_eq!(
-            got,
-            vec![
-                ("a".to_owned(), "A".to_owned()),
-                ("c".to_owned(), "C".to_owned())
-            ]
+            home_of(&home_ps(), "folder:u1"),
+            Some((
+                "/home/u/.orca/bots/mail".to_owned(),
+                "folder-workspace:u1".to_owned()
+            ))
         );
+        assert_eq!(home_of(&home_ps(), "folder:u3"), None);
+        assert_eq!(
+            home_of(
+                &json!({"worktrees": [{"worktreeId": "folder:u1"}]}),
+                "folder:u1"
+            ),
+            None
+        );
+        assert_eq!(home_of(&Value::Null, "folder:u1"), None);
+    }
+
+    #[test]
+    fn a_live_terminal_of_the_home_is_found_by_its_worktree_id_and_no_new_one_is_needed() {
+        let terminals = json!({"terminals": [
+            {"handle": "term_a", "worktreeId": "ra::/work/a", "worktreePath": "/work/a"},
+            {"handle": "term_orphan", "worktreeId": "folder:u1", "worktreePath": "", "orphaned": true},
+            {"handle": "term_gone", "worktreeId": "folder:u1", "worktreePath": "", "connected": false, "writable": false},
+            {"handle": "term_dead", "worktreeId": "folder:u1", "worktreePath": "", "exitCause": {"kind": "exited"}},
+            {"handle": "bad handle", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_second", "worktreeId": "folder:u1", "worktreePath": ""},
+            {"handle": "term_u2", "worktreeId": "folder:u2", "worktreePath": ""},
+        ]});
+        assert_eq!(
+            live_terminal_in(&terminals, "folder:u1").as_deref(),
+            Some("term_bot")
+        );
+        assert_eq!(
+            live_terminal_in(&terminals, "folder:u2").as_deref(),
+            Some("term_u2")
+        );
+        assert_eq!(live_terminal_in(&terminals, "folder:u3"), None);
+        assert_eq!(live_terminal_in(&Value::Null, "folder:u1"), None);
     }
 
     #[test]
@@ -1507,8 +2254,7 @@ mod tests {
         OrcaBot {
             id: id.into(),
             name: id.into(),
-            avatar: None,
-            environment: None,
+            ..OrcaBot::default()
         }
     }
 
@@ -1539,5 +2285,474 @@ mod tests {
         let (bots, unread) = assemble(vec![(None, Err("x".into()))]);
         assert!(bots.is_empty());
         assert!(unread[0].contains("この Mac"));
+    }
+
+    fn list_answer() -> Value {
+        json!({
+            "bots": [
+                {"id": "b1", "name": "mail", "chatSessionId": "c1", "slack": null, "linear": {"workspace": "w"}, "github": null, "google": true,
+                 "folderWorkspaceId": "u1", "agent": "claude", "paused": true, "permissionMode": "auto", "projectId": "r1", "itemsStale": 7,
+                 "notifications": {"needsPermission": true, "taskComplete": false, "couldNotFinish": true}, "members": [{"id": "m1"}, {"id": "m2"}]},
+                {"id": "b2", "name": "other", "chatSessionId": "c9", "lookAround": {"on": false, "every": "mornings", "weekdaysOnly": true, "focus": ""}},
+            ],
+            "connectorStatus": "signed-out",
+        })
+    }
+
+    fn chat_tree() -> Value {
+        json!({"chats": [
+            {"chatId": "c0", "title": "Side", "origin": "chat", "preview": "x", "lastActiveAt": 1.0, "unread": true, "closed": false},
+            {"chatId": "c1", "title": "Home Chat", "origin": "home", "preview": "こんにちは\n二行目", "lastActiveAt": 1796977767354.0, "unread": false, "closed": false},
+            {"chatId": "c2", "title": "Old", "preview": "gone", "closed": true},
+            {"title": "no id"},
+        ]})
+    }
+
+    #[test]
+    fn the_connectors_are_linked_by_the_fields_of_the_row_of_the_bot() {
+        let list = list_answer();
+        let got: Vec<(String, bool)> = connectors_of(row_of(&list, "b1").unwrap())
+            .into_iter()
+            .map(|c| (c.source, c.linked))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("slack", false),
+                ("google", true),
+                ("linear", true),
+                ("github", false)
+            ]
+            .map(|(s, l)| (s.to_owned(), l))
+        );
+        assert!(row_of(&list, "b3").is_none());
+    }
+
+    #[test]
+    fn a_bot_that_never_changed_the_look_around_has_orcas_defaults_and_one_that_did_keeps_its_own()
+    {
+        let list = list_answer();
+        assert_eq!(
+            look_around_of(row_of(&list, "b1").unwrap()),
+            OrcaBotSchedule {
+                on: true,
+                every: "every-4h".into()
+            }
+        );
+        assert_eq!(
+            look_around_of(row_of(&list, "b2").unwrap()),
+            OrcaBotSchedule {
+                on: false,
+                every: "mornings".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_tidy_up_is_read_from_its_setting_and_is_none_when_the_answer_has_none() {
+        let answer = json!({"tidyUp": {"setting": {"on": true, "every": "week"}}});
+        assert_eq!(
+            tidy_up_of(&answer),
+            Some(OrcaBotSchedule {
+                on: true,
+                every: "week".into()
+            })
+        );
+        assert_eq!(
+            tidy_up_of(&json!({"tidyUp": {"setting": {"on": false}}}))
+                .unwrap()
+                .every,
+            "night"
+        );
+        assert_eq!(tidy_up_of(&Value::Null), None);
+    }
+
+    #[test]
+    fn the_chats_leave_out_a_closed_one_and_one_with_no_id_and_the_last_say_is_the_home_chats_first_line(
+    ) {
+        let tree = chat_tree();
+        let chats = chats_of(&tree);
+        assert_eq!(
+            chats.iter().map(|c| c.chat_id.as_str()).collect::<Vec<_>>(),
+            ["c0", "c1"]
+        );
+        assert!(chats[0].unread);
+        assert_eq!(chats[1].preview, "こんにちは");
+        assert_eq!(chats[1].last_active_at, Some(1796977767354.0));
+        assert_eq!(
+            last_say_of(&tree, Some("c1")).as_deref(),
+            Some("こんにちは")
+        );
+        assert_eq!(
+            last_say_of(&tree, Some("zz")).as_deref(),
+            Some("こんにちは")
+        );
+        assert_eq!(last_say_of(&tree, None).as_deref(), Some("こんにちは"));
+        assert_eq!(last_say_of(&json!({"chats": []}), Some("c1")), None);
+        assert_eq!(last_say_of(&Value::Null, None), None);
+    }
+
+    #[test]
+    fn the_items_keep_their_uid_title_and_status_and_drop_a_row_without_them() {
+        let answer = json!({"items": [
+            {"uid": "i1", "number": 1, "title": "返信する", "status": "needs_you"},
+            {"title": "no uid", "status": "working"},
+            {"uid": "i3", "title": "no status"},
+        ]});
+        assert_eq!(
+            items_of(&answer),
+            vec![OrcaBotItem {
+                uid: "i1".into(),
+                title: "返信する".into(),
+                status: "needs_you".into()
+            }]
+        );
+        assert!(items_of(&Value::Null).is_empty());
+    }
+
+    struct Panel {
+        failing: Vec<&'static str>,
+    }
+
+    impl Orca for Panel {
+        async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+            if self.failing.contains(&method) {
+                return Err("読めません".into());
+            }
+            Ok(match method {
+                "bots.list" => list_answer(),
+                "bots.chatTree" => chat_tree(),
+                "bots.items.owner.list" => {
+                    json!({"items": [{"uid": "i1", "title": "t", "status": "working"}]})
+                }
+                "bots.tools.list" => {
+                    json!({"own": [{"name": "a"}], "inherited": [{"name": "b"}, {"name": "c"}]})
+                }
+                "bots.agentChoices" => json!({"agents": ["claude", "antigravity", "made-up"]}),
+                "files.readDir" => match params["relativePath"].as_str() {
+                    Some("memory") => json!({"entries": [
+                        {"name": "a.md", "isDirectory": false},
+                        {"name": "old", "isDirectory": true},
+                        {"name": "b.md", "isDirectory": false},
+                    ]}),
+                    Some("skills") => json!({"entries": [{"name": "review", "isDirectory": true}]}),
+                    _ => return Err("not found".into()),
+                },
+                _ => json!({"tidyUp": {"setting": {"on": true, "every": "night"}}}),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_panel_gathers_every_read_of_the_bot() {
+        let (panel, failed) = panel_via(&mut Panel { failing: vec![] }, "b1")
+            .await
+            .unwrap();
+        assert!(failed.is_empty());
+        assert_eq!(panel.name, "mail");
+        assert_eq!(panel.last_say.as_deref(), Some("こんにちは"));
+        assert_eq!(panel.items.len(), 1);
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.tidy_up.unwrap().every, "night");
+        assert_eq!(panel.connector_status.as_deref(), Some("signed-out"));
+        assert_eq!(panel.agent.as_deref(), Some("claude"));
+        assert_eq!(panel.agents, ["claude", "antigravity"]);
+        assert!(panel.paused);
+        assert_eq!(panel.permission_mode.as_deref(), Some("auto"));
+        assert_eq!(panel.project_id.as_deref(), Some("r1"));
+        assert_eq!(panel.items_stale, "7");
+        assert!(!panel.notifications.task_complete);
+        assert_eq!(panel.members, 2);
+        assert_eq!((panel.memory_files, panel.skills, panel.tools), (2, 1, 3));
+    }
+
+    #[tokio::test]
+    async fn a_bot_with_no_home_folder_or_a_folder_that_cannot_be_read_counts_none_without_a_failure(
+    ) {
+        let (panel, failed) = panel_via(
+            &mut Panel {
+                failing: vec!["files.readDir"],
+            },
+            "b1",
+        )
+        .await
+        .unwrap();
+        assert!(failed.is_empty());
+        assert_eq!((panel.memory_files, panel.skills), (0, 0));
+        let (panel, _) = panel_via(&mut Panel { failing: vec![] }, "b2")
+            .await
+            .unwrap();
+        assert_eq!((panel.memory_files, panel.skills), (0, 0));
+        assert_eq!(panel.agent, None);
+        assert_eq!(panel.items_stale, "5");
+        assert!(panel.notifications.task_complete);
+        assert_eq!(panel.members, 0);
+    }
+
+    #[tokio::test]
+    async fn the_tools_and_the_agents_that_cannot_be_read_are_empty_and_named_as_failed() {
+        let failing = vec!["bots.tools.list", "bots.agentChoices"];
+        let (panel, failed) = panel_via(&mut Panel { failing }, "b1").await.unwrap();
+        assert_eq!(failed, ["ツール", "Agent"]);
+        assert_eq!((panel.tools, panel.agents.len()), (0, 0));
+        assert_eq!(panel.chats.len(), 2);
+    }
+
+    #[test]
+    fn the_days_of_a_stale_item_are_orcas_choices_or_never_and_anything_else_is_the_default() {
+        for (given, shown) in [
+            (json!(3), "3"),
+            (json!(14), "14"),
+            (json!("never"), "never"),
+            (json!(4), "5"),
+            (json!("7"), "5"),
+            (Value::Null, "5"),
+        ] {
+            assert_eq!(items_stale_of(&json!({"itemsStale": given})), shown);
+        }
+    }
+
+    #[test]
+    fn a_bot_updates_only_the_keys_and_the_choices_of_orca() {
+        let ok = |updates: Value| checked_updates(&updates).unwrap();
+        assert_eq!(ok(json!({"paused": true})), json!({"paused": true}));
+        assert_eq!(
+            ok(json!({"agent": "antigravity"})),
+            json!({"agent": "antigravity"})
+        );
+        assert_eq!(
+            ok(json!({"permissionMode": null, "projectId": null})),
+            json!({"permissionMode": null, "projectId": null})
+        );
+        assert_eq!(
+            ok(json!({"permissionMode": "accept-edits"})),
+            json!({"permissionMode": "accept-edits"})
+        );
+        assert_eq!(ok(json!({"projectId": "r1"})), json!({"projectId": "r1"}));
+        assert_eq!(ok(json!({"name": "  new  "})), json!({"name": "new"}));
+        assert_eq!(ok(json!({"itemsStale": 14})), json!({"itemsStale": 14}));
+        assert_eq!(
+            ok(json!({"itemsStale": "never"})),
+            json!({"itemsStale": "never"})
+        );
+        assert_eq!(
+            ok(
+                json!({"lookAround": {"on": false, "every": "mornings"}, "tidyUp": {"every": "week"}})
+            ),
+            json!({"lookAround": {"on": false, "every": "mornings"}, "tidyUp": {"every": "week"}})
+        );
+        let all = json!({"needsPermission": true, "taskComplete": false, "couldNotFinish": true});
+        assert_eq!(
+            ok(json!({"notifications": all})),
+            json!({"notifications": all})
+        );
+    }
+
+    #[test]
+    fn an_update_with_another_key_or_a_value_outside_orcas_choices_is_refused() {
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"launch": {"model": "x"}}),
+            json!({"removeMember": {"id": "u", "source": "slack"}}),
+            json!({"slackMirror": true}),
+            json!({"paused": "yes"}),
+            json!({"agent": "../claude"}),
+            json!({"agent": 1}),
+            json!({"permissionMode": "default"}),
+            json!({"permissionMode": "bypassPermissions"}),
+            json!({"projectId": ""}),
+            json!({"projectId": "a\nb"}),
+            json!({"projectId": "x".repeat(257)}),
+            json!({"name": ""}),
+            json!({"name": "a\nb"}),
+            json!({"itemsStale": 4}),
+            json!({"itemsStale": "5"}),
+            json!({"lookAround": {}}),
+            json!({"lookAround": {"every": "every-1h"}}),
+            json!({"lookAround": {"focus": "x"}}),
+            json!({"lookAround": {"on": 1}}),
+            json!({"tidyUp": {"every": "mornings"}}),
+            json!({"notifications": {"needsPermission": true}}),
+            json!({"notifications": {"needsPermission": true, "taskComplete": true, "couldNotFinish": 1}}),
+            json!({"notifications": {"needsPermission": true, "taskComplete": true, "other": true}}),
+        ] {
+            assert!(checked_updates(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn one_bad_key_stops_the_whole_update() {
+        assert!(checked_updates(&json!({"paused": true, "launch": {}})).is_err());
+    }
+
+    /// Answers every call and keeps what was asked.
+    struct Recorder {
+        calls: Vec<(String, Value)>,
+        fail: bool,
+    }
+
+    impl Orca for Recorder {
+        async fn ask(&mut self, method: &str, params: Value) -> Result<Value, String> {
+            self.calls.push((method.to_owned(), params));
+            if self.fail {
+                Err("Orca が断りました".into())
+            } else {
+                Ok(json!({"bot": {}}))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_update_is_sent_as_bots_update_with_the_bot_id_and_a_refusal_is_the_error() {
+        let mut orca = Recorder {
+            calls: vec![],
+            fail: false,
+        };
+        update_via(&mut orca, "b1", json!({"paused": true}))
+            .await
+            .unwrap();
+        assert_eq!(
+            orca.calls,
+            [(
+                "bots.update".to_owned(),
+                json!({"botId": "b1", "updates": {"paused": true}})
+            )]
+        );
+        let mut refused = Recorder {
+            calls: vec![],
+            fail: true,
+        };
+        assert_eq!(
+            update_via(&mut refused, "b1", json!({"paused": true})).await,
+            Err("Orca が断りました".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_delete_is_sent_as_bots_delete_with_whether_the_folder_goes_too() {
+        for delete_folder in [true, false] {
+            let mut orca = Recorder {
+                calls: vec![],
+                fail: false,
+            };
+            delete_via(&mut orca, "b1", delete_folder).await.unwrap();
+            assert_eq!(
+                orca.calls,
+                [(
+                    "bots.delete".to_owned(),
+                    json!({"botId": "b1", "deleteFolder": delete_folder})
+                )]
+            );
+        }
+        let mut refused = Recorder {
+            calls: vec![],
+            fail: true,
+        };
+        assert!(delete_via(&mut refused, "b1", true).await.is_err());
+    }
+
+    #[test]
+    fn a_deleted_bot_leaves_only_its_own_place_of_the_record_and_the_places_keep_their_order() {
+        let record = || Record {
+            mac: vec!["a".into(), "b".into()],
+            environments: vec![
+                ("pc-a".into(), vec!["b".into(), "c".into()]),
+                ("pc-b".into(), vec!["d".into()]),
+            ],
+        };
+        assert_eq!(without_id(record(), None, "b").mac, ["a"]);
+        assert_eq!(
+            without_id(record(), None, "b").environments,
+            record().environments
+        );
+        let after = without_id(record(), Some("pc-a"), "b");
+        assert_eq!(after.mac, ["a", "b"]);
+        assert_eq!(
+            after.environments,
+            [
+                ("pc-a".to_owned(), vec!["c".to_owned()]),
+                ("pc-b".to_owned(), vec!["d".to_owned()])
+            ]
+        );
+        let emptied = without_id(record(), Some("pc-b"), "d");
+        assert_eq!(emptied.environments[1], ("pc-b".to_owned(), vec![]));
+        assert_eq!(without_id(record(), Some("gone"), "b"), record());
+    }
+
+    #[test]
+    fn a_deleted_bot_is_taken_out_of_the_file_of_the_config_folder() {
+        let dir = temp("forget");
+        record_in(&dir, "b1").unwrap();
+        record_in(&dir, "b2").unwrap();
+        record_environment_in(&dir, "pc-a", "b1").unwrap();
+        forget_in(&dir, None, "b1").unwrap();
+        let record = read_record_in(&dir);
+        assert_eq!(record.mac, ["b2"]);
+        assert_eq!(
+            record.environments,
+            [("pc-a".to_owned(), vec!["b1".to_owned()])]
+        );
+        forget_in(&dir, Some("pc-a"), "b1").unwrap();
+        assert_eq!(
+            read_record_in(&dir).environments,
+            [("pc-a".to_owned(), vec![])]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_that_fails_leaves_its_part_empty_and_the_other_parts_are_answered() {
+        let failing = vec!["bots.items.owner.list", "bots.tidyUp.get"];
+        let (panel, failed) = panel_via(&mut Panel { failing }, "b1").await.unwrap();
+        assert_eq!(failed, ["項目", "メモリー整理"]);
+        assert!(panel.items.is_empty());
+        assert_eq!(panel.tidy_up, None);
+        assert_eq!(panel.chats.len(), 2);
+        assert_eq!(panel.last_say.as_deref(), Some("こんにちは"));
+        let (panel, failed) = panel_via(
+            &mut Panel {
+                failing: vec!["bots.chatTree"],
+            },
+            "b1",
+        )
+        .await
+        .unwrap();
+        assert_eq!(failed, ["チャット"]);
+        assert!(panel.chats.is_empty());
+        assert_eq!(panel.last_say, None);
+        assert_eq!(panel.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn no_panel_is_made_when_the_list_fails_or_does_not_hold_the_bot() {
+        assert!(panel_via(
+            &mut Panel {
+                failing: vec!["bots.list"]
+            },
+            "b1"
+        )
+        .await
+        .is_err());
+        assert!(panel_via(&mut Panel { failing: vec![] }, "b9")
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn a_failed_part_is_told_once_until_it_reads_again() {
+        let mut seen = HashSet::new();
+        assert_eq!(
+            fresh_failures(&mut seen, "a", &["項目", "チャット"]),
+            ["項目", "チャット"]
+        );
+        assert!(fresh_failures(&mut seen, "a", &["項目", "チャット"]).is_empty());
+        assert_eq!(fresh_failures(&mut seen, "b", &["項目"]), ["項目"]);
+        assert!(fresh_failures(&mut seen, "a", &["チャット"]).is_empty());
+        assert_eq!(
+            fresh_failures(&mut seen, "a", &["項目", "チャット"]),
+            ["項目"]
+        );
+        assert!(fresh_failures(&mut seen, "b", &["項目"]).is_empty());
     }
 }
