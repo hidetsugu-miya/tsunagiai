@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.6
+
+D-11: 伏せる列がある接続の `db_query` で、値を運ばない列を返すようにした。件数だけの `UNION ALL`、文に書いたリテラル、`COUNT(式)` と `COUNT(DISTINCT …)`、`information_schema` の表の統計（行数や大きさ）とその計算、`SHOW TABLE STATUS` が、`＊＊＊` でなく値で返る。伏せた列の値と、それから計算した値は伏せたまま（#2564）。
+
 ## v0.119.5
 
 開発の仕組み: リリースのビルドを、低い優先度とコア数の半分で動かすようにした。リリース中も Mac のほかの作業が重くならない代わりに、ビルドに時間がかかる（#2559）。アプリの動作や画面の変更はない。
