@@ -22,6 +22,7 @@ use tsunagiai_orca::{
     lsp::{self, LspServerSettings},
     lsp_plugin, mcp_auth, orca_preview,
     project_groups::{self, Caller, GroupOp},
+    release_open,
     screen_bridge::{self, Request as ScreenRequest},
     teammate, terminal_open,
 };
@@ -439,9 +440,12 @@ struct ScreenWriteArgs {
     fields: BTreeMap<String, String>,
 }
 
-/// Refuses internal screen-bridge targets that have dedicated MCP tools (`preview_open`, `terminal_open`).
+/// Refuses internal screen-bridge targets that have dedicated MCP tools (`preview_open`, `terminal_open`, `release_open`).
 fn check_screen_target(target: &str) -> Result<(), String> {
-    if target == orca_preview::OPEN_TARGET || target == terminal_open::OPEN_TARGET {
+    if target == orca_preview::OPEN_TARGET
+        || target == terminal_open::OPEN_TARGET
+        || target == release_open::OPEN_TARGET
+    {
         return Err("この画面には screen_read / screen_write を使えません".to_owned());
     }
     Ok(())
@@ -552,6 +556,9 @@ struct TerminalOpenArgs {
 
 /// The terminal window is opened by the app, not by this server.
 const TERMINAL_ASKED: &str = "つなぎAIに端末を別ウィンドウで開くよう頼みました";
+
+/// The release terminal is opened by the app, not by this server.
+const RELEASE_ASKED: &str = "つなぎAIにリリースの端末を開くよう頼みました";
 
 #[derive(Deserialize, JsonSchema)]
 struct DocumentPlaceArgs {
@@ -1504,6 +1511,29 @@ impl Tsunagiai {
         .await
         .map(|_| TERMINAL_ASKED.to_owned())
         .map_err(|local| terminal_open::terminal_failed(&pushed, &local))
+    }
+
+    #[tool(
+        description = "Ask the app (つなぎAI) to open the terminal of the release, so the owner can approve it and run the release. It takes no argument: the app chooses the checkout and the command itself, and takes nothing from this request, not even an environment. The terminal window is opened by the app of the owner, also when this session runs on another PC that the app is connected to, and the answer only says that the app took the request: the owner sees the window. It fails, in Japanese, when the app is not running, is not connected to this PC, or refuses the request (the answer says what each way answered)."
+    )]
+    async fn release_open(&self) -> Result<String, String> {
+        let pushed =
+            match formation_server::push_to_daemon_result(&self.dir, &release_open::release_push())
+                .await
+            {
+                Ok(_) => return Ok(RELEASE_ASKED.into()),
+                Err(e) => e,
+            };
+        screen_bridge::request_app(
+            &self.dir,
+            &ScreenRequest::Write {
+                target: release_open::OPEN_TARGET.into(),
+                fields: screen_bridge::Fields::new(),
+            },
+        )
+        .await
+        .map(|_| RELEASE_ASKED.to_owned())
+        .map_err(|local| release_open::release_failed(&pushed, &local))
     }
 
     #[tool(
@@ -2866,6 +2896,35 @@ mod tests {
             assert!(
                 !router.list_all().iter().any(|t| t.name == "terminal_open"),
                 "terminal_open must not be in restricted router"
+            );
+        }
+    }
+
+    #[test]
+    fn release_open_takes_no_argument_and_is_only_in_default_mode() {
+        let tools = Tsunagiai::tool_router().list_all();
+        let open = tools.iter().find(|t| t.name == "release_open").unwrap();
+        let text = open.description.as_deref().unwrap();
+        for must in ["no argument", "another PC", "in Japanese"] {
+            assert!(text.contains(must), "{must}");
+        }
+        assert!(open
+            .input_schema
+            .get("properties")
+            .is_none_or(|p| p.as_object().is_some_and(|o| o.is_empty())));
+        assert!(open.annotations.as_ref().is_none_or(|a| {
+            a.read_only_hint != Some(true) && a.destructive_hint != Some(true)
+        }));
+        assert!(tool_names().iter().any(|n| n == "release_open"));
+        for router in [
+            calendar_router(),
+            lsp_router(LspMode::Local),
+            lsp_router(LspMode::Pushed),
+            Tsunagiai::lsp_pushed_router(),
+        ] {
+            assert!(
+                !router.list_all().iter().any(|t| t.name == "release_open"),
+                "release_open must not be in restricted router"
             );
         }
     }
@@ -6979,6 +7038,137 @@ mod tests {
                 .unwrap_err();
             assert!(!read_err.is_empty());
 
+            assert!(seen.lock().unwrap().is_empty());
+        }
+    }
+
+    mod release_open_routes {
+        use std::sync::{Arc, Mutex};
+
+        use rmcp::handler::server::wrapper::Parameters;
+        use tsunagiai_orca::screen_bridge::{self, Request as ScreenRequest, ScreenAnswer};
+
+        use super::super::{ScreenReadArgs, ScreenWriteArgs, Tsunagiai, RELEASE_ASKED};
+
+        fn server(name: &str) -> Tsunagiai {
+            let dir =
+                std::path::PathBuf::from("/tmp").join(format!("ro-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Tsunagiai {
+                auth: tsunagiai_core::auth::Auth::new(),
+                dir,
+                skills: tsunagiai_orca_fs::mcp_skills::SkillMode::Default,
+                router: Tsunagiai::tool_router(),
+            }
+        }
+
+        fn recording(server: &Tsunagiai) -> Arc<Mutex<Vec<ScreenRequest>>> {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    ScreenAnswer {
+                        ok: true,
+                        ..ScreenAnswer::default()
+                    }
+                }
+            }));
+            seen
+        }
+
+        #[tokio::test]
+        async fn with_no_server_and_no_app_the_error_says_what_each_way_answered() {
+            let error = server("none").release_open().await.unwrap_err();
+            assert!(error.contains("サーバーが動いていません"), "{error}");
+            assert!(error.contains("つなぎAIが動いていません"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn on_the_apps_own_pc_the_request_goes_to_its_socket_as_a_write_with_no_field() {
+            let server = server("app");
+            let seen = recording(&server);
+            assert_eq!(server.release_open().await.unwrap(), RELEASE_ASKED);
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [ScreenRequest::Write {
+                    target: "release-open".into(),
+                    fields: Default::default(),
+                }]
+            );
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_of_a_saved_environment_the_request_goes_to_the_daemon_with_no_params() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let server = server("daemon");
+            let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            let daemon = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut text = Vec::new();
+                stream.read_to_end(&mut text).await.unwrap();
+                stream.write_all(br#"{"ok": true}"#).await.unwrap();
+                text
+            });
+            assert_eq!(server.release_open().await.unwrap(), RELEASE_ASKED);
+            let sent: serde_json::Value = serde_json::from_slice(&daemon.await.unwrap()).unwrap();
+            assert_eq!(
+                sent,
+                serde_json::json!({"method": "release.open", "params": {}})
+            );
+        }
+
+        #[tokio::test]
+        async fn a_refusal_of_the_daemons_app_falls_back_to_the_socket_of_this_pc() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let server = server("both");
+            let socket = tsunagiai_orca::formation_server::push_socket(&server.dir);
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+            tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut text = Vec::new();
+                stream.read_to_end(&mut text).await.unwrap();
+                stream
+                    .write_all(
+                        r#"{"ok": false, "error": "アプリはこの依頼を受けられません"}"#.as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            });
+            let error = server.release_open().await.unwrap_err();
+            assert!(
+                error.contains("アプリはこの依頼を受けられません"),
+                "{error}"
+            );
+            assert!(error.contains("つなぎAIが動いていません"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn screen_read_and_write_refuse_release_open_target() {
+            let server = server("refuse-internal");
+            let seen = recording(&server);
+            let target = tsunagiai_orca::release_open::OPEN_TARGET;
+            let write_err = server
+                .screen_write(Parameters(ScreenWriteArgs {
+                    target: target.into(),
+                    fields: Default::default(),
+                }))
+                .await
+                .unwrap_err();
+            assert!(!write_err.is_empty());
+            let read_err = server
+                .screen_read(Parameters(ScreenReadArgs {
+                    target: target.into(),
+                }))
+                .await
+                .unwrap_err();
+            assert!(!read_err.is_empty());
             assert!(seen.lock().unwrap().is_empty());
         }
     }
