@@ -365,6 +365,7 @@ mod tests {
         };
         for word in [
             "orca bot list",
+            "bot_name_taken",
             "bot_create",
             "line 1 of SOUL.md",
             "blank line",
