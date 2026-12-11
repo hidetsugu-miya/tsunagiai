@@ -88,6 +88,15 @@ fn operation_id() -> Result<String, String> {
     ))
 }
 
+/// The method name Orca puts in the fingerprint of a write: the plan's own `method`, which is the RPC method for every write but the two answers, whose plan is `agentSession.respondTo:{kind}` (stablyai/orca v1.4.304 `src/main/native-chat/agent-session-wire/operations/structured-agent-session-prompt-plan.ts:18`; its own renderer sends the same, `structured-agent-session-prompt-response.ts:50-53`).
+fn plan_method(method: &str) -> &str {
+    match method {
+        "agentSession.respondToApproval" => "agentSession.respondTo:approval",
+        "agentSession.respondToQuestion" => "agentSession.respondTo:question",
+        other => other,
+    }
+}
+
 /// The params of a write: `fields` (an object) and the `envelope` that names the session, the operation, the fence and the fingerprint of those fields.
 fn mutation(
     method: &str,
@@ -100,7 +109,7 @@ fn mutation(
         "sessionId": session_id,
         "clientOperationId": operation_id,
         "expectedRuntimeFence": fence,
-        "payloadFingerprint": fingerprint(method, session_id, &fields),
+        "payloadFingerprint": fingerprint(plan_method(method), session_id, &fields),
     });
     let mut params = fields.as_object().cloned().unwrap_or_default();
     params.insert("envelope".into(), envelope);
@@ -550,7 +559,11 @@ mod tests {
         let mut fields = params.clone();
         let envelope = fields.as_object_mut().unwrap().remove("envelope").unwrap();
         assert_eq!(
-            fingerprint(method, envelope["sessionId"].as_str().unwrap(), &fields),
+            fingerprint(
+                plan_method(method),
+                envelope["sessionId"].as_str().unwrap(),
+                &fields
+            ),
             envelope["payloadFingerprint"]
         );
         envelope["payloadFingerprint"].as_str().unwrap().to_owned()
@@ -559,7 +572,8 @@ mod tests {
     // The expected values below come from Orca's own rule, run with node: `canonicalize` copied verbatim from
     // stablyai/orca v1.4.304 src/shared/agent-session/lifecycle/operations/agent-session-mutation-envelope.ts:33-44,
     // and `createHash('sha256').update(canonicalize({method, sessionId, fields})).digest('hex')` over the same fields
-    // (a field that is `undefined` there is a field that is not here).
+    // (a field that is `undefined` there is a field that is not here). The method of an answer is its plan's, `agentSession.respondTo:{kind}`
+    // (prompt-plan.ts:18), not the RPC method, so `plan_method` is checked on its own below.
     #[test]
     fn the_canonical_form_and_the_fingerprint_are_what_orcas_rule_gives() {
         let text = "こんにちは \"quote\"\n2行目\t\u{1}";
@@ -576,19 +590,19 @@ mod tests {
                 "cb6fa5d8a5ba2efb8924ce7b3713464ba105773ce96476a732f3ed172bb26648",
             ),
             (
-                "agentSession.respondToApproval",
+                "agentSession.respondTo:approval",
                 approve_fields("i1", 3, "allow"),
-                "17af15b552637ca88cc3e4a4908bd43c70bceba31a89133bcc3dbdf77a1b7270",
+                "723a842e72399a4b10bc3e5207d38a8d8ed619c720a765247b2e59bbe318a204",
             ),
             (
-                "agentSession.respondToQuestion",
+                "agentSession.respondTo:question",
                 answer_fields("i2", 5, &[answer("q1", &["a", "b"]), answer("q2", &["c"])]),
-                "0b180cfd06843724e768b0ad74e485abc21807f78417c6ba29c4de640161de92",
+                "1c069afea6e55d5a074c48860d47a44233852f329c1db903ab8fb4dc2012a149",
             ),
             (
-                "agentSession.respondToQuestion",
+                "agentSession.respondTo:question",
                 answer_fields("i3", 2, &[answer("", &["yes"])]),
-                "107b97319be019ae284b8756eb8327d5eac032baf74f330ee27b28e21766bdbd",
+                "cec07e69803b48378e28aba01edb6f722b7fc4ef1838573d89da2fc500ce524b",
             ),
             (
                 "agentSession.cancel",
@@ -604,6 +618,36 @@ mod tests {
         for (method, fields, expected) in cases {
             assert_eq!(fingerprint(method, "s1", &fields), expected, "{method}");
         }
+    }
+
+    #[test]
+    fn an_answer_is_fingerprinted_by_its_plan_method_and_every_other_write_by_its_rpc_method() {
+        assert_eq!(
+            plan_method("agentSession.respondToApproval"),
+            "agentSession.respondTo:approval"
+        );
+        assert_eq!(
+            plan_method("agentSession.respondToQuestion"),
+            "agentSession.respondTo:question"
+        );
+        for method in [
+            "agentSession.send",
+            "agentSession.cancel",
+            "agentSession.setOption",
+        ] {
+            assert_eq!(plan_method(method), method);
+        }
+        let params = mutation(
+            "agentSession.respondToApproval",
+            "s1",
+            4,
+            "1700000000000-aa",
+            approve_fields("i1", 3, "allow"),
+        );
+        assert_eq!(
+            params["envelope"]["payloadFingerprint"],
+            "723a842e72399a4b10bc3e5207d38a8d8ed619c720a765247b2e59bbe318a204"
+        );
     }
 
     #[test]
@@ -966,6 +1010,15 @@ mod tests {
         .await;
         let request = server.request().await;
         assert_eq!(request["method"], "agentSession.respondToApproval");
+        // Orca recomputes it from its plan's method, `agentSession.respondTo:approval`, and refuses any other.
+        assert_eq!(
+            request["params"]["envelope"]["payloadFingerprint"],
+            fingerprint(
+                "agentSession.respondTo:approval",
+                "sess-1",
+                &approve_fields("i1", 3, "allow")
+            )
+        );
         server
             .send(json!({"id": request["id"], "ok": true, "result": {"ok": false, "refusal": {"code": "agent_session_item_revision_stale", "message": "secret"}}}))
             .await;

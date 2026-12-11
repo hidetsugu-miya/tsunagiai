@@ -686,6 +686,22 @@ fn open_in(table: &Table, environment: Option<&str>, session_id: &str) -> Result
         .ok_or_else(|| NOT_OPEN.to_owned())
 }
 
+/// `session_ids` without the ones that are not open for the place; none left is an error and nothing is sent.
+fn open_ones(
+    table: &Table,
+    environment: Option<&str>,
+    session_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let open: Vec<String> = session_ids
+        .into_iter()
+        .filter(|id| open_in(table, environment, id).is_ok())
+        .collect();
+    if open.is_empty() {
+        return Err(NOT_OPEN.to_owned());
+    }
+    Ok(open)
+}
+
 // ---- the stream ---------------------------------------------------------------------------
 
 /// Why a connection ended: `event` is what the screen is told, and `last` says that the stream does not start again.
@@ -988,7 +1004,7 @@ pub async fn orca_bot_chat_close(id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Marks the chats `session_ids` (1 to 100) seen in Orca, as its own screen does when a chat is shown.
+/// Marks the chats `session_ids` (1 to 100) seen in Orca, as its own screen does when a chat is shown. Only the ones this module has open are marked, so the call never reaches a session that is not the chat of a recorded bot.
 #[tauri::command]
 pub async fn orca_bot_chat_seen(
     environment: Option<String>,
@@ -996,6 +1012,7 @@ pub async fn orca_bot_chat_seen(
 ) -> Result<(), String> {
     check_environment(environment.as_deref())?;
     check_seen(&session_ids)?;
+    let session_ids = open_ones(&table(), environment.as_deref(), session_ids)?;
     let mut link = link_of(environment.as_deref()).await?;
     link.request("bots.chats.seen", json!({"sessionIds": session_ids}))
         .await
@@ -1430,6 +1447,28 @@ mod tests {
         assert!(table.take("botchat-1").is_none());
         assert!(open_in(&table, None, "s1").is_err());
         assert!(open_in(&table, Some("Studio"), "s1").is_ok());
+    }
+
+    #[test]
+    fn only_the_open_sessions_of_the_place_are_marked_seen() {
+        let mut table = Table::default();
+        let (mac, _keep_mac) = entry(None, "s1", "botchat-1");
+        let (pc, _keep_pc) = entry(Some("Studio"), "s2", "botchat-2");
+        table.put(mac);
+        table.put(pc);
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            open_ones(&table, None, ids(&["s1", "s2", "other"])).unwrap(),
+            ["s1"]
+        );
+        assert_eq!(
+            open_ones(&table, Some("Studio"), ids(&["s1", "s2"])).unwrap(),
+            ["s2"]
+        );
+        assert_eq!(
+            open_ones(&table, None, ids(&["s2", "other"])).unwrap_err(),
+            NOT_OPEN
+        );
     }
 
     #[test]

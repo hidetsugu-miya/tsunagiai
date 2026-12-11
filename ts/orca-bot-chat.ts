@@ -367,6 +367,8 @@ function onEvent(t: BotChatTab, event: BotChatEvent) {
     if (event.working !== null) t.working = event.working;
     if (event.actionable !== null) t.actionable = new Set(event.actionable);
     t.phase = "ready";
+    t.down = false;
+    t.error = null;
   } else {
     t.down = true;
     t.error = event.type === "error" ? event.message : null;

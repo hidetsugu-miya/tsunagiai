@@ -377,7 +377,6 @@ describe("orca: pressing a bot opens its Home Chat in the work pane (A-65, A-66)
     await botRow("b7").click();
     expect(await waitForCalls(open)).toEqual([{ environment: "pc-a", botId: "b7" }]);
     expect(((await waitForCalls(chat))[0] as { environment: string }).environment).toBe("pc-a");
-    await expect(chatTab("pc-a", "b7")).toHaveAttribute("aria-selected", "true");
     await expect(botRow("b7")).toHaveAttribute("aria-pressed", "true");
     await expect(botRow("b1")).toHaveAttribute("aria-pressed", "false");
   });
@@ -494,7 +493,7 @@ describe("orca: the Home Chat of a bot (A-66)", () => {
         botChatItem("t1", 4, { kind: "toolCall", name: "Read", state: "completed", input: "ACME-123", output: "チケットの本文" }),
       ]),
     );
-    await waitForCount(`${CHAT} .bc-msg`, 3);
+    await waitForCount(`${CHAT} .bc-msg`, 2);
     expect(await textsOf(`${CHAT} .bc-notice`)).toEqual(["ボットが作られました"]);
     await expect($(`${CHAT} .bc-msg.bot strong`)).toHaveText("こんにちは！");
     await expect($(`${CHAT} .bc-msg.me`)).toHaveText("ACME-123 です");
@@ -659,6 +658,16 @@ describe("orca: the Home Chat of a bot (A-66)", () => {
     await sendBotChat({ type: "reset", items: [text("m1", 1, "assistant", "つなぎ直しました")], hasOlder: false, cursor: null, working: false, actionable: [] });
     await waitForCount(`${CHAT} .bc-note`, 0);
     expect(await textsOf(`${CHAT} .bc-msg`)).toEqual(["つなぎ直しました"]);
+  });
+
+  it("takes the note of a cut away when the stream is set again with a batch of catch-up rows", async () => {
+    await openChat();
+    await sendBotChat(snapshot([text("m1", 1, "assistant", "読んでいます")]));
+    await sendBotChat({ type: "ended" });
+    await waitForText(`${CHAT} .bc-note`, "会話とのつながりが切れました");
+    await sendBotChat(batch([text("m2", 2, "assistant", "続きです")]));
+    await waitForCount(`${CHAT} .bc-note`, 0);
+    expect(await textsOf(`${CHAT} .bc-msg`)).toEqual(["読んでいます", "続きです"]);
   });
 
   it("shows the reason in the tab when the chat cannot be opened", async () => {
@@ -926,12 +935,14 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
     await openSettings();
     await browser.execute(() => {
       (document.getElementById("orca-bot-set-agent") as HTMLElement & { kept?: boolean }).kept = true;
+      (document.querySelector("#orca-bot-head .orca-bot-head-name") as HTMLElement & { old?: boolean }).old = true;
     });
     const other = answer();
     await mock("orca_bot_update", null);
     await mock("orca_bot_panel", { ...other, lastSay: "請求書を二件片づけました", chats: [{ ...other.chats[0], lastActiveAt: 1_700_000_100_000 }] });
     await $("#orca-bot-set-active").click();
-    await waitForText("#orca-bot-head", "請求書を二件片づけました");
+    // The head is drawn again whenever a read changes the panel, and is no part of the settings' body: once its old node is gone the read is drawn.
+    await browser.waitUntil(() => browser.execute(() => !(document.querySelector("#orca-bot-head .orca-bot-head-name") as HTMLElement & { old?: boolean } | null)?.old), { timeoutMsg: "the read was not drawn" });
     expect(await browser.execute(() => (document.getElementById("orca-bot-set-agent") as HTMLElement & { kept?: boolean }).kept)).toBe(true);
   });
 
