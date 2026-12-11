@@ -1781,7 +1781,8 @@ describe("orca: the window of a tab (A-46)", () => {
       await expect($("#popout-name")).toHaveText("Jira");
       await expect($("#popout-feature #jira")).toBeDisplayed();
       await expect($("#jira-project")).toBeDisplayed();
-      expect(await textsOf("#jira-project option")).toEqual(["RemoteApp（remote-pc）", "LocalApp"]);
+      await browser.waitUntil(async () => (await count("#jira-project option")) === 2);
+      expect(await textsOf("#jira-project option")).toEqual(["RemoteApp (remote-pc)", "LocalApp"]);
       const restore = await mock("orca_popout_restore", null);
       await $("#popout-restore").click();
       expect(await waitForCalls(restore)).toHaveLength(1);
