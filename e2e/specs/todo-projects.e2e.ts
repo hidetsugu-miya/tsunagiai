@@ -1,4 +1,4 @@
-import { callsOf, CARD, copiedTexts, count, holds, mock, onceId, openTodo, rejects, release, stubClipboard, textsOf, todoData, waitForCalls } from "../support";
+import { boot, callsOf, CARD, claudeReady, copiedTexts, count, holds, inbox, mock, onceId, openTodo, rejects, release, stubClipboard, textsOf, todoData, waitForCalls, waitForCount } from "../support";
 
 // A press as a mouse makes it. WebDriver's element click sends no pointerdown, which is what closes a popover (as in calendar.e2e.ts).
 const press = (target: ChainablePromiseElement) => browser.action("pointer").move({ origin: target }).down().up().perform();
@@ -89,7 +89,9 @@ describe("todo projects", () => {
     // Custom API (empty url) hides #todo-project-more and omits the link copy item
     const custom = todoData();
     for (const p of custom.projects) p.url = "";
-    await openTodo(custom);
+    await boot({ inbox: inbox(), todoist_load: custom, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await waitForCount("#todo-list li.task", 1);
     await projectOf("inbox").click();
     await expect($("#todo-project-more")).not.toBeDisplayed();
     await rightClick(projectRow("inbox"));
