@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.11
+
+A-59: 保存した環境の PC から `tsunagiai-mcp` の `teammate_folder_remove` に `delete_branch_if_merged_into` を渡したときも、マージ済みのローカルブランチを消せるようにした。つなぎAIの接続を通して worktree を消したあと、その PC 上でリモート追跡ブランチを取り直し、マージ済みでほかの worktree が使っていないブランチだけを消す（#2580）。
+
 ## v0.119.10
 
 A-64: 保存した環境の PC から `tsunagiai-mcp` の `bot_create` を使えるようにした。その PC の Claude Code から呼ぶと、その PC 自身の Orca にボットを作り、id、名前と、その PC のボットのフォルダのパスを返す。役割はその PC のボットの `SOUL.md` の 1 行目に書く。PC で作ったボットは、この Mac の開発の画面の一覧には出ない（#2575）。
