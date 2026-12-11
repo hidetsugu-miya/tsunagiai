@@ -686,23 +686,15 @@ fn running_shell(agent: &Value) -> Option<String> {
     Some(command.map(plain_line).unwrap_or_default())
 }
 
-/// The worktrees of an SSH host have no row (A-6 counts none of their sessions). A field that is absent or of another type is left out, not an error.
-pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
-    // The pane of an agent is "{tabId}:{leafId}" of its terminal. A terminal that lost its tab is orphaned and still runs:
-    // its ids are made up from the pty, and the pane it had is `recordedPaneKey`. Only one Orca says is an agent's is used, and not when two recorded the same pane,
-    // for a post must not reach a shell or the wrong session. A live terminal of the pane comes first.
-    let (orphaned, live): (Vec<&Value>, Vec<&Value>) = terminals["terminals"]
+/// A pane `{tabId}:{leafId}`, the handle of the terminal that has it and the title of that terminal.
+type PaneHandle<'a> = (String, &'a str, Option<&'a str>);
+
+fn live_panes(terminals: &Value) -> Vec<PaneHandle<'_>> {
+    terminals["terminals"]
         .as_array()
         .into_iter()
         .flatten()
-        .partition(|t| t["orphaned"] == true);
-    let orphaned: Vec<&Value> = orphaned
-        .into_iter()
-        .filter(|t| text_of(t, "agentIdentity").is_some())
-        .collect();
-    let recorded = |t: &Value| text_of(t, "recordedPaneKey").map(str::to_owned);
-    let handles: Vec<(String, &str, Option<&str>)> = live
-        .into_iter()
+        .filter(|t| t["orphaned"] != true)
         .filter_map(|t| {
             Some((
                 format!("{}:{}", text_of(t, "tabId")?, text_of(t, "leafId")?),
@@ -710,15 +702,38 @@ pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
                 text_of(t, "title"),
             ))
         })
-        .chain(orphaned.iter().filter_map(|t| {
-            let pane = recorded(t)?;
+        .collect()
+}
+
+/// A terminal that lost its tab is orphaned and still runs: its ids are made up from the pty, and the pane it had is `recordedPaneKey`.
+/// Only one Orca says is an agent's is used, and not when two recorded the same pane, for a post must not reach a shell or the wrong session.
+fn orphaned_panes(terminals: &Value) -> Vec<PaneHandle<'_>> {
+    let orphaned: Vec<&Value> = terminals["terminals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["orphaned"] == true && text_of(t, "agentIdentity").is_some())
+        .collect();
+    orphaned
+        .iter()
+        .filter_map(|t| {
+            let pane = text_of(t, "recordedPaneKey")?;
             let alone = orphaned
                 .iter()
-                .filter(|o| recorded(o).as_ref() == Some(&pane))
+                .filter(|o| text_of(o, "recordedPaneKey") == Some(pane))
                 .count()
                 == 1;
-            alone.then_some((pane, text_of(t, "handle")?, text_of(t, "title")))
-        }))
+            alone.then_some((pane.to_owned(), text_of(t, "handle")?, text_of(t, "title")))
+        })
+        .collect()
+}
+
+/// The worktrees of an SSH host have no row (A-6 counts none of their sessions). A field that is absent or of another type is left out, not an error.
+pub fn rows_of(ps: &Value, terminals: &Value) -> Vec<OrcaRow> {
+    // A live terminal of a pane comes before an orphaned one that recorded it.
+    let handles: Vec<PaneHandle> = live_panes(terminals)
+        .into_iter()
+        .chain(orphaned_panes(terminals))
         .collect();
     let mut rows: Vec<(i64, OrcaRow)> = Vec::new();
     for worktree in ps["worktrees"]
@@ -2500,19 +2515,42 @@ pub struct AgentState {
     pub started_at: i64,
 }
 
-/// `None` when the list has none (the terminal is closed, or Orca has not listed its agent yet). A state is the first line of its text (`plain_line`), empty when it is not text.
-pub fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
+fn live_agents(ps: &Value) -> impl Iterator<Item = &Value> {
     ps["worktrees"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|w| host_of(w) == LOCAL_HOST)
         .flat_map(|w| w["agents"].as_array().into_iter().flatten())
-        .find(|a| a["hasLivePty"] == true && a["address"] == handle)
-        .map(|a| AgentState {
-            state: text_of(a, "state").map(plain_line).unwrap_or_default(),
-            started_at: ms_of(a, "stateStartedAt"),
-        })
+        .filter(|a| a["hasLivePty"] == true)
+}
+
+fn state_of(agent: &Value) -> AgentState {
+    AgentState {
+        state: text_of(agent, "state").map(plain_line).unwrap_or_default(),
+        started_at: ms_of(agent, "stateStartedAt"),
+    }
+}
+
+/// `None` when the list has none (the terminal is closed, or Orca has not listed its agent yet). A state is the first line of its text (`plain_line`), empty when it is not text.
+pub fn agent_state_of(ps: &Value, handle: &str) -> Option<AgentState> {
+    live_agents(ps)
+        .find(|a| a["address"] == handle)
+        .map(state_of)
+}
+
+/// Orca gives the agent of a terminal that lost its tab (`orphaned`) no `address`, so it is found by the pane the terminal recorded, by the rule of `rows_of` (#2568).
+/// A live terminal of that pane owns the agent, so it is not taken for this one.
+pub fn orphaned_agent_state_of(ps: &Value, terminals: &Value, handle: &str) -> Option<AgentState> {
+    let (pane, ..) = orphaned_panes(terminals)
+        .into_iter()
+        .find(|(_, h, _)| *h == handle)?;
+    if live_panes(terminals).iter().any(|(key, ..)| *key == pane) {
+        return None;
+    }
+    live_agents(ps)
+        .find(|a| text_of(a, "paneKey") == Some(pane.as_str()))
+        .map(state_of)
 }
 
 /// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
@@ -2523,7 +2561,12 @@ pub fn teammate_screen(
     check_handle(handle)?;
     check_listed(environment)?;
     let ps = call(&ps_args(environment), READ_TIMEOUT).map_err(message_of)?;
-    let Some(state) = agent_state_of(&ps, handle) else {
+    // Not `orca terminal switch`: it changes what the window shows. A list that cannot be read answers as a handle that is not listed.
+    let state = agent_state_of(&ps, handle).or_else(|| {
+        let terminals = call(&terminals_args(environment), READ_TIMEOUT).ok()?;
+        orphaned_agent_state_of(&ps, &terminals, handle)
+    });
+    let Some(state) = state else {
         return Ok(None);
     };
     Ok(Some((state, read_lines(handle, environment)?)))
@@ -7962,6 +8005,110 @@ mod tests {
         assert_eq!(agent_state_of(&json!({}), "term_a"), None);
         assert!(teammate_screen("not-a-handle", None).is_err());
         assert!(teammate_screen("not-a-handle", Some("pc")).is_err());
+    }
+
+    fn orphan_terminal(handle: &str, pane: &str) -> Value {
+        json!({"handle": handle, "tabId": "pty:p", "leafId": "pty:p", "orphaned": true, "agentIdentity": "claude", "recordedPaneKey": pane})
+    }
+
+    fn state_in(agents: &[Value], terminals: Vec<Value>, handle: &str) -> Option<AgentState> {
+        orphaned_agent_state_of(&ps(agents), &json!({"terminals": terminals}), handle)
+    }
+
+    #[test]
+    fn the_agent_of_a_terminal_that_lost_its_tab_is_found_by_the_pane_it_recorded() {
+        let found = state_in(
+            &[agent("tabA:leaf1", "working")],
+            vec![orphan_terminal("term_o", "tabA:leaf1")],
+            "term_o",
+        );
+        assert_eq!(
+            found,
+            Some(AgentState {
+                state: "working".into(),
+                started_at: 2_000
+            })
+        );
+        assert_eq!(
+            state_in(
+                &[agent("tabA:leaf1", "working")],
+                vec![orphan_terminal("term_o", "tabA:leaf1")],
+                "term_other"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn two_orphaned_terminals_that_recorded_one_pane_find_no_agent() {
+        assert_eq!(
+            state_in(
+                &[agent("tabA:leaf1", "working")],
+                vec![
+                    orphan_terminal("term_o", "tabA:leaf1"),
+                    orphan_terminal("term_p", "tabA:leaf1"),
+                ],
+                "term_o"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_terminal_that_still_has_its_tab_is_not_found_by_the_orphan_rule() {
+        let live = json!({"handle": "term_1", "tabId": "tabA", "leafId": "leaf1"});
+        assert_eq!(
+            state_in(
+                &[agent("tabA:leaf1", "working")],
+                vec![live.clone()],
+                "term_1"
+            ),
+            None
+        );
+        assert_eq!(
+            state_in(
+                &[agent("tabA:leaf1", "working")],
+                vec![live, orphan_terminal("term_o", "tabA:leaf1")],
+                "term_o"
+            ),
+            None,
+            "a live terminal of the pane owns its agent"
+        );
+    }
+
+    #[test]
+    fn an_orphaned_terminal_without_an_agent_identity_finds_no_agent() {
+        let mut shell = orphan_terminal("term_o", "tabA:leaf1");
+        shell["agentIdentity"] = Value::Null;
+        assert_eq!(
+            state_in(&[agent("tabA:leaf1", "working")], vec![shell], "term_o"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_agent_with_no_live_pty_is_not_found_by_the_orphan_rule() {
+        let mut gone = agent("tabA:leaf1", "done");
+        gone["hasLivePty"] = json!(false);
+        assert_eq!(
+            state_in(
+                &[gone],
+                vec![orphan_terminal("term_o", "tabA:leaf1")],
+                "term_o"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_agent_at_the_address_of_a_handle_comes_before_the_orphan_rule() {
+        let mut by_address = agent("tabZ:leafZ", "waiting");
+        by_address["address"] = json!("term_o");
+        let ps = ps(&[by_address, agent("tabA:leaf1", "working")]);
+        assert_eq!(
+            agent_state_of(&ps, "term_o").map(|s| s.state).as_deref(),
+            Some("waiting")
+        );
     }
 
     #[test]
