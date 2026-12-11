@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BotChatEvent } from "../ts/bindings/BotChatEvent";
+import type { BotChatItem } from "../ts/bindings/BotChatItem";
 import type { Channel } from "../ts/bindings/Channel";
 import type { CalendarChoices } from "../ts/bindings/CalendarChoices";
 import type { Checked } from "../ts/bindings/Checked";
@@ -899,6 +901,19 @@ const deliver = (command: string, event: unknown, nth: number) =>
   );
 
 export const sendStream = (event: OrcaStreamEvent, nth = -1) => deliver("orca_stream_open", event, nth);
+// A-66: the channel of `orca_bot_chat_open` is its `onEvent` argument.
+export const sendBotChat = (event: BotChatEvent, nth = -1) =>
+  browser.execute(
+    (id, e, n) => {
+      if (!window.__e2e_once__(id)) return;
+      const calls = (window as unknown as { __e2e_calls__: Record<string, { onEvent: { onmessage: (event: unknown) => void } }[]> }).__e2e_calls__.orca_bot_chat_open;
+      calls.at(n)!.onEvent.onmessage(e);
+    },
+    onceId(),
+    event,
+    nth,
+  );
+export const botChatItem = (itemId: string, sequence: number, body: BotChatItem["body"], revision = 1): BotChatItem => ({ itemId, revision, sequence, observedAt: 1_700_000_000_000 + sequence, body });
 export const sendTerm = (event: OrcaTermEvent, nth = -1) => deliver("orca_stream_terminal", event, nth);
 export const sendPopout = (action: PopoutAction, nth = -1) => deliver("orca_popout_main", action, nth);
 export const sendPopoutTab = (tab: PopoutTab, nth = -1) => deliver("orca_popout_attach", { kind: "tab", tab } satisfies PopoutPage, nth);

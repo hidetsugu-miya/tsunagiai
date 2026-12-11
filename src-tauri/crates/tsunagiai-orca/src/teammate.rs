@@ -848,16 +848,6 @@ impl Started {
         self.record_at(terminal, environment, leader, now_millis());
     }
 
-    /// A terminal that is a teammate with no leader, kept as it is when the book already has it, so that a started teammate's leader is never lost (A-65, #2605). Gives no record of a handle of a wrong form.
-    fn record_new(&self, terminal: &str, environment: Option<&str>) -> Result<(), String> {
-        crate::orca_preview::check_terminal(terminal)?;
-        let known = self.book.lock().unwrap().contains_key(terminal);
-        if !known {
-            self.record(terminal, environment, None);
-        }
-        Ok(())
-    }
-
     /// Over `STARTED_LIMIT` the one with the oldest time goes, never the one just recorded.
     fn record_at(
         &self,
@@ -990,25 +980,6 @@ impl Started {
         if book.remove(terminal).is_some() {
             self.save(&book);
         }
-    }
-}
-
-/// The terminal of a bot's home that the press of its row opened (A-65, #2605), made or found, is a teammate of the place of the bot's Orca, so that `teammate_send`, `teammate_status` and `teammate_check` reach it. A failure is only logged: the terminal is open all the same.
-pub(crate) fn record_bot_terminal(terminal: &str, environment: Option<&str>) {
-    record_bot_terminal_in(&STARTED, terminal, environment);
-}
-
-fn record_bot_terminal_in(book: &Started, terminal: &str, environment: Option<&str>) {
-    let Err(e) = book.record_new(terminal, environment) else {
-        return;
-    };
-    if let Some(dir) = &book.dir {
-        let _ = crate::app_log::write(
-            dir,
-            crate::app_log::LogLevel::Warn,
-            STARTED_SOURCE,
-            &format!("ボットのターミナルをチームメイトとして記録できませんでした: {e}"),
-        );
     }
 }
 
@@ -6118,62 +6089,6 @@ mod tests {
         let err = status_checked(&book, None, "term_pc", "B0", |_| panic!("nothing is read"))
             .unwrap_err();
         assert_eq!(err, NOT_STARTED_STATUS);
-    }
-
-    #[test]
-    fn the_terminal_of_a_bot_is_a_teammate_of_the_place_of_its_orca_that_status_does_not_refuse() {
-        let book = Started::default();
-        record_bot_terminal_in(&book, "term_bot_mac", None);
-        record_bot_terminal_in(&book, "term_bot_pc", Some("pc-a"));
-        let read = |_: &str| Ok(Some((agent("idle", 1), lines(&["hi"]))));
-        assert!(status_checked(&book, None, "term_bot_mac", "B0", read).is_ok());
-        assert!(status_checked(&book, Some("pc-a"), "term_bot_pc", "B0", read).is_ok());
-        let other_place = status_checked(&book, Some("pc-b"), "term_bot_pc", "B0", read);
-        assert_eq!(other_place, Err(NOT_STARTED_STATUS_PC.to_owned()));
-        assert_eq!(
-            book.environment_of("term_bot_pc"),
-            Ok(Some("pc-a".to_owned()))
-        );
-    }
-
-    #[test]
-    fn a_bot_terminal_is_recorded_with_no_leader_so_that_a_named_send_reaches_it() {
-        let book = Started::default();
-        record_bot_terminal_in(&book, "term_bot", Some("pc-a"));
-        assert_eq!(
-            book.route(Some("pc-a"), Some("term_bot"), "term_caller"),
-            Ok("term_bot".to_owned())
-        );
-        assert_eq!(
-            book.route(Some("pc-a"), None, "term_bot"),
-            Err(NO_LEADER.to_owned())
-        );
-    }
-
-    #[test]
-    fn a_handle_that_is_recorded_already_keeps_its_leader_and_its_time_when_the_bot_is_opened_again(
-    ) {
-        let book = Started::default();
-        let leader = Leader::new("term_lead", None);
-        book.record_at("term_bot", None, Some(leader), 7);
-        record_bot_terminal_in(&book, "term_bot", None);
-        let kept = book.book.lock().unwrap().get("term_bot").cloned().unwrap();
-        assert_eq!(kept.leader.as_deref(), Some("term_lead"));
-        assert_eq!(kept.started_at, 7);
-    }
-
-    #[test]
-    fn a_handle_of_a_wrong_form_is_not_recorded_and_the_failure_is_logged() {
-        let dir = folders_dir("bot-terminal");
-        let book = Started::open(&dir);
-        record_bot_terminal_in(&book, "bad handle", None);
-        assert!(book.book.lock().unwrap().is_empty());
-        let log = crate::app_log::read(&dir).unwrap();
-        assert_eq!(log.len(), 1);
-        assert!(log[0]
-            .message
-            .contains("ボットのターミナルをチームメイトとして記録できませんでした"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

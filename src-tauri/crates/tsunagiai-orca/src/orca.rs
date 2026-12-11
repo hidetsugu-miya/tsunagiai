@@ -1508,22 +1508,6 @@ fn selector_launch_args(selector: &str, command: &str, environment: Option<&str>
     with_environment(args, environment)
 }
 
-/// The home of a bot is a folder workspace, which Orca selects as `folder:{id}` and `path:` does not reach (A-65). The id is a word of the command line, so it is checked first.
-pub(crate) fn folder_launch_args(
-    workspace_id: &str,
-    environment: Option<&str>,
-) -> Result<Vec<String>, String> {
-    if !is_plain_folder_id(workspace_id) {
-        return Err("ボットのフォルダの id が正しくありません".into());
-    }
-    let command = claude_command(None, None, None, None, None)?;
-    Ok(selector_launch_args(
-        &format!("folder:{workspace_id}"),
-        &command,
-        environment,
-    ))
-}
-
 /// Marks the home of a bot read (A-65), as Orca's own menu 「既読マークを付ける」 does. The id is a word of the command line, so it is checked first.
 pub(crate) fn folder_read_args(
     workspace_id: &str,
@@ -7774,32 +7758,8 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_of_a_bots_home_is_created_in_its_folder_workspace_running_claude() {
-        assert_eq!(
-            folder_launch_args("0a1b-2c", None).unwrap(),
-            [
-                "terminal",
-                "create",
-                "--worktree",
-                "folder:0a1b-2c",
-                "--command",
-                "command claude",
-                "--json"
-            ]
-        );
-        assert_eq!(
-            folder_launch_args("0a1b-2c", Some("Studio"))
-                .unwrap()
-                .last()
-                .unwrap(),
-            "--environment=Studio"
-        );
-    }
-
-    #[test]
     fn an_id_of_a_folder_workspace_that_is_not_one_plain_word_is_refused() {
         for id in ["", "a b", "a;b", "a/b", "a\nb", &"a".repeat(129)] {
-            assert!(folder_launch_args(id, None).is_err(), "{id}");
             assert!(folder_read_args(id, None).is_err(), "{id}");
         }
     }

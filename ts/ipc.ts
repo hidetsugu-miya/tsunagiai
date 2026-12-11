@@ -108,6 +108,11 @@ import type { OrcaSaved } from "./bindings/OrcaSaved";
 import type { OrcaScratchpad } from "./bindings/OrcaScratchpad";
 import type { OrcaSelection } from "./bindings/OrcaSelection";
 import type { OrcaAccounts } from "./bindings/OrcaAccounts";
+import type { BotChatAnswer } from "./bindings/BotChatAnswer";
+import type { BotChatCursor } from "./bindings/BotChatCursor";
+import type { BotChatOpened } from "./bindings/BotChatOpened";
+import type { BotChatOptions } from "./bindings/BotChatOptions";
+import type { BotChatPage } from "./bindings/BotChatPage";
 import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaBotOpened } from "./bindings/OrcaBotOpened";
 import type { OrcaBotPanel } from "./bindings/OrcaBotPanel";
@@ -462,7 +467,7 @@ export interface Commands {
   orca_bot_image: { args: { prompt: string }; result: string };
   // A-64: gives the bot `botId` the image `png` (the base64 of a 512x512 PNG of at most 2 MiB). A failure carries the message.
   orca_bot_avatar_upload: { args: { botId: string; png: string }; result: OrcaBot };
-  // A-65: the bot's terminal in its home folder: the one that lives, else a new one running Claude (`environment` null is this Mac, else a saved environment). Answers the project and the worktree of the home. Never run twice. A failure carries the message.
+  // A-65, A-66: the project and the worktree of the bot's home (`environment` null is this Mac, else a saved environment); it makes no terminal. A failure carries the message.
   orca_bot_open: { args: { environment: string | null; botId: string }; result: OrcaBotOpened };
   // A-65: what the panel of a bot shows (its last words, items, automations, chats and connectors), read in that place's Orca; a part that cannot be read is empty. A failure carries the message.
   orca_bot_panel: { args: { environment: string | null; botId: string }; result: OrcaBotPanel };
@@ -472,6 +477,22 @@ export interface Commands {
   orca_bot_delete: { args: { environment: string | null; botId: string; deleteFolder: boolean }; result: null };
   // A-65: marks the bot's home read in that place's Orca (`worktree set --read`). A failure carries the message.
   orca_bot_mark_read: { args: { environment: string | null; botId: string }; result: null };
+  orca_bot_chat_open: { args: { environment: string | null; botId: string; chatId: string | null; onEvent: unknown }; result: BotChatOpened };
+  orca_bot_chat_history: { args: { environment: string | null; sessionId: string; before: BotChatCursor; limit: number }; result: BotChatPage };
+  orca_bot_chat_close: { args: { id: string }; result: null };
+  orca_bot_chat_seen: { args: { environment: string | null; sessionIds: string[] }; result: null };
+  // A-66: sends the owner's message to the open chat `sessionId` (1 to 20,000 characters). `true` when Orca took it. A failure carries the message.
+  orca_bot_chat_send: { args: { environment: string | null; sessionId: string; text: string }; result: boolean };
+  // A-66: answers the approval row `itemId` of the `revision` the screen shows with one of its options. A failure carries the message.
+  orca_bot_chat_approve: { args: { environment: string | null; sessionId: string; itemId: string; revision: number; optionId: string }; result: boolean };
+  // A-66: answers the question row `itemId`, one answer for each question; a row with `single` takes one answer whose `questionId` is empty and one option. A failure carries the message.
+  orca_bot_chat_answer: { args: { environment: string | null; sessionId: string; itemId: string; revision: number; answers: BotChatAnswer[] }; result: boolean };
+  // A-66: stops whatever the chat has in flight. A failure carries the message.
+  orca_bot_chat_cancel: { args: { environment: string | null; sessionId: string }; result: boolean };
+  // A-66: the models and efforts Orca offers for the chat (`efforts` are the current model's), and the ones in use.
+  orca_bot_chat_options: { args: { environment: string | null; sessionId: string }; result: BotChatOptions };
+  // A-66: sets `model` or `effort` of the chat to a value that `orca_bot_chat_options` listed. A failure carries the message.
+  orca_bot_chat_set_option: { args: { environment: string | null; sessionId: string; key: string; value: string }; result: boolean };
   // A-38: adds the folder `path` on the server of the saved environment `environment` to Orca as a project. Never run twice. A failure carries the message. A folder of this Mac is added only by `orca_project_add_here`.
   orca_project_add: { args: { path: string; environment: string }; result: null };
   // A-38: Rust opens the folder dialog of this Mac (the page gives no place and has no dialog permission), and adds the folder picked. `false` when the dialog was cancelled (nothing was added). Never run twice. A failure carries the message.

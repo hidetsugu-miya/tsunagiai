@@ -22,8 +22,8 @@ use ts_rs::TS;
 
 use crate::formation_server::PushRequest;
 use crate::orca::{
-    blocking, check_handle, check_listed, created_of, ended_of, folder_launch_args,
-    folder_read_args, is_plain_folder_id, message_of, project_key_of, read_lists, text_of, write,
+    blocking, check_listed, folder_read_args, is_plain_folder_id, message_of, project_key_of,
+    read_lists, text_of, write,
 };
 use crate::orca_attach::worktree_params;
 use crate::orca_bot_image::BASE_IMAGE;
@@ -33,6 +33,8 @@ use crate::orca_pairing::connect_local;
 const RECORD_FILE: &str = "tsunagiai-bots.json";
 const SOUL_FILE: &str = "SOUL.md";
 const LOG_SOURCE: &str = "orca-bots";
+/// The name of the part of the bot's row that `bots.chatTree` gives, as `fresh_failures` keeps it.
+const CHAT_PART: &str = "チャット";
 /// The method of the push that a PC's `tsunagiai-mcp` gives the app to make a bot in that PC's own Orca (A-64).
 pub const PUSH_METHOD: &str = "bot.create";
 const UNREADABLE_REQUEST: &str = "ボットを作る依頼の形式が正しくありません";
@@ -52,6 +54,7 @@ static RECORD_LOCK: Mutex<()> = Mutex::new(());
 
 /// `avatar` is a `data:image/png;base64,…` URL when Orca's answer carried the image. `environment` is the saved environment whose PC made the bot, null for a bot of this Mac.
 /// `folder`, `folder_workspace_id`, `paused` and `agent` are the fields of the row of `bots.list`; a bot just made has them empty until the list is read.
+/// `age` (of its newest chat), `last_say` (of its Home Chat) and `chats` (the open ones, A-66) are read from `bots.chatTree` by the list, and are empty when the bot was just made or that read failed.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -65,6 +68,9 @@ pub struct OrcaBot {
     pub folder_workspace_id: Option<String>,
     pub paused: bool,
     pub agent: Option<String>,
+    pub age: Option<String>,
+    pub last_say: Option<String>,
+    pub chats: Vec<OrcaBotChat>,
 }
 
 pub(crate) fn check_name(name: &str) -> Result<String, String> {
@@ -548,17 +554,83 @@ fn config_of(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     crate::auth::config_dir(app)
 }
 
-/// The recorded bots of one place, each with `bots.avatar.read` when it answers; the `environment` is set by `assemble`.
-async fn read_place(place: &Place) -> Result<Vec<OrcaBot>, String> {
+/// The chat part of a bot's row in the list (A-66): the age of its newest chat, the last words of its Home Chat and its open chats, read from `bots.chatTree`. A read that fails leaves them empty, and the second value is true.
+async fn with_chats(
+    link: &mut impl Orca,
+    bot: OrcaBot,
+    chat_session_id: Option<&str>,
+    now: f64,
+) -> (OrcaBot, bool) {
+    let Ok(tree) = link.ask("bots.chatTree", json!({ "botId": bot.id })).await else {
+        return (bot, true);
+    };
+    let chats = chats_of(&tree, now);
+    let newest = chats
+        .iter()
+        .filter_map(|chat| chat.last_active_at)
+        .reduce(f64::max);
+    let bot = OrcaBot {
+        age: newest.map(|at| short_age(at, now)),
+        last_say: last_say_of(&tree, chat_session_id),
+        chats,
+        ..bot
+    };
+    (bot, false)
+}
+
+/// The chat part of a row failed once, and is not logged at every read of the list: the bots whose read failed now and did not at the last read, `reads` being each bot's id, name and whether it failed.
+fn fresh_chat_failures(
+    seen: &mut HashSet<String>,
+    environment: Option<&str>,
+    reads: &[(String, String, bool)],
+) -> Vec<String> {
+    reads
+        .iter()
+        .filter(|(id, _, failed)| {
+            let key = format!("{}\0{id}", environment.unwrap_or_default());
+            let parts: &[&'static str] = if *failed { &[CHAT_PART] } else { &[] };
+            !fresh_failures(seen, &key, parts).is_empty()
+        })
+        .map(|(_, name, _)| name.clone())
+        .collect()
+}
+
+static LIST_FAILED: std::sync::LazyLock<Mutex<HashSet<String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// The recorded bots of one place, each with `bots.avatar.read` and its chats when they answer; the `environment` is set by `assemble`. A chat part that cannot be read is logged once.
+async fn read_place(place: &Place, config: &Path) -> Result<Vec<OrcaBot>, String> {
     let mut link = match &place.environment {
         None => open().await?,
         Some(environment) => connect_environment(environment.clone()).await?,
     };
     let answer = ask(&mut link, "bots.list", json!({})).await?;
+    let now = now_ms();
     let mut bots = Vec::new();
+    let mut reads = Vec::new();
     for bot in recorded(listed(&answer), &place.ids) {
         let avatar = avatar_read(&mut link, &bot.id).await;
-        bots.push(OrcaBot { avatar, ..bot });
+        let session = row_of(&answer, &bot.id).and_then(|row| row["chatSessionId"].as_str());
+        let (bot, failed) = with_chats(&mut link, OrcaBot { avatar, ..bot }, session, now).await;
+        reads.push((bot.id.clone(), bot.name.clone(), failed));
+        bots.push(bot);
+    }
+    let fresh = fresh_chat_failures(
+        &mut LIST_FAILED.lock().unwrap_or_else(|e| e.into_inner()),
+        place.environment.as_deref(),
+        &reads,
+    );
+    if !fresh.is_empty() {
+        let config = config.to_owned();
+        let _ = tokio::task::spawn_blocking(move || {
+            for name in fresh {
+                log_warn(
+                    &config,
+                    &format!("ボット「{name}」のチャットを一覧で読めませんでした"),
+                );
+            }
+        })
+        .await;
     }
     Ok(bots)
 }
@@ -588,11 +660,13 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     })
     .await
     .map_err(|e| e.to_string())?;
-    let reads = join_all(
-        places
-            .iter()
-            .map(|place| async move { (place.environment.clone(), read_place(place).await) }),
-    )
+    let config_ref = config.as_path();
+    let reads = join_all(places.iter().map(|place| async move {
+        (
+            place.environment.clone(),
+            read_place(place, config_ref).await,
+        )
+    }))
     .await;
     let (bots, unread) = assemble(reads);
     messages.extend(unread);
@@ -607,13 +681,12 @@ pub async fn orca_bots_list(app: tauri::AppHandle) -> Result<Vec<OrcaBot>, Strin
     Ok(bots)
 }
 
-/// What the press of a bot's row opens (A-65): the project and the worktree that are the bot's home in Orca's list, and the terminal of Claude in it (`handle` is null when Orca's reply held none).
+/// What the press of a bot's row opens (A-65, A-66): the project and the worktree that are the bot's home in Orca's list. The Home Chat in it is opened by `orca_bot_chat_open`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
 pub struct OrcaBotOpened {
-    pub handle: Option<String>,
     pub path: String,
     pub project_key: String,
 }
@@ -628,66 +701,20 @@ fn home_of(ps: &Value, worktree_id: &str) -> Option<(String, String)> {
     Some((text_of(home, "path")?.to_owned(), project_key_of(home)?))
 }
 
-/// The first live terminal of the bot's home in Orca's list. A terminal of a folder workspace has an empty `worktreePath`, so it is found by its `worktreeId`.
-fn live_terminal_in(terminals: &Value, worktree_id: &str) -> Option<String> {
-    terminals["terminals"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| t["orphaned"] != true && !ended_of(t))
-        .filter(|t| text_of(t, "worktreeId") == Some(worktree_id))
-        .find_map(|t| {
-            text_of(t, "handle")
-                .filter(|handle| check_handle(handle).is_ok())
-                .map(str::to_owned)
-        })
-}
-
-/// Call it in a thread of `blocking`. A terminal is made only when the home has no live one, and once. The terminal, made or found, is recorded as a teammate of the bot's place (#2605).
+/// Call it in a thread of `blocking`. It only reads: the chat of a bot is not a terminal, so nothing is made here.
 fn open_home(workspace_id: &str, environment: Option<&str>) -> Result<OrcaBotOpened, String> {
     check_listed(environment)?;
-    open_home_with(
-        workspace_id,
-        environment,
-        || {
-            let (ps, terminals) = read_lists(environment, true);
-            Ok((ps.map_err(message_of)?, terminals.map_err(message_of)?))
-        },
-        write,
-        |handle| crate::teammate::record_bot_terminal(handle, environment),
-    )
+    let (ps, _) = read_lists(environment, false);
+    open_home_with(workspace_id, &ps.map_err(message_of)?)
 }
 
-/// `read` gives `worktree ps` and `terminal list`, `launch` runs the terminal create once, and `record` is told the terminal that is answered, never failing the open.
-fn open_home_with(
-    workspace_id: &str,
-    environment: Option<&str>,
-    read: impl FnOnce() -> Result<(Value, Value), String>,
-    launch: impl FnOnce(&[String]) -> Result<Value, String>,
-    record: impl FnOnce(&str),
-) -> Result<OrcaBotOpened, String> {
-    let worktree_id = format!("folder:{workspace_id}");
-    let (ps, terminals) = read()?;
-    let (path, project_key) =
-        home_of(&ps, &worktree_id).ok_or("このボットのフォルダが Orca の一覧にありません")?;
-    let handle = match live_terminal_in(&terminals, &worktree_id) {
-        Some(handle) => Some(handle),
-        None => {
-            let args = folder_launch_args(workspace_id, environment)?;
-            created_of(&launch(&args)?).handle
-        }
-    };
-    if let Some(handle) = &handle {
-        record(handle);
-    }
-    Ok(OrcaBotOpened {
-        handle,
-        path,
-        project_key,
-    })
+fn open_home_with(workspace_id: &str, ps: &Value) -> Result<OrcaBotOpened, String> {
+    let (path, project_key) = home_of(ps, &format!("folder:{workspace_id}"))
+        .ok_or("このボットのフォルダが Orca の一覧にありません")?;
+    Ok(OrcaBotOpened { path, project_key })
 }
 
-/// The terminal of the bot in its home (A-65): the one that lives, else a new one running Claude. The folder workspace of `botId` is read from Orca's list, never taken from the page. Never run twice: each run may make a terminal.
+/// The project and the worktree of the bot's home (A-65, A-66). The folder workspace of `botId` is read from Orca's list, never taken from the page.
 #[tauri::command]
 pub async fn orca_bot_open(
     environment: Option<String>,
@@ -783,7 +810,7 @@ pub struct OrcaBotItem {
     pub status: String,
 }
 
-/// A chat of the bot that is not closed; `last_active_at` is Orca's milliseconds.
+/// A chat of the bot that is not closed; `last_active_at` is Orca's milliseconds, `age` is that time as Orca's side menu shows it (`short_age`), and `home` is the Home Chat (`origin` `home`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -793,7 +820,9 @@ pub struct OrcaBotChat {
     pub title: String,
     pub preview: String,
     pub last_active_at: Option<f64>,
+    pub age: Option<String>,
     pub unread: bool,
+    pub home: bool,
 }
 
 /// Whether the bot is linked to a service (`source` is `slack`, `google`, `linear` or `github`).
@@ -883,20 +912,43 @@ fn connectors_of(row: &Value) -> Vec<OrcaBotConnector> {
         .collect()
 }
 
+/// Orca's short age of a time (`shared/time-format/short-time-ago.ts`): `now`, `5m`, `3h`, `2d`. A time ahead of `now` is `now`.
+fn short_age(at: f64, now: f64) -> String {
+    let minutes = ((now - at) / 60_000.0).max(0.0).floor();
+    if minutes < 1.0 {
+        "now".to_owned()
+    } else if minutes < 60.0 {
+        format!("{minutes}m")
+    } else if minutes < 60.0 * 24.0 {
+        format!("{}h", (minutes / 60.0).floor())
+    } else {
+        format!("{}d", (minutes / (60.0 * 24.0)).floor())
+    }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_millis() as f64)
+}
+
 /// The chats that are open, up to `PANEL_ROWS_MAX`, their titles and previews cut to one plain line.
-fn chats_of(answer: &Value) -> Vec<OrcaBotChat> {
+fn chats_of(answer: &Value, now: f64) -> Vec<OrcaBotChat> {
     answer["chats"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|chat| chat["closed"] != true)
         .filter_map(|chat| {
+            let last_active_at = chat["lastActiveAt"].as_f64();
             Some(OrcaBotChat {
                 chat_id: chat["chatId"].as_str()?.to_owned(),
                 title: crate::orca::plain_line(chat["title"].as_str().unwrap_or_default()),
                 preview: crate::orca::plain_line(chat["preview"].as_str().unwrap_or_default()),
-                last_active_at: chat["lastActiveAt"].as_f64(),
+                last_active_at,
+                age: last_active_at.map(|at| short_age(at, now)),
                 unread: chat["unread"] == true,
+                home: chat["origin"] == "home",
             })
         })
         .take(PANEL_ROWS_MAX)
@@ -1037,7 +1089,7 @@ async fn panel_via(
         items: items_of(&items),
         look_around: look_around_of(row),
         tidy_up: tidy_up_of(&tidy),
-        chats: chats_of(&chats),
+        chats: chats_of(&chats, now_ms()),
         connector_status: list["connectorStatus"].as_str().map(str::to_owned),
         connectors: connectors_of(row),
         agent: row["agent"].as_str().map(str::to_owned),
@@ -2040,102 +2092,22 @@ mod tests {
     }
 
     #[test]
-    fn a_live_terminal_of_the_home_is_found_by_its_worktree_id_and_no_new_one_is_needed() {
-        let terminals = json!({"terminals": [
-            {"handle": "term_a", "worktreeId": "ra::/work/a", "worktreePath": "/work/a"},
-            {"handle": "term_orphan", "worktreeId": "folder:u1", "worktreePath": "", "orphaned": true},
-            {"handle": "term_gone", "worktreeId": "folder:u1", "worktreePath": "", "connected": false, "writable": false},
-            {"handle": "term_dead", "worktreeId": "folder:u1", "worktreePath": "", "exitCause": {"kind": "exited"}},
-            {"handle": "bad handle", "worktreeId": "folder:u1", "worktreePath": ""},
-            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": ""},
-            {"handle": "term_second", "worktreeId": "folder:u1", "worktreePath": ""},
-            {"handle": "term_u2", "worktreeId": "folder:u2", "worktreePath": ""},
-        ]});
+    fn the_home_is_answered_from_the_list_alone_and_nothing_is_made() {
+        let opened = open_home_with("u1", &home_ps()).unwrap();
+        assert_eq!(opened.path, home_of(&home_ps(), "folder:u1").unwrap().0);
         assert_eq!(
-            live_terminal_in(&terminals, "folder:u1").as_deref(),
-            Some("term_bot")
+            opened.project_key,
+            home_of(&home_ps(), "folder:u1").unwrap().1
         );
+    }
+
+    #[test]
+    fn a_home_that_is_not_listed_is_refused() {
+        let missing = open_home_with("u9", &home_ps());
         assert_eq!(
-            live_terminal_in(&terminals, "folder:u2").as_deref(),
-            Some("term_u2")
+            missing,
+            Err("このボットのフォルダが Orca の一覧にありません".to_owned())
         );
-        assert_eq!(live_terminal_in(&terminals, "folder:u3"), None);
-        assert_eq!(live_terminal_in(&Value::Null, "folder:u1"), None);
-    }
-
-    fn open_with(
-        terminals: &Value,
-        environment: Option<&str>,
-    ) -> (Result<OrcaBotOpened, String>, Vec<Vec<String>>, Vec<String>) {
-        let launched = std::cell::RefCell::new(Vec::new());
-        let recorded = std::cell::RefCell::new(Vec::new());
-        let opened = open_home_with(
-            "u1",
-            environment,
-            || Ok((home_ps(), terminals.clone())),
-            |args| {
-                launched.borrow_mut().push(args.to_vec());
-                Ok(json!({"terminal": {"handle": "term_new"}}))
-            },
-            |handle| recorded.borrow_mut().push(handle.to_owned()),
-        );
-        (opened, launched.into_inner(), recorded.into_inner())
-    }
-
-    #[test]
-    fn a_terminal_made_for_the_home_is_recorded_once() {
-        let (opened, launched, recorded) = open_with(&json!({"terminals": []}), None);
-        assert_eq!(opened.unwrap().handle.as_deref(), Some("term_new"));
-        assert_eq!(launched.len(), 1);
-        assert_eq!(recorded, ["term_new"]);
-    }
-
-    #[test]
-    fn a_live_terminal_that_is_found_is_recorded_and_no_new_one_is_made() {
-        let terminals = json!({"terminals": [
-            {"handle": "term_bot", "worktreeId": "folder:u1", "worktreePath": ""},
-        ]});
-        let (opened, launched, recorded) = open_with(&terminals, Some("pc-a"));
-        assert_eq!(opened.unwrap().handle.as_deref(), Some("term_bot"));
-        assert!(launched.is_empty());
-        assert_eq!(recorded, ["term_bot"]);
-    }
-
-    #[test]
-    fn nothing_is_recorded_when_orca_answers_no_terminal() {
-        let mut recorded = Vec::new();
-        let opened = open_home_with(
-            "u1",
-            None,
-            || Ok((home_ps(), json!({"terminals": []}))),
-            |_| Ok(json!({})),
-            |handle| recorded.push(handle.to_owned()),
-        )
-        .unwrap();
-        assert_eq!(opened.handle, None);
-        assert!(recorded.is_empty());
-    }
-
-    #[test]
-    fn a_home_that_is_not_listed_or_a_failed_launch_records_nothing() {
-        let mut recorded = Vec::new();
-        let missing = open_home_with(
-            "u9",
-            None,
-            || Ok((home_ps(), json!({"terminals": []}))),
-            |_| panic!("no terminal is made"),
-            |handle| recorded.push(handle.to_owned()),
-        );
-        assert!(missing.is_err());
-        let failed = open_home_with(
-            "u1",
-            None,
-            || Ok((home_ps(), json!({"terminals": []}))),
-            |_| Err("作れません".to_owned()),
-            |handle| recorded.push(handle.to_owned()),
-        );
-        assert_eq!(failed, Err("作れません".to_owned()));
-        assert!(recorded.is_empty());
     }
 
     #[test]
@@ -2471,7 +2443,7 @@ mod tests {
     fn the_chats_leave_out_a_closed_one_and_one_with_no_id_and_the_last_say_is_the_home_chats_first_line(
     ) {
         let tree = chat_tree();
-        let chats = chats_of(&tree);
+        let chats = chats_of(&tree, 1_796_977_767_354.0 + 4.0 * 3_600_000.0);
         assert_eq!(
             chats.iter().map(|c| c.chat_id.as_str()).collect::<Vec<_>>(),
             ["c0", "c1"]
@@ -2479,6 +2451,8 @@ mod tests {
         assert!(chats[0].unread);
         assert_eq!(chats[1].preview, "こんにちは");
         assert_eq!(chats[1].last_active_at, Some(1796977767354.0));
+        assert_eq!(chats[1].age.as_deref(), Some("4h"));
+        assert!(!chats[0].home && chats[1].home);
         assert_eq!(
             last_say_of(&tree, Some("c1")).as_deref(),
             Some("こんにちは")
@@ -2490,6 +2464,65 @@ mod tests {
         assert_eq!(last_say_of(&tree, None).as_deref(), Some("こんにちは"));
         assert_eq!(last_say_of(&json!({"chats": []}), Some("c1")), None);
         assert_eq!(last_say_of(&Value::Null, None), None);
+    }
+
+    #[test]
+    fn an_age_is_now_then_minutes_hours_and_days_and_a_time_ahead_is_now() {
+        let age = |ms: f64| short_age(1_000_000.0, 1_000_000.0 + ms);
+        assert_eq!(age(59_999.0), "now");
+        assert_eq!(age(60_000.0), "1m");
+        assert_eq!(age(59.0 * 60_000.0 + 59_999.0), "59m");
+        assert_eq!(age(3_600_000.0), "1h");
+        assert_eq!(age(23.0 * 3_600_000.0 + 3_599_999.0), "23h");
+        assert_eq!(age(86_400_000.0), "1d");
+        assert_eq!(age(2.0 * 86_400_000.0 + 5.0 * 3_600_000.0), "2d");
+        assert_eq!(age(-5_000.0), "now");
+    }
+
+    #[tokio::test]
+    async fn a_listed_bot_gets_the_age_of_its_newest_chat_the_last_say_and_its_open_chats() {
+        let now = 1_796_977_767_354.0 + 90.0 * 60_000.0;
+        let (bot, failed) =
+            with_chats(&mut Panel { failing: vec![] }, bot("b1"), Some("c1"), now).await;
+        assert!(!failed);
+        assert_eq!(bot.age.as_deref(), Some("1h"));
+        assert_eq!(bot.last_say.as_deref(), Some("こんにちは"));
+        assert_eq!(
+            bot.chats
+                .iter()
+                .map(|c| (c.chat_id.as_str(), c.home))
+                .collect::<Vec<_>>(),
+            [("c0", false), ("c1", true)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bot_whose_chat_tree_cannot_be_read_stays_in_the_list_with_no_chat_part() {
+        let (got, failed) = with_chats(
+            &mut Panel {
+                failing: vec!["bots.chatTree"],
+            },
+            bot("b1"),
+            Some("c1"),
+            0.0,
+        )
+        .await;
+        assert!(failed);
+        assert_eq!(got, bot("b1"));
+    }
+
+    #[test]
+    fn a_chat_part_that_fails_is_named_once_and_again_only_after_it_read() {
+        let read = |failed: bool| vec![("b1".to_owned(), "mail".to_owned(), failed)];
+        let mut seen = HashSet::new();
+        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["mail"]);
+        assert!(fresh_chat_failures(&mut seen, None, &read(true)).is_empty());
+        assert_eq!(
+            fresh_chat_failures(&mut seen, Some("pc"), &read(true)),
+            ["mail"]
+        );
+        assert!(fresh_chat_failures(&mut seen, None, &read(false)).is_empty());
+        assert_eq!(fresh_chat_failures(&mut seen, None, &read(true)), ["mail"]);
     }
 
     #[test]

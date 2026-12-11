@@ -1,11 +1,12 @@
 // A-64: the Orca bots that the app made, in the left list of the development screen, and the modal that makes one.
 import type { OrcaBot } from "./bindings/OrcaBot";
+import type { OrcaBotChat } from "./bindings/OrcaBotChat";
 import { $, composing, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
-import { CLOSE_SVG } from "./icons.js";
+import { CLOSE_SVG, COMMENT_SVG, HOME_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
-import { openBotHome } from "./orca.js";
+import { openBotChat as showBotChat } from "./orca.js";
 import { NAME_MAX } from "./orca-bot-menu.js";
 import { onBotOpen, onBotsStale, openBotMenuOf, rememberBotHome, setBots, showSettingsOnOpen } from "./orca-bot-panel.js";
 import { onScreenChanged } from "./screen-bridge.js";
@@ -18,25 +19,38 @@ let loadSeq = 0;
 // `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
 let creating = false;
 let closeOpenModal: (() => void) | null = null;
-// `orca_bot_open` may make a terminal, so a press while one is on its way makes no second.
+// A press while the one before is on its way opens no second tab.
 let opening = false;
-// The row that was pressed last is marked; a bot has the same id on no other place, so the id and the environment tell it.
-let pressedBot: { id: string; environment: string | null } | null = null;
+// The row that was pressed last is marked, with the chat it opened (null for the Home Chat); a bot has the same id on no other place, so the id and the environment tell it.
+let pressedBot: { id: string; environment: string | null; chatId: string | null } | null = null;
+// The section is folded in memory only, as the other folds of the side menu are.
+let folded = false;
 
 const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
+const isChatPressed = (bot: OrcaBot, chatId: string | null) => isPressed(bot) && pressedBot?.chatId === chatId;
 
-async function openBot(bot: OrcaBot, settings = false) {
+function markPressed() {
+  const pressed = pressedBot;
+  const onRow = (row: HTMLElement, id: string | undefined) => pressed !== null && pressed.id === id && pressed.environment === (row.dataset.environment ?? null);
+  for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
+    row.setAttribute("aria-pressed", String(onRow(row, row.dataset.botId)));
+  }
+  for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot-child")) {
+    row.setAttribute("aria-pressed", String(onRow(row, row.dataset.ofBot) && pressed?.chatId === (row.dataset.chatId || null)));
+  }
+}
+
+// A-66: the Home Chat of the bot (`chatId` null), or one of its chats, as a tab of the work pane.
+export async function openBotChat(bot: OrcaBot, chatId: string | null, title?: string, settings = false) {
   if (opening) return;
   opening = true;
   try {
     const opened = await invoke("orca_bot_open", { environment: bot.environment, botId: bot.id });
-    pressedBot = { id: bot.id, environment: bot.environment };
-    for (const row of document.querySelectorAll<HTMLElement>("#orca-bot-list .orca-bot")) {
-      row.setAttribute("aria-pressed", String(row.dataset.botId === bot.id && (row.dataset.environment ?? null) === bot.environment));
-    }
+    pressedBot = { id: bot.id, environment: bot.environment, chatId };
+    markPressed();
     rememberBotHome(bot, opened.path);
     showSettingsOnOpen(settings ? bot : null);
-    openBotHome(opened, bot.environment);
+    showBotChat(opened, bot, chatId, title);
   } catch (e) {
     showFailure("orca-bots", e);
   } finally {
@@ -44,11 +58,24 @@ async function openBot(bot: OrcaBot, settings = false) {
   }
 }
 
+function botIcon(bot: OrcaBot) {
+  if (bot.avatar !== null) {
+    const icon = tag("img", "orca-bot-icon");
+    icon.src = bot.avatar;
+    icon.alt = "";
+    return icon;
+  }
+  const initial = tag("span", "orca-bot-icon orca-bot-initial", [...bot.name][0] ?? "");
+  initial.setAttribute("aria-hidden", "true");
+  return initial;
+}
+
+// A-66: Orca's row of a bot: the icon, the name and the age of its newest chat, and under the name the place and the last words of its Home Chat.
 function botRow(bot: OrcaBot) {
   const row = tag("button", "orca-bot");
   row.type = "button";
   row.setAttribute("aria-pressed", String(isPressed(bot)));
-  row.onclick = () => void openBot(bot);
+  row.onclick = () => void openBotChat(bot, null);
   row.oncontextmenu = (e) => {
     e.preventDefault();
     openBotMenuOf(row, bot, { x: e.clientX, y: e.clientY });
@@ -56,22 +83,67 @@ function botRow(bot: OrcaBot) {
   row.dataset.botId = bot.id;
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;
-  if (bot.avatar !== null) {
-    const icon = tag("img", "orca-bot-icon");
-    icon.src = bot.avatar;
-    icon.alt = "";
-    row.append(icon);
-  } else {
-    const initial = tag("span", "orca-bot-icon orca-bot-initial", [...bot.name][0] ?? "");
-    initial.setAttribute("aria-hidden", "true");
-    row.append(initial);
-  }
-  row.append(tag("span", "orca-bot-name", bot.name));
+  const first = tag("span", "orca-bot-line1", "");
+  first.append(tag("span", "orca-bot-name", bot.name));
+  if (bot.age !== null) first.append(tag("span", "orca-bot-age", bot.age));
+  const place = tag("span", "orca-bot-place");
+  place.setAttribute("aria-hidden", "true");
+  place.innerHTML = bot.environment === null ? MONITOR_SVG : SERVER_PC_SVG;
+  const second = tag("span", "orca-bot-line2", "");
+  second.append(place, tag("span", "orca-bot-last", bot.lastSay ?? ""));
+  const text = tag("span", "orca-bot-text", "");
+  text.append(first, second);
+  row.append(botIcon(bot), text);
   return row;
 }
 
+// The Home Chat and a chat of the bot, each pressed to open its tab (`chat` is null for the Home Chat, whose row is there before the first chat is).
+function childRow(bot: OrcaBot, chat: OrcaBotChat | null, home: OrcaBotChat | null) {
+  const row = tag("button", "orca-bot-child");
+  row.type = "button";
+  row.setAttribute("aria-pressed", String(isChatPressed(bot, chat?.chatId ?? null)));
+  row.dataset.ofBot = bot.id;
+  row.dataset.chatId = chat?.chatId ?? "";
+  if (bot.environment !== null) row.dataset.environment = bot.environment;
+  const icon = tag("span", "orca-bot-child-icon");
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = chat === null ? HOME_SVG : COMMENT_SVG;
+  const title = chat === null ? "Home Chat" : chat.title === "" ? "チャット" : chat.title;
+  row.append(icon, tag("span", "orca-bot-child-name", title));
+  const age = (chat ?? home)?.age ?? null;
+  if (age !== null) row.append(tag("span", "orca-bot-child-age", age));
+  row.onclick = () => void openBotChat(bot, chat?.chatId ?? null, chat === null ? undefined : title);
+  return row;
+}
+
+function botGroup(bot: OrcaBot) {
+  const home = bot.chats.find((chat) => chat.home) ?? null;
+  const group = tag("div", "orca-bot-group");
+  group.append(botRow(bot), childRow(bot, null, home), ...bot.chats.filter((chat) => !chat.home).map((chat) => childRow(bot, chat, home)));
+  return group;
+}
+
+// The faces that stand in the heading while the section is folded: pressing one opens the bot's Home Chat.
+function botFace(bot: OrcaBot) {
+  const face = tag("button", "orca-bot-face");
+  face.type = "button";
+  face.setAttribute("aria-label", bot.name);
+  face.append(botIcon(bot));
+  face.onclick = () => void openBotChat(bot, null);
+  return face;
+}
+
+function foldBots(next: boolean) {
+  folded = next;
+  $("orca-bots").classList.toggle("folded", folded);
+  const toggle = $("orca-bots-fold");
+  toggle.setAttribute("aria-expanded", String(!folded));
+  toggle.setAttribute("aria-label", folded ? "ボットを展開" : "ボットをたたむ");
+}
+
 function drawBots(bots: OrcaBot[]) {
-  $("orca-bot-list").replaceChildren(...bots.map(botRow));
+  $("orca-bot-list").replaceChildren(...bots.map(botGroup));
+  $("orca-bot-faces").replaceChildren(...bots.map(botFace));
   setBots(bots);
 }
 
@@ -260,8 +332,9 @@ function openBotModal(opener: HTMLElement) {
 export function initOrcaBots() {
   const add = $("orca-bot-add");
   add.onclick = () => openBotModal(add);
+  $("orca-bots-fold").onclick = () => foldBots(!folded);
   onBotsStale(() => void loadBots());
-  onBotOpen((bot, settings) => void openBot(bot, settings));
+  onBotOpen((bot, settings) => void openBotChat(bot, null, undefined, settings));
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.
   onScreenChanged("bots", () => {
     if (screenOn("orca")) void loadBots();

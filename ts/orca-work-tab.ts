@@ -15,11 +15,11 @@ import { openTermImage } from "./orca-image.js";
 import { panesOf } from "./orca-panes.js";
 import type { ProjectRow } from "./orca-project-picker.js";
 import type { StartKind } from "./orca-start-menu.js";
-import { definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
+import { botChatIcon, definitionIcon, diffIcon, featureIcon, fileIcon, lockIcon, mailIcon, statusIcon, todoIcon } from "./orca-status.js";
 import { fileUriToHtmlPath, pathToFileUri, type TermPathAction, type TermSource } from "./orca-terminal.js";
 import { closableTab } from "./tab.js";
 
-export type WorkTabKind = "claude" | "plain" | "file" | "diff" | "definition";
+export type WorkTabKind = "claude" | "plain" | "file" | "diff" | "definition" | "botChat";
 
 export interface WorkTabItem {
   id: string;
@@ -34,7 +34,7 @@ export interface WorkTabItem {
   gem?: boolean;
 }
 
-export const isWorkDocument = (t: Pick<WorkTabItem, "kind">) => t.kind === "file" || t.kind === "diff" || t.kind === "definition";
+export const isWorkDocument = (t: Pick<WorkTabItem, "kind">) => t.kind === "file" || t.kind === "diff" || t.kind === "definition" || t.kind === "botChat";
 
 export const workTabTitleBelow = (t: Pick<WorkTabItem, "kind" | "projectName">, showProject = true) => showProject && !isWorkDocument(t) && t.projectName !== "";
 
@@ -43,6 +43,7 @@ export function workTabIcon(t: Pick<WorkTabItem, "kind" | "status" | "label" | "
   if (t.kind === "file") return fileIcon();
   if (t.kind === "diff") return diffIcon();
   if (t.kind === "definition") return definitionIcon();
+  if (t.kind === "botChat") return botChatIcon();
   return statusIcon(t.status, t.label);
 }
 

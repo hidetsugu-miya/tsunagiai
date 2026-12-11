@@ -72,6 +72,8 @@ const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
 const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(130);
 /// Longer than the app's own wait for Orca (`bots.create` over the pairing connection: its handshake, 10 seconds, its creation, 15, and the image's registration, 15: 40 seconds), so that the app's error comes first.
 const BOT_TIMEOUT: Duration = Duration::from_secs(45);
+/// Longer than the app's own wait for Orca in `bot_send` (A-66, #2635: its handshake, 10 seconds, `bots.chat.open`, 15, the read of the fence, 15, and the send, 15: 55 seconds), so that the app's error comes first.
+const BOT_CHAT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
@@ -164,6 +166,21 @@ pub enum Request {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+    },
+    /// Sends a message to the Home Chat of a recorded bot (A-66, #2635): no screen is asked, Rust does it (`orca_bot_chat::by_id::send_to`). `environment` is the saved environment the bot is recorded for; left out: this Mac.
+    BotSend {
+        bot: String,
+        body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
+    },
+    /// Reads the newest messages of the Home Chat of a recorded bot (A-66, #2635): no screen is asked, Rust reads them (`orca_bot_chat::by_id::read_from`); the answer's one field `result` is the JSON of `Reading`.
+    BotRead {
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
     },
 }
 
@@ -328,6 +345,18 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::orca_bots::check_name(name)?;
             crate::orca_bots::check_purpose(role.as_deref().unwrap_or_default()).map(|_| ())
         }
+        Request::BotSend {
+            bot,
+            body,
+            environment,
+        } => crate::orca_bot_chat::by_id::check_send(bot, body, environment.as_deref()).map(|_| ()),
+        Request::BotRead {
+            bot,
+            limit,
+            environment,
+        } => {
+            crate::orca_bot_chat::by_id::check_read(bot, *limit, environment.as_deref()).map(|_| ())
+        }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             if target == crate::release_open::OPEN_TARGET {
@@ -481,7 +510,9 @@ pub async fn handle(
         | Request::TeammateFolder { .. }
         | Request::TeammateFolderRemove { .. }
         | Request::DocumentPlace(_)
-        | Request::BotCreate { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        | Request::BotCreate { .. }
+        | Request::BotSend { .. }
+        | Request::BotRead { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -588,6 +619,7 @@ fn call_limit(request: &Request) -> Duration {
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
         Request::DocumentPlace { .. } => DOCUMENT_TIMEOUT,
         Request::BotCreate { .. } => BOT_TIMEOUT,
+        Request::BotSend { .. } | Request::BotRead { .. } => BOT_CHAT_TIMEOUT,
         Request::TeammateStart {
             branch: Some(_), ..
         } => TEAMMATE_BRANCH_TIMEOUT,
@@ -984,6 +1016,49 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                             role.as_deref().unwrap_or_default(),
                         )
                         .await,
+                    );
+                }
+                if let Request::BotSend {
+                    bot,
+                    body,
+                    environment,
+                } = &request
+                {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    return match crate::orca_bot_chat::by_id::send_to(
+                        &dir,
+                        environment.as_deref(),
+                        bot,
+                        body,
+                    )
+                    .await
+                    {
+                        Ok(()) => ScreenAnswer::done(),
+                        Err(e) => ScreenAnswer::failed(e),
+                    };
+                }
+                if let Request::BotRead {
+                    bot,
+                    limit,
+                    environment,
+                } = &request
+                {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    return db_answer(
+                        crate::orca_bot_chat::by_id::read_from(
+                            &dir,
+                            environment.as_deref(),
+                            bot,
+                            *limit,
+                        )
+                        .await
+                        .and_then(|reading| {
+                            serde_json::to_string(&reading).map_err(|e| e.to_string())
+                        }),
                     );
                 }
                 if let Request::OpenAuthUrl { url } = &request {
@@ -1902,6 +1977,76 @@ mod tests {
             name: name.into(),
             role: role.map(str::to_owned),
         }
+    }
+
+    fn chat_send(bot: &str, body: &str, environment: Option<&str>) -> Request {
+        Request::BotSend {
+            bot: bot.into(),
+            body: body.into(),
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    fn chat_read(bot: &str, limit: Option<u32>, environment: Option<&str>) -> Request {
+        Request::BotRead {
+            bot: bot.into(),
+            limit,
+            environment: environment.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bot_send_and_a_bot_read_are_checked_first_have_their_own_wait_and_ask_no_screen() {
+        let send = r#"{"op":"bot_send","bot":"b1","body":"やあ","environment":"pc-a"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(send).unwrap(),
+            chat_send("b1", "やあ", Some("pc-a"))
+        );
+        assert_eq!(
+            serde_json::to_string(&chat_send("b1", "やあ", None)).unwrap(),
+            r#"{"op":"bot_send","bot":"b1","body":"やあ"}"#
+        );
+        let read = r#"{"op":"bot_read","bot":"b1","limit":5}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(read).unwrap(),
+            chat_read("b1", Some(5), None)
+        );
+        assert_eq!(
+            serde_json::to_string(&chat_read("b1", None, Some("pc-a"))).unwrap(),
+            r#"{"op":"bot_read","bot":"b1","environment":"pc-a"}"#
+        );
+        assert!(serde_json::from_str::<Request>(r#"{"op":"bot_send","bot":"b1"}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"op":"bot_read"}"#).is_err());
+        assert!(serde_json::from_str::<Request>(r#"{"op":"bot_read","bot":"b1","x":1}"#).is_err());
+        assert!(check(&chat_send("b1", "やあ", None), &LISTED).is_ok());
+        assert!(check(&chat_read("b1", Some(50), Some("pc-a")), &LISTED).is_ok());
+        for bad in [
+            chat_send("", "x", None),
+            chat_send("b1", "  ", None),
+            chat_send("b1", &"あ".repeat(20_001), None),
+            chat_send("b1", "x", Some("")),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+        for bad in [
+            chat_read("", None, None),
+            chat_read("b1", Some(0), None),
+            chat_read("b1", Some(51), None),
+            chat_read("b1", None, Some(" ")),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+        for request in [chat_send("b1", "x", None), chat_read("b1", None, None)] {
+            assert_eq!(call_limit(&request), BOT_CHAT_TIMEOUT);
+        }
+        assert!(BOT_CHAT_TIMEOUT > Duration::from_secs(10 + 15 + 15 + 15));
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        for request in [chat_send("b1", "x", None), chat_read("b1", None, None)] {
+            let answer = handle(&pending, emit.clone(), &LISTED, request).await;
+            assert!(!answer.ok);
+        }
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
