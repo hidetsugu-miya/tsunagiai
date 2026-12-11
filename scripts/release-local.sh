@@ -69,7 +69,7 @@ if [ "$need_op" -eq 1 ]; then
         echo "op で tsunagiai-release の $var を読めませんでした。" >&2
         exit 1
       fi
-      export "$var=$value"
+      printf -v "$var" '%s' "$value"
     fi
   done
   unset item_json value
@@ -112,12 +112,11 @@ security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/b
 rm -f "$p12"
 security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
 
-sign_info() { codesign -dvv "$1" 2>&1 | sed -n "s/^$2=//p" | head -n 1; }
 cert_pem=$(security find-certificate -c "$APPLE_SIGNING_IDENTITY" -p "$keychain" 2>/dev/null || security find-certificate -p "$keychain")
 cert_info=$(/usr/bin/openssl x509 -noout -subject -issuer -nameopt RFC2253 <<< "$cert_pem")
 team=$(sed -nE 's/^subject=[[:space:]]*(.*,)?OU=([^,]+).*/\2/p' <<< "$cert_info" | head -n 1)
 app_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
-mcp_id=$(sign_info "$mcp" Identifier)
+mcp_id=$(basename "$mcp")
 if [ -z "$team" ] || [ -z "$app_id" ] || [ -z "$mcp_id" ]; then
   echo "証明書とアプリから Team ID と識別子を読めませんでした。" >&2
   exit 1
@@ -137,6 +136,7 @@ resign() {
 }
 resign "$mcp_id" "$mcp"
 resign "$app_id" "$app"
+unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY keychain_password
 
 codesign --verify --deep --strict "$app"
 for target in "$app" "$mcp"; do
@@ -162,7 +162,10 @@ if [ "$(sed -n 1p <<< "$listing")" != "tsunagiai.app/" ] || grep -q '/\._' <<< "
   exit 1
 fi
 # 鍵とパスワードは TAURI_SIGNING_PRIVATE_KEY と TAURI_SIGNING_PRIVATE_KEY_PASSWORD から読ませる（引数に出さない）。
-./node_modules/.bin/tauri signer sign --app-version "${tag#v}" "$tarball"
+TAURI_SIGNING_PRIVATE_KEY="$TAURI_SIGNING_PRIVATE_KEY" \
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
+  ./node_modules/.bin/tauri signer sign --app-version "${tag#v}" "$tarball"
+unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 test -f "$tarball"
 test -f "$sig"
 
