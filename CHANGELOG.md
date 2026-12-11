@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.8
+
+A-64: `tsunagiai-mcp` に `bot_create` を足した。Claude Code から名前と役割を渡すと、つなぎAIがこの Mac の Orca にボットを作り、ボットの id、名前、フォルダのパスを返す。作ったボットは開発の画面の左の一覧にすぐ出る。保存した環境の PC からは使えない（#2571）。
+
 ## v0.119.7
 
 A-59: `teammate_status` が、Orca の更新などで端末がタブから外れたチームメイトを「Orca の一覧にありません」と答えていたのを直した。タブから外れても動いているチームメイトは、Orca の一覧と同じ規則で見つけ、状態と画面の終わりを返す（#2568）。
