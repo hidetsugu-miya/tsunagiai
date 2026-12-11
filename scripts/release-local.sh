@@ -67,7 +67,11 @@ cleanup() {
 trap cleanup EXIT
 
 # ビルド・署名が成功してからタグと Release を公開する。
-CARGO_INCREMENTAL=1 npx tauri build --bundles app \
+# 既定の優先度と全コアで動かさないのは、アプリのある Mac でオーナーがほかの作業をしながら実行するため (#2559)。
+# taskpolicy -b は子プロセス（cargo と rustc）にも引き継がれる。CARGO_BUILD_JOBS が環境変数にあればそれを使う。
+jobs=${CARGO_BUILD_JOBS:-$(( $(sysctl -n hw.ncpu) / 2 ))}
+[ "$jobs" -ge 1 ] || jobs=1
+CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$jobs" taskpolicy -b npx tauri build --bundles app \
   --config "{\"version\":\"${tag#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
 
 dir="$root/src-tauri/target/release/bundle/macos"
