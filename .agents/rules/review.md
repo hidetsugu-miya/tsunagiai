@@ -273,7 +273,7 @@ Bad:  the main agent creates a file in .claude/reviews/, or calls record-review.
 
 ### After a merged Release PR, confirm the release once the owner has run it, before you report completion
 
-The owner builds, tags and publishes the release with `scripts/release-local.sh` on the Mac that runs the app (at the owner's instruction, 2026-12-11; #2539), so the session that merges the Release PR, or finds it merged, asks the owner to run it, and confirms, when the owner says it is done, that the GitHub Release `v{version}` has its three files (`gh release view`).
+The owner builds, tags and publishes the release with `scripts/release-local.sh` on the Mac that runs the app (at the owner's instruction, 2026-12-11; #2539), so the session that merges the Release PR, or finds it merged, asks the app to open the terminal of the release with the `tsunagiai-mcp` tool `release_open`, for the owner to approve (by hand when the tool fails; #2551), and confirms, when the owner says it is done, that the GitHub Release `v{version}` has its three files (`gh release view`).
 If it failed, find the cause from what the owner reports, fix any cause in the repository with the next patch version, and report that result too.
 The merge of any other pull request starts no release, so there is nothing to watch (the workflows of a push to main, `rust-cache.yml` and `pages.yml`, may still run).
 A run of the fallback workflow `release.yml`, started by hand, is watched with `watch-ci.sh`.
@@ -283,7 +283,7 @@ A run of the fallback workflow `release.yml`, started by hand, is watched with `
 ```
 
 ```text
-Good: merge the Release PR -> ask the owner to run release-local.sh -> the owner says it is done -> gh release view lists the three files -> report completion
+Good: merge the Release PR -> release_open -> the owner approves the release in the terminal the app opened -> the owner says it is done -> gh release view lists the three files -> report completion
 Bad:  merge the Release PR -> run release-local.sh in the session
 Bad:  merge the Release PR -> report the release as done before the owner has run it
 ```

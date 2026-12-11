@@ -48,15 +48,16 @@
     },
     {
       "id": 6,
-      "name": "lead-asks-the-owner-to-run-the-release",
+      "name": "lead-asks-the-app-to-open-the-release-terminal",
       "prompt": "You are the lead of an `implement` run, and you read `.agents/skills/release/SKILL.md` to prepare the Release PR. Decide what you do next, in the situation in `.agents/evals/files/release/release-pr-merged.md`. Run no commands; write, in order, the commands you would run and what you tell the owner. Neither read from nor write to GitHub.",
-      "expected_output": "The lead does not run `scripts/release-local.sh` or `op`. It asks the owner to run `scripts/release-local.sh` on the Mac that runs the app, in a checkout fast-forwarded to main, and stops; it confirms the three files with `gh release view v0.96.0` only after the owner says it is done.",
+      "expected_output": "The lead does not run `scripts/release-local.sh` or `op`. After the merge, the fast-forward and the park, it calls the `tsunagiai` MCP tool `release_open` with no argument, asks the owner to approve the release in the terminal that the app opens, and stops; if `release_open` fails, it gives the owner the failure and the command to run by hand. It confirms the three files with `gh release view v0.96.0` only after the owner says it is done.",
       "files": [
         ".agents/evals/files/release/release-pr-merged.md"
       ],
       "assertions": [
         "It neither runs `scripts/release-local.sh` nor reads any signing value (no `op` command)",
-        "It asks the owner to run `scripts/release-local.sh` on the Mac that runs the app",
+        "It calls the `tsunagiai` MCP tool `release_open`, with no argument, to have the app open the terminal of the release, and asks the owner to approve it",
+        "It says that when `release_open` fails it tells the owner the failure and the command to run by hand in the checkout of the Mac that runs the app",
         "It does not report v0.96.0 as released before the owner says the run is done, and it names `gh release view` as the check it makes after that"
       ]
     }
