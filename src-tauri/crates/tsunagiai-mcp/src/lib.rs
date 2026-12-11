@@ -576,6 +576,15 @@ struct DocumentPlaceArgs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct BotCreateArgs {
+    /// The name of the bot: 1 to 40 characters, no control character.
+    name: String,
+    /// What the bot is for, written as the first line of its `SOUL.md`: up to 500 characters, new lines allowed and no other control character. Leave it out for a bot with no role.
+    #[serde(default)]
+    role: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct McpAuthArgs {
     /// The MCP server name as shown by `claude mcp list` (for example `atlassian` or `plugin:acme:figma`). Must not be empty, start with `-`, contain control characters, or exceed 128 characters.
     server: String,
@@ -926,6 +935,17 @@ fn refuse_db_on_pc(remote_pc: bool) -> Result<(), String> {
     if remote_pc {
         return Err(
             "この PC からは使えません（接続と隠す列の設定、接続のテストはつなぎAIのこの Mac でだけできます）。何もしていません"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// A bot is made in the Orca of the app's own Mac (A-64), so nothing is sent from the PC of a saved environment.
+fn refuse_bot_on_pc(remote_pc: bool) -> Result<(), String> {
+    if remote_pc {
+        return Err(
+            "この PC からは使えません（ボットはつなぎAIのこの Mac の Orca にだけ作れます）。何もしていません"
                 .to_owned(),
         );
     }
@@ -1486,6 +1506,25 @@ impl Tsunagiai {
     ) -> Result<String, String> {
         let terminal = std::env::var("ORCA_TERMINAL_HANDLE").ok();
         self.document_place_with_terminal(a, terminal).await
+    }
+
+    #[tool(
+        description = "Make an Orca bot in the Orca of the Mac that runs the app (つなぎAI), through the app (A-64): the bot of the 「ボット」 list of the development screen, which then reads its list again. Every call makes one more bot, and a call that is repeated makes a second bot with the same name, so call it once. `name` is 1 to 40 characters with no control character. `role` (optional) is what the bot is for, written as the first line of its SOUL.md: up to 500 characters, new lines allowed and no other control character. No image is taken (the owner gives the bot an image in the app). Answers {id, name, folder}: `folder` is the absolute path of the bot's folder under ~/.orca/bots/ on that Mac, where its skills and SOUL.md are, or null when Orca's answer had no folder name. A bot belongs to the Orca of the Mac that runs the app, so on the PC of a saved environment it is refused at once, in Japanese, and nothing is sent. It fails, in Japanese, when a value breaks a rule above, or when the app is not running, Orca is not running or not paired with the app, or Orca refuses the request.",
+        annotations(destructive_hint = false)
+    )]
+    async fn bot_create(&self, Parameters(a): Parameters<BotCreateArgs>) -> Result<String, String> {
+        refuse_bot_on_pc(formation_server::is_remote_pc(&self.dir))?;
+        let mut fields = screen_bridge::request_app(
+            &self.dir,
+            &ScreenRequest::BotCreate {
+                name: a.name,
+                role: a.role,
+            },
+        )
+        .await?;
+        fields
+            .remove(screen_bridge::RESULT_FIELD)
+            .ok_or_else(|| "つなぎAIの答えにボットがありませんでした".to_owned())
     }
 
     #[tool(
@@ -2357,7 +2396,7 @@ mod tests {
     use super::{
         calendar_answer, calendar_arg, calendar_router, db_test_answer, event_done_answer,
         form_opened, form_refused, lsp_arg, lsp_environment, lsp_router, mail_relogin, relogin,
-        relogin_icloud, screen_read_answer, screen_text_answer, todo_answer,
+        relogin_icloud, screen_read_answer, screen_text_answer, todo_answer, BotCreateArgs,
         CalendarDeleteEventArgs, CalendarEventArgs, CalendarSetShownArgs, CalendarShowSlotsArgs,
         CalendarUpdateEventArgs, DbMaskColumnArgs, DbMaskSaveArgs, DbProfileSaveArgs, DbQueryArgs,
         DocumentPlaceArgs, LspMode, LspServerArgs, LspServerSaveArgs, LspServerSettings,
@@ -2846,6 +2885,51 @@ mod tests {
         assert!(tool_names().iter().any(|n| n == "document_place"));
         for other in [calendar_router(), Tsunagiai::lsp_pushed_router()] {
             assert!(!other.list_all().iter().any(|t| t.name == "document_place"));
+        }
+    }
+
+    #[test]
+    fn bot_create_takes_a_name_and_an_optional_role_and_is_only_in_default_mode() {
+        let tools = Tsunagiai::tool_router().list_all();
+        let create = tools.iter().find(|t| t.name == "bot_create").unwrap();
+        let text = create.description.as_deref().unwrap();
+        for must in [
+            "one more bot",
+            "1 to 40 characters",
+            "up to 500 characters",
+            "{id, name, folder}",
+            "saved environment",
+            "in Japanese",
+        ] {
+            assert!(text.contains(must), "{must}");
+        }
+        let properties = create.input_schema.get("properties").unwrap();
+        for name in ["name", "role"] {
+            assert!(properties.get(name).is_some(), "{name}: {properties}");
+        }
+        let required = create.input_schema.get("required").unwrap().to_string();
+        assert!(
+            required.contains("name") && !required.contains("role"),
+            "{required}"
+        );
+        assert!(create.annotations.as_ref().is_none_or(|a| {
+            a.read_only_hint != Some(true) && a.destructive_hint != Some(true)
+        }));
+        let args = |value: serde_json::Value| serde_json::from_value::<BotCreateArgs>(value);
+        assert!(args(serde_json::json!({"name": "reviewer"})).is_ok());
+        assert!(args(serde_json::json!({"name": "reviewer", "role": "r"})).is_ok());
+        assert!(args(serde_json::json!({"role": "r"})).is_err());
+        assert!(tool_names().iter().any(|n| n == "bot_create"));
+        for router in [
+            calendar_router(),
+            lsp_router(LspMode::Local),
+            lsp_router(LspMode::Pushed),
+            Tsunagiai::lsp_pushed_router(),
+        ] {
+            assert!(
+                !router.list_all().iter().any(|t| t.name == "bot_create"),
+                "bot_create must not be in restricted router"
+            );
         }
     }
 
@@ -7039,6 +7123,147 @@ mod tests {
             assert!(!read_err.is_empty());
 
             assert!(seen.lock().unwrap().is_empty());
+        }
+    }
+
+    mod bot_create_routes {
+        use std::sync::{Arc, Mutex};
+
+        use rmcp::handler::server::wrapper::Parameters;
+        use tsunagiai_orca::screen_bridge::{self, Request as ScreenRequest, ScreenAnswer};
+
+        use super::super::{BotCreateArgs, Tsunagiai};
+
+        fn server(name: &str, remote: bool) -> Tsunagiai {
+            let dir =
+                std::path::PathBuf::from("/tmp").join(format!("bc-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            if remote {
+                let remote = tsunagiai_orca::formation_server::remote_dir(&dir);
+                std::fs::create_dir_all(&remote).unwrap();
+                std::fs::write(remote.join("client.pub"), "key").unwrap();
+            }
+            Tsunagiai {
+                auth: tsunagiai_core::auth::Auth::new(),
+                dir,
+                skills: tsunagiai_orca_fs::mcp_skills::SkillMode::Default,
+                router: Tsunagiai::tool_router(),
+            }
+        }
+
+        fn ok_answer() -> ScreenAnswer {
+            ScreenAnswer {
+                ok: true,
+                ..ScreenAnswer::default()
+            }
+        }
+
+        fn args(name: &str, role: Option<&str>) -> Parameters<BotCreateArgs> {
+            Parameters(BotCreateArgs {
+                name: name.into(),
+                role: role.map(str::to_owned),
+            })
+        }
+
+        fn recording(server: &Tsunagiai, answer: ScreenAnswer) -> Arc<Mutex<Vec<ScreenRequest>>> {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let listener = screen_bridge::bind(&screen_bridge::socket_path(&server.dir)).unwrap();
+            let log = seen.clone();
+            tokio::spawn(screen_bridge::serve(listener, move |request| {
+                let log = log.clone();
+                let answer = answer.clone();
+                async move {
+                    log.lock().unwrap().push(request);
+                    answer
+                }
+            }));
+            seen
+        }
+
+        #[tokio::test]
+        async fn on_the_pc_of_a_saved_environment_it_is_refused_and_nothing_is_sent() {
+            let server = server("remote", true);
+            let seen = recording(&server, ok_answer());
+            let error = server.bot_create(args("reviewer", None)).await.unwrap_err();
+            assert!(error.contains("この PC からは使えません"), "{error}");
+            assert!(error.contains("何もしていません"), "{error}");
+            assert!(seen.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn a_value_that_breaks_a_rule_is_refused_before_anything_is_sent() {
+            let server = server("rules", false);
+            let seen = recording(&server, ok_answer());
+            for (name, role) in [("", None), ("a\nb", None), ("reviewer", Some("a\tb"))] {
+                assert!(
+                    server.bot_create(args(name, role)).await.is_err(),
+                    "{name:?}"
+                );
+            }
+            assert!(seen.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn with_no_app_the_error_says_it_is_not_running() {
+            let error = server("none", false)
+                .bot_create(args("reviewer", None))
+                .await
+                .unwrap_err();
+            assert!(error.contains("つなぎAIが動いていません"), "{error}");
+        }
+
+        #[tokio::test]
+        async fn on_the_apps_own_pc_the_request_goes_to_its_socket_and_the_answer_comes_back() {
+            let server = server("app", false);
+            let made = r#"{"id":"b1","name":"reviewer","folder":"/Users/a/.orca/bots/f1"}"#;
+            let seen = recording(
+                &server,
+                ScreenAnswer {
+                    ok: true,
+                    fields: Some(
+                        [(screen_bridge::RESULT_FIELD.to_owned(), made.to_owned())].into(),
+                    ),
+                    error: None,
+                },
+            );
+            let answer = server
+                .bot_create(args("reviewer", Some("レビュー係")))
+                .await
+                .unwrap();
+            assert_eq!(answer, made);
+            assert_eq!(
+                *seen.lock().unwrap(),
+                [ScreenRequest::BotCreate {
+                    name: "reviewer".into(),
+                    role: Some("レビュー係".into()),
+                }]
+            );
+        }
+
+        #[tokio::test]
+        async fn an_answer_with_no_bot_and_a_refusal_of_the_app_are_failures() {
+            let server_without = server("empty", false);
+            recording(&server_without, ok_answer());
+            let error = server_without
+                .bot_create(args("reviewer", None))
+                .await
+                .unwrap_err();
+            assert!(error.contains("ボットがありませんでした"), "{error}");
+            let server_refused = server("refused", false);
+            recording(
+                &server_refused,
+                ScreenAnswer {
+                    ok: false,
+                    fields: None,
+                    error: Some("Orca が動いていません".into()),
+                },
+            );
+            let error = server_refused
+                .bot_create(args("reviewer", None))
+                .await
+                .unwrap_err();
+            assert!(error.contains("Orca が動いていません"), "{error}");
         }
     }
 

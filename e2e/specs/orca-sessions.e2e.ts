@@ -1,5 +1,5 @@
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
-import { CARD, callsOf, holds, mock, mocks, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
+import { CARD, callsOf, emitEvent, holds, mock, mocks, rejects, release, textsOf, waitForCalls, waitForCount, waitForText } from "../support";
 import { filesToggle, openOrca, orcaOverview, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -234,6 +234,16 @@ describe("orca: bots in the left list (A-64)", () => {
     await waitForCount(ROWS, 1);
     expect(await callsOf(upload)).toEqual([]);
     await expect($("#orca-bot-modal")).not.toExist();
+  });
+
+  it("reads the bots again when Rust says they changed, and draws the bot that was made outside the screen", async () => {
+    await openOrca(undefined, { orca_bots_list: [] });
+    await expect($(ROWS)).not.toExist();
+    const list = await mock("orca_bots_list", [bot("b6", "made-by-claude")]);
+    await emitEvent("screen-bridge-changed", "bots");
+    await waitForCount(ROWS, 1);
+    expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["made-by-claude"]);
+    expect(await callsOf(list)).toHaveLength(1);
   });
 
   it("keeps the modal and its image when the bot cannot be made, and gives no image to a bot that was not made", async () => {

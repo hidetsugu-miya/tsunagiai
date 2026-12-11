@@ -46,7 +46,13 @@ pub const RULES: Rules = Rules {
         "terminal-open",
         "release-open",
     ],
-    changes: &["todo", "calendar", "calendar-shown", "project-groups"],
+    changes: &[
+        "todo",
+        "calendar",
+        "calendar-shown",
+        "project-groups",
+        "bots",
+    ],
     wait: Duration::from_secs(5),
 };
 
@@ -64,6 +70,8 @@ const TEAMMATE_TIMEOUT: Duration = Duration::from_secs(150);
 const TEAMMATE_BRANCH_TIMEOUT: Duration = Duration::from_secs(210);
 /// Longer than `document_place::TIMEOUT`, so that the app's own error comes first.
 const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(130);
+/// Longer than the app's own wait for Orca (`bots.create` over the pairing connection: its handshake, 10 seconds, and its request, 15), so that the app's error comes first.
+const BOT_TIMEOUT: Duration = Duration::from_secs(45);
 pub const RESULT_FIELD: &str = "result";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest path of a socket that `sockaddr_un` holds (104 bytes on macOS, with the NUL).
@@ -151,6 +159,12 @@ pub enum Request {
     },
     /// Places a file of a worktree in the Documents folder of this Mac (A-62): no screen is asked, Rust does it (`document_place::place_here`); the answer's one field `result` is the absolute path of the placed file.
     DocumentPlace(crate::document_place::PlaceParams),
+    /// Makes an Orca bot of this Mac (A-64): no screen is asked, Rust does it (`orca_bots::create_for_mcp`); the answer's one field `result` is the JSON `{id, name, folder}`.
+    BotCreate {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
 }
 
 /// `error` is Japanese text for the owner or the tool's caller.
@@ -310,6 +324,10 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
             crate::teammate::check_merged_into(delete_branch_if_merged_into.as_deref()).map(|_| ())
         }
         Request::DocumentPlace(params) => crate::document_place::check_place(params),
+        Request::BotCreate { name, role } => {
+            crate::orca_bots::check_name(name)?;
+            crate::orca_bots::check_purpose(role.as_deref().unwrap_or_default()).map(|_| ())
+        }
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
             if target == crate::release_open::OPEN_TARGET {
@@ -462,7 +480,8 @@ pub async fn handle(
         | Request::TeammateStatus { .. }
         | Request::TeammateFolder { .. }
         | Request::TeammateFolderRemove { .. }
-        | Request::DocumentPlace(_) => ScreenAnswer::failed("この要求は画面に取り次げません"),
+        | Request::DocumentPlace(_)
+        | Request::BotCreate { .. } => ScreenAnswer::failed("この要求は画面に取り次げません"),
     }
 }
 
@@ -568,6 +587,7 @@ fn call_limit(request: &Request) -> Duration {
         Request::ProjectGroupStart { .. } => crate::teammate::GROUP_TIMEOUT,
         Request::DbQuery { .. } => DB_QUERY_TIMEOUT,
         Request::DocumentPlace { .. } => DOCUMENT_TIMEOUT,
+        Request::BotCreate { .. } => BOT_TIMEOUT,
         Request::TeammateStart {
             branch: Some(_), ..
         } => TEAMMATE_BRANCH_TIMEOUT,
@@ -953,6 +973,19 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         crate::document_place::place_and_open(&app, None, params.clone()).await,
                     );
                 }
+                if let Request::BotCreate { name, role } = &request {
+                    if let Err(e) = check(&request, &RULES) {
+                        return ScreenAnswer::failed(e);
+                    }
+                    return db_answer(
+                        crate::orca_bots::create_for_mcp(
+                            &app,
+                            name,
+                            role.as_deref().unwrap_or_default(),
+                        )
+                        .await,
+                    );
+                }
                 if let Request::OpenAuthUrl { url } = &request {
                     use tauri_plugin_opener::OpenerExt;
                     let validated = match crate::mcp_auth::validate_auth_url(url) {
@@ -1211,6 +1244,7 @@ mod tests {
         assert!(check(&changed("calendar"), &RULES).is_ok());
         assert!(check(&changed("calendar-shown"), &RULES).is_ok());
         assert!(check(&changed("project-groups"), &RULES).is_ok());
+        assert!(check(&changed("bots"), &RULES).is_ok());
         assert!(check(&changed("calendar"), &LISTED).is_err());
     }
 
@@ -1843,6 +1877,51 @@ mod tests {
             open: false,
             terminal: None,
         })
+    }
+
+    fn bot(name: &str, role: Option<&str>) -> Request {
+        Request::BotCreate {
+            name: name.into(),
+            role: role.map(str::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bot_create_is_one_json_object_checked_first_waits_for_orca_and_asks_no_screen() {
+        let line = r#"{"op":"bot_create","name":"reviewer","role":"レビュー係"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(line).unwrap(),
+            bot("reviewer", Some("レビュー係"))
+        );
+        assert_eq!(
+            serde_json::to_string(&bot("reviewer", Some("レビュー係"))).unwrap(),
+            line
+        );
+        let bare = r#"{"op":"bot_create","name":"reviewer"}"#;
+        assert_eq!(
+            serde_json::from_str::<Request>(bare).unwrap(),
+            bot("reviewer", None)
+        );
+        assert_eq!(serde_json::to_string(&bot("reviewer", None)).unwrap(), bare);
+        assert!(serde_json::from_str::<Request>(r#"{"op":"bot_create"}"#).is_err());
+        assert!(check(&bot("reviewer", None), &LISTED).is_ok());
+        assert!(check(&bot("reviewer", Some("一行目\n二行目")), &LISTED).is_ok());
+        for bad in [
+            bot("", None),
+            bot("   ", None),
+            bot(&"あ".repeat(41), None),
+            bot("a\nb", None),
+            bot("reviewer", Some(&"あ".repeat(501))),
+            bot("reviewer", Some("a\tb")),
+        ] {
+            assert!(check(&bad, &LISTED).is_err(), "{bad:?}");
+        }
+        assert_eq!(call_limit(&bot("reviewer", None)), BOT_TIMEOUT);
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, bot("reviewer", None)).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[test]
