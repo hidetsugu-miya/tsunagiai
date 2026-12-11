@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.119.10
+
+A-64: 保存した環境の PC から `tsunagiai-mcp` の `bot_create` を使えるようにした。その PC の Claude Code から呼ぶと、その PC 自身の Orca にボットを作り、id、名前と、その PC のボットのフォルダのパスを返す。役割はその PC のボットの `SOUL.md` の 1 行目に書く。PC で作ったボットは、この Mac の開発の画面の一覧には出ない（#2575）。
+
 ## v0.119.9
 
 開発の仕組み: `scripts/release-local.sh` のビルド・署名・`op` での取得を高速化した。ビルドの優先度指定を `taskpolicy -b` から `nice -n 10` に変更し、`tauri build` 側の二重署名と二重パッケージ化を省き、`op item get` の 5 回呼び出しを 1 回にまとめた（#2574）。アプリの動作や画面の変更はない。
