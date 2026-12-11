@@ -3,6 +3,14 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.121.2
+
+A-28 / A-64 / A-65 / A-66: ボットの操作をアプリのログに残すようにした。Home Chat の開閉と送信・承認・回答・中止・モデルの切り替え、`bot_send` と `bot_read`、ボットの一覧・作成・画像・設定・削除・既読・パネルの読み込みについて、成功と失敗を `bot:` で始まる場所に 1 行ずつ書く。失敗の行には Orca が返した理由も書く（画面に出すのは今までどおりコードだけ）。ボットは id の先頭 8 文字で示し、会話の本文、答え、選んだ値は書かない。画面が書くボットのログの場所も `bot:screen` と `bot:chat-screen` にそろえた（#2646、#2647）。
+
+A-28: Claude Code から `tsunagiai-mcp` の `app_log_read` で、アプリのログを場所の前方一致、重さ、件数で絞って新しい順に読めるようにした。アプリが動いていなくても読める。保存した環境の PC から呼ぶと、つなぎAI に頼んで、この Mac のアプリのログを読む（#2644、#2645）。
+
+テスト: `calendar-edit.e2e.ts` で 08:30 を選ぶケースがときどき失敗していたのを直した（#2637）。
+
 ## v0.121.1
 
 A-66: ボットの Home Chat を開くと「Orca がエラーを返しました（runtime_error）」と出て、会話が出なかったのを直した。`tsunagiai-mcp` の `bot_send` と `bot_read` も同じ理由で失敗していた（#2640）。
