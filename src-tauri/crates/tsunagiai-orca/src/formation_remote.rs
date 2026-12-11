@@ -28,7 +28,7 @@ use crate::{
         Client, PushHandler, PushRequest, STOPPED_LINE,
     },
     identity::IDENTIFIER,
-    keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview, terminal_open,
+    keychain, lsp_plugin, mail_push, orca, orca_link, orca_preview, release_open, terminal_open,
 };
 use tsunagiai_todoist::todo_push;
 
@@ -1122,6 +1122,10 @@ fn screen_of_push(
     }
     if let Some(result) = terminal_open::terminal_fields_of_push(request, environment) {
         return result.map(|fields| (terminal_open::OPEN_TARGET, fields));
+    }
+    // The app opens the release in this Mac's own checkout whatever the connection: no environment goes with it.
+    if let Some(result) = release_open::release_fields_of_push(request) {
+        return result.map(|fields| (release_open::OPEN_TARGET, fields));
     }
     Err(REFUSED_PUSH.to_owned())
 }
@@ -3293,6 +3297,29 @@ mod tests {
         };
         let env_err = screen_of_push(&spoofed_env, "pc-a").unwrap_err();
         assert!(!env_err.contains("other-pc"), "{env_err}");
+    }
+
+    #[test]
+    fn screen_of_push_routes_release_open_with_no_fields_and_no_environment() {
+        let release = PushRequest {
+            method: "release.open".to_owned(),
+            params: serde_json::json!({}),
+        };
+        for environment in ["pc-a", "pc-b"] {
+            assert_eq!(
+                screen_of_push(&release, environment).unwrap(),
+                ("release-open", BTreeMap::new())
+            );
+        }
+        let spoofed = PushRequest {
+            method: "release.open".to_owned(),
+            params: serde_json::json!({"environment": "other-pc", "command": "secret-word"}),
+        };
+        let err = screen_of_push(&spoofed, "pc-a").unwrap_err();
+        assert!(
+            !err.contains("other-pc") && !err.contains("secret-word"),
+            "{err}"
+        );
     }
 
     #[test]

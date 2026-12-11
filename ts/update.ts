@@ -19,7 +19,7 @@ let lastCheck = 0;
 let autoFailed: string | null = null;
 let dismissed: string | null = null;
 let applying = false;
-// The popover was opened by a press of the version: an outside press and Esc close it. One that opened by itself for a newer version is closed by あとで or by the version only.
+// The version menu was opened by a press of the version. It is never open together with the notice of a new version: opening it counts as あとで for the version that the notice shows.
 let clicked = false;
 
 function status(): [string, string] {
@@ -27,17 +27,16 @@ function status(): [string, string] {
   if (checking) return ["off", "確認中"];
   if (failed) return ["off", "確認できません"];
   if (!update) return ["ok", "最新"];
-  return ["warn", update.installed ? `再起動で v${update.version} になります` : `v${update.version} があります`];
+  return ["warn", update.installed ? "再起動待ち" : "更新あり"];
 }
 
-const goLabel = (u: UpdateInfo) => (u.installed ? "再起動" : "更新して再起動");
+const noticeShown = () => !clicked && update !== null && update.version !== dismissed;
 
-const isOpen = () => clicked || (update !== null && update.version !== dismissed);
-
-// The toast stacks above the popover while it shows (--toast-bottom); the popover takes no focus.
+// The toast stacks above the open one (--toast-bottom); neither takes focus.
 function render() {
   if (!info) return;
-  const open = isOpen();
+  const menuOpen = clicked;
+  const noticeOpen = noticeShown();
   const [kind, label] = status();
   const pending = update !== null;
   const ver = $("app-version");
@@ -46,27 +45,31 @@ function render() {
   ver.classList.toggle("has-update", pending);
   if (update) ver.setAttribute("aria-label", `v${info.version}（v${update.version} があります）`);
   else ver.removeAttribute("aria-label");
-  ver.setAttribute("aria-expanded", String(open));
-  $("update-pop-title").textContent = update ? (update.installed ? "新しい版の準備ができました" : `v${update.version} があります`) : `v${info.version}`;
+  ver.setAttribute("aria-expanded", String(menuOpen));
+  if (update) {
+    $("update-pop-title").textContent = update.installed ? `v${update.version} の準備ができました` : `v${update.version} があります`;
+    $("update-pop-text").textContent = update.installed ? "再起動すると反映されます" : "入れ替えて再起動します";
+    $<HTMLButtonElement>("update-go").textContent = update.installed ? "再起動" : "更新して再起動";
+    $<HTMLButtonElement>("version-go").textContent = update.installed ? `v${update.version} に再起動` : `v${update.version} に更新して再起動`;
+  }
+  for (const id of ["update-go", "version-go"]) $<HTMLButtonElement>(id).disabled = applying;
+  $("version-menu-title").textContent = `v${info.version}`;
   const state = $("update-status");
   state.className = `status ${kind}`;
   state.textContent = label;
-  $("update-pop-text").textContent = update ? (update.installed ? `再起動すると v${update.version} になります` : "入れ替えて再起動します") : "現在の版";
   $("update-mode").hidden = !info.updatable;
   $("update-mode-manual").setAttribute("aria-pressed", String(mode === "manual"));
   $("update-mode-auto").setAttribute("aria-pressed", String(mode === "auto"));
-  $("update-actions").hidden = !update;
-  if (update) {
-    const go = $<HTMLButtonElement>("update-go");
-    go.textContent = goLabel(update);
-    go.disabled = applying;
-  }
+  $("version-menu-actions").hidden = !update;
   $<HTMLButtonElement>("update-recheck").disabled = checking || !info.updatable;
-  const pop = $("update-pop");
-  pop.hidden = !open;
+  const notice = $("update-pop");
+  const menu = $("version-menu");
+  notice.hidden = !noticeOpen;
+  menu.hidden = !menuOpen;
+  const shown = noticeOpen ? notice : menuOpen ? menu : null;
   const root = document.documentElement.style;
-  if (pop.hidden) root.removeProperty("--toast-bottom");
-  else root.setProperty("--toast-bottom", `${48 + pop.offsetHeight + 8}px`);
+  if (shown) root.setProperty("--toast-bottom", `${48 + shown.offsetHeight + 8}px`);
+  else root.removeProperty("--toast-bottom");
 }
 
 async function check() {
@@ -122,13 +125,18 @@ async function applyUpdate() {
   await check();
 }
 
-// A press of the version closes what is open (a popover that opened by itself counts as あとで for its version), and opens it when it is closed.
+// A newer version that the user has seen in the menu does not come back as the notice when the menu closes.
+function closeMenu() {
+  clicked = false;
+  if (update) dismissed = update.version;
+}
+
+// A press of the version closes the menu, and otherwise opens it; the notice that shows is taken as あとで.
 function toggle() {
   if (!info) return;
-  if (isOpen()) {
-    clicked = false;
+  if (clicked) closeMenu();
+  else {
     if (update) dismissed = update.version;
-  } else {
     clicked = true;
   }
   render();
@@ -136,23 +144,23 @@ function toggle() {
 
 function closeByHand() {
   if (!clicked) return;
-  clicked = false;
+  closeMenu();
   render();
 }
 
 export function initUpdate() {
   $("app-version").onclick = toggle;
   $("update-go").onclick = applyUpdate;
+  $("version-go").onclick = applyUpdate;
   $("update-later").onclick = () => {
     dismissed = update?.version ?? null;
-    clicked = false;
     render();
   };
   $("update-recheck").onclick = check;
   $("update-mode-manual").onclick = () => setMode("manual");
   $("update-mode-auto").onclick = () => setMode("auto");
   document.addEventListener("pointerdown", (e) => {
-    if (!(e.target as Element).closest("#update-pop, #app-version")) closeByHand();
+    if (!(e.target as Element).closest("#version-menu, #app-version")) closeByHand();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !composing(e)) closeByHand();

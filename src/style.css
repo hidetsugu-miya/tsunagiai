@@ -1045,14 +1045,15 @@ select[data-effort="max"] { --eff: var(--effort-max); --eff-bg: var(--effort-max
 :is(.pop, .pane) code, .item-meta code { padding: 1px 5px; border-radius: 4px; background: var(--code); font-family: var(--ff-mono, ) ui-monospace, monospace; font-size: calc(12px * var(--fs)); }
 
 .pop p { margin: 0 0 12px; }
-#update-pop { right: 24px; bottom: 48px; display: flex; flex-direction: column; gap: 12px; }
-#update-pop .up-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-#update-pop .up-head b { flex: 1 1 0; min-width: 8em; font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
-#update-pop .up-head .icon-btn { flex: none; width: 26px; height: 26px; }
+#update-pop, #version-menu { right: 24px; bottom: 48px; display: flex; flex-direction: column; gap: 12px; }
+#update-pop-title { font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
 #update-pop #update-pop-text { margin-top: -8px; color: var(--muted); }
-#update-pop .up-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-#update-pop .up-mode-btns { display: inline-flex; gap: 6px; }
-#update-pop .up-actions { display: flex; justify-content: flex-end; gap: 8px; }
+#version-menu .up-head { display: flex; align-items: center; gap: 8px; }
+#version-menu .up-head b { flex: 1 1 0; min-width: 0; font-size: calc(14px * var(--fs)); overflow-wrap: anywhere; }
+#version-menu .up-head .icon-btn { flex: none; width: 26px; height: 26px; }
+#version-menu .up-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+#version-menu .up-mode-btns { display: inline-flex; gap: 6px; }
+:is(#update-pop, #version-menu) .up-actions { display: flex; justify-content: flex-end; gap: 8px; }
 button.status, button.item-meta { padding: 0 10px; border: 0; font-family: inherit; cursor: pointer; }
 button.item-meta { padding: 0; background: none; font-size: calc(12px * var(--fs)); text-align: left; text-decoration: underline; }
 button.status:hover { filter: brightness(.95); }

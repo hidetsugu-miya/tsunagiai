@@ -44,6 +44,7 @@ pub const RULES: Rules = Rules {
         "mail-draft",
         "preview-open",
         "terminal-open",
+        "release-open",
     ],
     changes: &["todo", "calendar", "calendar-shown", "project-groups"],
     wait: Duration::from_secs(5),
@@ -311,6 +312,9 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::DocumentPlace(params) => crate::document_place::check_place(params),
         Request::Write { target, fields } => {
             check_listed("画面", target, rules.targets)?;
+            if target == crate::release_open::OPEN_TARGET {
+                return crate::release_open::check_release_open(fields);
+            }
             // Only the app names the environment of a request to open a preview or terminal: it knows it from the connection a push came through (A-45, A-60).
             if (target == crate::orca_preview::OPEN_TARGET
                 || target == crate::terminal_open::OPEN_TARGET)
@@ -1074,6 +1078,7 @@ mod tests {
                 "mail-draft",
                 "preview-open",
                 "terminal-open",
+                "release-open",
             ]
         );
         assert!(check(
@@ -1143,6 +1148,14 @@ mod tests {
             write("terminal-open", &[("path", "/w"), ("command", "rm -rf /")]),
         ] {
             assert!(check(&bad, &RULES).is_err(), "{bad:?}");
+        }
+        // The request to open the release carries no field at all, not even an environment (A-60).
+        assert!(check(&write("release-open", &[]), &RULES).is_ok());
+        for name in ["environment", "path", "command", "extra"] {
+            assert!(
+                check(&write("release-open", &[(name, "x")]), &RULES).is_err(),
+                "{name}"
+            );
         }
         assert!(check(&read("calendar-slots"), &RULES).is_ok());
         assert!(check(&write("calendar-slots", &[("slot1", "a/b")]), &RULES).is_ok());

@@ -33,6 +33,7 @@ pub mod orca_preview;
 pub mod orca_stream;
 pub mod orca_titles;
 pub mod project_groups;
+pub mod release_open;
 pub mod screen_bridge;
 pub mod sessions;
 pub mod teammate;

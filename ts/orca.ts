@@ -1916,6 +1916,22 @@ function openTerminal(fields: Fields) {
   void openCheckedTerminal(path, command, environment).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
 }
 
+const RELEASE_COMMAND = "git fetch origin main && git merge --ff-only origin/main && mise exec -- scripts/release-local.sh";
+
+// The request names nothing: the checkout and the command are chosen here, and the screen bridge refuses any field because the target takes none (A-60, #2550).
+function openRelease() {
+  if (!screenOn("orca")) throw new Error("開発の画面がメニューで OFF になっています");
+  if (view === null) throw new Error("開発の画面の一覧をまだ読めていません");
+  const paths = mix.worktrees.filter((w) => placeOf(w) === null && w.isMain && !w.archived).map((w) => w.path);
+  void openReleaseTerminal(paths).catch((e) => showFailure("orca", e instanceof Error ? e.message : e));
+}
+
+async function openReleaseTerminal(paths: string[]) {
+  const path = paths.length === 0 ? null : await invoke("orca_release_checkout", { paths });
+  if (path === null) throw new Error("リリースするチェックアウトが一覧にありません");
+  await openCheckedTerminal(path, RELEASE_COMMAND, null);
+}
+
 async function refreshPlace(environment: string | null) {
   if (streaming() && environment === null) await loadHere(true);
   else await refreshOrca(true);
@@ -4018,6 +4034,12 @@ export function initOrca() {
     isOpen: () => true,
     read: () => ({ path: "", command: "", environment: "" }),
     write: openTerminal,
+  });
+  registerDraftTarget("release-open", {
+    names: [],
+    isOpen: () => true,
+    read: () => ({}),
+    write: openRelease,
   });
   initStartMenu({
     places: () => (view === null || view.state === "missing" ? [] : [null, ...(view.target !== null && view.environments.includes(view.target) ? [view.target] : [])]),
