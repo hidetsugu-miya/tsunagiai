@@ -1527,7 +1527,7 @@ impl Tsunagiai {
     }
 
     #[tool(
-        description = "Make an Orca bot in the Orca of the Mac that runs the app (つなぎAI), through the app (A-64): the bot of the 「ボット」 list of the development screen, which then reads its list again. Every call makes one more bot, and a call that is repeated makes a second bot with the same name, so call it once. `name` is 1 to 40 characters with no control character. `role` (optional) is what the bot is for, written as the first line of its SOUL.md: up to 500 characters, new lines allowed and no other control character. No image is taken (the owner gives the bot an image in the app). Answers {id, name, folder}: `folder` is the absolute path of the bot's folder under ~/.orca/bots/ on that Mac, where its skills and SOUL.md are, or null when Orca's answer had no folder name. On the PC of a saved environment the bot is made in the Orca of that PC, not of the Mac of the app: the app is asked through the connection it keeps to this PC, and `folder` is the folder under ~/.orca/bots/ of this PC, whose SOUL.md gets the role written here. It fails, in Japanese, when a value breaks a rule above, or when the app is not running or not connected to this PC, Orca is not running or not paired with the app, or Orca refuses the request; nothing is made on this PC then.",
+        description = "Make an Orca bot in the Orca of the Mac that runs the app (つなぎAI), through the app (A-64): the bot of the 「ボット」 list of the development screen, which then reads its list again. Orca refuses a name that is already taken (`bot_name_taken`), so a call that repeats the name of an existing bot makes no second bot and fails; call it once. `name` is 1 to 40 characters with no control character. `role` (optional) is what the bot is for, written as the first line of its SOUL.md: up to 500 characters, new lines allowed and no other control character. No image is taken (the owner gives the bot an image in the app). Answers {id, name, folder}: `folder` is the absolute path of the bot's folder under ~/.orca/bots/ on that Mac, where its skills and SOUL.md are, or null when Orca's answer had no folder name. On the PC of a saved environment the bot is made in the Orca of that PC, not of the Mac of the app: the app is asked through the connection it keeps to this PC, and `folder` is the folder under ~/.orca/bots/ of this PC, whose SOUL.md gets the role written here. It fails, in Japanese, when a value breaks a rule above, or when the app is not running or not connected to this PC, Orca is not running or not paired with the app, or Orca refuses the request; nothing is made on this PC then.",
         annotations(destructive_hint = false)
     )]
     async fn bot_create(&self, Parameters(a): Parameters<BotCreateArgs>) -> Result<String, String> {
@@ -2910,7 +2910,7 @@ mod tests {
         let create = tools.iter().find(|t| t.name == "bot_create").unwrap();
         let text = create.description.as_deref().unwrap();
         for must in [
-            "one more bot",
+            "bot_name_taken",
             "1 to 40 characters",
             "up to 500 characters",
             "{id, name, folder}",
