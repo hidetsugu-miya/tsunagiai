@@ -38,7 +38,10 @@ if gh release view "$tag" >/dev/null 2>&1; then
   exit 1
 fi
 
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+repo=$(git remote get-url origin | sed -nE 's#^(https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')
+if [ -z "$repo" ]; then
+  repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+fi
 
 # このチェックアウトはリリースのときにしか更新しないので、node_modules が package-lock.json とずれていることがある。
 # npm ci の install script に署名の値を見せないため、値を読む前に、値を外した環境で揃える。
@@ -46,17 +49,31 @@ env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_SIGNING_IDENTITY
   .agents/tools/ensure-deps.sh "$root"
 
 # 保管庫は指定しない。開発機のサービスアカウント（--vault が要る）が読めない保管庫に置いてあり、その名前をここに書かないため (#2539)。
+need_op=0
 for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
   if [ -z "${!var:-}" ]; then
-    value=$(op item get tsunagiai-release --fields "label=$var" --reveal --format json | jq -r '.value // empty') || value=""
-    if [ -z "$value" ]; then
-      echo "op で tsunagiai-release の $var を読めませんでした。" >&2
-      exit 1
-    fi
-    export "$var=$value"
+    need_op=1
+    break
   fi
 done
-unset value
+if [ "$need_op" -eq 1 ]; then
+  item_json=$(op item get tsunagiai-release --reveal --format json) || {
+    echo "op で tsunagiai-release を読めませんでした。" >&2
+    exit 1
+  }
+  for var in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+    if [ -z "${!var:-}" ]; then
+      value=$(jq -r --arg label "$var" 'first(.fields[]? | select(.label == $label) | .value // empty)' <<< "$item_json") || value=""
+      if [ -z "$value" ]; then
+        unset item_json
+        echo "op で tsunagiai-release の $var を読めませんでした。" >&2
+        exit 1
+      fi
+      export "$var=$value"
+    fi
+  done
+  unset item_json value
+fi
 
 tmp=$(mktemp -d)
 keychain="$tmp/sign.keychain-db"
@@ -68,11 +85,13 @@ trap cleanup EXIT
 
 # ビルド・署名が成功してからタグと Release を公開する。
 # 既定の優先度と全コアで動かさないのは、アプリのある Mac でオーナーがほかの作業をしながら実行するため (#2559)。
-# taskpolicy -b は子プロセス（cargo と rustc）にも引き継がれる。CARGO_BUILD_JOBS が環境変数にあればそれを使う。
+# taskpolicy -b は E コア固定とディスク I/O スロットリングで極端に遅くなるため、nice -n 10 で CPU 優先度だけを下げ、並列数をコア数の半分に抑える。
+# 署名と更新用 tar.gz / .sig の作成はこの後で自前で行うため、tauri build には署名変数を渡さず createUpdaterArtifacts も有効にしない。
 jobs=${CARGO_BUILD_JOBS:-$(( $(sysctl -n hw.ncpu) / 2 ))}
 [ "$jobs" -ge 1 ] || jobs=1
-CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$jobs" taskpolicy -b npx tauri build --bundles app \
-  --config "{\"version\":\"${tag#v}\",\"bundle\":{\"createUpdaterArtifacts\":true}}"
+env -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD -u APPLE_SIGNING_IDENTITY -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+  CARGO_INCREMENTAL=1 CARGO_BUILD_JOBS="$jobs" nice -n 10 ./node_modules/.bin/tauri build --bundles app \
+  --config "{\"version\":\"${tag#v}\"}"
 
 dir="$root/src-tauri/target/release/bundle/macos"
 app="$dir/tsunagiai.app"
@@ -80,25 +99,8 @@ mcp="$app/Contents/MacOS/tsunagiai-mcp"
 tarball="$dir/tsunagiai.app.tar.gz"
 sig="$dir/tsunagiai.app.tar.gz.sig"
 
-# Tauri の署名は designated requirement が証明書の名前 (CN) を指定する形になる。
-# 証明書が替わるとキーチェーンの許可が外れるので、Team ID (OU) を指定する形に署名し直す (#2410)。
-# 識別子と Team ID は Tauri が署名した結果から読み、手書きの値は持たない。
-sign_info() { codesign -dvv "$1" 2>&1 | sed -n "s/^$2=//p" | head -n 1; }
-team=$(sign_info "$app" TeamIdentifier)
-app_id=$(sign_info "$app" Identifier)
-mcp_id=$(sign_info "$mcp" Identifier)
-if [ -z "$team" ] || [ "$team" = "not set" ] || [ -z "$app_id" ] || [ -z "$mcp_id" ]; then
-  echo "Tauri が署名したアプリから Team ID と識別子を読めませんでした。" >&2
-  exit 1
-fi
-# 元の署名に合わせて、安全なタイムスタンプは元の署名にあるときだけ付ける。
-stamp=()
-original=$(codesign -dvv "$app" 2>&1)
-if grep -q '^Timestamp=' <<< "$original"; then
-  stamp=(--timestamp)
-fi
-
-# Tauri の一時キーチェーンはビルドの終わりに消えるので、再署名用に自前の一時キーチェーンへ証明書を入れる。
+# Tauri の署名は designated requirement が証明書の名前 (CN) を指定する形になるため、
+# tauri build には署名させず、一時キーチェーンへ入れた証明書から Team ID (OU) を読み取って一度だけ署名する (#2410)。
 # キーチェーンのパスワードは使い捨てで、証明書のパスワードは画面にもログにも出さない。
 keychain_password=$(uuidgen)
 p12="$tmp/certificate.p12"
@@ -109,6 +111,22 @@ security unlock-keychain -p "$keychain_password" "$keychain"
 security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
 rm -f "$p12"
 security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+
+sign_info() { codesign -dvv "$1" 2>&1 | sed -n "s/^$2=//p" | head -n 1; }
+cert_pem=$(security find-certificate -c "$APPLE_SIGNING_IDENTITY" -p "$keychain" 2>/dev/null || security find-certificate -p "$keychain")
+cert_info=$(/usr/bin/openssl x509 -noout -subject -issuer -nameopt RFC2253 <<< "$cert_pem")
+team=$(sed -nE 's/^subject=[[:space:]]*(.*,)?OU=([^,]+).*/\2/p' <<< "$cert_info" | head -n 1)
+app_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
+mcp_id=$(sign_info "$mcp" Identifier)
+if [ -z "$team" ] || [ -z "$app_id" ] || [ -z "$mcp_id" ]; then
+  echo "証明書とアプリから Team ID と識別子を読めませんでした。" >&2
+  exit 1
+fi
+# Apple 発行の証明書（Developer ID 等）には安全なタイムスタンプを付ける。
+stamp=()
+if grep -qE '^issuer=[[:space:]]*(.*,)?O=Apple Inc\.(,|$)' <<< "$cert_info"; then
+  stamp=(--timestamp)
+fi
 
 # 先に tsunagiai-mcp、後にアプリに署名する。アプリの署名が中身の封印を作り直すため。
 resign() {
@@ -144,7 +162,7 @@ if [ "$(sed -n 1p <<< "$listing")" != "tsunagiai.app/" ] || grep -q '/\._' <<< "
   exit 1
 fi
 # 鍵とパスワードは TAURI_SIGNING_PRIVATE_KEY と TAURI_SIGNING_PRIVATE_KEY_PASSWORD から読ませる（引数に出さない）。
-npx tauri signer sign --app-version "${tag#v}" "$tarball"
+./node_modules/.bin/tauri signer sign --app-version "${tag#v}" "$tarball"
 test -f "$tarball"
 test -f "$sig"
 
