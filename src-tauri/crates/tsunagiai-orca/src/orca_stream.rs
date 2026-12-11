@@ -23,6 +23,7 @@ use tokio::{
 use ts_rs::TS;
 
 use crate::{
+    bot_log,
     orca::{
         check_accepted, check_handle, check_keys, input_params, place_in, plain_terminals_of,
         projects_of, rows_of, text_of, worktrees_of, OrcaProject, OrcaRow, OrcaTerminal,
@@ -161,6 +162,38 @@ pub enum StreamCommand {
     /// Read `worktree.ps` again now: the app switched the branch of a worktree.
     Worktrees,
     Close,
+}
+
+/// Known `kinds` of `botsChanged` in `runtime.clientEvents.subscribe` (`stablyai/orca` `v1.4.304`, `src/shared/bots/bot-change-scope.ts`).
+/// Any kind outside this list is treated as unknown and triggers a reload so a newer Orca never goes unread.
+const KNOWN_BOT_CHANGE_KINDS: &[&str] = &[
+    "bot",
+    "chats",
+    "status",
+    "workers",
+    "automations",
+    "threads",
+    "lookAround",
+    "groups",
+    "access",
+    "settings",
+    "items",
+];
+
+fn bots_changed(result: &Value) -> bool {
+    if result["type"].as_str() != Some("botsChanged") {
+        return false;
+    }
+    let Some(kinds) = result.get("kinds").and_then(Value::as_array) else {
+        return true;
+    };
+    let strings: Vec<&str> = kinds.iter().filter_map(Value::as_str).collect();
+    if strings.is_empty() {
+        return true;
+    }
+    strings
+        .iter()
+        .any(|kind| *kind == "bot" || !KNOWN_BOT_CHANGE_KINDS.contains(kind))
 }
 
 #[derive(Debug, PartialEq)]
@@ -498,6 +531,7 @@ struct Connection {
     ps_request: Option<String>,
     ps_due: bool,
     tabs_request: String,
+    client_events_request: Option<String>,
     tabs: HashMap<String, Value>,
     loaded: bool,
     terminals: HashMap<String, Subscribed>,
@@ -517,6 +551,9 @@ struct Stream {
     watches: HashMap<String, Watch>,
     files: HashMap<String, FilesWatch>,
     attempt: usize,
+    /// Whether this stream has established its subscriptions at least once, so a later `serve` is a reconnect.
+    connected_once: bool,
+    log: bot_log::Subject,
 }
 
 impl Stream {
@@ -712,6 +749,7 @@ impl Connection {
         link: &mut WsLink,
         stream: &mut Stream,
         sink: &mut impl FnMut(OrcaStreamEvent),
+        on_bots_changed: &mut impl FnMut(),
     ) -> Result<(), String> {
         let id = response["id"].as_str().unwrap_or_default();
         if id == self.tabs_request {
@@ -731,6 +769,22 @@ impl Connection {
                 }
                 TabsChange::Ended => return Err("一覧の購読が終わりました".into()),
                 TabsChange::Other => {}
+            }
+        } else if self.client_events_request.as_deref() == Some(id) {
+            match result_of(response) {
+                Ok(result) => {
+                    if bots_changed(&result) {
+                        on_bots_changed();
+                    }
+                    if result["type"].as_str() == Some("end") {
+                        self.client_events_request = None;
+                    }
+                }
+                Err(error) => {
+                    self.client_events_request = None;
+                    let fault = bot_log::Fault::call("runtime.clientEvents.subscribe", error);
+                    stream.log.warn("stream", "変更の購読 失敗", &fault.log);
+                }
             }
         } else if self.ps_request.as_deref() == Some(id) {
             self.ps_request = None;
@@ -920,6 +974,7 @@ async fn serve(
     stream: &mut Stream,
     commands: &mut UnboundedReceiver<StreamCommand>,
     sink: &mut impl FnMut(OrcaStreamEvent),
+    on_bots_changed: &mut impl FnMut(),
 ) -> Result<(), String> {
     let ps = link
         .request("worktree.ps", json!({"limit": WORKTREE_LIMIT}))
@@ -929,12 +984,23 @@ async fn serve(
         .send_request("session.tabs.subscribeAll", json!({}))
         .await
         .map_err(reason_of)?;
+    let client_events_request = Some(
+        link.send_request("runtime.clientEvents.subscribe", json!({}))
+            .await
+            .map_err(reason_of)?,
+    );
+    if stream.connected_once {
+        on_bots_changed();
+    } else {
+        stream.connected_once = true;
+    }
     let mut connection = Connection {
         ps,
         asked: HashSet::new(),
         ps_request: None,
         ps_due: false,
         tabs_request,
+        client_events_request,
         tabs: HashMap::new(),
         loaded: false,
         terminals: HashMap::new(),
@@ -967,7 +1033,9 @@ async fn serve(
             }
             response = link.next_response() => {
                 if let Some(response) = response? {
-                    connection.on_response(&response, link, stream, sink).await?;
+                    connection
+                        .on_response(&response, link, stream, sink, on_bots_changed)
+                        .await?;
                 }
             }
         }
@@ -979,6 +1047,8 @@ async fn run_loop<F, Fut>(
     mut open: F,
     mut commands: UnboundedReceiver<StreamCommand>,
     mut sink: impl FnMut(OrcaStreamEvent),
+    mut on_bots_changed: impl FnMut(),
+    log: bot_log::Subject,
     client: String,
 ) where
     F: FnMut() -> Fut,
@@ -989,10 +1059,21 @@ async fn run_loop<F, Fut>(
         watches: HashMap::new(),
         files: HashMap::new(),
         attempt: 0,
+        connected_once: false,
+        log,
     };
     loop {
         let result = match open().await {
-            Ok(mut link) => serve(&mut link, &mut stream, &mut commands, &mut sink).await,
+            Ok(mut link) => {
+                serve(
+                    &mut link,
+                    &mut stream,
+                    &mut commands,
+                    &mut sink,
+                    &mut on_bots_changed,
+                )
+                .await
+            }
             Err(reason) => Err(reason),
         };
         let Err(reason) = result else {
@@ -1137,6 +1218,7 @@ fn sink_of(
 /// It ends the stream that held its place (another saved environment's, or this machine's own) and no other: the two places stream at once.
 #[tauri::command]
 pub async fn orca_stream_open(
+    app: tauri::AppHandle,
     state: tauri::State<'_, OrcaStream>,
     environment: Option<String>,
     channel: tauri::ipc::Channel<OrcaStreamEvent>,
@@ -1151,14 +1233,27 @@ pub async fn orca_stream_open(
     let (commands, receiver) = unbounded_channel();
     let sink = sink_of(channel, commands.clone(), environment.clone());
     let place = environment.clone();
+    let log = bot_log::Subject::of_app(&app, "-", environment.as_deref());
+    let on_bots_changed = move || {
+        crate::screen_bridge::notify_changed(&app, crate::orca_bots::BOTS_CHANGE);
+    };
     let task = match environment {
         Some(environment) => tauri::async_runtime::spawn(run_loop(
             move || connect_environment(environment.clone()),
             receiver,
             sink,
+            on_bots_changed,
+            log,
             new_client(),
         )),
-        None => tauri::async_runtime::spawn(run_loop(connect_local, receiver, sink, new_client())),
+        None => tauri::async_runtime::spawn(run_loop(
+            connect_local,
+            receiver,
+            sink,
+            on_bots_changed,
+            log,
+            new_client(),
+        )),
     };
     if let Some(old) = streams.put(place, Active { task, commands }) {
         old.task.abort();
@@ -1913,16 +2008,26 @@ mod tests {
         (watch, seen)
     }
 
-    #[test]
-    fn a_close_of_an_earlier_showing_does_not_end_a_later_one() {
-        let (mut first, _) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
-        first.generation = 1;
-        let mut stream = Stream {
+    fn test_stream() -> Stream {
+        Stream {
             client: "tsunagiai-test".into(),
             watches: HashMap::new(),
             files: HashMap::new(),
             attempt: 0,
-        };
+            connected_once: false,
+            log: bot_log::Subject::new(None, "-", None),
+        }
+    }
+
+    fn no_log() -> bot_log::Subject {
+        bot_log::Subject::new(None, "-", None)
+    }
+
+    #[test]
+    fn a_close_of_an_earlier_showing_does_not_end_a_later_one() {
+        let (mut first, _) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
+        first.generation = 1;
+        let mut stream = test_stream();
         assert!(!stream.shows_later("term_s", "main", 1));
         stream.watches.insert("term_s".into(), first);
         assert!(!stream.shows_later("term_s", "main", 1));
@@ -1937,12 +2042,7 @@ mod tests {
     #[test]
     fn a_close_of_another_window_with_the_same_generation_does_not_end_the_showing() {
         let (shown, _) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
-        let mut stream = Stream {
-            client: "tsunagiai-test".into(),
-            watches: HashMap::new(),
-            files: HashMap::new(),
-            attempt: 0,
-        };
+        let mut stream = test_stream();
         stream.watches.insert("term_s".into(), shown);
         assert!(!stream.shows_later("term_s", "main", 1));
         assert!(stream.shows_later("term_s", "second", 1));
@@ -1990,6 +2090,8 @@ mod tests {
             },
             receiver,
             move |event| into.lock().unwrap().push(event),
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
@@ -2003,6 +2105,9 @@ mod tests {
         let tabs = server.request().await;
         assert_eq!(tabs["method"], "session.tabs.subscribeAll");
         let tabs_id = tabs["id"].clone();
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
+        assert_eq!(client_events["params"], json!({}));
         streamed(
             &mut server,
             &tabs_id,
@@ -2310,12 +2415,7 @@ mod tests {
 
     #[test]
     fn a_close_of_an_earlier_watch_does_not_end_a_later_one() {
-        let mut stream = Stream {
-            client: "tsunagiai-test".into(),
-            watches: HashMap::new(),
-            files: HashMap::new(),
-            attempt: 0,
-        };
+        let mut stream = test_stream();
         assert!(!stream.watches_later("/w/a", 1));
         stream.files.insert("/w/a".into(), files_watch("/w/a", 1).0);
         assert!(!stream.watches_later("/w/a", 1));
@@ -2329,12 +2429,7 @@ mod tests {
     fn the_end_of_a_stream_tells_every_watch_of_files_that_it_ended() {
         let (a, a_events) = files_watch("/w/a", 1);
         let (b, b_events) = files_watch("/w/b", 1);
-        let mut stream = Stream {
-            client: "tsunagiai-test".into(),
-            watches: HashMap::new(),
-            files: HashMap::new(),
-            attempt: 0,
-        };
+        let mut stream = test_stream();
         stream.files.insert("/w/a".into(), a);
         stream.files.insert("/w/b".into(), b);
         drop(stream);
@@ -2352,6 +2447,8 @@ mod tests {
             || async { Err::<WsLink, String>("down".into()) },
             receiver,
             |_| {},
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let (watch, events) = files_watch("/w/a", 1);
@@ -2381,6 +2478,8 @@ mod tests {
             },
             receiver,
             |_| {},
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let (first, first_events) = files_watch("/w/a", 1);
@@ -2392,6 +2491,8 @@ mod tests {
             .await;
         let tabs = server.request().await;
         assert_eq!(tabs["method"], "session.tabs.subscribeAll");
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
         let watch = server.request().await;
         assert_eq!(watch["method"], "files.watch");
         assert_eq!(watch["params"], json!({"worktree": "path:/w/a"}));
@@ -2545,6 +2646,8 @@ mod tests {
             },
             receiver,
             move |event| into.lock().unwrap().push(event),
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
@@ -2558,6 +2661,8 @@ mod tests {
             .send(json!({"id": request["id"], "ok": true, "result": on("rc/release")}))
             .await;
         let tabs = server.request().await;
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
         streamed(
             &mut server,
             &tabs["id"],
@@ -2621,6 +2726,8 @@ mod tests {
             },
             receiver,
             move |event| into.lock().unwrap().push(event),
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let (gone, gone_events) = watch("term_gone", OrcaViewport { cols: 80, rows: 24 });
@@ -2631,6 +2738,8 @@ mod tests {
             .send(json!({"id": request["id"], "ok": true, "result": ps()}))
             .await;
         let tabs = server.request().await;
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
         streamed(
             &mut server,
             &tabs["id"],
@@ -2713,6 +2822,8 @@ mod tests {
             },
             receiver,
             |_| {},
+            || {},
+            no_log(),
             "tsunagiai-test".into(),
         ));
         let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
@@ -2721,6 +2832,8 @@ mod tests {
             .send(json!({"id": request["id"], "ok": true, "result": ps()}))
             .await;
         let tabs = server.request().await;
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
         streamed(
             &mut server,
             &tabs["id"],
@@ -2889,5 +3002,268 @@ mod tests {
         assert_eq!(streams.get(Some("Studio")), Some(&"studio"));
         assert_eq!(streams.take(Some("Studio")), Some("studio"));
         assert_eq!(streams.get(Some("Studio")), None);
+    }
+
+    #[test]
+    fn bots_changed_matches_bot_omitted_empty_or_unknown_kinds_and_skips_known_non_bot_kinds() {
+        for yes in [
+            json!({"type": "botsChanged", "kinds": ["bot"]}),
+            json!({"type": "botsChanged"}),
+            json!({"type": "botsChanged", "kinds": []}),
+            json!({"type": "botsChanged", "kinds": ["futureKind"]}),
+            json!({"type": "botsChanged", "kinds": ["chats", "bot"]}),
+            json!({"type": "botsChanged", "kinds": ["chats", "futureKind"]}),
+        ] {
+            assert!(bots_changed(&yes), "{yes}");
+        }
+        for no in [
+            json!({"type": "botsChanged", "kinds": ["chats"]}),
+            json!({"type": "botsChanged", "kinds": ["chats", "status", "workers", "automations", "threads", "lookAround", "groups", "access", "settings", "items"]}),
+            json!({"type": "ready"}),
+            json!({"type": "end"}),
+            json!({"type": "other"}),
+            Value::Null,
+        ] {
+            assert!(!bots_changed(&no), "{no}");
+        }
+    }
+
+    #[tokio::test]
+    async fn client_events_notifies_on_bot_changes_and_ignores_known_non_bot_kinds() {
+        let (listener, url) = bind().await;
+        let desktop = Desktop::new([45; 32]);
+        let key = desktop.public_key_b64();
+        let (commands, receiver) = unbounded_channel();
+        let notified: Seen<()> = Arc::default();
+        let count = notified.clone();
+        let task = tokio::spawn(run_loop(
+            move || {
+                let (url, key) = (url.clone(), key.clone());
+                async move { WsLink::connect(&url, "device-token", &key).await }
+            },
+            receiver,
+            |_| {},
+            move || count.lock().unwrap().push(()),
+            no_log(),
+            "tsunagiai-test".into(),
+        ));
+        let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
+        let request = server.request().await;
+        assert_eq!(request["method"], "worktree.ps");
+        server
+            .send(json!({"id": request["id"], "ok": true, "result": ps()}))
+            .await;
+        let tabs = server.request().await;
+        assert_eq!(tabs["method"], "session.tabs.subscribeAll");
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
+        assert_eq!(client_events["params"], json!({}));
+        let events_id = client_events["id"].clone();
+
+        // Known non-bot kinds do not trigger a reload.
+        streamed(
+            &mut server,
+            &events_id,
+            json!({"type": "botsChanged", "kinds": ["chats"]}),
+        )
+        .await;
+        streamed(
+            &mut server,
+            &events_id,
+            json!({"type": "botsChanged", "kinds": ["status", "items"]}),
+        )
+        .await;
+        // Bot kind, omitted kinds, empty kinds, and unknown kind each notify.
+        streamed(
+            &mut server,
+            &events_id,
+            json!({"type": "botsChanged", "kinds": ["bot"]}),
+        )
+        .await;
+        streamed(&mut server, &events_id, json!({"type": "botsChanged"})).await;
+        streamed(
+            &mut server,
+            &events_id,
+            json!({"type": "botsChanged", "kinds": []}),
+        )
+        .await;
+        streamed(
+            &mut server,
+            &events_id,
+            json!({"type": "botsChanged", "kinds": ["futureKind"]}),
+        )
+        .await;
+        assert_eq!(until(&notified, 4).await.len(), 4);
+
+        // Synchronize with a round-trip on the stream so any stray notification would already have fired.
+        streamed(
+            &mut server,
+            &tabs["id"],
+            snapshots(&[("r1::/w/a", vec![shell_tab("t2", "term_s", "zsh")])]),
+        )
+        .await;
+        let (shown, _) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
+        commands.send(StreamCommand::Terminal(shown)).ok().unwrap();
+        assert_eq!(server.request().await["method"], "terminal.subscribe");
+        assert_eq!(notified.lock().unwrap().len(), 4);
+
+        commands.send(StreamCommand::Close).ok().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_client_events_subscription_logs_and_keeps_tabs_and_terminals_running() {
+        let config = std::env::temp_dir().join(format!(
+            "tsunagiai-orcastream-clientevents-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&config);
+        std::fs::create_dir_all(&config).unwrap();
+
+        let (listener, url) = bind().await;
+        let desktop = Desktop::new([46; 32]);
+        let key = desktop.public_key_b64();
+        let (commands, receiver) = unbounded_channel();
+        let list: Seen<OrcaStreamEvent> = Arc::default();
+        let into = list.clone();
+        let notified: Seen<()> = Arc::default();
+        let count = notified.clone();
+        let task = tokio::spawn(run_loop(
+            move || {
+                let (url, key) = (url.clone(), key.clone());
+                async move { WsLink::connect(&url, "device-token", &key).await }
+            },
+            receiver,
+            move |event| into.lock().unwrap().push(event),
+            move || count.lock().unwrap().push(()),
+            bot_log::Subject::new(Some(config.clone()), "-", None),
+            "tsunagiai-test".into(),
+        ));
+        let mut server = FakeDesktop::accept(&listener, desktop, "device-token", None).await;
+        let request = server.request().await;
+        server
+            .send(json!({"id": request["id"], "ok": true, "result": ps()}))
+            .await;
+        let tabs = server.request().await;
+        assert_eq!(tabs["method"], "session.tabs.subscribeAll");
+        let client_events = server.request().await;
+        assert_eq!(client_events["method"], "runtime.clientEvents.subscribe");
+        server
+            .send(json!({
+                "id": client_events["id"],
+                "ok": false,
+                "error": {"code": "method_not_found", "message": "not supported"}
+            }))
+            .await;
+
+        streamed(
+            &mut server,
+            &tabs["id"],
+            snapshots(&[("r1::/w/a", vec![shell_tab("t2", "term_s", "zsh")])]),
+        )
+        .await;
+        let events = until(&list, 2).await;
+        assert_eq!(
+            events[0],
+            OrcaStreamEvent::Status {
+                live: true,
+                message: String::new()
+            }
+        );
+
+        let (shown, term) = watch("term_s", OrcaViewport { cols: 80, rows: 24 });
+        commands.send(StreamCommand::Terminal(shown)).ok().unwrap();
+        let sub = server.request().await;
+        assert_eq!(sub["method"], "terminal.subscribe");
+        streamed(
+            &mut server,
+            &sub["id"],
+            json!({"type": "data", "chunk": "ok"}),
+        )
+        .await;
+        assert_eq!(
+            until(&term, 1).await,
+            [OrcaTermEvent::Output { data: "ok".into() }]
+        );
+        assert!(notified.lock().unwrap().is_empty());
+
+        let logged = crate::app_log::read(&config).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].source, "bot:stream");
+        assert_eq!(logged[0].level, crate::app_log::LogLevel::Warn);
+        assert!(logged[0].message.contains("runtime.clientEvents.subscribe"));
+
+        commands.send(StreamCommand::Close).ok().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&config);
+    }
+
+    #[tokio::test]
+    async fn reconnecting_notifies_bots_changed_once_after_the_first_connection() {
+        let (listener, url) = bind().await;
+        let desktop_seed = [47; 32];
+        let key = Desktop::new(desktop_seed).public_key_b64();
+        let (commands, receiver) = unbounded_channel();
+        let notified: Seen<()> = Arc::default();
+        let count = notified.clone();
+        let task = tokio::spawn(run_loop(
+            move || {
+                let (url, key) = (url.clone(), key.clone());
+                async move { WsLink::connect(&url, "device-token", &key).await }
+            },
+            receiver,
+            |_| {},
+            move || count.lock().unwrap().push(()),
+            no_log(),
+            "tsunagiai-test".into(),
+        ));
+
+        // First connection: no bots-changed notification on initial subscribe.
+        let mut first =
+            FakeDesktop::accept(&listener, Desktop::new(desktop_seed), "device-token", None).await;
+        let req = first.request().await;
+        first
+            .send(json!({"id": req["id"], "ok": true, "result": ps()}))
+            .await;
+        let _tabs = first.request().await;
+        let first_events = first.request().await;
+        assert_eq!(first_events["method"], "runtime.clientEvents.subscribe");
+        assert!(notified.lock().unwrap().is_empty());
+
+        // Drop the first connection to force a reconnect.
+        drop(first);
+
+        // Second connection (reconnect): fires on_bots_changed once when subscribed.
+        let mut second =
+            FakeDesktop::accept(&listener, Desktop::new(desktop_seed), "device-token", None).await;
+        let req = second.request().await;
+        second
+            .send(json!({"id": req["id"], "ok": true, "result": ps()}))
+            .await;
+        let _tabs = second.request().await;
+        let second_events = second.request().await;
+        assert_eq!(second_events["method"], "runtime.clientEvents.subscribe");
+        assert_eq!(until(&notified, 1).await.len(), 1);
+
+        // A live botsChanged event on the reconnected stream still notifies.
+        streamed(
+            &mut second,
+            &second_events["id"],
+            json!({"type": "botsChanged", "kinds": ["bot"]}),
+        )
+        .await;
+        assert_eq!(until(&notified, 2).await.len(), 2);
+
+        commands.send(StreamCommand::Close).ok().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

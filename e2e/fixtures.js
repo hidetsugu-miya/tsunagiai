@@ -166,7 +166,7 @@ const answers = {
   },
   editor_settings: { autosaveMs: 1000, autosaveMin: 100, autosaveMax: 3000, autosaveStep: 100 },
   machine_resources: [{ environment: null, name: "my-mac", cpuPercent: 38, loadAverage: 4.52, cores: 12, memoryPercent: 10, usedBytes: 6871947674, totalBytes: 68719476736, error: null }],
-  ai_usage_all: { claudeAccounts: [], antigravity: null },
+  ai_usage_all: { claudeAccounts: [], codexAccounts: [], antigravity: null },
   session_list: [],
   session_detail: null,
   session_delete: true,
@@ -180,6 +180,8 @@ const answers = {
     hotPercent: 80,
     sessionStepPercent: 10,
     fetchIntervalSecs: 180,
+    accountNames: {},
+    accountOrder: [],
   },
   ai_usage_launchd_list: [{ environment: null, name: "my-mac", enabled: false, error: null }],
   orca_account_list: { reachable: true, accounts: [], activeAccountId: null },
@@ -306,9 +308,21 @@ const browseTree = {
 
 const selectedIn = {};
 const orderIn = {};
+const aiAccountNames = { ...(answers.ai_usage_settings?.accountNames ?? {}) };
+const aiAccountOrder = [...(answers.ai_usage_settings?.accountOrder ?? [])];
 const computed = {
   ai_usage_launchd_set: (args) => Boolean(args?.enabled),
-  ai_usage_settings_set: ({ settings }) => settings,
+  ai_usage_settings_set: ({ settings }) => ({ ...settings, accountNames: { ...aiAccountNames }, accountOrder: [...aiAccountOrder] }),
+  ai_usage_account_name_set: ({ key, name }) => {
+    const trimmed = name.trim();
+    if (trimmed === "") delete aiAccountNames[key];
+    else aiAccountNames[key] = trimmed;
+    return { ...aiAccountNames };
+  },
+  ai_usage_account_order_set: ({ order }) => {
+    aiAccountOrder.splice(0, aiAccountOrder.length, ...order);
+    return [...aiAccountOrder];
+  },
   calendar_month: ({ year, month, firstDay }) => {
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     const back = (d) => (d.getDay() + 7 - firstDay) % 7;

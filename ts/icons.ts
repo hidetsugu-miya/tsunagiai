@@ -46,6 +46,7 @@ export const EDIT_SVG = icon("edit", '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d
 export const OUTDENT_SVG = icon("outdent", '<path d="M3 5h18M13 12h8M3 19h18"/><path d="M8 9l-4 3 4 3"/>');
 export const FOLDER_SVG = icon("folder", '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>');
 export const CLAUDE_SVG = icon("claude", '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>');
+export const CODEX_SVG = icon("codex", '<path d="M12 2.5 20 7v10l-8 4.5L4 17V7z"/><path d="M12 7.5 16 10v4l-4 2.5L8 14v-4z"/>');
 export const SCRATCHPAD_SVG = icon("scratchpad", '<path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 12h8M8 16h5"/>');
 export const AGENT_SVG = icon("agent", '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>');
 export const GAUGE_SVG = icon("gauge", '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>');

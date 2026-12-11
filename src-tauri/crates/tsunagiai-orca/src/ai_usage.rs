@@ -2,11 +2,12 @@
 //! The agent runs `tsunagiai-mcp --fetch-ai-usage` every 3 minutes (`StartInterval = 180`), and the fetch queries `claude` every time and `agy` only while its process is running.
 //! Claude Code usage is read once for each account (#1761): the folders whose `.claude.json` holds the same `oauthAccount.accountUuid` are tried in discovery order (`~/.claude` first, then profiles; `CLAUDE_CONFIG_DIR` is set for a profile and removed for `~/.claude`) until one `claude -p /usage` run returns usage (#2371).
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Mutex};
 use std::time::Instant;
 
 use crate::formation_remote::{connect_with_inputs_within, ConnectInputs};
@@ -48,7 +49,18 @@ pub const DEFAULT_RESERVE_OUT_PERCENT: u32 = 5;
 pub const DEFAULT_HOT_PERCENT: u32 = 80;
 pub const DEFAULT_SESSION_STEP_PERCENT: u32 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+const MAX_ACCOUNT_KEY_CHARS: usize = 200;
+const MAX_ACCOUNT_NAME_CHARS: usize = 100;
+
+static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_settings() -> std::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +72,10 @@ pub struct AiUsageSettings {
     pub hot_percent: u32,
     pub session_step_percent: u32,
     pub fetch_interval_secs: u32,
+    #[serde(default)]
+    pub account_names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub account_order: Vec<String>,
 }
 
 impl Default for AiUsageSettings {
@@ -72,8 +88,22 @@ impl Default for AiUsageSettings {
             hot_percent: DEFAULT_HOT_PERCENT,
             session_step_percent: DEFAULT_SESSION_STEP_PERCENT,
             fetch_interval_secs: START_INTERVAL_SECS,
+            account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         }
     }
+}
+
+fn is_valid_account_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.chars().count() <= MAX_ACCOUNT_KEY_CHARS
+        && !key.chars().any(char::is_control)
+}
+
+fn is_valid_account_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_ACCOUNT_NAME_CHARS
+        && !name.chars().any(char::is_control)
 }
 
 pub fn is_valid_fetch_interval(secs: u32) -> bool {
@@ -112,7 +142,7 @@ pub fn validate_settings(s: &AiUsageSettings) -> Result<(), String> {
     Ok(())
 }
 
-pub fn read_settings_in(config: &Path) -> AiUsageSettings {
+fn read_settings_unlocked(config: &Path) -> AiUsageSettings {
     let Ok(text) = std::fs::read_to_string(config.join(SETTINGS_FILE)) else {
         return AiUsageSettings::default();
     };
@@ -154,6 +184,26 @@ pub fn read_settings_in(config: &Path) -> AiUsageSettings {
     let fetch_interval_secs = read_u32("fetchIntervalSecs")
         .filter(|v| is_valid_fetch_interval(*v))
         .unwrap_or(def.fetch_interval_secs);
+    let mut account_names = BTreeMap::new();
+    if let Some(obj) = map.get("accountNames").and_then(Value::as_object) {
+        for (k, v) in obj {
+            let Some(raw) = v.as_str() else { continue };
+            let trimmed = raw.trim();
+            if is_valid_account_key(k) && is_valid_account_name(trimmed) {
+                account_names.insert(k.clone(), trimmed.to_owned());
+            }
+        }
+    }
+    let mut account_order = Vec::new();
+    let mut seen_order = std::collections::HashSet::new();
+    if let Some(arr) = map.get("accountOrder").and_then(Value::as_array) {
+        for v in arr {
+            let Some(k) = v.as_str() else { continue };
+            if is_valid_account_key(k) && seen_order.insert(k.to_owned()) {
+                account_order.push(k.to_owned());
+            }
+        }
+    }
     AiUsageSettings {
         daily_percent,
         reserve_percent,
@@ -162,14 +212,88 @@ pub fn read_settings_in(config: &Path) -> AiUsageSettings {
         hot_percent,
         session_step_percent,
         fetch_interval_secs,
+        account_names,
+        account_order,
     }
 }
 
-pub fn write_settings_in(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
+fn write_settings_unlocked(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
     validate_settings(settings)?;
     let text = serde_json::to_string_pretty(settings)
         .map_err(|e| format!("AI 使用量設定を JSON にできません: {e}"))?;
     write_atomic_file(config, SETTINGS_FILE, &text, None)
+}
+
+pub fn read_settings_in(config: &Path) -> AiUsageSettings {
+    let _guard = lock_settings();
+    read_settings_unlocked(config)
+}
+
+pub fn write_settings_in(config: &Path, settings: &AiUsageSettings) -> Result<(), String> {
+    let _guard = lock_settings();
+    write_settings_unlocked(config, settings)
+}
+
+pub fn save_settings_preserving_names_in(
+    config: &Path,
+    mut settings: AiUsageSettings,
+) -> Result<(AiUsageSettings, bool), String> {
+    validate_settings(&settings)?;
+    let _guard = lock_settings();
+    let prev = read_settings_unlocked(config);
+    settings.account_names = prev.account_names;
+    settings.account_order = prev.account_order;
+    write_settings_unlocked(config, &settings)?;
+    let interval_changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
+    Ok((settings, interval_changed))
+}
+
+pub fn set_account_name_in(
+    config: &Path,
+    key: &str,
+    name: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    if !is_valid_account_key(key) {
+        return Err("アカウントキーが正しくありません".to_owned());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("アカウント名に制御文字は使えません".to_owned());
+    }
+    let trimmed = name.trim();
+    if trimmed.chars().count() > MAX_ACCOUNT_NAME_CHARS {
+        return Err(format!(
+            "アカウント名は {MAX_ACCOUNT_NAME_CHARS} 文字以内で指定してください"
+        ));
+    }
+    let _guard = lock_settings();
+    let mut settings = read_settings_unlocked(config);
+    if trimmed.is_empty() {
+        settings.account_names.remove(key);
+    } else {
+        settings
+            .account_names
+            .insert(key.to_owned(), trimmed.to_owned());
+    }
+    write_settings_unlocked(config, &settings)?;
+    Ok(settings.account_names)
+}
+
+pub fn set_account_order_in(config: &Path, order: Vec<String>) -> Result<Vec<String>, String> {
+    let mut cleaned = Vec::with_capacity(order.len());
+    let mut seen = std::collections::HashSet::with_capacity(order.len());
+    for key in order {
+        if !is_valid_account_key(&key) {
+            return Err("アカウントキーが正しくありません".to_owned());
+        }
+        if seen.insert(key.clone()) {
+            cleaned.push(key);
+        }
+    }
+    let _guard = lock_settings();
+    let mut settings = read_settings_unlocked(config);
+    settings.account_order = cleaned;
+    write_settings_unlocked(config, &settings)?;
+    Ok(settings.account_order)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +340,22 @@ pub struct ClaudeAccountUsage {
     pub session: Option<SessionUsage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexAccountUsage {
+    pub account_id: String,
+    pub email: String,
+    #[serde(default)]
+    pub plan_type: String,
+    pub used_percent: u32,
+    pub resets_at: i64,
+    /// As `AiUsageEntry::updated_at`: when this account's usage was really fetched.
+    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionUsage>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AiUsage {
@@ -223,6 +363,8 @@ pub struct AiUsage {
 
     #[serde(default)]
     pub claude_accounts: Vec<ClaudeAccountUsage>,
+    #[serde(default)]
+    pub codex_accounts: Vec<CodexAccountUsage>,
     pub antigravity: Option<AiUsageEntry>,
 }
 
@@ -296,6 +438,29 @@ pub struct MergedClaudeAccount {
     pub day_budget: Option<DayBudget>,
 }
 
+/// One Codex account across the machines that hold it (A-48, #2649): merged by `accountId`
+/// (falling back to lowercased `email`), taking the newest `(updated_at, file_updated_at)` value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct MergedCodexAccount {
+    pub account_id: String,
+    pub email: String,
+    #[serde(default)]
+    pub plan_type: String,
+    pub used_percent: u32,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub resets_at: i64,
+    pub machines: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub session: Option<SessionUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub day_budget: Option<DayBudget>,
+}
+
 /// Antigravity usage across machines (A-48, #1762): the entry that was fetched last
 /// (`AiUsageEntry::updated_at`; on a tie the machine with the newer file `updated_at`, then the first
 /// one listed), whose 5-hour limit is taken with it (#2154), and the names of the machines that hold an entry.
@@ -322,6 +487,8 @@ pub struct MergedAntigravity {
 #[serde(rename_all = "camelCase")]
 pub struct AiUsageAll {
     pub claude_accounts: Vec<MergedClaudeAccount>,
+    #[serde(default)]
+    pub codex_accounts: Vec<MergedCodexAccount>,
     pub antigravity: Option<MergedAntigravity>,
 }
 
@@ -451,6 +618,41 @@ fn parse_claude_account(value: &Value, now_secs: i64) -> Option<ClaudeAccountUsa
     })
 }
 
+fn parse_codex_account(value: &Value, now_secs: i64) -> Option<CodexAccountUsage> {
+    let entry = parse_usage_entry(value, now_secs)?;
+    let obj = value.as_object()?;
+    let account_id = obj
+        .get("accountId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let email = obj
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if account_id.is_empty() && email.is_empty() {
+        return None;
+    }
+    let plan_type = obj
+        .get("planType")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let session = obj
+        .get("session")
+        .and_then(|v| parse_session_usage(v, now_secs));
+    Some(CodexAccountUsage {
+        account_id,
+        email,
+        plan_type,
+        used_percent: entry.used_percent,
+        resets_at: entry.resets_at,
+        updated_at: entry.updated_at,
+        session,
+    })
+}
+
 fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
     let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
         return AiUsage::default();
@@ -465,6 +667,15 @@ fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
                 .collect()
         })
         .unwrap_or_default();
+    let codex_accounts = map
+        .get("codexAccounts")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|v| parse_codex_account(v, now_secs))
+                .collect()
+        })
+        .unwrap_or_default();
     let antigravity = map.get("antigravity").and_then(|v| {
         let mut entry = parse_usage_entry(v, now_secs)?;
         entry.session = v
@@ -476,6 +687,7 @@ fn parse_ai_usage(text: &str, now_secs: i64) -> AiUsage {
     AiUsage {
         updated_at,
         claude_accounts,
+        codex_accounts,
         antigravity,
     }
 }
@@ -1495,13 +1707,233 @@ fn run_cli_stdout(
     run_cli_stdout_with(program, args, path_env, envs, CLI_STDOUT_LIMIT, CLI_TIMEOUT)
 }
 
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn codex_auth_path(home: &Path, codex_home: Option<&OsStr>) -> PathBuf {
+    let dir = codex_home
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".codex"));
+    dir.join("auth.json")
+}
+
+fn format_codex_plan_type(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "free" => "Free".to_owned(),
+        "plus" => "Plus".to_owned(),
+        "pro" => "Pro".to_owned(),
+        "team" => "Team".to_owned(),
+        "business" => "Business".to_owned(),
+        "enterprise" => "Enterprise".to_owned(),
+        "edu" => "Edu".to_owned(),
+        _ => {
+            let mut chars = trimmed.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CodexAccountMeta {
+    account_id: Option<String>,
+    email: String,
+    plan_type: String,
+}
+
+fn parse_codex_account_read(result: &Value) -> Option<CodexAccountMeta> {
+    let account = result.get("account")?.as_object()?;
+    if account.get("type").and_then(Value::as_str) != Some("chatgpt") {
+        return None;
+    }
+    let email = account
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let plan_type = account
+        .get("planType")
+        .and_then(Value::as_str)
+        .map(format_codex_plan_type)
+        .unwrap_or_default();
+    let account_id = result
+        .get("workspaceRouting")
+        .and_then(Value::as_object)
+        .and_then(|w| w.get("chatgptAccountId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(CodexAccountMeta {
+        account_id,
+        email,
+        plan_type,
+    })
+}
+
+fn parse_codex_window(window: &Value, now_secs: i64) -> Option<(u32, i64)> {
+    let obj = window.as_object()?;
+    let pct = obj.get("usedPercent")?.as_f64()?;
+    if !pct.is_finite() || pct < 0.0 {
+        return None;
+    }
+    let resets_at = obj.get("resetsAt")?.as_i64()?;
+    if resets_at <= now_secs {
+        return None;
+    }
+    let used_percent = pct.round().clamp(0.0, 100.0) as u32;
+    Some((used_percent, resets_at))
+}
+
+fn parse_codex_rate_limits(
+    meta: &CodexAccountMeta,
+    result: &Value,
+    now_secs: i64,
+) -> Option<CodexAccountUsage> {
+    let rl = result.get("rateLimits")?.as_object()?;
+    let (used_percent, resets_at) = parse_codex_window(rl.get("secondary")?, now_secs)?;
+    let session = rl
+        .get("primary")
+        .and_then(|w| parse_codex_window(w, now_secs))
+        .map(|(used_percent, resets_at)| SessionUsage {
+            used_percent,
+            resets_at: Some(resets_at),
+        });
+    let account_id = meta
+        .account_id
+        .clone()
+        .or_else(|| {
+            rl.get("accountId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| meta.email.to_ascii_lowercase());
+    if account_id.is_empty() && meta.email.is_empty() {
+        return None;
+    }
+    Some(CodexAccountUsage {
+        account_id,
+        email: meta.email.clone(),
+        plan_type: meta.plan_type.clone(),
+        used_percent,
+        resets_at,
+        updated_at: now_secs,
+        session,
+    })
+}
+
+fn read_rpc_response(
+    rx: &mpsc::Receiver<String>,
+    expected_id: u64,
+    deadline: Instant,
+) -> Option<Value> {
+    loop {
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let line = rx.recv_timeout(remaining).ok()?;
+        let Ok(val) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if val.get("id").and_then(Value::as_u64) != Some(expected_id) {
+            continue;
+        }
+        if val.get("error").is_some_and(|e| !e.is_null()) {
+            return None;
+        }
+        return val.get("result").cloned();
+    }
+}
+
+fn fetch_codex_usage_with(
+    path_env: &OsStr,
+    codex_home: Option<&OsStr>,
+    now_secs: i64,
+    timeout: std::time::Duration,
+) -> Option<CodexAccountUsage> {
+    let mut command = Command::new("codex");
+    command
+        .args(["app-server", "--stdio"])
+        .env("PATH", path_env);
+    if let Some(dir) = codex_home.filter(|v| !v.is_empty()) {
+        command.env("CODEX_HOME", dir);
+    }
+    let child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut guard = ChildGuard(child);
+    let mut stdin = guard.0.stdin.take()?;
+    let stdout = guard.0.stdout.take()?;
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout.take(CLI_STDOUT_LIMIT as u64));
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let trimmed = line.trim().to_owned();
+            line.clear();
+            if !trimmed.is_empty() && tx.send(trimmed).is_err() {
+                break;
+            }
+        }
+    });
+
+    let deadline = Instant::now() + timeout;
+    let send = |stdin: &mut std::process::ChildStdin, msg: &str| -> Option<()> {
+        stdin.write_all(msg.as_bytes()).ok()?;
+        stdin.write_all(b"\n").ok()?;
+        stdin.flush().ok()
+    };
+
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"tsunagiai","version":"0.0.0"}}}"#,
+    )?;
+    read_rpc_response(&rx, 1, deadline)?;
+
+    send(&mut stdin, r#"{"jsonrpc":"2.0","method":"initialized"}"#)?;
+
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":2,"method":"account/read","params":{"refreshToken":false}}"#,
+    )?;
+    let account_result = read_rpc_response(&rx, 2, deadline)?;
+    let meta = parse_codex_account_read(&account_result)?;
+
+    send(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","id":3,"method":"account/rateLimits/read","params":{}}"#,
+    )?;
+    let rate_limits_result = read_rpc_response(&rx, 3, deadline)?;
+    drop(stdin);
+    parse_codex_rate_limits(&meta, &rate_limits_result, now_secs)
+}
+
 fn merge_and_write_usage_in(
     home: &Path,
     now_secs: i64,
     claude_accounts: Option<Vec<ClaudeAccountUsage>>,
+    codex_accounts: Option<Vec<CodexAccountUsage>>,
     antigravity: Option<AiUsageEntry>,
 ) -> Result<(), String> {
-    if claude_accounts.is_none() && antigravity.is_none() {
+    if claude_accounts.is_none() && codex_accounts.is_none() && antigravity.is_none() {
         return Ok(());
     }
     let mut map = match std::fs::read_to_string(usage_path_in(home)) {
@@ -1519,6 +1951,11 @@ fn merge_and_write_usage_in(
         // The single `claude` entry of before #1761 is replaced by the accounts.
         map.remove("claude");
     }
+    if let Some(accounts) = codex_accounts {
+        let val = serde_json::to_value(accounts)
+            .map_err(|e| format!("Codex 使用量の JSON 化に失敗しました: {e}"))?;
+        map.insert("codexAccounts".to_owned(), val);
+    }
     if let Some(entry) = antigravity {
         let val = serde_json::to_value(entry)
             .map_err(|e| format!("Antigravity 使用量の JSON 化に失敗しました: {e}"))?;
@@ -1529,11 +1966,18 @@ fn merge_and_write_usage_in(
     write_atomic_file(&data_dir_in(home), USAGE_FILE, &serialized, Some(0o600))
 }
 
-fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
+fn run_fetch_with_codex_home(
+    home: &Path,
+    path_env: &OsStr,
+    codex_home: Option<&OsStr>,
+    now_utc: DateTime<Utc>,
+) -> Result<(), String> {
     // Claude is queried at every run: `pgrep -x claude` sees only the CLI, so it skipped the runs while only Claude Desktop was in use and left a stale value (#2406).
     let queries = account_queries_in(home);
+    let run_codex = codex_auth_path(home, codex_home).is_file();
     let run_agy = process_running("agy", path_env);
-    let (fetched, antigravity) = std::thread::scope(|s| {
+    let now_secs = now_utc.timestamp();
+    let (fetched, codex, antigravity) = std::thread::scope(|s| {
         let claude_handles: Vec<_> = queries
             .iter()
             .map(|query| {
@@ -1557,6 +2001,9 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
                 })
             })
             .collect();
+        let codex_handle = run_codex.then(|| {
+            s.spawn(|| fetch_codex_usage_with(path_env, codex_home, now_secs, CLI_TIMEOUT))
+        });
         let agy_handle = run_agy.then(|| {
             s.spawn(|| {
                 run_cli_stdout(
@@ -1565,29 +2012,37 @@ fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result
                     path_env,
                     &[],
                 )
-                .and_then(|out| parse_antigravity_usage(&out, now_utc.timestamp()))
+                .and_then(|out| parse_antigravity_usage(&out, now_secs))
             })
         });
         let fetched: Vec<Option<ClaudeParsedUsage>> = claude_handles
             .into_iter()
             .map(|h| h.join().ok().flatten())
             .collect();
+        let codex = codex_handle.and_then(|h| h.join().ok().flatten());
         let antigravity = agy_handle.and_then(|h| h.join().ok().flatten());
-        (fetched, antigravity)
+        (fetched, codex, antigravity)
     });
 
     // Nothing of Claude is written unless at least one account answered.
     let claude_accounts = fetched.iter().any(Option::is_some).then(|| {
-        let previous = read_ai_usage_in(home, now_utc.timestamp()).claude_accounts;
+        let previous = read_ai_usage_in(home, now_secs).claude_accounts;
         merge_claude_accounts(&queries, fetched, &previous)
     });
-    merge_and_write_usage_in(home, now_utc.timestamp(), claude_accounts, antigravity)
+    let codex_accounts = codex.map(|account| vec![account]);
+    merge_and_write_usage_in(home, now_secs, claude_accounts, codex_accounts, antigravity)
+}
+
+#[cfg(test)]
+fn run_fetch_in(home: &Path, path_env: &OsStr, now_utc: DateTime<Utc>) -> Result<(), String> {
+    run_fetch_with_codex_home(home, path_env, None, now_utc)
 }
 
 pub fn run_fetch() -> Result<(), String> {
     let home = home_dir()?;
     let path_env = extended_path(&home, std::env::var_os("PATH").as_deref());
-    run_fetch_in(&home, &path_env, Utc::now())
+    let codex_home = std::env::var_os("CODEX_HOME");
+    run_fetch_with_codex_home(&home, &path_env, codex_home.as_deref(), Utc::now())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1955,14 +2410,32 @@ fn attach_day_budgets(
             settings,
         );
     }
+    for account in &mut merged.codex_accounts {
+        account.day_budget = day_budget_with_settings(
+            account.used_percent,
+            account.resets_at,
+            now,
+            tz_offset_secs,
+            settings,
+        );
+    }
     if let Some(ag) = &mut merged.antigravity {
         ag.day_budget =
             day_budget_with_settings(ag.used_percent, ag.resets_at, now, tz_offset_secs, settings);
     }
 }
 
-/// A-48 (#1762, #1877): merges the usage of the machines by `accountUuid`. An account is listed in the
-/// order it first appears (this Mac first); a machine that gave nothing holds no account, so it adds none.
+fn codex_merge_key(account_id: &str, email: &str) -> String {
+    if !account_id.is_empty() {
+        account_id.to_owned()
+    } else {
+        email.to_ascii_lowercase()
+    }
+}
+
+/// A-48 (#1762, #1877, #2649): merges the usage of the machines by `accountUuid` (Claude) and
+/// `accountId` / lowercased `email` (Codex). An account is listed in the order it first appears
+/// (this Mac first); a machine that gave nothing holds no account, so it adds none.
 /// The value of an account (and Antigravity's) comes from the machine that fetched it last: the values are
 /// compared by (the value's `updated_at`, the file's `updated_at`) in that order, and only a strictly
 /// greater pair replaces the one held, so on a full tie the first machine listed stays. A value with no
@@ -1971,6 +2444,8 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
     let mut accounts: Vec<MergedClaudeAccount> = Vec::new();
     // The (value's, file's) `updated_at` that the usage of each account (and of Antigravity) comes from.
     let mut account_stamps: Vec<(i64, i64)> = Vec::new();
+    let mut codex_accounts: Vec<MergedCodexAccount> = Vec::new();
+    let mut codex_stamps: Vec<(i64, i64)> = Vec::new();
     let mut antigravity: Option<((i64, i64), MergedAntigravity)> = None;
     for machine in &machines {
         let file_stamp = machine.usage.updated_at;
@@ -2015,6 +2490,43 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
                 merged.machines.push(machine.name.clone());
             }
         }
+        for c in &machine.usage.codex_accounts {
+            let stamp = (c.updated_at, file_stamp);
+            let key = codex_merge_key(&c.account_id, &c.email);
+            let i = match codex_accounts
+                .iter()
+                .position(|m| codex_merge_key(&m.account_id, &m.email) == key)
+            {
+                Some(i) => i,
+                None => {
+                    codex_accounts.push(MergedCodexAccount {
+                        account_id: c.account_id.clone(),
+                        email: c.email.clone(),
+                        plan_type: c.plan_type.clone(),
+                        used_percent: c.used_percent,
+                        resets_at: c.resets_at,
+                        machines: Vec::new(),
+                        session: c.session.clone(),
+                        day_budget: None,
+                    });
+                    codex_stamps.push(stamp);
+                    codex_accounts.len() - 1
+                }
+            };
+            let merged = &mut codex_accounts[i];
+            if stamp > codex_stamps[i] {
+                merged.account_id = c.account_id.clone();
+                merged.email = c.email.clone();
+                merged.plan_type = c.plan_type.clone();
+                merged.used_percent = c.used_percent;
+                merged.resets_at = c.resets_at;
+                merged.session = c.session.clone();
+                codex_stamps[i] = stamp;
+            }
+            if !merged.machines.contains(&machine.name) {
+                merged.machines.push(machine.name.clone());
+            }
+        }
         if let Some(ag) = &machine.usage.antigravity {
             let stamp = (ag.updated_at, file_stamp);
             let merged = antigravity.get_or_insert_with(|| {
@@ -2045,6 +2557,7 @@ pub fn merge_ai_usage(machines: Vec<MachineAiUsage>) -> AiUsageAll {
     }
     AiUsageAll {
         claude_accounts: accounts,
+        codex_accounts,
         antigravity: antigravity.map(|(_, a)| a),
     }
 }
@@ -2133,10 +2646,8 @@ pub async fn ai_usage_settings_set(
     validate_settings(&settings)?;
     let config = crate::auth::config_dir(&app)?;
     let config_for_write = config.clone();
-    let (interval_changed, envs, inputs) = tokio::task::spawn_blocking(move || {
-        let prev = read_settings_in(&config_for_write);
-        write_settings_in(&config_for_write, &settings)?;
-        let changed = prev.fetch_interval_secs != settings.fetch_interval_secs;
+    let (saved, interval_changed, envs, inputs) = tokio::task::spawn_blocking(move || {
+        let (saved, changed) = save_settings_preserving_names_in(&config_for_write, settings)?;
         let envs = if changed {
             pinned_environments_in(&config_for_write)
         } else {
@@ -2147,13 +2658,13 @@ pub async fn ai_usage_settings_set(
         } else {
             ConnectInputs::unread()
         };
-        Ok::<_, String>((changed, envs, inputs))
+        Ok::<_, String>((saved, changed, envs, inputs))
     })
     .await
     .map_err(|e| e.to_string())??;
 
     if interval_changed {
-        let interval = settings.fetch_interval_secs;
+        let interval = saved.fetch_interval_secs;
         let local_update = tokio::task::spawn_blocking(move || {
             if matches!(launchd_status(), Ok(true)) {
                 if let Err(e) = set_launchd_with_interval(true, interval) {
@@ -2186,7 +2697,30 @@ pub async fn ai_usage_settings_set(
         let _ = tokio::join!(local_update, remote_updates);
     }
 
-    Ok(settings)
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn ai_usage_account_name_set(
+    app: tauri::AppHandle,
+    key: String,
+    name: String,
+) -> Result<BTreeMap<String, String>, String> {
+    let config = crate::auth::config_dir(&app)?;
+    tokio::task::spawn_blocking(move || set_account_name_in(&config, &key, &name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn ai_usage_account_order_set(
+    app: tauri::AppHandle,
+    order: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let config = crate::auth::config_dir(&app)?;
+    tokio::task::spawn_blocking(move || set_account_order_in(&config, order))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Unreachable remote PCs return `enabled: false` with `error: Some(...)`.
@@ -2396,6 +2930,7 @@ mod tests {
                     ),
                     account("b2", "work@example.com", None, &[], 5),
                 ],
+                codex_accounts: Vec::new(),
                 antigravity: Some(AiUsageEntry {
                     used_percent: 45,
                     resets_at: 1_796_349_600,
@@ -2418,6 +2953,7 @@ mod tests {
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude_accounts: Vec::new(),
+                codex_accounts: Vec::new(),
                 antigravity: Some(AiUsageEntry {
                     used_percent: 35,
                     resets_at: 1_796_349_700,
@@ -2431,6 +2967,7 @@ mod tests {
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude_accounts: Vec::new(),
+                codex_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -2439,6 +2976,7 @@ mod tests {
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude_accounts: Vec::new(),
+                codex_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -2467,6 +3005,7 @@ mod tests {
             AiUsage {
                 updated_at: 1_795_933_000,
                 claude_accounts: Vec::new(),
+                codex_accounts: Vec::new(),
                 antigravity: None,
             }
         );
@@ -3181,6 +3720,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             usage: AiUsage {
                 updated_at,
                 claude_accounts: accounts,
+                codex_accounts: Vec::new(),
                 antigravity: ag.map(|used_percent| AiUsageEntry {
                     used_percent,
                     resets_at: 1_796_349_600 + i64::from(used_percent),
@@ -3405,6 +3945,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             &there,
             1_796_299_953,
             Some(claude(1_796_299_953, 30)),
+            None,
             Some(ag(1_796_299_953, 46)),
         )
         .unwrap();
@@ -3412,11 +3953,18 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             &here,
             1_796_290_000,
             Some(claude(1_796_290_000, 20)),
+            None,
             Some(ag(1_796_290_000, 29)),
         )
         .unwrap();
-        merge_and_write_usage_in(&here, 1_796_300_954, Some(claude(1_796_300_954, 25)), None)
-            .unwrap();
+        merge_and_write_usage_in(
+            &here,
+            1_796_300_954,
+            Some(claude(1_796_300_954, 25)),
+            None,
+            None,
+        )
+        .unwrap();
 
         let now = 1_796_301_000;
         let local = read_ai_usage_in(&here, now);
@@ -3478,15 +4026,21 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             &[],
         );
         assert_eq!(first[0].updated_at, 1_796_290_000);
-        merge_and_write_usage_in(&here, 1_796_290_000, Some(std::mem::take(&mut first)), None)
-            .unwrap();
+        merge_and_write_usage_in(
+            &here,
+            1_796_290_000,
+            Some(std::mem::take(&mut first)),
+            None,
+            None,
+        )
+        .unwrap();
         let previous = read_ai_usage_in(&here, 1_796_300_000).claude_accounts;
         let second = merge_claude_accounts(
             &[query("a1"), query("b2")],
             vec![None, Some(entry(6, 1_796_300_954))],
             &previous,
         );
-        merge_and_write_usage_in(&here, 1_796_300_954, Some(second), None).unwrap();
+        merge_and_write_usage_in(&here, 1_796_300_954, Some(second), None, None).unwrap();
         let local = read_ai_usage_in(&here, 1_796_301_000);
         assert_eq!(local.updated_at, 1_796_300_954);
 
@@ -3561,6 +4115,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             usage: AiUsage {
                 updated_at: 1_795_933_000,
                 claude_accounts: vec![account("a1", "me@example.com", Some("Max"), &["work"], 25)],
+                codex_accounts: Vec::new(),
                 antigravity: None,
             },
         };
@@ -3941,7 +4496,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
     fn the_antigravity_five_hour_limit_is_written_read_and_dropped_when_it_ends() {
         let home = temp_home("agy-session");
         let entry = parse_antigravity_usage(AGY_SAMPLE, 1_796_518_800).unwrap();
-        merge_and_write_usage_in(&home, 1_796_518_800, None, Some(entry.clone())).unwrap();
+        merge_and_write_usage_in(&home, 1_796_518_800, None, None, Some(entry.clone())).unwrap();
         let text = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["antigravity"]["session"]["usedPercent"], 0);
@@ -3960,7 +4515,7 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
         // A fetch without a 5-hour limit does not keep the old one.
         let mut without = entry;
         without.session = None;
-        merge_and_write_usage_in(&home, 1_796_519_000, None, Some(without)).unwrap();
+        merge_and_write_usage_in(&home, 1_796_519_000, None, None, Some(without)).unwrap();
         let text = std::fs::read_to_string(usage_path_in(&home)).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert!(v["antigravity"].get("session").is_none());
@@ -4165,21 +4720,23 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             hot_percent: 75,
             session_step_percent: 15,
             fetch_interval_secs: 300,
+            account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         };
         write_settings_in(&dir, &custom).unwrap();
         assert_eq!(read_settings_in(&dir), custom);
 
         // Rejects invalid bounds and sum > 100
-        let mut bad = custom;
+        let mut bad = custom.clone();
         bad.daily_percent = 15;
         bad.reserve_percent = 15; // 15*6 + 15 = 105 > 100
         assert!(write_settings_in(&dir, &bad).is_err());
 
-        bad = custom;
+        bad = custom.clone();
         bad.fetch_interval_secs = 120;
         assert!(write_settings_in(&dir, &bad).is_err());
 
-        bad = custom;
+        bad = custom.clone();
         bad.hot_percent = 40;
         assert!(write_settings_in(&dir, &bad).is_err());
 
@@ -4209,6 +4766,174 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
     }
 
     #[test]
+    fn account_names_crud_validation_preservation_and_compat() {
+        let dir = temp_home("ai-usage-account-names");
+
+        // Backward compatibility: existing JSON without accountNames reads empty map.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 11, "reservePercent": 16, "fetchIntervalSecs": 180}"#,
+        )
+        .unwrap();
+        let initial = read_settings_in(&dir);
+        assert_eq!(initial.daily_percent, 11);
+        assert!(initial.account_names.is_empty());
+
+        // Set and trim names across Claude, Codex, Antigravity.
+        let names = set_account_name_in(&dir, "claude:u1", "  会社アカウント  ").unwrap();
+        assert_eq!(
+            names.get("claude:u1").map(String::as_str),
+            Some("会社アカウント")
+        );
+        let names = set_account_name_in(&dir, "codex:c1", "個人 Codex").unwrap();
+        assert_eq!(names.len(), 2);
+        let names = set_account_name_in(&dir, "antigravity", "AGY 仕事用").unwrap();
+        assert_eq!(names.len(), 3);
+        assert_eq!(read_settings_in(&dir).account_names, names);
+
+        // Saving other settings preserves account_names on disk and in returned value.
+        let (saved, changed) = save_settings_preserving_names_in(
+            &dir,
+            AiUsageSettings {
+                hot_percent: 70,
+                ..AiUsageSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(saved.hot_percent, 70);
+        assert_eq!(saved.account_names, names);
+        assert_eq!(read_settings_in(&dir).account_names, names);
+
+        // Blank or whitespace-only name removes the entry.
+        let after_remove = set_account_name_in(&dir, "claude:u1", "   ").unwrap();
+        assert!(!after_remove.contains_key("claude:u1"));
+        assert_eq!(after_remove.len(), 2);
+
+        // Validation: empty key, control chars, over-length key/name are rejected.
+        assert!(set_account_name_in(&dir, "", "ok").is_err());
+        assert!(set_account_name_in(&dir, "claude:\n1", "ok").is_err());
+        assert!(set_account_name_in(&dir, &"k".repeat(201), "ok").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", "bad\nname").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", "bad\tname").is_err());
+        assert!(set_account_name_in(&dir, "claude:u1", &"あ".repeat(101)).is_err());
+        // Exactly 100 chars (multibyte) and 200-char key are accepted.
+        let ok100 = "あ".repeat(100);
+        let ok200 = "k".repeat(200);
+        let after_max = set_account_name_in(&dir, &ok200, &ok100).unwrap();
+        assert_eq!(after_max.get(&ok200), Some(&ok100));
+
+        // Corrupt / out-of-range entries in accountNames on disk are silently ignored.
+        let over_name = "x".repeat(101);
+        let over_key = "k".repeat(201);
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            serde_json::json!({
+                "accountNames": {
+                    "": "empty-key",
+                    "claude:empty": "   ",
+                    "claude:ctrl": "a\nb",
+                    "bad\tkey": "ctrl-key",
+                    "claude:long": over_name,
+                    over_key: "long-key",
+                    "claude:num": 123,
+                    "claude:ok": "  有効  "
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let cleaned = read_settings_in(&dir);
+        assert_eq!(
+            cleaned.account_names,
+            BTreeMap::from([("claude:ok".to_owned(), "有効".to_owned())])
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn account_order_crud_validation_preservation_and_compat() {
+        let dir = temp_home("ai-usage-account-order");
+
+        // Backward compatibility: existing JSON without accountOrder reads empty vec.
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"dailyPercent": 11, "reservePercent": 16, "fetchIntervalSecs": 180}"#,
+        )
+        .unwrap();
+        let initial = read_settings_in(&dir);
+        assert_eq!(initial.daily_percent, 11);
+        assert!(initial.account_order.is_empty());
+
+        // Set order deduplicating first-wins, preserving existing account_names.
+        set_account_name_in(&dir, "claude:u1", "会社 Claude").unwrap();
+        let saved_order = set_account_order_in(
+            &dir,
+            vec![
+                "antigravity".to_owned(),
+                "codex:c1".to_owned(),
+                "claude:u1".to_owned(),
+                "codex:c1".to_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(saved_order, vec!["antigravity", "codex:c1", "claude:u1"]);
+        let read_back = read_settings_in(&dir);
+        assert_eq!(read_back.account_order, saved_order);
+        assert_eq!(
+            read_back.account_names.get("claude:u1").map(String::as_str),
+            Some("会社 Claude")
+        );
+
+        // Saving other settings preserves account_order on disk and in returned value.
+        let (saved_settings, changed) = save_settings_preserving_names_in(
+            &dir,
+            AiUsageSettings {
+                hot_percent: 75,
+                ..AiUsageSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(!changed);
+        assert_eq!(saved_settings.account_order, saved_order);
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Renaming an account preserves account_order.
+        set_account_name_in(&dir, "codex:c1", "個人 Codex").unwrap();
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Validation: empty key, control chars, and > 200 chars are rejected.
+        assert!(set_account_order_in(&dir, vec!["".to_owned()]).is_err());
+        assert!(set_account_order_in(&dir, vec!["claude:\n1".to_owned()]).is_err());
+        assert!(set_account_order_in(&dir, vec!["k".repeat(201)]).is_err());
+        assert_eq!(read_settings_in(&dir).account_order, saved_order);
+
+        // Corrupt / duplicate / out-of-range entries on disk are ignored (first-wins).
+        let over_key = "k".repeat(201);
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            serde_json::json!({
+                "accountOrder": [
+                    "",
+                    "bad\tkey",
+                    over_key,
+                    123,
+                    "codex:c1",
+                    "antigravity",
+                    "codex:c1"
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let cleaned = read_settings_in(&dir);
+        assert_eq!(cleaned.account_order, vec!["codex:c1", "antigravity"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn day_budget_uses_custom_settings_and_plist_preserves_interval() {
         let resets_at = DateTime::parse_from_rfc3339("2026-12-10T12:00:00+09:00")
             .unwrap()
@@ -4225,6 +4950,8 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             hot_percent: 80,
             session_step_percent: 10,
             fetch_interval_secs: 300,
+            account_names: BTreeMap::new(),
+            account_order: Vec::new(),
         };
         // cumulative for slot 3 = 9 + 12 + 12 = 33
         let b = day_budget_with_settings(28, resets_at, now, 9 * 3600, &settings).unwrap();
@@ -4261,6 +4988,299 @@ printf '%s' '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"
             extract_plist_interval(&std::fs::read_to_string(plist_path_in(&home)).unwrap()),
             Some(600)
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn codex_plan_type_formats_known_and_custom_labels() {
+        assert_eq!(format_codex_plan_type("plus"), "Plus");
+        assert_eq!(format_codex_plan_type("PRO"), "Pro");
+        assert_eq!(format_codex_plan_type("team"), "Team");
+        assert_eq!(format_codex_plan_type("  enterprise "), "Enterprise");
+        assert_eq!(format_codex_plan_type("custom"), "Custom");
+        assert_eq!(format_codex_plan_type(""), "");
+        assert_eq!(format_codex_plan_type("   "), "");
+    }
+
+    #[test]
+    fn codex_account_read_accepts_chatgpt_only_and_skips_others() {
+        let chatgpt: Value = serde_json::from_str(
+            r#"{
+                "account": {"type": "chatgpt", "email": "dev@example.com", "planType": "plus"},
+                "workspaceRouting": {"chatgptAccountId": "acct-ws-1"}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_codex_account_read(&chatgpt),
+            Some(CodexAccountMeta {
+                account_id: Some("acct-ws-1".to_owned()),
+                email: "dev@example.com".to_owned(),
+                plan_type: "Plus".to_owned(),
+            })
+        );
+
+        let api_key: Value =
+            serde_json::from_str(r#"{"account": {"type": "apiKey", "email": "dev@example.com"}}"#)
+                .unwrap();
+        assert_eq!(parse_codex_account_read(&api_key), None);
+
+        let logged_out: Value = serde_json::from_str(r#"{"account": null}"#).unwrap();
+        assert_eq!(parse_codex_account_read(&logged_out), None);
+    }
+
+    #[test]
+    fn codex_rate_limits_parses_windows_fallbacks_and_excludes_expired() {
+        let now = 1_796_000_000;
+        let meta = CodexAccountMeta {
+            account_id: Some("acct-ws".to_owned()),
+            email: "User@Example.com".to_owned(),
+            plan_type: "Pro".to_owned(),
+        };
+        let ok: Value = serde_json::from_str(
+            r#"{
+                "rateLimits": {
+                    "accountId": "acct-rl",
+                    "primary": {"usedPercent": 22.6, "resetsAt": 1796010000},
+                    "secondary": {"usedPercent": 45.2, "resetsAt": 1796500000}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_codex_rate_limits(&meta, &ok, now),
+            Some(CodexAccountUsage {
+                account_id: "acct-ws".to_owned(),
+                email: "User@Example.com".to_owned(),
+                plan_type: "Pro".to_owned(),
+                used_percent: 45,
+                resets_at: 1_796_500_000,
+                updated_at: now,
+                session: Some(SessionUsage {
+                    used_percent: 23,
+                    resets_at: Some(1_796_010_000),
+                }),
+            })
+        );
+
+        // Fallback to rateLimits.accountId when workspaceRouting has none.
+        let meta_no_ws = CodexAccountMeta {
+            account_id: None,
+            email: "User@Example.com".to_owned(),
+            plan_type: String::new(),
+        };
+        let got_rl = parse_codex_rate_limits(&meta_no_ws, &ok, now).unwrap();
+        assert_eq!(got_rl.account_id, "acct-rl");
+
+        // Fallback to lowercased email when both accountId sources are missing, and expired primary is dropped.
+        let no_id_expired_primary: Value = serde_json::from_str(
+            r#"{
+                "rateLimits": {
+                    "primary": {"usedPercent": 15, "resetsAt": 1796000000},
+                    "secondary": {"usedPercent": 10, "resetsAt": 1796500000}
+                }
+            }"#,
+        )
+        .unwrap();
+        let got_email = parse_codex_rate_limits(&meta_no_ws, &no_id_expired_primary, now).unwrap();
+        assert_eq!(got_email.account_id, "user@example.com");
+        assert_eq!(got_email.session, None);
+
+        // Expired secondary excludes the whole entry.
+        let expired_secondary: Value = serde_json::from_str(
+            r#"{
+                "rateLimits": {
+                    "primary": {"usedPercent": 15, "resetsAt": 1796010000},
+                    "secondary": {"usedPercent": 10, "resetsAt": 1796000000}
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_codex_rate_limits(&meta, &expired_secondary, now),
+            None
+        );
+    }
+
+    #[test]
+    fn codex_merge_and_day_budget_and_backward_compat() {
+        // Existing JSON without codexAccounts deserializes with empty codex_accounts.
+        let legacy: AiUsage = serde_json::from_str(
+            r#"{"updatedAt": 100, "claudeAccounts": [], "antigravity": null}"#,
+        )
+        .unwrap();
+        assert!(legacy.codex_accounts.is_empty());
+
+        let legacy_all: AiUsageAll =
+            serde_json::from_str(r#"{"claudeAccounts": [], "antigravity": null}"#).unwrap();
+        assert!(legacy_all.codex_accounts.is_empty());
+
+        let resets = DateTime::parse_from_rfc3339("2026-12-10T12:00:00+09:00")
+            .unwrap()
+            .timestamp();
+        let now = DateTime::parse_from_rfc3339("2026-12-05T10:00:00+09:00")
+            .unwrap()
+            .timestamp();
+        let c_local = CodexAccountUsage {
+            account_id: "acct-1".to_owned(),
+            email: "codex@example.com".to_owned(),
+            plan_type: "Plus".to_owned(),
+            used_percent: 20,
+            resets_at: resets,
+            updated_at: 100,
+            session: Some(SessionUsage {
+                used_percent: 10,
+                resets_at: Some(now + 3600),
+            }),
+        };
+        let c_remote = CodexAccountUsage {
+            account_id: "acct-1".to_owned(),
+            email: "codex@example.com".to_owned(),
+            plan_type: "Pro".to_owned(),
+            used_percent: 35,
+            resets_at: resets,
+            updated_at: 200,
+            session: Some(SessionUsage {
+                used_percent: 40,
+                resets_at: Some(now + 7200),
+            }),
+        };
+        let c_email_only_1 = CodexAccountUsage {
+            account_id: String::new(),
+            email: "Team@Example.com".to_owned(),
+            plan_type: "Team".to_owned(),
+            used_percent: 50,
+            resets_at: resets,
+            updated_at: 150,
+            session: None,
+        };
+        let c_email_only_2 = CodexAccountUsage {
+            account_id: String::new(),
+            email: "team@example.com".to_owned(),
+            plan_type: "Team".to_owned(),
+            used_percent: 40,
+            resets_at: resets,
+            updated_at: 120,
+            session: None,
+        };
+        let mut merged = merge_ai_usage(vec![
+            MachineAiUsage {
+                environment: None,
+                name: "my-mac".to_owned(),
+                usage: AiUsage {
+                    updated_at: 300,
+                    claude_accounts: Vec::new(),
+                    codex_accounts: vec![c_local, c_email_only_1],
+                    antigravity: None,
+                },
+            },
+            MachineAiUsage {
+                environment: Some("PC 1".to_owned()),
+                name: "PC 1".to_owned(),
+                usage: AiUsage {
+                    updated_at: 250,
+                    claude_accounts: Vec::new(),
+                    codex_accounts: vec![c_remote, c_email_only_2],
+                    antigravity: None,
+                },
+            },
+        ]);
+        assert_eq!(merged.codex_accounts.len(), 2);
+        assert_eq!(merged.codex_accounts[0].account_id, "acct-1");
+        assert_eq!(merged.codex_accounts[0].plan_type, "Pro");
+        assert_eq!(merged.codex_accounts[0].used_percent, 35);
+        assert_eq!(merged.codex_accounts[0].machines, ["my-mac", "PC 1"]);
+        assert_eq!(merged.codex_accounts[1].email, "Team@Example.com");
+        assert_eq!(merged.codex_accounts[1].used_percent, 50);
+        assert_eq!(merged.codex_accounts[1].machines, ["my-mac", "PC 1"]);
+
+        attach_day_budgets(&mut merged, now, 9 * 3600, &AiUsageSettings::default());
+        assert!(merged.codex_accounts[0].day_budget.is_some());
+        assert!(merged.codex_accounts[1].day_budget.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_rpc_fetch_handles_success_apikey_skip_and_keeps_previous_on_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = temp_home("codex-rpc");
+        let bin_dir = home.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let marker = home.join("rate-limits-called");
+        let codex_bin = bin_dir.join("codex");
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"id":1'*)
+      echo '{{"jsonrpc":"2.0","method":"server/ready"}}'
+      echo '{{"jsonrpc":"2.0","id":1,"result":{{"serverInfo":{{"name":"codex"}}}}}}'
+      ;;
+    *'"id":2'*)
+      if [ -f "{mode_api}" ]; then
+        echo '{{"jsonrpc":"2.0","id":2,"result":{{"account":{{"type":"apiKey"}}}}}}'
+      elif [ -f "{mode_fail}" ]; then
+        exit 1
+      else
+        echo '{{"jsonrpc":"2.0","id":2,"result":{{"account":{{"type":"chatgpt","email":"codex@example.com","planType":"plus"}},"workspaceRouting":{{"chatgptAccountId":"acct-123"}}}}}}'
+      fi
+      ;;
+    *'"id":3'*)
+      touch "{marker}"
+      echo '{{"jsonrpc":"2.0","id":3,"result":{{"rateLimits":{{"primary":{{"usedPercent":18,"resetsAt":1796010000}},"secondary":{{"usedPercent":42,"resetsAt":1796500000}}}}}}}}'
+      ;;
+  esac
+done
+"#,
+            mode_api = home.join("mode-api").display(),
+            mode_fail = home.join("mode-fail").display(),
+            marker = marker.display(),
+        );
+        std::fs::write(&codex_bin, script).unwrap();
+        std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let now = DateTime::from_timestamp(1_796_000_000, 0).unwrap();
+        let path_env = OsString::from(format!("{}:/usr/bin:/bin", bin_dir.display()));
+
+        // Without auth.json, codex is not invoked at all.
+        run_fetch_with_codex_home(&home, &path_env, None, now).unwrap();
+        assert!(!usage_path_in(&home).exists());
+        assert!(!marker.exists());
+
+        // With CODEX_HOME/auth.json and apiKey account, account/rateLimits/read is NOT called.
+        let custom_codex = home.join("custom-codex");
+        std::fs::create_dir_all(&custom_codex).unwrap();
+        std::fs::write(custom_codex.join("auth.json"), "{}").unwrap();
+        std::fs::write(home.join("mode-api"), "").unwrap();
+        run_fetch_with_codex_home(&home, &path_env, Some(custom_codex.as_os_str()), now).unwrap();
+        assert!(!marker.exists());
+        assert!(!usage_path_in(&home).exists());
+        std::fs::remove_file(home.join("mode-api")).unwrap();
+
+        // With ChatGPT account, fetches and writes codexAccounts.
+        run_fetch_with_codex_home(&home, &path_env, Some(custom_codex.as_os_str()), now).unwrap();
+        assert!(marker.exists());
+        let read = read_ai_usage_in(&home, now.timestamp());
+        assert_eq!(read.codex_accounts.len(), 1);
+        assert_eq!(read.codex_accounts[0].account_id, "acct-123");
+        assert_eq!(read.codex_accounts[0].email, "codex@example.com");
+        assert_eq!(read.codex_accounts[0].plan_type, "Plus");
+        assert_eq!(read.codex_accounts[0].used_percent, 42);
+        assert_eq!(
+            read.codex_accounts[0].session,
+            Some(SessionUsage {
+                used_percent: 18,
+                resets_at: Some(1_796_010_000),
+            })
+        );
+
+        // On subsequent failure, previous codexAccounts are preserved.
+        std::fs::write(home.join("mode-fail"), "").unwrap();
+        run_fetch_with_codex_home(&home, &path_env, Some(custom_codex.as_os_str()), now).unwrap();
+        let preserved = read_ai_usage_in(&home, now.timestamp());
+        assert_eq!(preserved.codex_accounts, read.codex_accounts);
+
         let _ = std::fs::remove_dir_all(&home);
     }
 }

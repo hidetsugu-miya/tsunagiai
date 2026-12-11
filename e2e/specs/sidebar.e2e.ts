@@ -1,5 +1,6 @@
 import type { AiUsageAll } from "../../ts/bindings/AiUsageAll";
 import type { MergedClaudeAccount } from "../../ts/bindings/MergedClaudeAccount";
+import type { MergedCodexAccount } from "../../ts/bindings/MergedCodexAccount";
 import { askScreen, boot, callsOf, claudeKeyReady, claudeLoggedOut, claudeMissing, claudeReady, count, databaseProfile, dueToday, emitEvent, holds, inbox, mock, mocks, onceId, orcaOverview, orcaRow, rejects, release, rowOf, setClock, slackLoad, slackTs, socketStatus, task, textsOf, threadDetail, threadLoaded, timeline, timelineMessage, timers, today, todoData, waitForCalls, waitForCount, waitForText, weekOfToday, CARD } from "../support";
 
 const footerRight = () =>
@@ -18,7 +19,7 @@ const formatLocalTime = (unixSecs: number) => {
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 const account = (over: Partial<MergedClaudeAccount> = {}): MergedClaudeAccount => ({ accountUuid: "u1", email: "claude@example.com", plan: "Max", profiles: ["work"], usedPercent: 42, resetsAt: later(3), machines: ["my-mac"], ...over });
-const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null): AiUsageAll => ({ claudeAccounts, antigravity });
+const usageAll = (claudeAccounts: MergedClaudeAccount[], antigravity: AiUsageAll["antigravity"] = null, codexAccounts: MergedCodexAccount[] = []): AiUsageAll => ({ claudeAccounts, codexAccounts, antigravity });
 
 describe("sidebar", () => {
   it("keeps the AI usage heading and settings button visible with no usage, shows no Claude avatar, and the footer right is the version then settings", async () => {
@@ -1759,5 +1760,465 @@ describe("orca dock: AI usage tiles (A-48, #1763, #1810)", () => {
     await $("#ai-settings-pane-close").click();
     await expect($("#ai-settings-pane")).not.toBeDisplayed();
     await expect($("#ai-usage-settings-btn")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  const codex = (over: Partial<MergedCodexAccount> = {}): MergedCodexAccount => ({
+    accountId: "c1",
+    email: "codex@example.com",
+    planType: "Plus",
+    usedPercent: 34,
+    resetsAt: r3,
+    machines: ["Studio"],
+    ...over,
+  });
+
+  it("draws Codex rows between Claude and Antigravity, falls back to Codex when email is empty, expands Week/5hour, shows Today/Budget pills, and marks >= 80% hot (#2649)", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", usedPercent: 20, resetsAt: r1 })],
+        antigravity({ usedPercent: 15, resetsAt: r4 }),
+        [
+          codex({
+            accountId: "c1",
+            email: "codex@example.com",
+            planType: "Plus",
+            usedPercent: 34,
+            resetsAt: r3,
+            session: { usedPercent: 25, resetsAt: s1 },
+            dayBudget: { today: 10, todayLevel: "intact", reserve: 16, reserveLevel: "low" },
+          }),
+          codex({
+            accountId: "c2",
+            email: "",
+            planType: "",
+            usedPercent: 82,
+            resetsAt: r2,
+            dayBudget: { today: 0, todayLevel: "out", reserve: 4, reserveLevel: "out" },
+          }),
+        ],
+      ),
+    });
+    await waitForCount(".ai-tile", 4);
+    expect(await drawn()).toEqual(["AI 使用量", "claude@example.com ●", "codex@example.com", "Codex", "Antigravity"]);
+    expect((await lines()).map((t) => [t.key, t.hot, t.stat])).toEqual([
+      ["claude:u1", false, null],
+      ["codex:c1", false, { label: "Today", labelClasses: ["ai-stat-label", "ai-stat-today"], pct: "10%", pctClasses: ["ai-pct", "ai-level-intact"] }],
+      ["codex:c2", true, { label: "Budget", labelClasses: ["ai-stat-label", "ai-stat-budget"], pct: "4%", pctClasses: ["ai-pct", "ai-level-out"] }],
+      ["antigravity", false, null],
+    ]);
+    expect(await browser.execute(() => document.querySelectorAll('#ai-usage .ai-tile[data-kind="codex"] .ai-icon svg').length)).toBe(2);
+    await expect(tileOf("codex:c1")).toHaveAttribute("aria-label", "Codex: codex@example.com");
+    await expect(tileOf("codex:c2")).toHaveAttribute("aria-label", "Codex: Codex");
+
+    await openAccounts("codex:c1", "codex:c2");
+    const rows = await lines();
+    expect(rows[1].subs.map((x) => [x.label, x.when, x.pct])).toEqual([
+      ["Week", formatLocal(r3), "34%"],
+      ["5hour", formatLocalTime(s1), "25%"],
+    ]);
+    expect(rows[2].subs.map((x) => [x.label, x.when, x.pct, x.pctClasses.includes("hot")])).toEqual([["Week", formatLocal(r2), "82%", true]]);
+  });
+
+  it("opens the popup of a Codex account with its plan and rows, and 設定を開く opens the AI usage tab (#2649)", async () => {
+    const s1 = Math.floor(Date.now() / 1000) + 2 * 3600;
+    await start({
+      ai_usage_all: usageAll([], null, [
+        codex({
+          accountId: "c1",
+          email: "codex@example.com",
+          planType: "Pro",
+          usedPercent: 45,
+          resetsAt: r3,
+          machines: ["Studio", "Laptop"],
+          session: { usedPercent: 20, resetsAt: s1 },
+          dayBudget: { today: 8, todayLevel: "cutting", reserve: 12, reserveLevel: "low" },
+        }),
+        codex({
+          accountId: "c2",
+          email: "",
+          planType: "",
+          usedPercent: 12,
+          resetsAt: r2,
+          machines: ["Studio"],
+        }),
+      ]),
+    });
+    await waitForCount(".ai-tile", 2);
+
+    await tileOf("codex:c1").click();
+    const popup = $("#account-popup");
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".avatar.codex")).toExist();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-plan")).toHaveText("Codex ・ Pro プラン");
+    await expect(popup.$(".status")).not.toExist();
+    expect(await popupRows()).toEqual([
+      ["5hour", `20%${formatLocalTime(s1)} まで`],
+      ["Today", "8%"],
+      ["Budget", "12%"],
+      ["Week", "45%"],
+      ["Limit", formatLocal(r3)],
+      ["PC", "Studio、Laptop"],
+    ]);
+
+    await tileOf("codex:c2").click();
+    await expect(popup.$(".popup-email")).toHaveText("Codex");
+    await expect(popup.$(".popup-plan")).toHaveText("Codex");
+    expect(await popupRows()).toEqual([
+      ["Week", "12%"],
+      ["Limit", formatLocal(r2)],
+      ["PC", "Studio"],
+    ]);
+
+    await popup.$("button=設定を開く").click();
+    await expect($("#ai-settings-pane")).toBeDisplayed();
+    await expect($("#ai-settings-tab-usage")).toHaveAttribute("aria-selected", "true");
+    await expect($("#ai-settings-panel-usage")).toBeDisplayed();
+    await expect(popup).not.toBeDisplayed();
+  });
+
+  const rightClickTile = (key: string) =>
+    browser.execute(
+      (id, k) => {
+        if (!window.__e2e_once__(id)) return;
+        const el = document.querySelector<HTMLElement>(`.ai-tile[data-key="${k}"]`)!;
+        const r = el.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left + 20, clientY: r.top + r.height / 2 }));
+      },
+      onceId(),
+      key,
+    );
+
+  it("renames accounts via right-click menu inline edit (Enter save, Escape cancel, empty reset) and shows 元の名前に戻す only when renamed (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })],
+        antigravity({ usedPercent: 30, resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", usedPercent: 25, resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+
+    // Before rename: menu has only 名前を変更.
+    await rightClickTile("claude:u1");
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更"]);
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+
+    // Escape cancels without calling ai_usage_account_name_set.
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "一時的な名前";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await expect($(".ai-rename-input")).not.toExist();
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+    expect(await callsOf("ai_usage_account_name_set")).toEqual([]);
+
+    // Enter saves the custom name and updates tile text, aria-label, and toggle aria-label.
+    await rightClickTile("claude:u1");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "会社 Claude";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 1);
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("会社 Claude");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: 会社 Claude（ログイン中）");
+    await expect(toggleOf("claude:u1")).toHaveAttribute("aria-label", "会社 Claude の詳細");
+
+    // Once renamed, menu also shows 元の名前に戻す.
+    await rightClickTile("claude:u1");
+    await expect($(".menu")).toBeDisplayed();
+    expect(await textsOf('.menu [role="menuitem"]')).toEqual(["名前を変更", "元の名前に戻す"]);
+    await $('.menu button[role="menuitem"]:nth-child(2)').click();
+    await waitForCalls("ai_usage_account_name_set", 2);
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+    await expect(tileOf("claude:u1")).toHaveAttribute("aria-label", "Claude: Claude@Example.com（ログイン中）");
+
+    // Rename Antigravity, then clear to empty via inline edit to reset to default.
+    await rightClickTile("antigravity");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "AGY 仕事用";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 3);
+    await expect(tileOf("antigravity").$(".ai-name-text")).toHaveText("AGY 仕事用");
+    await expect(tileOf("antigravity")).toHaveAttribute("aria-label", "Antigravity: AGY 仕事用");
+
+    await rightClickTile("antigravity");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "   ";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await waitForCalls("ai_usage_account_name_set", 4);
+    await expect(tileOf("antigravity").$(".ai-name-text")).toHaveText("Antigravity");
+  });
+
+  it("edits display names inside #account-popup, shows original email as .popup-sub-email, cancels only edit on Escape, and resets on empty (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })],
+        antigravity({ usedPercent: 30, resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", usedPercent: 25, resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+
+    const popup = $("#account-popup");
+    await tileOf("codex:c1").click();
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+
+    // Open edit form, press Escape -> cancels edit only, popup stays open.
+    await popup.$(".popup-edit-btn").click();
+    await expect(popup.$(".popup-edit-form")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "途中入力";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await expect(popup).toBeDisplayed();
+    await expect(popup.$(".popup-edit-form")).not.toExist();
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+
+    // Save custom name from popup -> shows custom name + original email in .popup-sub-email.
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "個人 Codex";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 1);
+    await expect(popup.$(".popup-email")).toHaveText("個人 Codex");
+    await expect(popup.$(".popup-sub-email")).toHaveText("codex@example.com");
+    await expect(tileOf("codex:c1").$(".ai-name-text")).toHaveText("個人 Codex");
+
+    // Empty save resets back to default email and removes .popup-sub-email.
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 2);
+    await expect(popup.$(".popup-email")).toHaveText("codex@example.com");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+
+    // Antigravity has no email, so renaming it never renders .popup-sub-email.
+    await tileOf("antigravity").click();
+    await popup.$(".popup-edit-btn").click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.value = "AGY メイン";
+    });
+    await popup.$('.popup-edit-form button[type="submit"]').click();
+    await waitForCalls("ai_usage_account_name_set", 3);
+    await expect(popup.$(".popup-email")).toHaveText("AGY メイン");
+    await expect(popup.$(".popup-sub-email")).not.toExist();
+  });
+
+  it("preserves inline and popup rename inputs across periodic ai_usage_all refreshes (#2624)", async () => {
+    const initial = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })], null);
+    await start({ ai_usage_all: initial, machine_resources: [], ...timers({ aiUsage: 200, machineResources: 600_000 }) });
+    await waitForCount(".ai-tile", 1);
+
+    // Inline rename stays intact when ai_usage_all returns updated usage.
+    await rightClickTile("claude:u1");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await expect($(".ai-rename-input")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.dataset.same = "inline";
+      input.value = "入力中の名前";
+    });
+    const updated1 = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 88, resetsAt: r1 })], null);
+    const poll1 = await mock("ai_usage_all", updated1);
+    await waitForCalls(poll1, 2);
+    expect(
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>(".ai-rename-input");
+        return { same: input?.dataset.same ?? null, value: input?.value ?? null };
+      }),
+    ).toEqual({ same: "inline", value: "入力中の名前" });
+    await browser.execute(() => {
+      document.querySelector<HTMLInputElement>(".ai-rename-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    // After cancel, latest usage (88% -> hot) is drawn.
+    expect((await lines())[0].hot).toBe(true);
+
+    // Popup edit form stays intact when ai_usage_all returns updated usage.
+    await tileOf("claude:u1").click();
+    await $("#account-popup .popup-edit-btn").click();
+    await expect($("#account-popup .popup-edit-form")).toBeDisplayed();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input")!;
+      input.dataset.same = "popup";
+      input.value = "ポップアップ入力中";
+    });
+    const updated2 = usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 55, resetsAt: r1 })], null);
+    const poll2 = await mock("ai_usage_all", updated2);
+    await waitForCalls(poll2, 2);
+    expect(
+      await browser.execute(() => {
+        const input = document.querySelector<HTMLInputElement>("#account-popup .popup-edit-form .ai-rename-input");
+        return { same: input?.dataset.same ?? null, value: input?.value ?? null };
+      }),
+    ).toEqual({ same: "popup", value: "ポップアップ入力中" });
+    await $('#account-popup .popup-edit-form button[type="button"]').click();
+    expect(await popupRows()).toEqual([["Week", "55%"], ["Limit", formatLocal(r1)], ["プロファイル", "work"], ["PC", "my-mac"]]);
+  });
+
+  it("rolls back the display name and shows an error card when ai_usage_account_name_set fails (#2624)", async () => {
+    await start({
+      ai_usage_all: usageAll([account({ accountUuid: "u1", email: "Claude@Example.com", usedPercent: 42, resetsAt: r1 })], null),
+    });
+    await waitForCount(".ai-tile", 1);
+    await mock("ai_usage_account_name_set", rejects("設定ファイルを保存できません"));
+
+    await rightClickTile("claude:u1");
+    await $('.menu button[role="menuitem"]:nth-child(1)').click();
+    await browser.execute(() => {
+      const input = document.querySelector<HTMLInputElement>(".ai-rename-input")!;
+      input.value = "保存失敗テスト";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await expect($(CARD)).toBeDisplayed();
+    await expect($(CARD)).toHaveText("設定ファイルを保存できません");
+    await expect(tileOf("claude:u1").$(".ai-name-text")).toHaveText("Claude@Example.com");
+  });
+
+  const accountKeys = () =>
+    browser.execute(() => [...document.querySelectorAll<HTMLElement>("#ai-usage > .ai-account")].map((e) => e.dataset.account));
+
+  const dragAccount = (from: string, to: string, place: "before" | "after", release = true, clickAfter = false) =>
+    browser.execute(
+      (a, b, p, up, doClick, once) => {
+        if (!window.__e2e_once__(once)) return;
+        const rowOf = (k: string) => document.querySelector<HTMLElement>(`#ai-usage > .ai-account[data-account="${k}"]`)!;
+        const tile = rowOf(a).querySelector<HTMLElement>(".ai-tile")!;
+        const g = tile.getBoundingClientRect();
+        const x = g.left + g.width / 2;
+        const init = (y: number, buttons: number) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons, pointerId: 9, isPrimary: true });
+        tile.dispatchEvent(new PointerEvent("pointerdown", init(g.top + g.height / 2, 1)));
+        const t = rowOf(b).getBoundingClientRect();
+        const y = p === "before" ? t.top + 2 : t.bottom - 2;
+        document.dispatchEvent(new PointerEvent("pointermove", init(y, 1)));
+        if (up) {
+          document.dispatchEvent(new PointerEvent("pointerup", init(y, 0)));
+          if (doClick) tile.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+        }
+      },
+      from,
+      to,
+      place,
+      release,
+      clickAfter,
+      onceId(),
+    );
+
+  it("displays AI usage accounts in saved accountOrder, appends unlisted accounts in default order, and ignores missing keys (#2650)", async () => {
+    await start({
+      ai_usage_settings: {
+        dailyPercent: 10,
+        reservePercent: 16,
+        todayLowPercent: 30,
+        reserveOutPercent: 5,
+        hotPercent: 80,
+        sessionStepPercent: 10,
+        fetchIntervalSecs: 180,
+        accountNames: {},
+        accountOrder: ["antigravity", "claude:missing", "codex:c1"],
+      },
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude1@example.com", resetsAt: r1 }), account({ accountUuid: "u2", email: "claude2@example.com", resetsAt: r2 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex1@example.com", resetsAt: r3 }), codex({ accountId: "c2", email: "codex2@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 5);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,codex:c1,claude:u1,claude:u2,codex:c2");
+    expect(await accountKeys()).toEqual(["antigravity", "codex:c1", "claude:u1", "claude:u2", "codex:c2"]);
+  });
+
+  it("reorders AI usage accounts by pointer drag, saves via ai_usage_account_order_set while keeping hidden keys, and suppresses popup on drag click (#2650)", async () => {
+    await start({
+      ai_usage_settings: {
+        dailyPercent: 10,
+        reservePercent: 16,
+        todayLowPercent: 30,
+        reserveOutPercent: 5,
+        hotPercent: 80,
+        sessionStepPercent: 10,
+        fetchIntervalSecs: 180,
+        accountNames: {},
+        accountOrder: ["codex:c1", "claude:offline", "claude:u1", "antigravity"],
+      },
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "codex:c1,claude:u1,antigravity");
+
+    const setOrder = await mock("ai_usage_account_order_set", ["antigravity", "codex:c1", "claude:u1", "claude:offline"]);
+    await dragAccount("antigravity", "codex:c1", "before", true, true);
+    expect(await waitForCalls(setOrder)).toEqual([{ order: ["antigravity", "codex:c1", "claude:u1", "claude:offline"] }]);
+    await browser.waitUntil(async () => (await accountKeys()).join() === "antigravity,codex:c1,claude:u1");
+    await expect($("#account-popup")).not.toBeDisplayed();
+
+    // A normal click still opens the popup after drag ends.
+    await tileOf("antigravity").click();
+    await expect($("#account-popup")).toBeDisplayed();
+  });
+
+  it("cancels AI usage account drag on Escape and saves nothing for a same-position drop (#2650)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    const setOrder = await mock("ai_usage_account_order_set", ["claude:u1", "codex:c1", "antigravity"]);
+
+    await dragAccount("codex:c1", "codex:c1", "before", true);
+    await dragAccount("antigravity", "claude:u1", "before", false);
+    await browser.waitUntil(async () => (await accountKeys())[0] === "antigravity");
+    await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), onceId());
+    await browser.waitUntil(async () => (await accountKeys()).join() === "claude:u1,codex:c1,antigravity");
+    await browser.execute((once) => window.__e2e_once__(once) && document.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 9 })), onceId());
+    expect(await callsOf(setOrder)).toEqual([]);
+    expect(await accountKeys()).toEqual(["claude:u1", "codex:c1", "antigravity"]);
+  });
+
+  it("rolls back account order and shows an error card when ai_usage_account_order_set fails (#2650)", async () => {
+    await start({
+      ai_usage_all: usageAll(
+        [account({ accountUuid: "u1", email: "claude@example.com", resetsAt: r1 })],
+        antigravity({ resetsAt: r4 }),
+        [codex({ accountId: "c1", email: "codex@example.com", resetsAt: r3 })],
+      ),
+    });
+    await waitForCount(".ai-tile", 3);
+    const setOrder = await mock("ai_usage_account_order_set", rejects("並び順を保存できません"));
+
+    await dragAccount("antigravity", "claude:u1", "before", true);
+    await waitForCalls(setOrder);
+    await expect($(CARD)).toBeDisplayed();
+    await expect($(CARD)).toHaveText("並び順を保存できません");
+    await browser.waitUntil(async () => (await accountKeys()).join() === "claude:u1,codex:c1,antigravity");
   });
 });
