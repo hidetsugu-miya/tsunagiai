@@ -790,7 +790,7 @@ describe("todo projects and subtasks", () => {
   it("nests the projects by their parents and closes the children of one", async () => {
     await openTodo();
     await waitForText("#todo-projects .proj .name", "Sketch");
-    expect(await textsOf("#todo-projects .proj .name")).toEqual(["インボックス", "今日", "Work", "Design", "Sketch", "Home"]);
+    expect(await textsOf("#todo-projects .proj .name")).toEqual(["インボックス", "今日", "完了済み", "Work", "Design", "Sketch", "Home"]);
     const [work, design, sketch, home] = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-projects .proj-line")].map((l) => parseInt(l.style.paddingLeft || "0", 10)));
     expect(design).toBeGreaterThan(work);
     expect(sketch).toBeGreaterThan(design);
@@ -1076,7 +1076,7 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount("#todo-list li.task", 2);
     expect(await count("#todo-projects h3")).toBe(1);
-    expect(await count("#todo-projects .proj")).toBe(6);
+    expect(await count("#todo-projects .proj")).toBe(7);
   });
 
   it("still takes a task dropped on a project (T-2) in the Todo left pane", async () => {

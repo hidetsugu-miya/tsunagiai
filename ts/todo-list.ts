@@ -614,7 +614,8 @@ function projectTarget(el: Element | null | undefined, t: TaskItem, e?: PointerE
     }
   }
   if (!proj) return undefined;
-  return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
+  const targetId = viewProjectId(proj.dataset.view!);
+  return targetId !== undefined && (targetId !== t.projectId || t.parent) ? proj : null;
 }
 
 function dropTarget(el: Element | null | undefined, t: TaskItem) {
