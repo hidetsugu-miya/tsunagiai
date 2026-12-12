@@ -22,6 +22,7 @@ export function fillIcons() {
 }
 
 export const CHECK_ALL_SVG = icon("check-all", '<path d="M2 13l5 5L14 8"/><path d="M10 15l2 2L22 7"/>');
+export const CHECK_CIRCLE_SVG = icon("check-circle", '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>');
 export const CHECK_SVG = icon("check", '<path d="M5 12l5 5L20 7"/>');
 export const PERSON_SVG = icon("person", '<circle cx="12" cy="8" r="5"/><path d="M2 24c0-6 4.5-9 10-9s10 3 10 9z"/>');
 export const TODO_SVG = icon("todo", '<rect x="3" y="4" width="14" height="14" rx="3"/><path d="M7 11l2.5 2.5L14 9"/><path d="M19 15v6M16 18h6"/>');

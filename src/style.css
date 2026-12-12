@@ -578,6 +578,12 @@ h1, h2 { flex: 1; font-size: calc(15px * var(--fs)); margin: 0; overflow: hidden
 /* T-1: the three dots are drawn thick enough to show. */
 #todo-project-more { margin-left: auto; }
 #todo-project-more svg { stroke-width: 2.8; }
+#todo-completed-filters { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#todo-completed-filters::-webkit-scrollbar { display: none; }
+.completed-filter-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 1px solid var(--chip-line); border-radius: 13px; background: var(--surface); font: inherit; font-size: calc(12px * var(--fs)); color: var(--ink-soft); cursor: pointer; white-space: nowrap; }
+.completed-filter-chip:hover { background: var(--hover); }
+.completed-filter-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.completed-filter-chip .pdot { width: 7px; height: 7px; }
 #todo-search { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: var(--header-btn); box-sizing: border-box; padding: 0 4px 0 10px; border: 1px solid var(--chip-line); border-radius: calc(var(--header-btn) / 2); background: var(--surface); color: var(--muted); }
 #todo-search:focus-within { border-color: var(--accent); }
 #todo-search svg { flex: none; width: 14px; height: 14px; }
@@ -697,6 +703,10 @@ button.review-chip:hover { background: var(--hover); }
 .check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .check:disabled { opacity: .4; cursor: default; }
 .task.done .body { color: var(--ink-light); text-decoration: line-through; }
+.task.done .done-at { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.reopen-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 1px solid var(--chip-line); border-radius: 12px; background: var(--surface); color: var(--accent-text); font: inherit; font-size: calc(11.5px * var(--fs)); font-weight: 600; cursor: pointer; white-space: nowrap; }
+.reopen-btn:hover { background: var(--soft); border-color: var(--accent); }
+.reopen-btn svg { width: 12px; height: 12px; flex: none; }
 .body { min-width: 0; }
 .body .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .tname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

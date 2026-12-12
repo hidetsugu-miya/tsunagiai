@@ -1,11 +1,13 @@
+import type { CompletedTaskItem } from "./bindings/CompletedTaskItem";
 import type { Due } from "./bindings/Due";
 import type { HitSpan } from "./bindings/HitSpan";
 import type { ProjectItem } from "./bindings/ProjectItem";
 import type { TaskHit } from "./bindings/TaskHit";
 import type { TaskItem } from "./bindings/TaskItem";
 import { $, composing, tag } from "./dom.js";
+import { isoDate } from "./format.js";
 import { confirmDelete } from "./hint.js";
-import { ARCHIVE_SVG, CHECK_SVG, CHEVRON_SVG, COMMENT_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, LINK_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
+import { ARCHIVE_SVG, CHECK_CIRCLE_SVG, CHECK_SVG, CHEVRON_SVG, CLOCK_SVG, COMMENT_SVG, DATE_SVG, DAY_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, GRIP_SVG, INBOX_SVG, LINK_SVG, OPEN_SVG, OUTDENT_SVG, PLUS_SVG, RETURN_SVG, SUB_SVG, TAG_SVG } from "./icons.js";
 import { rowButton } from "./inbox-rows.js";
 import { invoke } from "./ipc.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -281,6 +283,7 @@ export function renderProjects() {
   $("todo-projects").replaceChildren(
     inboxBtn,
     projectButton("today", DAY_SVG, "今日", today),
+    projectButton("completed", CHECK_CIRCLE_SVG, "完了済み", todo.completed.length),
     tag("h3", "", "プロジェクト"),
     ...lines,
     addTop(),
@@ -611,7 +614,8 @@ function projectTarget(el: Element | null | undefined, t: TaskItem, e?: PointerE
     }
   }
   if (!proj) return undefined;
-  return proj.dataset.view !== "today" && (viewProjectId(proj.dataset.view!) !== t.projectId || t.parent) ? proj : null;
+  const targetId = viewProjectId(proj.dataset.view!);
+  return targetId !== undefined && (targetId !== t.projectId || t.parent) ? proj : null;
 }
 
 function dropTarget(el: Element | null | undefined, t: TaskItem) {
@@ -847,18 +851,136 @@ function renderResults() {
   $("todo-list").replaceChildren(tag("div", "group", `全プロジェクトで ${rows.length} 件`), ...(rows.length ? [list] : []));
 }
 
+function completedDayLabel(date: string | null) {
+  if (!date) return "日時不明";
+  const now = new Date();
+  const today = isoDate(now);
+  const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterday = isoDate(yesterdayDate);
+  const [y, m, d] = date.split("-");
+  const md = `${Number(m)}月${Number(d)}日`;
+  if (date === today) return `今日（${md}）`;
+  if (date === yesterday) return `昨日（${md}）`;
+  return y === today.slice(0, 4) ? md : `${y}年${md}`;
+}
+
+function completedRow(c: CompletedTaskItem, showProject: boolean) {
+  const li = tag("li", "task tall done");
+  li.dataset.completedId = c.id;
+  const box = checkBox(PRIORITY_COLORS[c.priority] ?? PRIORITY_COLORS[4], true, "未完了に戻す");
+  box.onchange = () => {
+    if (!box.checked) void setTaskDone(c.id, false, box);
+  };
+  const line = tag("div", "t");
+  line.append(tag("span", "tname", c.content));
+  const body = tag("div", "body");
+  body.append(line);
+  li.append(box, body);
+  const first = descLine(c.description, []);
+  if (first) {
+    const desc = tag("div", `desc${/^https?:\/\//.test(first.text) ? " url" : ""}`);
+    desc.innerHTML = inlineMarkdownHtml(first.text);
+    li.append(desc);
+  }
+  const chips = tag("span", "chips");
+  if (c.completedTime) chips.append(metaChip("done-at", CLOCK_SVG, `${c.completedTime} 完了`));
+  const p = showProject ? projectOf(c.projectId) : undefined;
+  if (chips.childElementCount || p) {
+    const meta = tag("div", "meta");
+    meta.append(chips);
+    if (p) {
+      const tagEl = tag("div", "ptag");
+      const dot = tag("span", "pdot");
+      dot.style.background = p.color;
+      tagEl.append(dot, tag("span", "pname", projectName(p)));
+      meta.append(tagEl);
+    }
+    li.append(meta);
+  }
+  const reopen = tag("button", "reopen-btn");
+  reopen.type = "button";
+  reopen.innerHTML = RETURN_SVG;
+  reopen.append("未完に戻す");
+  reopen.onclick = (e) => {
+    e.stopPropagation();
+    void setTaskDone(c.id, false, box);
+  };
+  const actions = tag("div", "row-actions");
+  actions.append(reopen);
+  li.append(actions);
+  return li;
+}
+
+function renderCompletedList() {
+  const todo = todoState.todo!;
+  if (todoState.completedFilter !== "all" && !projectOf(todoState.completedFilter)) todoState.completedFilter = "all";
+  const filters = $("todo-completed-filters");
+  if (filters) {
+    const makeChip = (id: string, label: string, color?: string) => {
+      const btn = tag("button", "completed-filter-chip");
+      btn.type = "button";
+      btn.dataset.filter = id;
+      btn.setAttribute("aria-pressed", String(todoState.completedFilter === id));
+      if (color) {
+        const dot = tag("span", "pdot");
+        dot.style.background = color;
+        btn.append(dot);
+      }
+      btn.append(label);
+      btn.onclick = () => {
+        todoState.completedFilter = id;
+        renderList();
+      };
+      return btn;
+    };
+    const inbox = inboxOf();
+    const chips: HTMLElement[] = [makeChip("all", "すべて")];
+    if (inbox) chips.push(makeChip(inbox.id, "インボックス", inbox.color));
+    for (const p of todo.projects) if (!p.inbox) chips.push(makeChip(p.id, p.name, p.color));
+    filters.replaceChildren(...chips);
+    filters.hidden = false;
+  }
+  const showProject = todoState.completedFilter === "all";
+  const items = showProject ? todo.completed : todo.completed.filter((c) => c.projectId === todoState.completedFilter);
+  if (items.length === 0) {
+    $("todo-list").replaceChildren(tag("p", "todo-empty", "完了済みのタスクはありません"));
+    return;
+  }
+  const byDay = new Map<string, CompletedTaskItem[]>();
+  for (const c of items) {
+    const key = c.completedDate ?? "";
+    const list = byDay.get(key);
+    if (list) list.push(c);
+    else byDay.set(key, [c]);
+  }
+  const parts: HTMLElement[] = [];
+  for (const [day, list] of byDay) {
+    const ul = tag("ul");
+    ul.append(...list.map((c) => completedRow(c, showProject)));
+    parts.push(tag("div", "group", completedDayLabel(day || null)), ul);
+  }
+  $("todo-list").replaceChildren(...parts);
+}
+
 export function renderList() {
   todoMode("list");
   const view = todoState.view;
-  const currentProject = view === "inbox" ? inboxOf() : view === "today" ? undefined : projectOf(view);
-  $("todo-title").textContent = view === "today" ? "今日" : view === "inbox" ? "インボックス" : currentProject!.name;
+  const currentProject = view === "inbox" ? inboxOf() : view === "today" || view === "completed" ? undefined : projectOf(view);
+  $("todo-title").textContent = view === "today" ? "今日" : view === "inbox" ? "インボックス" : view === "completed" ? "完了済み" : currentProject!.name;
   const more = $("todo-project-more");
   if (more) {
     const canCopy = currentProject !== undefined && currentProject.url !== "";
     more.hidden = !canCopy;
     more.onclick = canCopy ? () => openMenu(more, [projectLinkMenuItem(currentProject)]) : null;
   }
+  const filters = $("todo-completed-filters");
+  if (filters) filters.hidden = true;
   if (searching()) return renderResults();
+  if (view === "completed") {
+    placeAdd(false);
+    renderCompletedList();
+    return;
+  }
   const showProject = view === "today";
   const tasks = viewTasks(view);
   updateAddMode();

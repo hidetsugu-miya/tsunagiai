@@ -20,6 +20,7 @@ const todoSection = (hidden: boolean) => `    <section id="todo" class="split-ma
         <div id="todo-body">
           <header data-tauri-drag-region="deep">
             <h1 id="todo-title">今日</h1>
+            <div id="todo-completed-filters" hidden></div>
             <button id="todo-project-more" class="icon-btn" type="button" aria-label="プロジェクトの操作" hidden>${MORE_SVG}</button>
           </header>
           <div id="todo-main">

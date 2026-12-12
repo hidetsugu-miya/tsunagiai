@@ -790,7 +790,7 @@ describe("todo projects and subtasks", () => {
   it("nests the projects by their parents and closes the children of one", async () => {
     await openTodo();
     await waitForText("#todo-projects .proj .name", "Sketch");
-    expect(await textsOf("#todo-projects .proj .name")).toEqual(["インボックス", "今日", "Work", "Design", "Sketch", "Home"]);
+    expect(await textsOf("#todo-projects .proj .name")).toEqual(["インボックス", "今日", "完了済み", "Work", "Design", "Sketch", "Home"]);
     const [work, design, sketch, home] = await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#todo-projects .proj-line")].map((l) => parseInt(l.style.paddingLeft || "0", 10)));
     expect(design).toBeGreaterThan(work);
     expect(sketch).toBeGreaterThan(design);
@@ -1076,7 +1076,7 @@ describe("todo: the projects in the Todo left pane and due-passed tasks in the l
     await $('#todo-projects .proj[data-view="p1"]').click();
     await waitForCount("#todo-list li.task", 2);
     expect(await count("#todo-projects h3")).toBe(1);
-    expect(await count("#todo-projects .proj")).toBe(6);
+    expect(await count("#todo-projects .proj")).toBe(7);
   });
 
   it("still takes a task dropped on a project (T-2) in the Todo left pane", async () => {
@@ -4399,5 +4399,67 @@ describe("todo detail: reminders (T-1)", () => {
     await $('.reminder-pop .reminder-preset[data-offset="10"]').click();
     await expect($(CARD)).toHaveText(expect.stringContaining("Reminders require Pro"));
     await waitForCount(items, 0);
+  });
+});
+
+describe("todo: completed tasks view and reopening (T-12)", () => {
+  it("lists completed tasks grouped by day, filters by project, reopens via checkbox or button, and updates optimistically on complete", async () => {
+    const data = todoData();
+    data.completed = [
+      { id: "c1", content: "Shipped fix", description: "Release note updated", projectId: "p1", priority: 2, completedDate: today, completedTime: "11:20" },
+      { id: "c2", content: "Bought coffee", description: "", projectId: "p4", priority: 4, completedDate: "2026-01-05", completedTime: "09:10" },
+    ];
+    await boot({ inbox: inbox(), todoist_load: data, slack_load: slackLoad, claude_status: claudeReady });
+    await $("#nav-todo").click();
+    await expect($("#todo-projects .proj[data-view=\"completed\"] .count")).toHaveText("2");
+
+    await $("#todo-projects .proj[data-view=\"completed\"]").click();
+    await expect($("#todo-title")).toHaveText("完了済み");
+    await expect($("#todo-project-more")).not.toBeDisplayed();
+    await expect($("#todo-add-open")).not.toBeDisplayed();
+    await expect($("#todo-completed-filters")).toBeDisplayed();
+    expect(await textsOf("#todo-list li.task .tname")).toEqual(["Shipped fix", "Bought coffee"]);
+    expect(await textsOf("#todo-list .group")).toHaveLength(2);
+    expect((await textsOf("#todo-list .group"))[0]).toContain("今日");
+
+    // Filter by Work project
+    await $("#todo-completed-filters .completed-filter-chip[data-filter=\"p1\"]").click();
+    expect(await textsOf("#todo-list li.task .tname")).toEqual(["Shipped fix"]);
+    expect(await count("#todo-list li.task .ptag")).toBe(0);
+
+    // Back to all
+    await $("#todo-completed-filters .completed-filter-chip[data-filter=\"all\"]").click();
+    expect(await textsOf("#todo-list li.task .tname")).toEqual(["Shipped fix", "Bought coffee"]);
+
+    // Reopen c1 via checkbox
+    const setDone = await mock("todoist_set_done", true);
+    await mock("todoist_load", holds);
+    await $("#todo-list li.task[data-completed-id=\"c1\"] .check").click();
+    expect(await waitForCalls(setDone)).toEqual([{ id: "c1", done: false }]);
+    expect(await textsOf("#todo-list li.task .tname")).toEqual(["Bought coffee"]);
+    await expect($("#todo-projects .proj[data-view=\"completed\"] .count")).toHaveText("1");
+
+    // Reopen c2 via the row's 未完に戻す button
+    await browser.execute(() => {
+      document.querySelector<HTMLButtonElement>('#todo-list li.task[data-completed-id="c2"] .reopen-btn')!.click();
+    });
+    expect(await waitForCalls(setDone, 2)).toEqual([
+      { id: "c1", done: false },
+      { id: "c2", done: false },
+    ]);
+    await expect($("#todo-list .todo-empty")).toHaveText("完了済みのタスクはありません");
+    await expect($("#todo-projects .proj[data-view=\"completed\"] .count")).toHaveText("0");
+
+    // Completing an open task adds it optimistically to the completed view
+    await $("#todo-projects .proj[data-view=\"today\"]").click();
+    await $("#todo-list li.task[data-id=\"k1\"] .check").click();
+    expect(await waitForCalls(setDone, 3)).toEqual([
+      { id: "c1", done: false },
+      { id: "c2", done: false },
+      { id: "k1", done: true },
+    ]);
+    await expect($("#todo-projects .proj[data-view=\"completed\"] .count")).toHaveText("1");
+    await $("#todo-projects .proj[data-view=\"completed\"]").click();
+    expect(await textsOf("#todo-list li.task .tname")).toEqual(["Write report"]);
   });
 });
