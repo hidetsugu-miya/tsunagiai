@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.123.2
+
+A-59: `tsunagiai-mcp` に全環境（この Mac と保存した環境の PC）の稼働中 AI セッション一覧（`terminal`、`environment`、`project`、`agent`、`title`、`state`、`group`）を返す `teammate_list` を追加した。あわせて `teammate_send` と `teammate_status` の `teammates.json` 記録制限を外し、リーダー／チームメイト関係や起動元を問わず全環境の稼働中 AI セッションへ送信・状態確認できるようにした（任意の `environment` 引数追加、Mac↔PC および PC-A→PC-B 経路に対応、`terminal` 省略時のリーダー解決と `teammate_stop` のアプリ起動分限定は維持）。埋め込みスキル `teammates` と各 MCP ツールの説明・案内文も全セッション連動に合わせて更新した（#2678、#2679、#2680）。
+
 ## v0.123.1
 
 開発用の道具で、レビューの残り・振り返り・不安定なテストの issue を、題名の頭の文字でなく `fix` ラベルで見分けるようにした（#2682）。アプリの動きは変わらない。
