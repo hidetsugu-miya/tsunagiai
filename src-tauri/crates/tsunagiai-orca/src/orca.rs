@@ -2620,11 +2620,13 @@ pub fn orphaned_agent_state_of(ps: &Value, terminals: &Value, handle: &str) -> O
         .map(state_of)
 }
 
-/// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
-pub fn teammate_screen(
+/// Returns the live agent state for `handle` in `environment` (including orphaned terminals whose pane is not owned by a live terminal).
+/// `None` when the handle is not a live AI session in that environment (closed, plain terminal, or not listed).
+/// Call it in a thread of `blocking`.
+pub fn live_agent_state(
     handle: &str,
     environment: Option<&str>,
-) -> Result<Option<(AgentState, Vec<String>)>, String> {
+) -> Result<Option<AgentState>, String> {
     check_handle(handle)?;
     check_listed(environment)?;
     let ps = call(&ps_args(environment), READ_TIMEOUT).map_err(message_of)?;
@@ -2633,7 +2635,15 @@ pub fn teammate_screen(
         let terminals = call(&terminals_args(environment), READ_TIMEOUT).ok()?;
         orphaned_agent_state_of(&ps, &terminals, handle)
     });
-    let Some(state) = state else {
+    Ok(state)
+}
+
+/// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
+pub fn teammate_screen(
+    handle: &str,
+    environment: Option<&str>,
+) -> Result<Option<(AgentState, Vec<String>)>, String> {
+    let Some(state) = live_agent_state(handle, environment)? else {
         return Ok(None);
     };
     Ok(Some((state, read_lines(handle, environment)?)))
