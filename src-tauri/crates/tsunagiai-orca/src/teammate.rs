@@ -84,7 +84,7 @@ fn from_its_pc(agent: Agent) -> String {
     )
 }
 
-/// Only for a request made from this Mac: it cannot talk to a teammate of another AI than Claude in a saved environment (`Started::route` reaches the place of the call only). The PC's own push is not checked here, because the teammate is then in the place of its caller (#2352).
+/// Only for a request made from this Mac: starting a teammate of another AI than Claude in a saved environment is kept to that PC's own `tsunagiai-mcp` (#2352). The PC's own push is not checked here, because the teammate is then in the place of its caller.
 pub fn check_agent(agent: Option<&str>, environment: Option<&str>) -> Result<Agent, String> {
     let agent = Agent::of_id(agent)?;
     if !agent.is_claude() && environment.is_some() {
