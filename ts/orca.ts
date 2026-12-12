@@ -2092,33 +2092,70 @@ const inGroup = (run: ReleaseRun | null): TerminalPlace => ({
   alive: (tab) => tab.handle !== null && liveHandles().has(tab.handle),
 });
 
+function logTerminalOpen(level: "info" | "error", message: string) {
+  invoke("log_write", { level, source: "orca-terminal-open", message }).catch(() => {});
+}
+
 async function openCheckedTerminal(path: string, command: string, environment: string | null, place: TerminalPlace = inWindow) {
   const worktree = await listedWorktree(path, environment);
+  const envName = environment ?? "local";
+  logTerminalOpen(
+    "info",
+    `step=start env=${envName} project=${worktree.projectKey} streaming=${streaming() ? 1 : 0} localStreaming=${localStreaming() ? 1 : 0} target=${view?.target ?? "-"}`,
+  );
   const launched = await invoke("orca_terminal_create", { path, environment });
   const handle = launched.handle?.trim() ?? "";
-  if (handle === "") throw new Error("開いたターミナルのハンドルを取得できませんでした");
+  if (handle === "") {
+    logTerminalOpen("error", `step=no-handle env=${envName} project=${worktree.projectKey}`);
+    throw new Error("開いたターミナルのハンドルを取得できませんでした");
+  }
+  logTerminalOpen("info", `step=created env=${envName} handle=${handle} project=${worktree.projectKey}`);
   const findTab = () => tabsOf(worktree.projectKey, environment).find((t) => t.handle === handle);
   let tab = findTab();
-  const tabDeadline = Date.now() + TERMINAL_WAIT_MS;
+  let polls = 0;
+  const waitMs = periodMs("orcaClock", TERMINAL_WAIT_MS);
+  const pollMs = Math.min(TERMINAL_POLL_MS, waitMs);
+  const tabDeadline = Date.now() + waitMs;
   while (tab === undefined && Date.now() < tabDeadline) {
+    polls++;
     await refreshPlace(environment);
     tab = findTab();
     if (tab !== undefined) break;
-    await sleep(TERMINAL_POLL_MS);
+    await sleep(pollMs);
   }
-  if (tab === undefined) throw new Error("開いたターミナルが一覧に現れませんでした");
+  if (tab === undefined) {
+    const matchedTerminal = mix.terminals.find((t) => t.handle === handle);
+    const matchedRow = mix.rows.find((r) => r.handle === handle);
+    const terminalMatch =
+      matchedTerminal === undefined
+        ? "-"
+        : `${placeOf(matchedTerminal) ?? "local"}/${matchedTerminal.projectKey || "-"}/${matchedTerminal.path !== "" ? "hasPath" : "noPath"}`;
+    const rowMatch =
+      matchedRow === undefined
+        ? "-"
+        : `${placeOf(matchedRow) ?? "local"}/${matchedRow.projectKey || "-"}/${matchedRow.path !== "" ? "hasPath" : "noPath"}`;
+    logTerminalOpen(
+      "error",
+      `step=timeout env=${envName} handle=${handle} project=${worktree.projectKey} streaming=${streaming() ? 1 : 0} localStreaming=${localStreaming() ? 1 : 0} target=${view?.target ?? "-"} polls=${polls} sameProjectTabs=${tabsOf(worktree.projectKey, environment).length} inTerminals=${mix.terminals.filter((t) => placeOf(t) === environment).length} inRows=${mix.rows.filter((r) => placeOf(r) === environment).length} terminalMatch=${terminalMatch} rowMatch=${rowMatch}`,
+    );
+    throw new Error("開いたターミナルが一覧に現れませんでした");
+  }
+  logTerminalOpen("info", `step=shown env=${envName} handle=${handle} project=${worktree.projectKey} polls=${polls}`);
   await place.show(tab);
   if (!place.alive(tab)) return;
   const inputArgs = environment === null ? { handle, text: `${command}\r` } : { handle, text: `${command}\r`, environment };
-  const inputDeadline = Date.now() + TERMINAL_WAIT_MS;
+  const inputDeadline = Date.now() + waitMs;
   while (true) {
     try {
       await invoke("orca_terminal_input", inputArgs);
       return;
     } catch (e) {
       if (!place.alive(tab)) return;
-      if (Date.now() >= inputDeadline) throw e;
-      await sleep(TERMINAL_POLL_MS);
+      if (Date.now() >= inputDeadline) {
+        logTerminalOpen("error", `step=input-failed env=${envName} handle=${handle} project=${worktree.projectKey}`);
+        throw e;
+      }
+      await sleep(pollMs);
     }
   }
 }

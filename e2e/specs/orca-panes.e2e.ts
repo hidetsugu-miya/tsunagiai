@@ -3147,6 +3147,23 @@ describe("orca: AI opens the terminal of the release in the group of its session
     expect(await callsOf("orca_release_checkout")).toEqual([]);
     expect(await callsOf("orca_terminal_create")).toEqual([]);
   });
+
+  it("writes diagnostic details to orca-terminal-open log without command text when the opened terminal does not appear (#2661)", async () => {
+    await openOrca(without(), { ...timers({ orcaClock: 30 }), project_groups: [], orca_release_checkout: checkout, orca_terminal_create: { paneKey: null, handle }, orca_overview: without() });
+    const logWrite = await mock("log_write", null);
+
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
+
+    await waitForCard("開いたターミナルが一覧に現れませんでした");
+    const entries = (await callsOf(logWrite)) as { level: string; source: string; message: string }[];
+    const timeout = entries.find((e) => e.source === "orca-terminal-open" && e.level === "error" && e.message.startsWith("step=timeout "));
+    expect(timeout).toBeDefined();
+    expect(timeout!.message).toContain(`handle=${handle}`);
+    expect(timeout!.message).toContain("project=proj_example-app");
+    expect(timeout!.message).toContain("terminalMatch=-");
+    expect(timeout!.message).not.toContain("release-local.sh");
+    expect(timeout!.message).not.toContain(checkout);
+  });
 });
 
 describe("orca: the state of a dispatched child", () => {
