@@ -232,7 +232,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     }
     const addBot = options.addBot;
     if (addBot !== undefined) {
-      const addBotBtn = tag("button", "project-picker-add project-picker-add-bot");
+      const addBotBtn = tag("button", "project-picker-add-bot");
       addBotBtn.type = "button";
       addBotBtn.setAttribute("role", "menuitem");
       addBotBtn.innerHTML = BOT_SVG;
@@ -517,7 +517,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       if (editableLabels) syncLabelEdit();
       return;
     }
-    if (showProjects && shown.length === 0 && shownBots.length === 0) {
+    if (showProjects && (projects.length === 0 || re !== null) && shown.length === 0 && shownBots.length === 0) {
       list.replaceChildren(tag("div", "feed-empty", projects.length === 0 ? "プロジェクトがありません" : "一致するプロジェクトがありません"));
       if (editableLabels) syncLabelEdit();
       return;

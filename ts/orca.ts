@@ -331,6 +331,7 @@ function tabsOf(key: string, environment = projectPlace(key)): Tab[] {
 }
 
 function layoutKeyOfGroupTab(gt: GroupTab): { environment: string | null; project: string } {
+  if (gt.bot !== undefined) return { environment: null, project: gt.id };
   return gt.groupName !== null ? { environment: null, project: `group:${gt.groupName}` } : { environment: gt.projects[0].environment, project: gt.projects[0].key };
 }
 
@@ -415,9 +416,11 @@ function activeGroup(): GroupOf | null {
   return groupsOfProject(mix.worktrees, place, key).find((g) => groupTabIdOf(g.name, place, key) === id) ?? null;
 }
 
-// An ungrouped single project is `(environment, projectKey)`, preserving saved layouts; a persisted group is `(null, "group:" + groupName)`.
+// An ungrouped single project is `(environment, projectKey)`, preserving saved layouts; a persisted group is `(null, "group:" + groupName)`, and a bot tab is `(null, "bot:...")`.
 function activeLayoutKey(): { environment: string | null; project: string } | null {
   if (projectKey === null) return null;
+  const id = activeGroupTabId();
+  if (id?.startsWith("bot:")) return { environment: null, project: id };
   const group = activeGroup();
   return group !== null ? { environment: null, project: `group:${group.name}` } : { environment: projectPlace(projectKey), project: projectKey };
 }
@@ -1853,12 +1856,9 @@ function openBotFile(bot: OrcaBot, relative: string) {
 
 const homeOf = (bot: OrcaBot) => mix.worktrees.find((w) => placeOf(w) === bot.environment && isBotHome(bot, w.path, w.projectKey));
 
-// A-65: a bot that was deleted has no home to show. The project of its home is the one of every bot, so it closes only when no other bot's home is in it; a home that sits in a group stays: the group's other projects are still there.
-function closeBotHome(bot: OrcaBot, others: OrcaBot[]) {
-  const home = homeOf(bot);
-  if (home === undefined || others.some((o) => homeOf(o)?.projectKey === home.projectKey && o.environment === bot.environment)) return;
-  const id = groupTabIdOf(null, bot.environment, home.projectKey);
-  const tab = groupTabs().find((t) => t.id === id);
+// A-65 / #2658: each bot has its own upper-row tab (`bot:{env}/{id}`), so deleting the bot closes its own tab and its chat streams without touching other bots.
+function closeBotHome(bot: OrcaBot, _others: OrcaBot[]) {
+  const tab = groupTabs().find((t) => t.id === botTabIdOf(bot));
   if (tab !== undefined) closeGroupTab(tab);
 }
 
@@ -2929,7 +2929,7 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     else leftSelectedId = tab.id;
     const key = pickProjectOfGroupTab(tab);
     selectProject(key, pickWorktreeOfGroupTab(tab));
-    if (tab.bot !== undefined) {
+    if (tab.bot !== undefined && focusedTab(layoutOf(null, tab.id)) === null) {
       const chat = botChatsOf(tab.bot.environment, key).find((c) => c.bot.id === tab.bot!.id);
       if (chat !== undefined) {
         chooseTab(chat.id);

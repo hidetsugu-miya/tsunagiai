@@ -860,7 +860,7 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
   });
 
   describe("when the tab of the bot's home is split to the right (A-57, A-65)", () => {
-    const BOT_TAB = `.orca-ptab[data-project="${KEY}"] .orca-ptab-btn`;
+    const BOT_TAB = '.orca-ptab[data-bot-id="b1"] .orca-ptab-btn';
     const APP_TAB = '.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn';
     const splitBotTab = async () => {
       await pressBot();
