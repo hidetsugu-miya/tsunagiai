@@ -498,7 +498,7 @@ describe("sidebar", () => {
         return { border: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth], line: style.borderBottomColor, ground: style.backgroundColor, shadow: style.boxShadow, radius: style.borderRadius, list: [sides.paddingLeft, sides.paddingRight, sides.rowGap] };
       };
       return {
-        development: shape("#orca-feed .orca-active", "#orca-feed .orca-active-title", "#orca-feed .orca-active-time", "#orca-feed .orca-active-latest"),
+        development: shape("#orca-feed .orca-active", "#orca-feed .orca-active-title", "#orca-feed .orca-active-time", "#orca-feed .orca-active-foot"),
         mail: shape("#left-mail-cards .left-item-open", "#left-mail-cards .left-item-title", "#left-mail-cards .left-item-date", "#left-mail-cards .left-item-sub"),
         slack: shape("#left-slack-cards .left-item-open", "#left-slack-cards .left-item-title", "#left-slack-cards .left-item-date", "#left-slack-cards .left-item-sub"),
         mailFrame: frame("left-mail-cards"),

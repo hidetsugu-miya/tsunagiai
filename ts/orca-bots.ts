@@ -3,7 +3,7 @@ import type { OrcaBot } from "./bindings/OrcaBot";
 import type { OrcaBotChat } from "./bindings/OrcaBotChat";
 import { $, composing, tag } from "./dom.js";
 import { logError, showFailure } from "./error-card.js";
-import { CLOSE_SVG, COMMENT_SVG, HOME_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
+import { CHEVRON_SVG, CLOSE_SVG, COMMENT_SVG, HOME_SVG, MONITOR_SVG, SERVER_PC_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { screenOn, whileOn } from "./menu-state.js";
 import { openBotChat as showBotChat } from "./orca.js";
@@ -29,6 +29,7 @@ let opening = false;
 let pressedBot: { id: string; environment: string | null; chatId: string | null } | null = null;
 let currentBots: OrcaBot[] = [];
 const botColors = new Map<string, BotColor>();
+const foldedBots = new Set<string>();
 
 const botKeyOf = (bot: Pick<OrcaBot, "id" | "environment">) => `${bot.environment ?? ""}\0${bot.id}`;
 
@@ -80,7 +81,7 @@ function botIcon(bot: OrcaBot) {
   return initial;
 }
 
-// A-66: Orca's row of a bot: the icon, the name and the age of its newest chat, and under the name the place and the last words of its Home Chat.
+// A-66: Orca's row of a bot: the avatar with its place badge, the name and BOT badge, and under the name the last words of its Home Chat.
 function botRow(bot: OrcaBot) {
   const row = tag("button", "orca-bot");
   row.type = "button";
@@ -93,18 +94,33 @@ function botRow(bot: OrcaBot) {
   row.dataset.botId = bot.id;
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;
-  const first = tag("span", "orca-bot-line1", "");
-  first.append(tag("span", "orca-bot-name", bot.name), tag("span", "orca-bot-badge", "BOT"));
-  if (bot.age !== null) first.append(tag("span", "orca-bot-age", bot.age));
+  const avatarWrap = tag("span", "orca-bot-avatar-wrap");
   const place = tag("span", "orca-bot-place");
   place.setAttribute("aria-hidden", "true");
   place.innerHTML = bot.environment === null ? MONITOR_SVG : SERVER_PC_SVG;
+  avatarWrap.append(botIcon(bot), place);
+  const first = tag("span", "orca-bot-line1", "");
+  first.append(tag("span", "orca-bot-name", bot.name), tag("span", "orca-bot-badge", "BOT"));
   const second = tag("span", "orca-bot-line2", "");
-  second.append(place, tag("span", "orca-bot-last", bot.lastSay ?? ""));
+  second.append(tag("span", "orca-bot-last", bot.lastSay ?? ""));
   const text = tag("span", "orca-bot-text", "");
   text.append(first, second);
-  row.append(botIcon(bot), text);
+  row.append(avatarWrap, text);
   return row;
+}
+
+function foldBotButton(bot: OrcaBot, folded: boolean) {
+  const btn = tag("button", "orca-bot-fold");
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", String(!folded));
+  btn.setAttribute("aria-label", folded ? `${bot.name} を開く` : `${bot.name} を折りたたむ`);
+  btn.innerHTML = CHEVRON_SVG;
+  btn.onclick = () => {
+    const key = botKeyOf(bot);
+    if (!foldedBots.delete(key)) foldedBots.add(key);
+    drawBots(currentBots);
+  };
+  return btn;
 }
 
 // The Home Chat and a chat of the bot, each pressed to open its tab (`chat` is null for the Home Chat, whose row is there before the first chat is).
@@ -128,9 +144,12 @@ function childRow(bot: OrcaBot, chat: OrcaBotChat | null, home: OrcaBotChat | nu
 
 function botGroup(bot: OrcaBot) {
   const home = bot.chats.find((chat) => chat.home) ?? null;
-  const group = tag("div", "orca-bot-group");
+  const folded = foldedBots.has(botKeyOf(bot));
+  const group = tag("div", folded ? "orca-bot-group folded" : "orca-bot-group");
   group.dataset.botColor = botColorOf(bot);
-  group.append(botRow(bot), childRow(bot, null, home), ...bot.chats.filter((chat) => !chat.home).map((chat) => childRow(bot, chat, home)));
+  const headRow = tag("div", "orca-bot-head-row");
+  headRow.append(foldBotButton(bot, folded), botRow(bot));
+  group.append(headRow, ...(folded ? [] : [childRow(bot, null, home), ...bot.chats.filter((chat) => !chat.home).map((chat) => childRow(bot, chat, home))]));
   return group;
 }
 

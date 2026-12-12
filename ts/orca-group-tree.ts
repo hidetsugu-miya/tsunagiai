@@ -5,7 +5,7 @@ import type { PopoutPosition } from "./bindings/PopoutPosition";
 import { closeGroupEdit, type FeatureTabKind, type GroupTab, isPopoutFeature, syncGroupEdit } from "./orca-project-tabs.js";
 import type { FilesMode } from "./orca-files.js";
 import { onRailLayoutChange, type RailZone, railLayoutKey, renderAuxRail } from "./orca-rail.js";
-import { statusIcon } from "./orca-status.js";
+import { statusCountBadges } from "./orca-status.js";
 import { closableTab } from "./tab.js";
 import { reorderSlot, startTabDrag, type TabDragResult } from "./tab-drag.js";
 
@@ -126,7 +126,10 @@ function updateTabNode(wrap: HTMLElement, t: GroupTab, paneId: GroupPaneId) {
     select.replaceChildren(avatar, tag("span", "orca-ptab-title", t.name));
     select.ondblclick = null;
   } else {
-    select.replaceChildren(tag("span", "orca-ptab-dot"), statusIcon(t.status), tag("span", "orca-ptab-title", t.name));
+    const children: HTMLElement[] = [tag("span", "orca-ptab-dot"), tag("span", "orca-ptab-title", t.name)];
+    const counts = t.statusCounts !== undefined ? statusCountBadges(t.statusCounts, "orca-ptab-counts") : null;
+    if (counts !== null) children.push(counts);
+    select.replaceChildren(...children);
     select.ondblclick = () => handlers.edit(t, wrap);
   }
   select.onclick = () => handlers.select(t, paneId);

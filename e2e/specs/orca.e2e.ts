@@ -1325,7 +1325,6 @@ describe("orca: projects", () => {
           r.dataset.session,
           r.querySelector(".orca-active-title")?.textContent ?? null,
           r.querySelector(".orca-active-time")!.textContent,
-          r.querySelector(".orca-active-latest")?.textContent ?? null,
           r.querySelector(".orca-active-project")!.textContent,
           r.querySelector(".orca-active-branch")!.textContent,
         ]),
@@ -1359,25 +1358,25 @@ describe("orca: projects", () => {
       expect(await count("#orca-feed .orca-active")).toBe(5);
     });
 
-    it("lists the sessions of every project, the newest change first, in three lines each, with no card and no mark of subagents or a shell", async () => {
+    it("lists the sessions of every project, the newest change first, in two lines each with a left agent avatar and status badge", async () => {
       await openWork();
       expect(await works()).toEqual([
-        [tabId("example-app"), "Write the docs", "3 分", "Reading the page", "example-app", "feat/a"],
-        [tabId("example-api"), "Fix the parser", "8 分", "どちらにしますか？", "example-api", "feat/x"],
-        ["orca:term_example-lib", "Run the tests", "40 分前", null, "example-lib", "fix/y"],
-        [tabId("example-db"), "Check the data", "1 時間前", null, "example-db", "main"],
-        [tabId("example-web"), "No time yet", "", null, "example-web", "dev"],
+        [tabId("example-app"), "Write the docs", "3 分", "example-app", "feat/a"],
+        [tabId("example-api"), "Fix the parser", "8 分", "example-api", "feat/x"],
+        ["orca:term_example-lib", "Run the tests", "40 分前", "example-lib", "fix/y"],
+        [tabId("example-db"), "Check the data", "1 時間前", "example-db", "main"],
+        [tabId("example-web"), "No time yet", "", "example-web", "dev"],
       ]);
-      expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active .orca-ic")].map((i) => i.dataset.status))).toEqual(["working", "question", "done", "failed", "working"]);
+      expect(await browser.execute(() => [...document.querySelectorAll<HTMLElement>("#orca-feed .orca-active .orca-active-status .orca-ic")].map((i) => i.dataset.status))).toEqual(["working", "question", "done", "failed", "working"]);
       expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active")].map((r) => [...r.children].map((c) => c.className.split(" ")[0])))).toEqual([
-        ["orca-active-head", "orca-active-latest", "orca-active-foot"],
-        ["orca-active-head", "orca-active-latest", "orca-active-foot"],
-        ["orca-active-head", "orca-active-foot"],
-        ["orca-active-head", "orca-active-foot"],
-        ["orca-active-head", "orca-active-foot"],
+        ["orca-active-avatar", "orca-active-text"],
+        ["orca-active-avatar", "orca-active-text"],
+        ["orca-active-avatar", "orca-active-text"],
+        ["orca-active-avatar", "orca-active-text"],
+        ["orca-active-avatar", "orca-active-text"],
       ]);
-      expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "codex", "Claude", "Claude"]);
-      expect(await count("#orca-feed .orca-works-toggle, #orca-feed .orca-tag, #orca-feed .orca-card")).toBe(0);
+      expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active .orca-active-avatar")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Codex", "Claude", "Claude"]);
+      expect(await count("#orca-feed .orca-works-toggle, #orca-feed .orca-tag, #orca-feed .orca-card, #orca-feed .orca-active-latest")).toBe(0);
       const look = await browser.execute(() => {
         const rows = document.querySelector<HTMLElement>("#orca-feed .orca-actives")!;
         const feed = getComputedStyle(document.getElementById("orca-feed")!);
@@ -1416,20 +1415,20 @@ describe("orca: projects", () => {
         return { group: box("#orca-feed .orca-active-group"), tab: box("#orca-feed .orca-active-tab") };
       });
       expect(look).toEqual({
-        group: { border: ["1px", "solid", "rgb(191, 219, 254)"], ground: "rgba(37, 99, 235, 0.08)", radius: "0px", head: "rgb(29, 78, 216)", fromLeft: 0, fromRight: 0, rowIndent: 7, rowRadius: "6px" },
-        tab: { border: ["1px", "solid", "rgb(209, 213, 219)"], ground: "rgba(156, 163, 175, 0.1)", radius: "0px", head: "rgb(75, 85, 99)", fromLeft: 0, fromRight: 0, rowIndent: 7, rowRadius: "6px" },
+        group: { border: ["1px", "solid", "rgb(191, 219, 254)"], ground: "rgba(37, 99, 235, 0.08)", radius: "0px", head: "rgb(29, 78, 216)", fromLeft: 0, fromRight: 0, rowIndent: 9, rowRadius: "6px" },
+        tab: { border: ["1px", "solid", "rgb(209, 213, 219)"], ground: "rgba(156, 163, 175, 0.1)", radius: "0px", head: "rgb(75, 85, 99)", fromLeft: 0, fromRight: 0, rowIndent: 9, rowRadius: "6px" },
       });
     });
 
     it("draws the lines as text, cut with an ellipsis", async () => {
-      await openWork(orcaOverview([orcaRow("example-app", "main", "長い題名".repeat(40), { latest: `<b>bold</b> ${"長い発言".repeat(40)}` })], [orcaWorktree("example-app", "main")]));
+      await openWork(orcaOverview([orcaRow("example-app", "main", `<b>bold</b> ${"長い題名".repeat(40)}`)], [orcaWorktree("example-app", "main")]));
       const look = await browser.execute(() => {
         const r = (s: string) => document.querySelector<HTMLElement>(`#orca-feed .orca-active ${s}`)!;
         const row = document.querySelector("#orca-feed .orca-active")!.getBoundingClientRect();
         const cut = (e: HTMLElement) => ({ overflow: getComputedStyle(e).textOverflow, clipped: e.scrollWidth > e.clientWidth, within: e.getBoundingClientRect().right <= row.right });
-        return { title: cut(r(".orca-active-title")), latest: cut(r(".orca-active-latest")), markup: r(".orca-active-latest").querySelectorAll("b").length };
+        return { title: cut(r(".orca-active-title")), markup: r(".orca-active-title").querySelectorAll("b").length };
       });
-      expect(look).toEqual({ title: { overflow: "ellipsis", clipped: true, within: true }, latest: { overflow: "ellipsis", clipped: true, within: true }, markup: 0 });
+      expect(look).toEqual({ title: { overflow: "ellipsis", clipped: true, within: true }, markup: 0 });
     });
 
     it("says there is no session when none has a tab", async () => {
@@ -1625,8 +1624,8 @@ describe("orca: projects", () => {
           }, field);
         const before = { mark: "kept", value: "a b c", selected: [1, 3], focused: true };
         expect(await kept()).toEqual(before);
-        await mock("orca_overview", orcaOverview([orcaRow("example-app", "feat/a", "Write the docs", { latest: "next" }), orcaRow("example-api", "main", "Fix the parser", { group: "waiting" })], worktrees()));
-        await browser.waitUntil(async () => (await count("#orca-feed .orca-active-latest")) === 1, { timeoutMsg: "the row was not drawn again" });
+        await mock("orca_overview", orcaOverview([orcaRow("example-app", "feat/a", "Write the docs"), orcaRow("example-api", "main", "Fix the parser", { group: "waiting" })], worktrees()));
+        await browser.waitUntil(async () => (await count("#orca-feed .orca-active")) === 2, { timeoutMsg: "the row was not drawn again" });
         expect(await kept()).toEqual(before);
         expect(await count(field)).toBe(1);
         await browser.keys("Escape");

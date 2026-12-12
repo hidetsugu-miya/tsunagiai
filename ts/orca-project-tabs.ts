@@ -3,6 +3,7 @@ import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import { composing, onEnter, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
 import type { BotColor } from "./orca-bots.js";
+import type { StatusCounts } from "./orca-status.js";
 import { GROUP_COLORS, type GroupColor, nextGroupColor } from "./project-groups.js";
 
 // Matches `MAX_NAME` of `project_groups.rs`.
@@ -48,6 +49,7 @@ export interface GroupTab {
   color: GroupColor | null;
   bot?: GroupTabBot;
   status: OrcaStatus;
+  statusCounts?: StatusCounts;
   selected: boolean;
   projects: GroupTabProject[];
   feature?: FeatureTabKind;

@@ -26,7 +26,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, BOT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, TERMINAL_SVG } from "./icons.js";
+import { AGENT_SVG, BOT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, CODEX_SVG, COLUMNS_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -36,7 +36,7 @@ import { botChatsOf, closeBotChat, closeBotChatsOf, focusBotChat, openBotChatTab
 import { closeDefinition, type DefinitionOpen, type DefinitionQuery, definitionsOf, hasDefinitionIn, initDefinition, openDefinition, showDefinitions } from "./orca-definition.js";
 import { openAddProject } from "./orca-add.js";
 import { agentsOfPlace, initStartMenu, openStartMenu, readAgents, type StartKind, worktreeLabel } from "./orca-start-menu.js";
-import { AGENT_KIND, groupDot, openProjectPicker, type PickedProject } from "./orca-project-picker.js";
+import { AGENT_KIND, openProjectPicker, type PickedProject } from "./orca-project-picker.js";
 import { labelKeyOf, labelNode, loadProjectLabels, onProjectLabelsChange } from "./project-labels.js";
 import { addProjectToGroup, createProjectGroup, deleteProjectGroup, groupColorOf, type GroupColor, type GroupOf, groupKey, groupsOfProject, initProjectGroups, onProjectGroupsChange, projectGroupNames, projectGroups, projectGroupsLoaded, removeProjectFromGroup, updateProjectGroup, worktreeGroup } from "./project-groups.js";
 import { closeDiff, type DiffCommit, diffsOf, hasDiffIn, openDiff as openDiffTab, refreshDiffs, showDiffs } from "./orca-diff.js";
@@ -55,7 +55,7 @@ import { createPaneTree, type GroupBarDrop, type PaneModel, type PaneTreeInstanc
 import { applyLocal, findTab, focusedTab, layoutOf, needsSync, type PaneTabs, panesOf, syncPanes } from "./orca-panes.js";
 import { closePeek, drawPeek, initPeek, openPeek, peeking } from "./orca-peek.js";
 import { awayFile, awayFileIn, awayGroupForProject, awayGroupIds, awayIn, focusPopout, initPopout, isAway, isGroupAway, movePopoutFiles, popOut, reloadPopoutPreview, retitleGroupPopout, syncPopouts } from "./orca-popout.js";
-import { STATUS_LABELS, statusIcon } from "./orca-status.js";
+import { countStatuses, STATUS_LABELS, statusCountBadges, statusIcon } from "./orca-status.js";
 import { openScratchpad } from "./orca-scratchpad.js";
 import { hideTerminals, initOrcaTerminal, type Placement, pruneTerminals, showTerminals, type TermSource } from "./orca-terminal.js";
 import { isWorkDocument, launchWorktree, loadRecentProjects, openTerminalLink, openTerminalPath, openWorkTabMenu, recentPickerRows, recordRecentProject, startWorkSession, workTabNode, workTabTitleBelow } from "./orca-work-tab.js";
@@ -531,21 +531,27 @@ function readFailed(place: string | null) {
 }
 
 // `agent` comes from Orca (its `agentType`), so it is only ever an attribute.
-function agentIcon(agent: string | null | undefined) {
-  const claude = agent === "claude";
-  const icon = tag("span", claude ? "orca-worktree-agent claude" : "orca-worktree-agent");
-  icon.setAttribute("role", "img");
-  icon.setAttribute("aria-label", claude ? "Claude" : (agent ?? "AI"));
-  icon.innerHTML = claude ? CLAUDE_SVG : AGENT_SVG;
-  return icon;
+function agentAvatar(agent: string | null | undefined, status: OrcaStatus, label: string) {
+  const kind = agent === "claude" ? "claude" : agent === "codex" ? "codex" : "antigravity";
+  const avatar = tag("span", `orca-active-avatar ${kind}`);
+  avatar.setAttribute("role", "img");
+  avatar.setAttribute("aria-label", kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : (agent ?? "AI"));
+  avatar.innerHTML = kind === "claude" ? CLAUDE_SVG : kind === "codex" ? CODEX_SVG : AGENT_SVG;
+  const badge = tag("span", "orca-active-status");
+  badge.append(statusIcon(status, label));
+  avatar.append(badge);
+  return avatar;
 }
 
-function terminalIcon() {
-  const icon = tag("span", "orca-worktree-agent");
-  icon.setAttribute("role", "img");
-  icon.setAttribute("aria-label", "ターミナル");
-  icon.innerHTML = TERMINAL_SVG;
-  return icon;
+function terminalAvatar(status: OrcaStatus, label: string) {
+  const avatar = tag("span", "orca-active-avatar terminal");
+  avatar.setAttribute("role", "img");
+  avatar.setAttribute("aria-label", "ターミナル");
+  avatar.innerHTML = TERMINAL_SVG;
+  const badge = tag("span", "orca-active-status");
+  badge.append(statusIcon(status, label));
+  avatar.append(badge);
+  return avatar;
 }
 
 // The pencil of a row (A-8): it turns the title into a field. It is in the row's button, so its press does not reach the row.
@@ -677,39 +683,22 @@ const branchOf = (r: OrcaRow) => mix.worktrees.find((w) => w.path === r.path && 
 const activeTime = (a: Active, now: number) => elapsed(activeAt(a), now, activeStopped(a));
 
 const foldedBoxes = new Set<string>();
-const foldedCards = new Set<string>();
-
-function foldCardButton(t: Tab, folded: boolean) {
-  const btn = tag("button", "orca-active-fold");
-  btn.type = "button";
-  btn.dataset.key = `fold:${t.id}`;
-  btn.setAttribute("aria-expanded", String(!folded));
-  btn.setAttribute("aria-label", folded ? `${t.title} を開く` : `${t.title} を折りたたむ`);
-  btn.innerHTML = CHEVRON_SVG;
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    if (!foldedCards.delete(t.id)) foldedCards.add(t.id);
-    drawFeed();
-  };
-  return btn;
-}
 
 const isSelectedActive = ({ tab: t }: Active) => inActiveGroup(t.projectKey, t.environment) && t.id === selectedTab();
 
 // Everything that comes from outside is text.
-function activeNode(item: Active, now: number, foldable = false) {
+function activeNode(item: Active, now: number) {
   const { row: r, tab: t } = item;
   const key = t.projectKey;
-  const folded = foldable && foldedCards.has(t.id);
-  const row = tag("button", folded ? "orca-active folded" : "orca-active");
+  const row = tag("button", "orca-active");
   row.type = "button";
   row.dataset.key = `tab:${t.id}`;
   // Not `data-tab`: that names a tab of the work pane, which the pane tree looks for with `closest`.
   row.dataset.session = t.id;
   row.setAttribute("aria-pressed", String(isSelectedActive(item)));
+  const avatar = r === null ? terminalAvatar(t.status, t.label) : agentAvatar(r.agent, t.status, t.label);
+  const text = tag("span", "orca-active-text");
   const head = tag("span", "orca-active-head");
-  if (foldable) head.append(foldCardButton(t, folded));
-  head.append(statusIcon(t.status, t.label));
   if (editing?.id === t.id && t.titleKey !== undefined) head.append(titleInput(t.id, t.titleKey, t.environment, editing.value));
   else {
     head.append(tag("span", "orca-active-title", t.title));
@@ -728,17 +717,14 @@ function activeNode(item: Active, now: number, foldable = false) {
   time.dataset.done = activeStopped(item) ? "1" : "";
   head.append(time);
   if (t.handle !== null) head.append(closeCardButton(t));
-  row.append(head);
-  if (!folded) {
-    if (r?.latest) row.append(tag("span", "orca-active-latest", r.latest));
-    const foot = tag("span", "orca-active-foot");
-    foot.append(r === null ? terminalIcon() : agentIcon(r.agent), tag("span", "orca-active-project", item.project));
-    // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
-    const mark = labelNode(t.environment, key);
-    if (mark !== null) foot.append(mark);
-    foot.append(tag("span", "orca-active-branch", item.branch));
-    row.append(foot);
-  }
+  const foot = tag("span", "orca-active-foot");
+  foot.append(tag("span", "orca-active-project", item.project));
+  // The label of the project (A-56): after its name, a sibling of it, so that the name's own text stays the name.
+  const mark = labelNode(t.environment, key);
+  if (mark !== null) foot.append(mark);
+  foot.append(tag("span", "orca-active-branch", item.branch));
+  text.append(head, foot);
+  row.append(avatar, text);
   row.onpointerdown = (down) => startCardDrag(down, item);
   row.onclick = () => selectSession(key, t.id, worktreeOfTab(t));
   row.oncontextmenu = (e) => {
@@ -803,7 +789,7 @@ async function moveCardToBox(item: Active, { groupName, tab }: CardDrop) {
 
 // Not the tab drag of orca-pane-tree.ts: that one drags a tab of a pane, and this one a card of the list, whose targets are the boxes of the list.
 function startCardDrag(down: PointerEvent, item: Active) {
-  if (down.button !== 0 || (down.target as Element).closest(".orca-active-fold, .orca-active-close, .orca-active-edit, .orca-active-title-input")) return;
+  if (down.button !== 0 || (down.target as Element).closest(".orca-active-close, .orca-active-edit, .orca-active-title-input")) return;
   let dragging = false;
   let ghost: HTMLElement | null = null;
   let hint: HTMLElement | null = null;
@@ -1038,11 +1024,9 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
     };
     if (group === null) {
       box.dataset.project = tab!.projects[0].key;
-      head.append(tag("span", "orca-group-dot"));
     } else {
       box.dataset.group = group.name;
       box.dataset.groupColor = group.color;
-      head.append(groupDot(group));
     }
     head.append(tag("span", "orca-active-group-name", name));
     if (isGroupAway(id)) {
@@ -1053,15 +1037,8 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
       head.append(away);
     }
     if (folded) {
-      const working = items.filter((item) => item.tab.status === "working").length;
-      const count = tag("span", "orca-active-group-count");
-      for (const [kind, n, icon] of [["working", working, statusIcon("working")], ["other", items.length - working, statusIcon("done", "ほか")]] as const) {
-        const part = tag("span", "orca-active-count", String(n));
-        part.dataset.kind = kind;
-        part.prepend(icon);
-        count.append(part);
-      }
-      head.append(count);
+      const count = statusCountBadges(countStatuses(items.map((item) => item.tab.status)), "orca-active-group-count");
+      if (count !== null) head.append(count);
     }
     if (tab !== undefined) {
       head.oncontextmenu = (e) => {
@@ -1101,7 +1078,7 @@ function activeNodes(sessions: Active[], now: number): HTMLElement[] {
     addBtn.innerHTML = PLUS_SVG;
     addBtn.onclick = () => openAddToGroupPicker(addBtn, group, tab);
     headRow.append(head, editBtn, addBtn);
-    box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now, true))));
+    box.append(headRow, ...(folded ? [] : items.map((item) => activeNode(item, now))));
     list.append(box);
   }
   if (solo.length > 0) list.append(tag("div", "orca-active-solo-head", "グループなし"), ...solo.map((item) => activeNode(item, now)));
@@ -1210,11 +1187,11 @@ function drawFeed() {
   const now = Date.now();
   const sessions = activeSessions();
   if (listShown()) ensureGroups(sessions);
-  const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.latest ?? null, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfTab(t), r === null];
+  const sessionOf = ({ row: r, tab: t, project, branch }: Active) => [t.id, t.status, t.label, t.title, t.fixed ?? false, r?.agent ?? null, project, branch, t.projectKey, labelKeyOf(t.environment, t.projectKey), groupOfTab(t), r === null];
   const emptyGroups = projectGroups()
     .filter((g) => g.projects.length === 0)
     .map((g) => [g.name, g.color]);
-  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), emptyGroups, awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort(), [...foldedCards].sort()]);
+  const key = JSON.stringify([view?.state ?? null, mix.projects.map(rowOf), pickedProject(), sessions.map(sessionOf), groupTabs().map((t) => t.id), emptyGroups, awayGroupIds().sort(), selectedTab(), editing?.id ?? null, [...foldedBoxes].sort()]);
   if (key === feedKey) return drawTimes(sessions, now);
   feedKey = key;
   const box = feed();
@@ -2839,6 +2816,14 @@ function groupTabs(): GroupTab[] {
   const tabs: GroupTab[] = [];
   const byId = new Map<string, GroupTab>();
   const activeId = activeGroupTabId();
+  const statusesByGroup = new Map<string, OrcaStatus[]>();
+  for (const item of activeSessions()) {
+    const grp = groupOfTab(item.tab);
+    const gid = groupTabIdOf(grp?.name ?? null, item.tab.environment, item.tab.projectKey);
+    const list = statusesByGroup.get(gid) ?? [];
+    list.push(item.tab.status);
+    statusesByGroup.set(gid, list);
+  }
   for (const ref of openProjects) {
     const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
     const bot = refBot(ref.environment, ref.projectKey, ref.worktree ?? null);
@@ -2864,6 +2849,7 @@ function groupTabs(): GroupTab[] {
       group !== null
         ? aggregateStatus([member.status, ...mix.projects.filter((p) => inGroupNamed(placeOf(p), p.key, group.name)).map((p) => p.status)])
         : member.status;
+    const statusCounts = bot === null ? countStatuses(statusesByGroup.get(id) ?? []) : undefined;
     const tab: GroupTab =
       bot !== null
         ? {
@@ -2882,6 +2868,7 @@ function groupTabs(): GroupTab[] {
             name: group?.name ?? member.name,
             color: group?.color ?? null,
             status,
+            statusCounts,
             selected: on,
             projects: [member],
           };

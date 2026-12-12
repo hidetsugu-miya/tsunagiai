@@ -4,7 +4,7 @@ import type { BotChatItem } from "../../ts/bindings/BotChatItem";
 import type { OrcaBot } from "../../ts/bindings/OrcaBot";
 import type { OrcaBotChat } from "../../ts/bindings/OrcaBotChat";
 import type { OrcaBotPanel } from "../../ts/bindings/OrcaBotPanel";
-import { botChatItem, CARD, callsOf, copiedTexts, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, sendBotChat, stubClipboard, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
+import { botChatItem, CARD, callsOf, copiedTexts, count, emitEvent, holds, mock, mocks, onceId, orcaTerminal, orcaWorktree, rejects, release, sendBotChat, stubClipboard, textsOf, timers, waitForCalls, waitForCount, waitForText } from "../support";
 import { fileRoot, fileRootIgnored, fileText, filesToggle, openOrca, orcaOverview, pickItem, sample, selectedTab, selectProject, worktrees } from "../orca-support";
 
 describe("orca: Claude Code and Antigravity sessions (A-61)", () => {
@@ -160,19 +160,28 @@ describe("orca: bots in the left list (A-64)", () => {
     await expect($('#orca-bot-list [data-bot-id="b1"]')).not.toHaveAttribute("data-environment");
   });
 
-  it("draws the age of the newest chat by the name, and under it the place mark of the row and the last words of the Home Chat", async () => {
+  it("draws the place badge on the bot avatar, the last words of the Home Chat, and folds child chats with its fold button", async () => {
     const said = { ...bot("b1", "mail-sorter"), age: "4h", lastSay: "こんにちは！着手するチケットの URL を送ってください" };
     await openOrca(undefined, { orca_bots_list: [said, bot("b7", "reviewer", null, "pc-a")] });
     await waitForCount(ROWS, 2);
     const row = (id: string, part: string) => $(`#orca-bot-list [data-bot-id="${id}"] ${part}`);
-    await expect(row("b1", ".orca-bot-age")).toHaveText("4h");
+    await expect(row("b1", ".orca-bot-age")).not.toExist();
     await expect(row("b1", ".orca-bot-last")).toHaveText("こんにちは！着手するチケットの URL を送ってください");
-    await expect(row("b7", ".orca-bot-age")).not.toExist();
     await expect(row("b7", ".orca-bot-last")).toHaveText("");
-    await expect(row("b1", ".orca-bot-place svg")).toExist();
+    await expect(row("b1", ".orca-bot-avatar-wrap .orca-bot-place svg")).toExist();
     // This Mac and a saved environment have their own mark.
     const mark = (id: string) => row(id, ".orca-bot-place").getHTML({ includeSelectorTag: false });
     expect(await mark("b1")).not.toEqual(await mark("b7"));
+
+    const foldBtn = $('#orca-bot-list .orca-bot-group:nth-child(1) .orca-bot-fold');
+    await expect(foldBtn).toHaveAttribute("aria-expanded", "true");
+    expect(await count('#orca-bot-list [data-of-bot="b1"]')).toBe(1);
+    await foldBtn.click();
+    await expect(foldBtn).toHaveAttribute("aria-expanded", "false");
+    expect(await count('#orca-bot-list [data-of-bot="b1"]')).toBe(0);
+    await foldBtn.click();
+    await expect(foldBtn).toHaveAttribute("aria-expanded", "true");
+    expect(await count('#orca-bot-list [data-of-bot="b1"]')).toBe(1);
   });
 
   it("draws the Home Chat under every row, and under it the open chats, each with its age", async () => {
