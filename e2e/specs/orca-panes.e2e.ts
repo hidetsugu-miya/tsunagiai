@@ -2365,8 +2365,8 @@ describe("orca: the label of a project in the work (A-56)", () => {
     await openOrca(work(), { project_labels: [labelOf("example-app")] });
     await waitForCount("#orca-feed .orca-active", 2);
     const rows = await foots();
-    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", "本番", "orange", ["orca-worktree-agent", "orca-active-project", "project-label", "orca-active-branch"]]);
-    expect(rows.find((r) => r[0] === "example-api")).toEqual(["example-api", null, null, ["orca-worktree-agent", "orca-active-project", "orca-active-branch"]]);
+    expect(rows.find((r) => r[0] === "example-app")).toEqual(["example-app", "本番", "orange", ["orca-active-project", "project-label", "orca-active-branch"]]);
+    expect(rows.find((r) => r[0] === "example-api")).toEqual(["example-api", null, null, ["orca-active-project", "orca-active-branch"]]);
   });
 
   it("draws no label of another place or of another project key", async () => {

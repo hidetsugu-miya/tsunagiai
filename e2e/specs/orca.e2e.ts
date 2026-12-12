@@ -1488,13 +1488,21 @@ describe("orca: projects", () => {
       it("draws the title right of the icon, and the time at the right end of the first line", async () => {
         await openWork(titles());
         const look = await browser.execute((tab) => {
-          const head = document.querySelector(`#orca-feed .orca-active[data-session="${tab}"] .orca-active-head`)!;
+          const card = document.querySelector(`#orca-feed .orca-active[data-session="${tab}"]`)!;
+          const head = card.querySelector(".orca-active-head")!;
           const r = (e: Element) => e.getBoundingClientRect();
           const title = r(head.querySelector(".orca-active-title")!);
           const time = r(head.querySelector(".orca-active-time")!);
-          return { parts: [...head.children].map((c) => c.className.split(" ")[0]), title: head.querySelector(".orca-active-title")!.textContent, sameLine: Math.abs(title.top - time.top) < 8, timeRight: time.right <= r(head).right, after: time.left >= title.right };
+          return {
+            status: card.querySelector<HTMLElement>(".orca-active-status .orca-ic")?.dataset.status ?? null,
+            parts: [...head.children].map((c) => c.className.split(" ")[0]),
+            title: head.querySelector(".orca-active-title")!.textContent,
+            sameLine: Math.abs(title.top - time.top) < 8,
+            timeRight: time.right <= r(head).right,
+            after: time.left >= title.right,
+          };
         }, tabId("example-app"));
-        expect(look).toEqual({ parts: ["orca-ic", "orca-active-title", "orca-active-edit", "orca-active-time", "orca-active-close"], title: "Write the docs", sameLine: true, timeRight: true, after: true });
+        expect(look).toEqual({ status: "working", parts: ["orca-active-title", "orca-active-edit", "orca-active-time", "orca-active-close"], title: "Write the docs", sameLine: true, timeRight: true, after: true });
       });
 
       // :hover and :focus never match in the E2E window (the window is hidden): the hidden state is the computed style, and the rule that shows the pencil is read from the stylesheet to say that the pointer or the focus in the row lifts it.

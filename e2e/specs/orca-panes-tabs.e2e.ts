@@ -518,7 +518,7 @@ describe("orca: the groups of the projects (A-58)", () => {
         project: n.dataset.project ?? null,
         color: n.dataset.groupColor ?? null,
         title: n.querySelector(".orca-ptab-title")!.textContent,
-        status: n.querySelector<HTMLElement>(".orca-ic")!.dataset.status,
+        counts: [...n.querySelectorAll<HTMLElement>(".orca-ptab-counts .orca-status-count")].map((c) => [c.dataset.kind, c.textContent]),
         selected: n.querySelector(".orca-ptab-btn")!.getAttribute("aria-selected"),
         hasDot: n.querySelector(".orca-ptab-dot") !== null,
       })),
@@ -529,9 +529,9 @@ describe("orca: the groups of the projects (A-58)", () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-web", "example-api", "example-lib");
     expect(await strip()).toEqual([
-      { group: "feature-dev", project: null, color: "blue", title: "feature-dev", status: "question", selected: "false", hasDot: true },
-      { group: null, project: "proj_example-web", color: null, title: "example-web", status: "working", selected: "false", hasDot: true },
-      { group: "bugfix", project: null, color: "purple", title: "bugfix", status: "done", selected: "true", hasDot: true },
+      { group: "feature-dev", project: null, color: "blue", title: "feature-dev", counts: [["working", "1"], ["question", "1"]], selected: "false", hasDot: true },
+      { group: null, project: "proj_example-web", color: null, title: "example-web", counts: [], selected: "false", hasDot: true },
+      { group: "bugfix", project: null, color: "purple", title: "bugfix", counts: [["stopped", "1"]], selected: "true", hasDot: true },
     ]);
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("bugfix");
     expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(3);
@@ -639,7 +639,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     const create = await mock("project_group_create", [group("example-web", "blue", "example-web")]);
     await open("example-web");
     expect(await waitForCalls(create)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
-    expect(await strip()).toEqual([{ group: "example-web", project: null, color: "blue", title: "example-web", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "example-web", project: null, color: "blue", title: "example-web", counts: [], selected: "true", hasDot: true }]);
     await settle();
     expect(await callsOf(create)).toHaveLength(1);
   });
@@ -744,7 +744,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await $(".project-group-actions .primary").click();
     await expect($(".project-group-pop")).not.toExist();
     expect(await callsOf(create)).toEqual([{ name: "web-work", color: "teal", projects: [{ environment: null, path: "/work/example-web" }] }]);
-    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", counts: [], selected: "true", hasDot: true }]);
   });
 
   it("draws the dot before the name and the name of the group after it in the project picker, and nothing on a project of no group", async () => {
@@ -1421,7 +1421,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active", 4);
     expect(await count("#orca-feed .orca-active-tab, #orca-feed .orca-active-group, #orca-feed .orca-active-solo-head")).toBe(0);
     expect(await textsOf("#orca-feed .orca-active-badge")).toEqual(["ターミナル"]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active .orca-active-avatar")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
     await $('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]').click();
     await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
     await expect($('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]')).toHaveAttribute("aria-pressed", "true");
@@ -1456,7 +1456,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     const read = await mock("project_groups", [group("feature-dev", "green", "example-app", "example-web")]);
     await emitEvent("screen-bridge-changed", "project-groups");
     await waitForCount(".orca-ptab[data-group]", 1);
-    expect(await strip()).toEqual([{ group: "feature-dev", project: null, color: "green", title: "feature-dev", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "feature-dev", project: null, color: "green", title: "feature-dev", counts: [["working", "1"]], selected: "true", hasDot: true }]);
     await waitForCount("#orca-feed .orca-active-group", 1);
     expect((await callsOf(read)).length).toBe(1);
     await mock("project_groups", []);

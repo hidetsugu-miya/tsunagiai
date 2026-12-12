@@ -2818,8 +2818,7 @@ function groupTabs(): GroupTab[] {
   const activeId = activeGroupTabId();
   const statusesByGroup = new Map<string, OrcaStatus[]>();
   for (const item of activeSessions()) {
-    const grp = groupOfTab(item.tab);
-    const gid = groupTabIdOf(grp?.name ?? null, item.tab.environment, item.tab.projectKey);
+    const gid = tabGroupId(item.tab);
     const list = statusesByGroup.get(gid) ?? [];
     list.push(item.tab.status);
     statusesByGroup.set(gid, list);

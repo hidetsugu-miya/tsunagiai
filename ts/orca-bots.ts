@@ -110,15 +110,17 @@ function botRow(bot: OrcaBot) {
 }
 
 function foldBotButton(bot: OrcaBot, folded: boolean) {
+  const key = botKeyOf(bot);
   const btn = tag("button", "orca-bot-fold");
   btn.type = "button";
+  btn.dataset.foldBot = key;
   btn.setAttribute("aria-expanded", String(!folded));
   btn.setAttribute("aria-label", folded ? `${bot.name} を開く` : `${bot.name} を折りたたむ`);
   btn.innerHTML = CHEVRON_SVG;
   btn.onclick = () => {
-    const key = botKeyOf(bot);
     if (!foldedBots.delete(key)) foldedBots.add(key);
     drawBots(currentBots);
+    $("orca-bot-list").querySelector<HTMLElement>(`.orca-bot-fold[data-fold-bot="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   };
   return btn;
 }
