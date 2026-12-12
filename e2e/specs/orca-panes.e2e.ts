@@ -3149,11 +3149,10 @@ describe("orca: AI opens the terminal of the release in the group of its session
   });
 
   it("writes diagnostic details to orca-terminal-open log without command text when the opened terminal does not appear (#2661)", async () => {
-    const base = orcaOverview([orcaRow("example-api", "main", "caller", { path: api.path, handle: caller, paneKey: "tab_api:leaf_1" })], [orcaWorktree("example-api", "main", { path: api.path }), orcaWorktree("example-app", "main", { path: checkout })]);
-    await openOrca(base, { ...timers({ orcaClock: 30 }), project_groups: [group("feature-dev", api)], orca_release_checkout: checkout, orca_release_group: "feature-dev", orca_terminal_create: { paneKey: null, handle } });
+    await openOrca(without(), { ...timers({ orcaClock: 30 }), project_groups: [], orca_release_checkout: checkout, orca_terminal_create: { paneKey: null, handle }, orca_overview: without() });
     const logWrite = await mock("log_write", null);
 
-    expect(await askScreen("write", "release-open", { terminal: caller })).toEqual({ ok: true });
+    expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
 
     await waitForCard("開いたターミナルが一覧に現れませんでした");
     const entries = (await callsOf(logWrite)) as { level: string; source: string; message: string }[];
