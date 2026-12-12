@@ -120,7 +120,7 @@ function foldBotButton(bot: OrcaBot, folded: boolean) {
   btn.onclick = () => {
     if (!foldedBots.delete(key)) foldedBots.add(key);
     drawBots(currentBots);
-    $("orca-bot-list").querySelector<HTMLElement>(`.orca-bot-fold[data-fold-bot="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+    [...$("orca-bot-list").querySelectorAll<HTMLElement>(".orca-bot-fold")].find((el) => el.dataset.foldBot === key)?.focus({ preventScroll: true });
   };
   return btn;
 }
