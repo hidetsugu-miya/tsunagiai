@@ -575,8 +575,8 @@ export function closeBotChat(id: string) {
   tabs.delete(id);
 }
 
-export function closeBotChatsOf(target: string | null, project: string) {
-  for (const t of botChatsOf(target, project)) closeBotChat(t.id);
+export function closeBotChatsOf(target: string | null, project: string, botId?: string) {
+  for (const t of botChatsOf(target, project)) if (botId === undefined || t.bot.id === botId) closeBotChat(t.id);
 }
 
 export function closeAllBotChats() {

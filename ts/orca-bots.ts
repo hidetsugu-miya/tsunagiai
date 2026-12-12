@@ -15,6 +15,10 @@ const DATA_URL = "data:image/png;base64,";
 const PURPOSE_MAX = 500;
 const PROMPT_MAX = 300;
 
+// Bot-only palette (6 hues distinct from the 6 project group colors in `project-groups.ts`).
+export const BOT_COLORS = ["rose", "amber", "lime", "cyan", "fuchsia", "slate"] as const;
+export type BotColor = (typeof BOT_COLORS)[number];
+
 let loadSeq = 0;
 // `orca_bot_create` is never run twice, so a second modal cannot start one while the first is still making its bot.
 let creating = false;
@@ -23,8 +27,14 @@ let closeOpenModal: (() => void) | null = null;
 let opening = false;
 // The row that was pressed last is marked, with the chat it opened (null for the Home Chat); a bot has the same id on no other place, so the id and the environment tell it.
 let pressedBot: { id: string; environment: string | null; chatId: string | null } | null = null;
-// The section is folded in memory only, as the other folds of the side menu are.
-let folded = false;
+let currentBots: OrcaBot[] = [];
+const botColors = new Map<string, BotColor>();
+
+const botKeyOf = (bot: Pick<OrcaBot, "id" | "environment">) => `${bot.environment ?? ""}\0${bot.id}`;
+
+export const botColorOf = (bot: Pick<OrcaBot, "id" | "environment">): BotColor => botColors.get(botKeyOf(bot)) ?? BOT_COLORS[0];
+
+export const listedBots = (): readonly OrcaBot[] => currentBots;
 
 const isPressed = (bot: OrcaBot) => pressedBot?.id === bot.id && pressedBot.environment === bot.environment;
 const isChatPressed = (bot: OrcaBot, chatId: string | null) => isPressed(bot) && pressedBot?.chatId === chatId;
@@ -84,7 +94,7 @@ function botRow(bot: OrcaBot) {
   row.title = bot.environment === null ? bot.name : `${bot.name}（${bot.environment}）`;
   if (bot.environment !== null) row.dataset.environment = bot.environment;
   const first = tag("span", "orca-bot-line1", "");
-  first.append(tag("span", "orca-bot-name", bot.name));
+  first.append(tag("span", "orca-bot-name", bot.name), tag("span", "orca-bot-badge", "BOT"));
   if (bot.age !== null) first.append(tag("span", "orca-bot-age", bot.age));
   const place = tag("span", "orca-bot-place");
   place.setAttribute("aria-hidden", "true");
@@ -119,31 +129,18 @@ function childRow(bot: OrcaBot, chat: OrcaBotChat | null, home: OrcaBotChat | nu
 function botGroup(bot: OrcaBot) {
   const home = bot.chats.find((chat) => chat.home) ?? null;
   const group = tag("div", "orca-bot-group");
+  group.dataset.botColor = botColorOf(bot);
   group.append(botRow(bot), childRow(bot, null, home), ...bot.chats.filter((chat) => !chat.home).map((chat) => childRow(bot, chat, home)));
   return group;
 }
 
-// The faces that stand in the heading while the section is folded: pressing one opens the bot's Home Chat.
-function botFace(bot: OrcaBot) {
-  const face = tag("button", "orca-bot-face");
-  face.type = "button";
-  face.setAttribute("aria-label", bot.name);
-  face.append(botIcon(bot));
-  face.onclick = () => void openBotChat(bot, null);
-  return face;
-}
-
-function foldBots(next: boolean) {
-  folded = next;
-  $("orca-bots").classList.toggle("folded", folded);
-  const toggle = $("orca-bots-fold");
-  toggle.setAttribute("aria-expanded", String(!folded));
-  toggle.setAttribute("aria-label", folded ? "ボットを展開" : "ボットをたたむ");
-}
-
 function drawBots(bots: OrcaBot[]) {
+  currentBots = bots;
+  botColors.clear();
+  bots.forEach((b, i) => {
+    botColors.set(botKeyOf(b), BOT_COLORS[i % BOT_COLORS.length]);
+  });
   $("orca-bot-list").replaceChildren(...bots.map(botGroup));
-  $("orca-bot-faces").replaceChildren(...bots.map(botFace));
   setBots(bots);
 }
 
@@ -329,10 +326,11 @@ function openBotModal(opener: HTMLElement) {
   name.focus();
 }
 
+export function openBotCreateModal(opener: HTMLElement) {
+  openBotModal(opener);
+}
+
 export function initOrcaBots() {
-  const add = $("orca-bot-add");
-  add.onclick = () => openBotModal(add);
-  $("orca-bots-fold").onclick = () => foldBots(!folded);
   onBotsStale(() => void loadBots());
   onBotOpen((bot, settings) => void openBotChat(bot, null, undefined, settings));
   // A bot made through tsunagiai-mcp: a screen that is off reads the list when it is turned on.

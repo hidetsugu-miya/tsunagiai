@@ -26,7 +26,7 @@ import type { TeammateStarted } from "./bindings/TeammateStarted";
 import { closeUsagePopup } from "./ai-usage-tiles.js";
 import { $, composing, tag } from "./dom.js";
 import { periodMs } from "./e2e-timers.js";
-import { AGENT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, DELETE_SVG, EDIT_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, TERMINAL_SVG } from "./icons.js";
+import { AGENT_SVG, BOT_SVG, CHEVRON_SVG, CLAUDE_SVG, CLOSE_SVG, COLUMNS_SVG, DELETE_SVG, EDIT_SVG, FOLDER_SVG, MONITOR_SVG, OUTDENT_SVG, PLUS_SVG, POPOUT_SVG, TERMINAL_SVG } from "./icons.js";
 import { invoke } from "./ipc.js";
 import { drawListToggle, listToggle } from "./list-toggle.js";
 import { type MenuItem, openMenu } from "./menu.js";
@@ -46,7 +46,8 @@ import { type FilesContext, type FilesMode, type FilesProjectOption, filesShown,
 import { focusRail, initOrcaRail, isDefaultRail, isRailModeActive, type RailZone, railLayout, setRailLayout, syncRailPressed } from "./orca-rail.js";
 import { syncFileWatches, unwatched, watchReady } from "./orca-watch.js";
 import type { OrcaBot } from "./bindings/OrcaBot";
-import { botOfHome, initBotPanel, isBotHome, syncBotPanel } from "./orca-bot-panel.js";
+import { botColorOf, listedBots, openBotChat as openBotFromList, openBotCreateModal } from "./orca-bots.js";
+import { botOfHome, botTabOfHome, initBotPanel, isBotHome, syncBotPanel } from "./orca-bot-panel.js";
 import { folderWorktree } from "./orca-folder.js";
 import { drawGroupTree, groupBars, type GroupPaneId, type GroupPaneSlice, initGroupTree, placeFilesPaneIn, syncAuxRails } from "./orca-group-tree.js";
 import { closeGroupEdit, FEATURE_TAB_NAMES, type FeatureTabKind, featureTabId, type GroupEditTab, type GroupTab, type GroupTabProject, isPopoutFeature, openGroupCreate, openGroupEdit, syncGroupEdit } from "./orca-project-tabs.js";
@@ -395,6 +396,14 @@ function activeGroupTabId(): string | null {
 function groupTabIdsOfProject(environment: string | null, key: string): string[] {
   const ids = [groupTabIdOf(groupOfProject(environment, key)?.name ?? null, environment, key)];
   for (const g of groupsOfProject(mix.worktrees, environment, key)) if (!ids.includes(groupTabIdOf(g.name, environment, key))) ids.push(groupTabIdOf(g.name, environment, key));
+  for (const ref of openProjects) {
+    if (!sameProject(ref, key, environment)) continue;
+    const bot = refBot(ref.environment, ref.projectKey, ref.worktree ?? null);
+    if (bot !== null) {
+      const id = botTabIdOf(bot);
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
   return ids;
 }
 
@@ -2704,10 +2713,11 @@ function setProject(key: string | null, persist = true, worktree: string | null 
     const place = projectPlace(key);
     const scoped = scopeWorktree(place, key, worktree);
     const ref: OrcaProjectRef = scoped === null ? { environment: place, projectKey: key } : { environment: place, projectKey: key, worktree: scoped };
-    const group = groupOfProject(place, key, scoped);
-    const gtId = groupTabIdOf(group?.name ?? null, place, key);
+    const bot = refBot(place, key, scoped);
+    const group = bot !== null ? null : groupOfProject(place, key, scoped);
+    const gtId = bot !== null ? botTabIdOf(bot) : groupTabIdOf(group?.name ?? null, place, key);
     if (!openProjects.some((p) => sameProject(p, key, place) && tabIdOfRef(p) === gtId)) openProjects = [...openProjects, ref];
-    if (group === null) ensureGroup(place, key);
+    if (group === null && bot === null) ensureGroup(place, key);
     closedGroupTabs.delete(gtId);
     if (group !== null) lastProjectInGroup.set(gtId, ref);
     if (currentScreen() === "orca") {
@@ -2730,13 +2740,24 @@ const inGroupNamed = (environment: string | null, key: string, name: string) => 
 
 const groupOfTab = (t: Tab) => groupOfProject(t.environment, t.projectKey, t.path !== "" ? t.path : null);
 
-const tabGroupId = (t: Tab) => groupTabIdOf(groupOfTab(t)?.name ?? null, t.environment, t.projectKey);
+const botTabIdOf = (bot: Pick<OrcaBot, "id" | "environment">) => `bot:${bot.environment ?? ""}/${bot.id}`;
 
-const tabIdOfRef = (ref: OrcaProjectRef) => groupTabIdOf(groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null)?.name ?? null, ref.environment, ref.projectKey);
+const refBot = (environment: string | null, key: string, worktree: string | null): OrcaBot | null => (worktree !== null ? botTabOfHome(environment, worktree, key) : null);
 
-// A worktree is kept apart from its project only when it is in another group tab than the project's main worktree: every other tab is the project's.
+const tabGroupId = (t: Tab) => {
+  const bot = refBot(t.environment, t.projectKey, t.path !== "" ? t.path : null);
+  return bot !== null ? botTabIdOf(bot) : groupTabIdOf(groupOfTab(t)?.name ?? null, t.environment, t.projectKey);
+};
+
+const tabIdOfRef = (ref: OrcaProjectRef) => {
+  const bot = refBot(ref.environment, ref.projectKey, ref.worktree ?? null);
+  return bot !== null ? botTabIdOf(bot) : groupTabIdOf(groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null)?.name ?? null, ref.environment, ref.projectKey);
+};
+
+// A worktree is kept apart from its project only when it is a bot's home or in another group tab than the project's main worktree: every other tab is the project's.
 function scopeWorktree(environment: string | null, key: string, worktree: string | null): string | null {
   if (worktree === null) return null;
+  if (botTabOfHome(environment, worktree, key) !== null) return worktree;
   return groupTabIdOf(groupOfProject(environment, key, worktree)?.name ?? null, environment, key) === groupTabIdOf(groupOfProject(environment, key)?.name ?? null, environment, key) ? null : worktree;
 }
 
@@ -2769,14 +2790,15 @@ function groupTabs(): GroupTab[] {
   const activeId = activeGroupTabId();
   for (const ref of openProjects) {
     const project = mix.projects.find((p) => p.key === ref.projectKey && placeOf(p) === ref.environment);
-    const group = groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null);
-    const id = groupTabIdOf(group?.name ?? null, ref.environment, ref.projectKey);
+    const bot = refBot(ref.environment, ref.projectKey, ref.worktree ?? null);
+    const group = bot !== null ? null : groupOfProject(ref.environment, ref.projectKey, ref.worktree ?? null);
+    const id = bot !== null ? botTabIdOf(bot) : groupTabIdOf(group?.name ?? null, ref.environment, ref.projectKey);
     const on = projectKey !== null && sameProject(ref, projectKey, selected) && id === activeId;
-    if (project === undefined && !on) continue;
+    if (project === undefined && bot === null && !on) continue;
     const member: GroupTabProject = {
       key: ref.projectKey,
       environment: ref.environment,
-      path: group?.path ?? projectPathOf(ref.environment, ref.projectKey),
+      path: ref.worktree ?? group?.path ?? projectPathOf(ref.environment, ref.projectKey),
       worktree: ref.worktree ?? null,
       name: project?.name ?? ref.projectKey,
       status: project?.status ?? "idle",
@@ -2791,15 +2813,27 @@ function groupTabs(): GroupTab[] {
       group !== null
         ? aggregateStatus([member.status, ...mix.projects.filter((p) => inGroupNamed(placeOf(p), p.key, group.name)).map((p) => p.status)])
         : member.status;
-    const tab: GroupTab = {
-      id,
-      groupName: group?.name ?? null,
-      name: group?.name ?? member.name,
-      color: group?.color ?? null,
-      status,
-      selected: on,
-      projects: [member],
-    };
+    const tab: GroupTab =
+      bot !== null
+        ? {
+            id,
+            groupName: null,
+            name: bot.name,
+            color: null,
+            bot: { id: bot.id, environment: bot.environment, color: botColorOf(bot), avatar: bot.avatar },
+            status: member.status,
+            selected: on,
+            projects: [member],
+          }
+        : {
+            id,
+            groupName: group?.name ?? null,
+            name: group?.name ?? member.name,
+            color: group?.color ?? null,
+            status,
+            selected: on,
+            projects: [member],
+          };
     byId.set(id, tab);
     tabs.push(tab);
   }
@@ -2893,7 +2927,15 @@ function selectGroupTab(tab: GroupTab, paneId: GroupPaneId = "p1") {
     focusedGroupPane = paneId;
     if (paneId === "p2") rightSelectedId = tab.id;
     else leftSelectedId = tab.id;
-    selectProject(pickProjectOfGroupTab(tab), pickWorktreeOfGroupTab(tab));
+    const key = pickProjectOfGroupTab(tab);
+    selectProject(key, pickWorktreeOfGroupTab(tab));
+    if (tab.bot !== undefined) {
+      const chat = botChatsOf(tab.bot.environment, key).find((c) => c.bot.id === tab.bot!.id);
+      if (chat !== undefined) {
+        chooseTab(chat.id);
+        draw();
+      }
+    }
   };
   if (currentScreen() !== "orca") {
     setScreen("orca", undefined, apply);
@@ -2940,7 +2982,7 @@ function closeGroupTab(tab: GroupTab, _paneId: GroupPaneId = "p1") {
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
   } else {
     // The streams of a project's bot chats end with its tab (A-66).
-    for (const m of projectsOfGroupTab(tab)) closeBotChatsOf(m.environment, m.key);
+    for (const m of projectsOfGroupTab(tab)) closeBotChatsOf(m.environment, m.key, tab.bot?.id);
     // Not only the references the tab drew: a reference whose list is not read yet draws no tab, and would come back with the tab when the list is read.
     openProjects = openProjects.filter((p) => tabIdOfRef(p) !== tab.id);
     unifiedTabOrder = unifiedTabOrder.filter((id) => id !== tab.id);
@@ -3145,6 +3187,13 @@ function openGroupTabMenu(tab: GroupTab, anchor: HTMLElement, paneId: GroupPaneI
     openMenu(anchor, items);
     return;
   }
+  if (tab.bot !== undefined) {
+    const items: MenuItem[] = [];
+    if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
+    items.push(item("閉じる", CLOSE_SVG, () => closeGroupTab(tab, paneId)));
+    openMenu(anchor, items);
+    return;
+  }
   const items: MenuItem[] = [];
   if (canSplitRight) items.push(item("右に分割", COLUMNS_SVG, () => splitRightGroupTab(tab.id)));
   items.push(
@@ -3293,11 +3342,24 @@ function openProjectMenu(anchor: Element) {
     open: openProjects.some((o) => sameProject(o, p.key, placeOf(p))),
   }));
   const addEnvs = view !== null && view.target !== null && view.environments.includes(view.target) ? [view.target] : [];
+  const bots = listedBots().map((b) => ({
+    id: b.id,
+    name: b.name,
+    avatar: b.avatar,
+    environment: b.environment,
+    color: botColorOf(b),
+  }));
   openProjectPicker(anchor, projects, (picked, groupName, popout) => void openPickedProjects(picked, groupName, anchor, popout), {
     multiple: true,
     editableLabels: true,
     recent: recentPickerRows(projects),
     groupName: freeGroupName,
+    bots,
+    pickBot: (picked) => {
+      const target = listedBots().find((b) => b.id === picked.id && b.environment === picked.environment);
+      if (target !== undefined) void openBotFromList(target, null);
+    },
+    addBot: () => openBotCreateModal(anchor instanceof HTMLElement ? anchor : $("orca-group-add")),
     worktreesOf: (p) => mix.worktrees.filter((w) => w.projectKey === p.key && placeOf(w) === p.environment).map((w) => ({ path: w.path, label: worktreeLabel(w) })),
     agentsOf: (p) => agentsOfPlace(p.environment),
     addProject: () => openAddProject(anchor, addEnvs, () => void load("full", true)),
@@ -3314,6 +3376,7 @@ function freeGroupName(name: string) {
 // A project that shows on the screen is in a group at once, so that no list draws a project as "グループなし" (A-58). While the answer is awaited, and after a failure, the project is drawn as before.
 function ensureGroup(environment: string | null, key: string, worktree: string | null = null) {
   if (!projectGroupsLoaded()) return;
+  if (worktree !== null && botTabOfHome(environment, worktree, key) !== null) return;
   const id = groupKey(environment, key);
   if (groupOfProject(environment, key, worktree) !== null) {
     askedGroups.delete(id);
@@ -4389,9 +4452,26 @@ export function initOrca() {
   $("app-list-toggle").onclick = toggleList;
   const groupAdd = $("orca-group-add");
   groupAdd.onclick = () => {
-    openGroupCreate(groupAdd, async (name, color) => {
-      await createProjectGroup(name, color, []);
-    });
+    openMenu(groupAdd, [
+      {
+        label: "グループを追加",
+        color: "var(--accent)",
+        icon: FOLDER_SVG,
+        current: false,
+        pick: () => {
+          openGroupCreate(groupAdd, async (name, color) => {
+            await createProjectGroup(name, color, []);
+          });
+        },
+      },
+      {
+        label: "ボットを作る",
+        color: "var(--accent)",
+        icon: BOT_SVG,
+        current: false,
+        pick: () => openBotCreateModal(groupAdd),
+      },
+    ]);
   };
   syncAppListToggle();
   initGroupTree($("orca-gpanes"), {

@@ -121,6 +121,12 @@ export function botOfHome(environment: string | null, path: string, project: str
   return bots.find((b) => b.environment === environment && b.folderWorkspaceId !== null && (b.id === id || isBotHome(b, path, project))) ?? null;
 }
 
+// Identifies a bot for an upper-row tab, including bots whose `folderWorkspaceId` is not yet populated.
+export function botTabOfHome(environment: string | null, path: string, project: string): OrcaBot | null {
+  const id = opened.get(keyOf(environment, path));
+  return bots.find((b) => b.environment === environment && (b.id === id || isBotHome(b, path, project))) ?? null;
+}
+
 function status(text: string, kind: "ok" | "warn" | "off") {
   return tag("span", `status ${kind}`, text);
 }

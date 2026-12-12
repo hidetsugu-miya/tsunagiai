@@ -1,7 +1,8 @@
 // The list pane (ts/orca.ts) and the modal both take the row from `projectButton`, so that a change of a row is one change.
 import { composing, partMatcher, tag } from "./dom.js";
-import { AGENT_SVG, CHECK_SVG, CLAUDE_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SCRATCHPAD_SVG, SEARCH_SVG, TERMINAL_SVG, withClass } from "./icons.js";
+import { AGENT_SVG, BOT_SVG, CHECK_SVG, CLAUDE_SVG, CLOSE_SVG, FOLDER_PLUS_SVG, SCRATCHPAD_SVG, SEARCH_SVG, TERMINAL_SVG, withClass } from "./icons.js";
 import { closeMenu, showMenu } from "./menu.js";
+import type { BotColor } from "./orca-bots.js";
 import type { GroupOf } from "./project-groups.js";
 import { closeLabelEdit, keepLabelEditFocus, labelEditButton, labelNode, onProjectLabelsChange, syncLabelEdit } from "./project-labels.js";
 
@@ -116,12 +117,23 @@ function kindButton(kind: Kind) {
   return b;
 }
 
+export interface PickerBotRow {
+  id: string;
+  name: string;
+  avatar: string | null;
+  environment: string | null;
+  color: BotColor;
+}
+
 export interface PickerOptions {
   multiple?: boolean;
   editableLabels?: boolean;
   recent?: ProjectRow[];
   groupName?: (first: string) => string;
   addProject?: () => void;
+  bots?: PickerBotRow[];
+  pickBot?: (bot: PickerBotRow) => void;
+  addBot?: () => void;
   worktreesOf?: (project: ProjectRow) => PickerWorktree[];
   agentsOf?: (project: ProjectRow) => Promise<PickerAgent[]>;
 }
@@ -152,7 +164,33 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   field.append(input, clear);
   const list = tag("div", "project-picker-list");
   const left = tag("div", "picker-left");
-  left.append(field, list);
+  const bots = options.bots ?? [];
+  const hasBotsSection = options.bots !== undefined;
+  let filterMode: "all" | "projects" | "bots" = "all";
+  const filterTabs = tag("div", "picker-filter-tabs");
+  if (hasBotsSection) {
+    filterTabs.setAttribute("role", "tablist");
+    for (const [mode, label] of [["all", "すべて"], ["projects", "プロジェクト"], ["bots", "ボット"]] as const) {
+      const tab = tag("button", "picker-filter-tab", label);
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.dataset.filter = mode;
+      tab.setAttribute("aria-selected", String(mode === filterMode));
+      tab.onclick = () => {
+        filterMode = mode;
+        for (const el of filterTabs.querySelectorAll<HTMLElement>(".picker-filter-tab")) {
+          el.setAttribute("aria-selected", String(el.dataset.filter === filterMode));
+        }
+        at = 0;
+        moved = false;
+        draw();
+      };
+      filterTabs.append(tab);
+    }
+    left.append(field, filterTabs, list);
+  } else {
+    left.append(field, list);
+  }
   const cols = tag("div", "picker-cols");
   cols.append(left);
   pop.append(cols);
@@ -177,7 +215,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     right.append(chosenHead, allBar, chosenList);
     cols.append(right);
   }
-  if (multiple || options.addProject !== undefined) {
+  if (multiple || options.addProject !== undefined || options.addBot !== undefined) {
     const foot = tag("div", "project-picker-foot");
     const addProject = options.addProject;
     if (addProject !== undefined) {
@@ -191,6 +229,19 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
         addProject();
       };
       foot.append(addBtn);
+    }
+    const addBot = options.addBot;
+    if (addBot !== undefined) {
+      const addBotBtn = tag("button", "project-picker-add project-picker-add-bot");
+      addBotBtn.type = "button";
+      addBotBtn.setAttribute("role", "menuitem");
+      addBotBtn.innerHTML = BOT_SVG;
+      addBotBtn.append(tag("span", "", "新しいボットを作る"));
+      addBotBtn.onclick = () => {
+        closeMenu();
+        addBot();
+      };
+      foot.append(addBotBtn);
     }
     if (multiple) foot.append(group, popout, open);
     pop.append(foot);
@@ -423,38 +474,81 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   };
   const recent = (options.recent ?? []).slice(0, 5);
   const matches = (p: ProjectRow, re: RegExp) => re.test(p.name) || (p.path != null && p.path !== "" && (re.test(shortProjectPath(p.path)) || re.test(p.path)));
+  const matchesBot = (b: PickerBotRow, re: RegExp) => re.test(b.name) || (b.environment !== null && re.test(b.environment));
+  const botButton = (b: PickerBotRow, re: RegExp | null) => {
+    const row = tag("button", "picker-bot-row");
+    row.type = "button";
+    row.setAttribute("role", "menuitem");
+    row.dataset.botId = b.id;
+    row.dataset.botColor = b.color;
+    if (b.environment !== null) row.dataset.environment = b.environment;
+    if (b.avatar !== null) {
+      const img = tag("img", "picker-bot-avatar");
+      img.src = b.avatar;
+      img.alt = "";
+      row.append(img);
+    } else {
+      const init = tag("span", "picker-bot-avatar picker-bot-initial", [...b.name][0] ?? "");
+      init.setAttribute("aria-hidden", "true");
+      row.append(init);
+    }
+    const name = tag("span", "picker-bot-name");
+    name.append(...nameNodes(b.name, re));
+    row.append(name, tag("span", "orca-bot-badge", "BOT"));
+    if (b.environment !== null) row.append(environmentChip(b.environment));
+    row.onclick = () => {
+      closeMenu();
+      options.pickBot?.(b);
+    };
+    return row;
+  };
   const draw = () => {
     const re = partMatcher(input.value);
-    const showingRecent = re === null && recent.length > 0;
-    shown = re === null ? recent : projects.filter((p) => matches(p, re));
+    const showProjects = filterMode !== "bots";
+    const showBots = hasBotsSection && filterMode !== "projects";
+    const showingRecent = showProjects && re === null && recent.length > 0;
+    shown = showProjects ? (re === null ? recent : projects.filter((p) => matches(p, re))) : [];
+    const shownBots = showBots ? (re === null ? bots : bots.filter((b) => matchesBot(b, re))) : [];
     clear.hidden = input.value === "";
     const top = list.scrollTop;
     const restoreLabelEdit = editableLabels ? keepLabelEditFocus() : () => {};
-    if (projects.length === 0 || (re !== null && shown.length === 0)) {
+    if (filterMode === "bots" && shownBots.length === 0) {
+      list.replaceChildren(tag("div", "feed-empty", bots.length === 0 ? "ボットがありません" : "一致するボットがありません"));
+      if (editableLabels) syncLabelEdit();
+      return;
+    }
+    if (showProjects && shown.length === 0 && shownBots.length === 0) {
       list.replaceChildren(tag("div", "feed-empty", projects.length === 0 ? "プロジェクトがありません" : "一致するプロジェクトがありません"));
       if (editableLabels) syncLabelEdit();
       return;
     }
-    const items: HTMLElement[] = showingRecent ? [tag("div", "picker-sec-head", "最近よく使うプロジェクト")] : [];
-    items.push(
-      ...shown.map((project) => {
-        const item = editableLabels ? { ...project, label: labelNode(project.environment, project.key) } : project;
-        const row = projectButton(item, re);
-        if (multiple) {
-          row.setAttribute("role", "menuitemcheckbox");
-          row.querySelector(".orca-project-main")!.prepend(tag("span", "picker-check"));
-          setChecked(row, isChosen(project));
-          row.onclick = () => toggle(project);
-        } else {
-          row.setAttribute("role", "menuitem");
-          row.onclick = () => take([project]);
-        }
-        if (!editableLabels) return row;
-        const wrap = tag("div", "orca-proj");
-        wrap.append(row, labelEditButton(project.environment, project.key));
-        return wrap;
-      }),
-    );
+    const items: HTMLElement[] = [];
+    if (shownBots.length > 0) {
+      items.push(tag("div", "picker-sec-head", "ボット"), ...shownBots.map((b) => botButton(b, re)));
+    }
+    if (showProjects && shown.length > 0) {
+      if (showingRecent) items.push(tag("div", "picker-sec-head", "最近よく使うプロジェクト"));
+      else if (shownBots.length > 0) items.push(tag("div", "picker-sec-head", "プロジェクト"));
+      items.push(
+        ...shown.map((project) => {
+          const item = editableLabels ? { ...project, label: labelNode(project.environment, project.key) } : project;
+          const row = projectButton(item, re);
+          if (multiple) {
+            row.setAttribute("role", "menuitemcheckbox");
+            row.querySelector(".orca-project-main")!.prepend(tag("span", "picker-check"));
+            setChecked(row, isChosen(project));
+            row.onclick = () => toggle(project);
+          } else {
+            row.setAttribute("role", "menuitem");
+            row.onclick = () => take([project]);
+          }
+          if (!editableLabels) return row;
+          const wrap = tag("div", "orca-proj");
+          wrap.append(row, labelEditButton(project.environment, project.key));
+          return wrap;
+        }),
+      );
+    }
     list.replaceChildren(...items);
     list.scrollTop = top;
     mark(false);
