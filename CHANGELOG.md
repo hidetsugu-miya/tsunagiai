@@ -3,6 +3,10 @@
 The newest version comes first.
 The project was named cookup until v0.14.6, and cookapps until v0.80.0.
 
+## v0.122.1
+
+A-60: `release_open` や `terminal_open` でターミナルを開く処理（`openCheckedTerminal`）の一覧待ちループが、ストリーム接続中でも `orca_destination` で対象環境の一覧を再取得できるようにした。また、一覧待ちがタイムアウトしたときに作成済みのハンドルを `orca_close` で閉じて後始末するようにし、素のターミナルが残って別グループが自動生成される不具合を直した（#2667）。
+
 ## v0.122.0
 
 T-12: Todo 画面の左ペイン（「今日」の下）に「完了済み」ビューを追加し、直近 90 日の完了済みタスクを完了日ごとに一覧表示できるようにした。ヘッダーのチップでプロジェクトごとに絞り込める。各行のチェックを外すか「未完に戻す」を押すと `POST /tasks/{id}/reopen` で未完タスクに戻せ、未完タスクを完了にしたときも一覧へ即座に反映される（Todoist・カスタム API 両対応、#2664）。
