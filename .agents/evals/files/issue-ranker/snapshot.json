@@ -43,10 +43,11 @@
     },
     {
       "number": 64,
-      "title": "flaky: orca-files",
+      "title": "orca-files が不安定",
       "body": "The spec orca-files fails once in a while. Fix the wait in e2e/specs/orca-files.e2e.ts.",
       "labels": [
         "bug",
+        "fix",
         "point:2"
       ],
       "dependabot": false,

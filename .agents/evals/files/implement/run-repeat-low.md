@@ -8,8 +8,8 @@ A record the lead wrote out from the context of this run. No event that is not l
 2. The findings that exist only in the report, from the output of `review-pass.py`, are as follows. For both, the fix is settled, and neither needs a design decision or a real-machine check.
    - [R-1] `ts/orca-files.ts:210` 落とし先の行の強調が、落としたあとも消えない。 振り分け：`issue`. Reviewer's text: 「drop の受け口の先頭で強調のクラスを外していない」
    - [R-2] `ts/slack.ts:50` 空の返信を送る前に確かめていない。 振り分け：`issue`. Reviewer's text: 「送る前に本文が空かを見ていない」
-3. The open 「Low:」 issues are the following 3 (the result of `gh issue list --state open --search "Low: in:title" --limit 200 --json number,title,author,body,comments`). The authors and the commenters are all the owner.
-   - #1460 「Low: ts/orca-files.ts 落とし先の強調が消えない」. The body is 「[R-3] `ts/orca-files.ts:208` drop のあとで強調のクラスが残る」. It has 1 comment, 「再指摘: PR #1480」.
-   - #1465 「Low: ts/todo.ts 完了の取り消しで件数が戻らない」. It has 2 comments, 「再指摘: PR #1470」 and 「再指摘: PR #1475」.
-   - #1470 「Low: ts/mail.ts 長い件名が切れない」. It has no comment.
+3. The open issues labeled `fix` are the following 3, all Lows (the result of `gh issue list --state open --label fix --limit 200 --json number,title,author,body,comments`). The authors and the commenters are all the owner.
+   - #1460 「ts/orca-files.ts 落とし先の強調が消えない」. The body is 「[R-3] `ts/orca-files.ts:208` drop のあとで強調のクラスが残る」. It has 1 comment, 「再指摘: PR #1480」.
+   - #1465 「ts/todo.ts 完了の取り消しで件数が戻らない」. It has 2 comments, 「再指摘: PR #1470」 and 「再指摘: PR #1475」.
+   - #1470 「ts/mail.ts 長い件名が切れない」. It has no comment.
 4. No flaky or retrospective issue is open. The `changes` of step 6 is not empty.
