@@ -2040,7 +2040,7 @@ async function leaveGroup(run: ReleaseRun) {
 }
 
 async function refreshPlace(environment: string | null, ignoreStream = false) {
-  if (streaming() && environment === null && view?.target !== null) {
+  if ((streaming() || (ignoreStream && localStreaming())) && environment === null && view?.target !== null) {
     await loadHere(true, ignoreStream);
     return;
   }
@@ -2494,7 +2494,7 @@ async function load(scope: Scope, force = false) {
 // The stream gives the target's list, so `orca_overview` is not read by the clock then. It is the read of `orca_destination` for this machine, which changes nothing else of the screen.
 async function loadHere(force = false, ignoreStream = false) {
   const target = view?.target ?? null;
-  if ((hereLoading && !force) || target === null || !streaming() || (!ignoreStream && localStreaming())) return;
+  if ((hereLoading && !force) || target === null || (!ignoreStream && (!streaming() || localStreaming()))) return;
   const seq = ++hereSeq;
   hereLoading = true;
   hereTry = Date.now();
@@ -2502,7 +2502,7 @@ async function loadHere(force = false, ignoreStream = false) {
   if (seq !== hereSeq) return;
   hereLoading = false;
   hereTry = Date.now();
-  if (view?.target !== target || !streaming() || (!ignoreStream && localStreaming())) return;
+  if (view?.target !== target || (!ignoreStream && (!streaming() || localStreaming()))) return;
   adoptHere(read);
   settle();
   draw();

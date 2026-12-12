@@ -3168,8 +3168,8 @@ describe("orca: AI opens the terminal of the release in the group of its session
 
   it("reads orca_destination while local streaming is active so openCheckedTerminal finds the new terminal (#2667)", async () => {
     const studioRow = orcaRow("example-api", "main", "Studio session", { path: "/work/example-api", handle: caller, paneKey: "tab_api:leaf_1", environment: "Studio" });
-    const studioTree = orcaWorktree("example-api", "main", { path: "/work/example-api", environment: "Studio" });
-    const localTree = orcaWorktree("example-app", "main", { path: checkout });
+    const studioTree = orcaWorktree("example-api", "main", { environment: "Studio" });
+    const localTree = orcaWorktree("example-app", "main");
     const localWithTerm = orcaOverview([], [localTree], { terminals: [orcaTerminal("example-app", "zsh", { handle })], known: false });
     await openOrca(
       orcaOverview([studioRow], [studioTree], { target: "Studio", environments: ["Studio"], known: true, local: beside([], [localTree]) }),
@@ -3185,9 +3185,9 @@ describe("orca: AI opens the terminal of the release in the group of its session
       },
     );
     await waitForCalls("orca_stream_open", 2);
-    const streamCalls = await browser.execute(() => (window as unknown as { __e2e_calls__: Record<string, { environment: string | null }[]> }).__e2e_calls__.orca_stream_open ?? []);
-    await sendStream(streamList([studioRow], [studioTree]), streamCalls.findIndex((c) => c.environment === "Studio"));
-    await sendStream(streamList([], [localTree], [], null), streamCalls.findIndex((c) => c.environment === null));
+    const streamEnvs = await browser.execute(() => ((window as unknown as { __e2e_calls__: Record<string, { environment: string | null }[]> }).__e2e_calls__.orca_stream_open ?? []).map((c) => c.environment));
+    await sendStream(streamList([studioRow], [studioTree]), streamEnvs.indexOf("Studio"));
+    await sendStream(streamList([], [localTree], [], null), streamEnvs.indexOf(null));
     await waitForCount("#orca-feed .orca-active", 1);
 
     expect(await askScreen("write", "release-open", {})).toEqual({ ok: true });
