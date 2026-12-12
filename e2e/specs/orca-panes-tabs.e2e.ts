@@ -882,7 +882,6 @@ describe("orca: the groups of the projects (A-58)", () => {
   const INSTALLED = { project_groups: [], orca_agents_installed: [claudeAgent, antigravity] };
   const rowOf = (repo: string) => `${MODAL} .picker-chosen-row[data-key="proj_${repo}"]`;
   const kindOf = (repo: string, kind: string) => $(`${rowOf(repo)} .picker-kind[data-kind="${kind}"]`);
-  const allKind = (kind: string) => $(`${MODAL} .picker-all .picker-kind[data-kind="${kind}"]`);
   const pickIn = async (...repos: string[]) => {
     await $("#orca-ptabbar .orca-pplus").click();
     await expect($(MODAL)).toBeDisplayed();
@@ -896,7 +895,7 @@ describe("orca: the groups of the projects (A-58)", () => {
   const MADE = { relative: ".orca/scratchpad/memo.md", existed: false };
   const EMPTY: OrcaFileText = { content: "", crlf: false, signature: "sig-s", language: "plaintext" };
 
-  it("draws the toggles of a row: Claude and the other AI CLIs of its place, the terminal and the scratchpad, none pressed, and 「すべて」 above the rows", async () => {
+  it("draws the toggles of a row: Claude and the other AI CLIs of its place, the terminal and the scratchpad, none pressed, and no 「すべて」 row", async () => {
     await openOrca(withTwo(), INSTALLED);
     await pickIn("example-web");
     expect(await textsOf(`${rowOf("example-web")} .picker-kind`)).toEqual(["Claude", "Antigravity", "ターミナル", "スクラッチパッド"]);
@@ -906,23 +905,20 @@ describe("orca: the groups of the projects (A-58)", () => {
       ["terminal", "false"],
       ["scratchpad", "false"],
     ]);
-    expect(await textsOf(`${MODAL} .picker-all .picker-all-label`)).toEqual(["すべて"]);
-    expect(await textsOf(`${MODAL} .picker-all .picker-kind`)).toEqual(["Claude", "Antigravity", "ターミナル", "スクラッチパッド"]);
+    expect(await count(`${MODAL} .picker-all`)).toBe(0);
     expect(await count(`${rowOf("example-web")} .picker-worktree`)).toBe(0);
   });
 
-  it("sets a kind on every row with a toggle of 「すべて」, and 「すべて」 is pressed only while every row has it", async () => {
+  it("toggles a kind on each row independently and resets toggles when a project is removed and picked again", async () => {
     await openOrca(withTwo(), INSTALLED);
     await pickIn("example-web", "example-api");
-    await allKind("terminal").click();
-    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["true", "true", "true"]);
-    expect([await pressed(kindOf("example-web", "claude")), await pressed(allKind("claude"))]).toEqual(["false", "false"]);
     await kindOf("example-web", "terminal").click();
-    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["false", "true", "false"]);
-    await allKind("terminal").click();
-    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["true", "true", "true"]);
-    await allKind("terminal").click();
-    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal")), await pressed(allKind("terminal"))]).toEqual(["false", "false", "false"]);
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal"))]).toEqual(["true", "false"]);
+    expect(await pressed(kindOf("example-web", "claude"))).toBe("false");
+    await kindOf("example-api", "terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal"))]).toEqual(["true", "true"]);
+    await kindOf("example-web", "terminal").click();
+    expect([await pressed(kindOf("example-web", "terminal")), await pressed(kindOf("example-api", "terminal"))]).toEqual(["false", "true"]);
     await kindOf("example-web", "claude").click();
     await $(`${rowOf("example-web")} .icon-btn`).click();
     await $(`${MODAL} .orca-project[data-key="proj_example-web"]`).click();
@@ -947,7 +943,8 @@ describe("orca: the groups of the projects (A-58)", () => {
       select.value = "/work/example-app-b";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }, rowOf("example-app"));
-    await allKind("terminal").click();
+    await kindOf("example-app", "terminal").click();
+    await kindOf("example-web", "terminal").click();
     await $(`${MODAL} .picker-open`).click();
     await expect($(MODAL)).not.toExist();
     expect(await waitForCalls(create, 2)).toEqual([

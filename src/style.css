@@ -1302,8 +1302,6 @@ button.status { border: 0; font: inherit; font-size: calc(12px * var(--fs)); cur
 .picker-chosen-row .orca-env { margin-left: 0; }
 .picker-chosen-row .icon-btn { flex: none; width: 24px; height: 24px; margin-left: auto; color: var(--ink-soft); }
 .picker-chosen-row .icon-btn svg { width: 13px; height: 13px; }
-.picker-all { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; padding: 4px 6px; border-radius: 8px; background: var(--bar); }
-.picker-all-label { font-size: calc(12px * var(--fs)); color: var(--muted); }
 .picker-kinds { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .picker-chosen-row .picker-chosen-path { flex: 1 0 100%; min-width: 0; margin-top: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ff-mono, ui-monospace, Menlo, monospace); font-size: calc(11.5px * var(--fs)); color: var(--muted); }
 .picker-chosen-row .picker-kinds, .picker-chosen-row .picker-worktree { flex: 1 0 100%; }
