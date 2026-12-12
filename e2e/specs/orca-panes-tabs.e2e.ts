@@ -1506,6 +1506,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     const created = [group("backlog", "green")];
     const create = await mock("project_group_create", created);
     await $("#orca-group-add").click();
+    await pickItem("グループを追加");
     await expect($(".project-group-pop")).toBeDisplayed();
     await expect($(".project-group-pop")).toHaveAttribute("aria-label", "グループを追加");
     await expect($(".project-group-actions .primary")).toHaveText("追加");

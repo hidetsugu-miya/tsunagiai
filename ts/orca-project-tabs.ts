@@ -2,6 +2,7 @@ import type { OrcaStatus } from "./bindings/OrcaStatus";
 import type { PopoutFeatureKind } from "./bindings/PopoutFeatureKind";
 import { composing, onEnter, tag } from "./dom.js";
 import { showFailure } from "./error-card.js";
+import type { BotColor } from "./orca-bots.js";
 import { GROUP_COLORS, type GroupColor, nextGroupColor } from "./project-groups.js";
 
 // Matches `MAX_NAME` of `project_groups.rs`.
@@ -33,11 +34,19 @@ export const featureTabId = (kind: FeatureTabKind) => `feat:${kind}`;
 const POPOUT_FEATURES = new Set<PopoutFeatureKind>(["mail", "calendar", "todo", "slack", "database", "jira"]);
 export const isPopoutFeature = (kind: string | undefined): kind is PopoutFeatureKind => kind !== undefined && POPOUT_FEATURES.has(kind as PopoutFeatureKind);
 
+export interface GroupTabBot {
+  id: string;
+  environment: string | null;
+  color: BotColor;
+  avatar: string | null;
+}
+
 export interface GroupTab {
   id: string;
   groupName: string | null;
   name: string;
   color: GroupColor | null;
+  bot?: GroupTabBot;
   status: OrcaStatus;
   selected: boolean;
   projects: GroupTabProject[];

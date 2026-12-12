@@ -91,7 +91,14 @@ function updateTabNode(wrap: HTMLElement, t: GroupTab, paneId: GroupPaneId) {
   else delete wrap.dataset.group;
   if (t.color !== null) wrap.dataset.groupColor = t.color;
   else delete wrap.dataset.groupColor;
-  if (t.feature === undefined && t.groupName === null && t.projects.length === 1) wrap.dataset.project = t.projects[0].key;
+  if (t.bot !== undefined) {
+    wrap.dataset.botColor = t.bot.color;
+    wrap.dataset.botId = t.bot.id;
+  } else {
+    delete wrap.dataset.botColor;
+    delete wrap.dataset.botId;
+  }
+  if (t.feature === undefined && t.bot === undefined && t.groupName === null && t.projects.length === 1) wrap.dataset.project = t.projects[0].key;
   else delete wrap.dataset.project;
 
   const select = wrap.querySelector<HTMLButtonElement>(".orca-ptab-btn")!;
@@ -104,6 +111,19 @@ function updateTabNode(wrap: HTMLElement, t: GroupTab, paneId: GroupPaneId) {
     ic.dataset.feature = t.feature;
     ic.innerHTML = FEATURE_ICONS[t.feature];
     select.replaceChildren(ic, tag("span", "orca-ptab-title", t.name));
+    select.ondblclick = null;
+  } else if (t.bot !== undefined) {
+    let avatar: HTMLElement;
+    if (t.bot.avatar !== null) {
+      const img = tag("img", "orca-ptab-bot-avatar");
+      img.src = t.bot.avatar;
+      img.alt = "";
+      avatar = img;
+    } else {
+      avatar = tag("span", "orca-ptab-bot-avatar orca-ptab-bot-initial", [...t.name][0] ?? "");
+      avatar.setAttribute("aria-hidden", "true");
+    }
+    select.replaceChildren(avatar, tag("span", "orca-ptab-title", t.name));
     select.ondblclick = null;
   } else {
     select.replaceChildren(tag("span", "orca-ptab-dot"), statusIcon(t.status), tag("span", "orca-ptab-title", t.name));

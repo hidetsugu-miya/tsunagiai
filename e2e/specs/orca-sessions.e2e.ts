@@ -132,7 +132,8 @@ const ROWS = "#orca-bot-list .orca-bot";
 const fillName = async (name: string) => $("#orca-bot-name").setValue(name);
 
 async function openModal() {
-  await $("#orca-bot-add").click();
+  await $("#orca-group-add").click();
+  await pickItem("ボットを作る");
   await expect($("#orca-bot-modal")).toBeDisplayed();
 }
 
@@ -144,7 +145,9 @@ describe("orca: bots in the left list (A-64)", () => {
     expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["mail-sorter", "reviewer"]);
     await expect($('#orca-bot-list [data-bot-id="b1"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
     await expect($('#orca-bot-list [data-bot-id="b2"] .orca-bot-initial')).toHaveText("r");
-    await expect($(".orca-bots-title")).toHaveText("ボット");
+    await expect($('#orca-bot-list .orca-bot-group:nth-child(1)')).toHaveAttribute("data-bot-color", "rose");
+    await expect($('#orca-bot-list .orca-bot-group:nth-child(2)')).toHaveAttribute("data-bot-color", "amber");
+    expect(await textsOf("#orca-bot-list .orca-bot-badge")).toEqual(["BOT", "BOT"]);
   });
 
   it("titles the row of a bot made on a saved environment's PC with its environment and marks the row, and leaves this Mac's row plain", async () => {
@@ -184,27 +187,31 @@ describe("orca: bots in the left list (A-64)", () => {
     expect(await textsOf("#orca-bot-list .orca-bot-name")).toEqual(["mail-sorter", "reviewer"]);
   });
 
-  it("folds into the heading with the faces and the hint to unfold, and unfolds again", async () => {
-    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter", `data:image/png;base64,${PNG}`), bot("b2", "reviewer")] });
+  it("lists bots in the top-right + picker with filter tabs and opens a bot in its own bot-colored upper tab (#2658)", async () => {
+    const HOME = "/home/example/.orca/bots/mail-sorter";
+    const KEY = "folder-workspace:g1";
+    const withHome = orcaOverview(sample(), [...worktrees(), orcaWorktree("bots", "mail-sorter", { path: HOME, projectKey: KEY })]);
+    await openOrca(withHome, { orca_bots_list: [bot("b1", "mail-sorter", `data:image/png;base64,${PNG}`), bot("b2", "reviewer")], orca_terminal_read: ["$"] });
     await waitForCount(ROWS, 2);
-    const fold = $("#orca-bots-fold");
-    await expect(fold).toHaveAttribute("aria-expanded", "true");
-    await expect(fold).toHaveAttribute("aria-label", "ボットをたたむ");
-    await expect($("#orca-bot-faces")).not.toBeDisplayed();
-    await fold.click();
-    await expect(fold).toHaveAttribute("aria-expanded", "false");
-    await expect(fold).toHaveAttribute("aria-label", "ボットを展開");
-    await expect($("#orca-bot-list")).not.toBeDisplayed();
-    await expect($("#orca-bot-add")).not.toBeDisplayed();
-    await expect($(".orca-bots-title")).toHaveText("ボット");
-    await expect($("#orca-bot-faces")).toBeDisplayed();
-    await waitForCount("#orca-bot-faces .orca-bot-face", 2);
-    await expect($('#orca-bot-faces [aria-label="mail-sorter"] img.orca-bot-icon')).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
-    await expect($('#orca-bot-faces [aria-label="reviewer"] .orca-bot-initial')).toHaveText("r");
-    await fold.click();
-    await expect($("#orca-bot-list")).toBeDisplayed();
-    await expect($("#orca-bot-faces")).not.toBeDisplayed();
-    await expect(fold).toHaveAttribute("aria-label", "ボットをたたむ");
+    const [open, chatOpen, groupCreate] = await mocks({
+      orca_bot_open: { path: HOME, projectKey: KEY },
+      orca_bot_chat_open: { id: "chat_1", sessionId: "sess_1" },
+      project_group_create: [],
+    });
+    await $(".orca-pplus").click();
+    await expect($(".project-picker")).toBeDisplayed();
+    expect(await textsOf(".picker-filter-tab")).toEqual(["すべて", "プロジェクト", "ボット"]);
+    await $('.picker-filter-tab[data-filter="bots"]').click();
+    expect(await textsOf(".picker-bot-row .picker-bot-name")).toEqual(["mail-sorter", "reviewer"]);
+    await $('.picker-bot-row[data-bot-id="b1"]').click();
+    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
+    await waitForCalls(chatOpen);
+    const botTab = $('.orca-ptab[data-bot-id="b1"]');
+    await expect(botTab).toBeDisplayed();
+    await expect(botTab).toHaveAttribute("data-bot-color", "rose");
+    await expect(botTab.$(".orca-ptab-title")).toHaveText("mail-sorter");
+    await expect(botTab.$("img.orca-ptab-bot-avatar")).toHaveAttribute("src", `data:image/png;base64,${PNG}`);
+    expect(await callsOf(groupCreate)).toEqual([]);
   });
 
   it("opens the modal from the plus, and closes it with the close button and with Escape", async () => {
@@ -414,17 +421,6 @@ describe("orca: pressing a bot opens its Home Chat in the work pane (A-65, A-66)
     await expect($('.orca-tabs [data-tab="botchat::b1:home"] [role="tab"]')).toHaveAttribute("aria-selected", "true");
     await expect(child("c2")).toHaveAttribute("aria-pressed", "false");
     await expect($('#orca-bot-list [data-of-bot="b1"][data-chat-id=""]')).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("opens the Home Chat of a bot from its face while the section is folded", async () => {
-    await openOrca(undefined, { orca_bots_list: [bot("b1", "mail-sorter")] });
-    await waitForCount(ROWS, 1);
-    const [open, opened] = await mocks({ orca_bot_open: inApp, orca_bot_chat_open: { id: "chat_1", sessionId: "sess_1" } });
-    await $("#orca-bots-fold").click();
-    await $('#orca-bot-faces [aria-label="mail-sorter"]').click();
-    expect(await waitForCalls(open)).toEqual([{ environment: null, botId: "b1" }]);
-    expect(((await waitForCalls(opened))[0] as { chatId: string | null }).chatId).toBeNull();
-    await waitForCount(".orca-tabs [data-tab^='botchat:']", 1);
   });
 
   it("calls orca_bot_open once while the first press is still on its way", async () => {
@@ -864,7 +860,7 @@ describe("orca: the panel of a bot at the right of the work pane (A-65)", () => 
   });
 
   describe("when the tab of the bot's home is split to the right (A-57, A-65)", () => {
-    const BOT_TAB = `.orca-ptab[data-project="${KEY}"] .orca-ptab-btn`;
+    const BOT_TAB = '.orca-ptab[data-bot-id="b1"] .orca-ptab-btn';
     const APP_TAB = '.orca-ptab[data-project="proj_example-app"] .orca-ptab-btn';
     const splitBotTab = async () => {
       await pressBot();
