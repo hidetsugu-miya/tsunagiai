@@ -6,7 +6,7 @@ import type { TaskItem } from "./bindings/TaskItem";
 import type { TaskHit } from "./bindings/TaskHit";
 import type { Todo } from "./bindings/Todo";
 import { $ } from "./dom.js";
-import { isoDate } from "./format.js";
+import { isoDate, pad2 } from "./format.js";
 import { dropComments } from "./todo-comments.js";
 import { setNavCount } from "./view.js";
 
@@ -64,6 +64,8 @@ export const todoState = {
   searchSeq: 0,
   // The tasks whose subtasks the list shows (all are hidden at first). Kept in memory only, so a redraw after a load keeps them.
   openTasks: new Set<string>(),
+  // Project filter in the completed view (T-12): "all" or a project ID.
+  completedFilter: "all",
 };
 
 export const PRIORITY_COLORS: Record<number, string> = { 1: "var(--priority-1)", 2: "var(--priority-2)", 3: "var(--priority-3)", 4: "var(--priority-4)" };
@@ -147,7 +149,7 @@ export function setTodoCount(tasks: TaskItem[]) {
 export const inboxOf = () => todoState.todo!.projects.find((p) => p.inbox);
 export const projectOf = (id: string) => todoState.projectById.get(id);
 export const projectName = (p: ProjectItem | undefined) => (p?.inbox ? "インボックス" : p?.name ?? "");
-export const viewProjectId = (view: string) => (view === "inbox" ? inboxOf()?.id : view);
+export const viewProjectId = (view: string) => (view === "completed" || view === "today" ? undefined : view === "inbox" ? inboxOf()?.id : view);
 
 export const subRows = (t: TaskItem) => t.subtasks.flatMap((s) => (s.done ? [] : todoState.taskById.get(s.id) ?? []));
 
@@ -437,13 +439,16 @@ export function dropProjectLocal(id: string) {
   const gone = projectTreeIds(id);
   for (const tab of [...todoState.tabs]) if (!isDraftTab(tab) && gone.has(todoState.taskById.get(tab)?.projectId ?? "")) closeTab(tab);
   if (gone.has(todoState.view)) todoState.view = "today";
+  if (gone.has(todoState.completedFilter)) todoState.completedFilter = "all";
   todo.projects = todo.projects.filter((p) => !gone.has(p.id));
   todo.tasks = todo.tasks.filter((t) => !gone.has(t.projectId));
+  todo.completed = todo.completed.filter((c) => !gone.has(c.projectId));
   todoState.projectById = new Map(todo.projects.map((p) => [p.id, p]));
 }
 
 export function settleLocal(id: string, done: boolean | null) {
   const todo = todoState.todo!;
+  const target = todoState.taskById.get(id);
   for (const p of todo.tasks) {
     const s = p.subtasks.find((s) => s.id === id);
     if (!s) continue;
@@ -451,6 +456,23 @@ export function settleLocal(id: string, done: boolean | null) {
     else s.done = done;
     p.subtasks.sort((a, b) => Number(a.done) - Number(b.done));
     recount(p);
+  }
+  if (done === true && target) {
+    const now = new Date();
+    todo.completed = [
+      {
+        id: target.id,
+        content: target.content,
+        description: target.description,
+        projectId: target.projectId,
+        priority: target.priority,
+        completedDate: isoDate(now),
+        completedTime: `${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+      },
+      ...todo.completed.filter((c) => c.id !== id),
+    ];
+  } else if (done === false || done === null) {
+    todo.completed = todo.completed.filter((c) => c.id !== id);
   }
   // shortcut: a reopened subtask keeps its place among the done ones, and has no row; the next reload fixes it.
   if (done !== false) todo.tasks = todo.tasks.filter((t) => t.id !== id && !isUnder(t, id));

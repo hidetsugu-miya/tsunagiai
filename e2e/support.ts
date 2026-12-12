@@ -499,6 +499,7 @@ export const todoData = (): Todo => {
       { name: "Urgent", color: "#B8255F" },
     ],
     tasks: [task("k1", "Write report", "p1", "today"), trip, flights, seat],
+    completed: [],
   };
 };
 

@@ -110,6 +110,8 @@ struct ApiTask {
     labels: Vec<String>,
     #[serde(default)]
     note_count: usize,
+    #[serde(default)]
+    completed_at: Option<String>,
 }
 
 fn natural_priority() -> u8 {
@@ -228,11 +230,10 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
     let reminder_gone = |r: &ApiReminder| r.is_deleted;
     let changed: HashSet<&str> = res.items.iter().map(|t| t.id.as_str()).collect();
     done.retain(|d| !changed.contains(d.id.as_str()));
-    // build_todo reads only the subtasks.
     done.extend(
         res.items
             .iter()
-            .filter(|t| t.checked && !t.is_deleted && t.parent_id.is_some())
+            .filter(|t| t.checked && !t.is_deleted)
             .cloned(),
     );
     if res.full_sync {
@@ -242,6 +243,8 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
             .into_iter()
             .filter(|p| !project_gone(p))
             .collect();
+        let kept_projects: HashSet<&str> = data.projects.iter().map(|p| p.id.as_str()).collect();
+        done.retain(|t| t.project_id.is_empty() || kept_projects.contains(t.project_id.as_str()));
         data.labels = res.labels.into_iter().filter(|l| !label_gone(l)).collect();
         data.reminders = res
             .reminders
@@ -258,6 +261,7 @@ fn apply_sync(data: &mut SyncData, done: &mut Vec<ApiTask>, res: SyncResponse) {
             .map(|p| p.id.as_str())
             .collect();
         data.tasks.retain(|t| !gone.contains(t.project_id.as_str()));
+        done.retain(|t| !gone.contains(t.project_id.as_str()));
         upsert(&mut data.projects, res.projects, |p| &p.id, project_gone);
         upsert(&mut data.labels, res.labels, |l| &l.id, label_gone);
         upsert(&mut data.reminders, res.reminders, |r| &r.id, reminder_gone);
@@ -400,12 +404,30 @@ pub struct LabelItem {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
+#[serde(rename_all = "camelCase")]
+pub struct CompletedTaskItem {
+    id: String,
+    content: String,
+    description: String,
+    project_id: String,
+    /// As the Todoist apps number it: 1 is the most urgent, 4 the natural one.
+    priority: u8,
+    completed_date: Option<String>,
+    completed_time: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[cfg_attr(test, derive(TS))]
+#[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
 pub struct Todo {
     projects: Vec<ProjectItem>,
     /// Empty in a cache written before this field existed.
     #[serde(default)]
     labels: Vec<LabelItem>,
     tasks: Vec<TaskItem>,
+    /// Recent completed tasks (T-12), newest first. Empty in a cache written before this field existed.
+    #[serde(default)]
+    completed: Vec<CompletedTaskItem>,
     /// Set only when Todoist could not be reached and this is the last fetched content; never stored in the cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offline: Option<Offline>,
@@ -1615,6 +1637,47 @@ fn build_todo_for<Tz: TimeZone>(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
+    let mut seen_done: HashSet<&str> = HashSet::new();
+    let mut completed_items: Vec<(Option<i64>, CompletedTaskItem)> = completed
+        .iter()
+        .filter(|t| {
+            !t.is_deleted && !by_id.contains_key(t.id.as_str()) && seen_done.insert(t.id.as_str())
+        })
+        .map(|t| {
+            let (ms, completed_date, completed_time) = t
+                .completed_at
+                .as_deref()
+                .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+                .map(|dt| {
+                    let local = dt.with_timezone(tz);
+                    (
+                        Some(dt.timestamp_millis()),
+                        Some(local.date_naive().format("%Y-%m-%d").to_string()),
+                        Some(local.time().format("%H:%M").to_string()),
+                    )
+                })
+                .unwrap_or((None, None, None));
+            (
+                ms,
+                CompletedTaskItem {
+                    id: t.id.clone(),
+                    content: t.content.clone(),
+                    description: t.description.clone(),
+                    project_id: t.project_id.clone(),
+                    priority: flip_priority(t.priority),
+                    completed_date,
+                    completed_time,
+                },
+            )
+        })
+        .collect();
+    // Newest completion first; entries with no parseable timestamp go last.
+    completed_items.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Some(x), Some(y)) => y.cmp(x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
     Todo {
         labels: label_items(labels, &tasks),
         projects: projects
@@ -1637,6 +1700,7 @@ fn build_todo_for<Tz: TimeZone>(
             })
             .collect(),
         tasks: items,
+        completed: completed_items.into_iter().map(|(_, c)| c).collect(),
         offline: None,
     }
 }
@@ -2410,9 +2474,7 @@ pub async fn todoist_load(
         }
     };
     match done {
-        Some(Ok(mut fetched)) => {
-            // build_todo reads only the subtasks.
-            fetched.retain(|t| t.parent_id.is_some());
+        Some(Ok(fetched)) => {
             *state.done.lock().unwrap() = Arc::new(fetched);
         }
         // The done subtasks only complete the counts, so their failure (e.g. a plan without history) must not hide the tasks; the last ones stay.
@@ -5471,7 +5533,10 @@ mod tests {
                 {"id": "T", "checked": true},
             ],
         }));
-        assert_eq!(done.iter().map(|t| &t.id[..]).collect::<Vec<_>>(), ["S"]);
+        assert_eq!(
+            done.iter().map(|t| &t.id[..]).collect::<Vec<_>>(),
+            ["S", "T"]
+        );
         assert!(data.tasks.is_empty());
         apply_sync(
             &mut data,
@@ -5481,7 +5546,7 @@ mod tests {
                 "items": [{"id": "S", "parent_id": "A", "checked": false}],
             })),
         );
-        assert!(done.is_empty());
+        assert_eq!(done.iter().map(|t| &t.id[..]).collect::<Vec<_>>(), ["T"]);
         assert_eq!(ids(&data), ["S"]);
     }
 
@@ -7715,5 +7780,89 @@ mod tests {
         assert_eq!(err.status, Some(302));
         let requests = seen.await.unwrap();
         assert_eq!(requests.len(), 1);
+    }
+
+    #[test]
+    fn completed_tasks_are_sorted_newest_first_and_skip_active_recurring() {
+        let active = vec![task(json!({
+            "id": "rec",
+            "project_id": "p1",
+            "content": "Daily standup",
+            "priority": 1,
+        }))];
+        let done = vec![
+            task(json!({
+                "id": "old",
+                "project_id": "p1",
+                "content": "Older done",
+                "description": "first line",
+                "priority": 4,
+                "completed_at": "2026-10-29T10:00:00Z",
+            })),
+            task(json!({
+                "id": "new",
+                "project_id": "p1",
+                "content": "Newer done",
+                "priority": 2,
+                "completed_at": "2026-10-29T20:30:00Z",
+            })),
+            task(json!({
+                "id": "rec",
+                "project_id": "p1",
+                "content": "Daily standup",
+                "completed_at": "2026-10-29T21:00:00Z",
+            })),
+            task(json!({
+                "id": "notime",
+                "project_id": "p1",
+                "content": "No timestamp",
+            })),
+        ];
+        let built = todo(active, done);
+        let ids: Vec<_> = built.completed.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["new", "old", "notime"]);
+        // 20:30 UTC -> 05:30 next day in JST
+        assert_eq!(
+            built.completed[0].completed_date.as_deref(),
+            Some("2026-10-30")
+        );
+        assert_eq!(built.completed[0].completed_time.as_deref(), Some("05:30"));
+        assert_eq!(built.completed[0].priority, 3);
+        assert_eq!(built.completed[1].priority, 1);
+        assert_eq!(built.completed[1].description, "first line");
+        assert_eq!(built.completed[2].completed_date, None);
+    }
+
+    #[test]
+    fn apply_sync_keeps_top_level_completed_and_drops_on_reopen_or_project_archive() {
+        let mut data = SyncData::default();
+        let mut done: Vec<ApiTask> = Vec::new();
+        let full: SyncResponse = serde_json::from_value(json!({
+            "sync_token": "t1",
+            "full_sync": true,
+            "projects": [{"id": "p1", "name": "Work"}, {"id": "p2", "name": "Old"}],
+            "items": [
+                {"id": "a", "project_id": "p1", "content": "Open"},
+                {"id": "b", "project_id": "p1", "content": "Done top", "checked": true, "completed_at": "2026-10-29T12:00:00Z"},
+                {"id": "c", "project_id": "p2", "content": "Done in p2", "checked": true, "completed_at": "2026-10-29T11:00:00Z"}
+            ]
+        }))
+        .unwrap();
+        apply_sync(&mut data, &mut done, full);
+        let ids: Vec<_> = done.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["b", "c"]);
+
+        let inc: SyncResponse = serde_json::from_value(json!({
+            "sync_token": "t2",
+            "full_sync": false,
+            "projects": [{"id": "p2", "name": "Old", "is_archived": true}],
+            "items": [
+                {"id": "b", "project_id": "p1", "content": "Done top", "checked": false}
+            ]
+        }))
+        .unwrap();
+        apply_sync(&mut data, &mut done, inc);
+        assert!(done.is_empty());
+        assert!(data.tasks.iter().any(|t| t.id == "b"));
     }
 }

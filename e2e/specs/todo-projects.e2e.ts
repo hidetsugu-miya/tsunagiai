@@ -457,7 +457,7 @@ describe("todo: make a project (T-8)", () => {
     browser.execute(() =>
       [...document.querySelector("#todo-projects")!.children].map((el) => (el.classList.contains("proj-new") ? "[new]" : el.classList.contains("proj-add-top") ? "[top]" : (el.querySelector(".name")?.textContent ?? el.textContent))),
     );
-  const NAMES = ["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home"];
+  const NAMES = ["インボックス", "今日", "完了済み", "プロジェクト", "Work", "Design", "Sketch", "Home"];
   const created = (parentId: string | null, depth: number) => ({ id: "p5", name: "Errands", color: "#808080", inbox: false, parentId, depth, url: "https://app.todoist.com/app/project/p5" });
   const withCreated = (parentId: string | null, depth: number) => {
     const data = todoData();
@@ -507,7 +507,7 @@ describe("todo: make a project (T-8)", () => {
     await openTodo();
     await pressHidden(plusOf("p1"));
     await expect($(FIELD)).toBeDisplayed();
-    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
+    expect(await order()).toEqual(["インボックス", "今日", "完了済み", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
     expect(await browser.execute((s) => (document.querySelector(s) as HTMLElement).style.paddingLeft, ROW)).toBe("26px");
     await expect($(FIELD)).toHaveAttribute("aria-label", "プロジェクトの名前");
     await expect($(FIELD)).not.toHaveAttribute("placeholder");
@@ -522,10 +522,10 @@ describe("todo: make a project (T-8)", () => {
   it("opens a closed parent first, so that the field shows under it", async () => {
     await openTodo();
     await $('#todo-projects .toggle[data-id="p1"]').click();
-    await browser.waitUntil(async () => (await order()).join() === ["インボックス", "今日", "プロジェクト", "Work", "Home", "[top]"].join(), { timeoutMsg: "Work did not close" });
+    await browser.waitUntil(async () => (await order()).join() === ["インボックス", "今日", "完了済み", "プロジェクト", "Work", "Home", "[top]"].join(), { timeoutMsg: "Work did not close" });
     await pressHidden(plusOf("p1"));
     await expect($(FIELD)).toBeDisplayed();
-    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
+    expect(await order()).toEqual(["インボックス", "今日", "完了済み", "プロジェクト", "Work", "Design", "Sketch", "[new]", "Home", "[top]"]);
     await expect($('#todo-projects .toggle[data-id="p1"]')).toHaveAttribute("aria-expanded", "true");
   });
 
@@ -560,7 +560,7 @@ describe("todo: make a project (T-8)", () => {
     await $(SAVE).click();
     expect(await waitForCalls(add)).toEqual([{ name: "Errands", parentId: "p4" }]);
     await expect($("#todo-title")).toHaveText("Errands");
-    expect(await order()).toEqual(["インボックス", "今日", "プロジェクト", "Work", "Design", "Sketch", "Home", "Errands", "[top]"]);
+    expect(await order()).toEqual(["インボックス", "今日", "完了済み", "プロジェクト", "Work", "Design", "Sketch", "Home", "Errands", "[top]"]);
   });
 
   it("cancels with Escape and calls nothing", async () => {

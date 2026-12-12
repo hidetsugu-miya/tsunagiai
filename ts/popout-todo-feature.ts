@@ -20,7 +20,7 @@ let mounted = false;
 function render() {
   todoState.undrawn = false;
   if (!todoState.todo) return;
-  if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
+  if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox" && todoState.view !== "completed") todoState.view = "today";
   pruneTabs();
   renderProjects();
   renderList();

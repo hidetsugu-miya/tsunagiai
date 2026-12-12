@@ -73,6 +73,8 @@ export function todoMode(mode: "token" | "list") {
   $("todo-search").hidden = mode === "token";
   const more = $("todo-project-more");
   if (more && mode !== "list") more.hidden = true;
+  const filters = $("todo-completed-filters");
+  if (filters && mode !== "list") filters.hidden = true;
   if (mode !== "list") {
     stashDetail();
     closeDetailModal("todo-detail-modal");
@@ -97,6 +99,7 @@ export function clearTodoForSwitch() {
   for (const id of [...todoState.tabs]) closeTab(id);
   todoState.tabs = [];
   todoState.selected = null;
+  todoState.completedFilter = "all";
   clearSearch();
   clearTodoNotices();
   $("left-todo-cards")?.replaceChildren();
@@ -257,7 +260,7 @@ export function renderTodo() {
     syncTodoPopouts(lookTask);
     return;
   }
-  if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox") todoState.view = "today";
+  if (!projectOf(todoState.view) && todoState.view !== "today" && todoState.view !== "inbox" && todoState.view !== "completed") todoState.view = "today";
   pruneTabs();
   renderProjects();
   renderLeftTodoCards();
