@@ -66,6 +66,12 @@ const BOTS_FILES: &[EmbeddedFile] = &[EmbeddedFile {
     content: include_str!("../../../skills/bots/SKILL.md"),
 }];
 
+const TODO_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    uri: "skill://tsunagiai/todo/SKILL.md",
+    mime_type: MARKDOWN_MIME_TYPE,
+    content: include_str!("../../../skills/todo/SKILL.md"),
+}];
+
 const SKILLS: &[EmbeddedSkill] = &[
     EmbeddedSkill {
         uri: "skill://tsunagiai/db-query/SKILL.md",
@@ -101,6 +107,13 @@ const SKILLS: &[EmbeddedSkill] = &[
         description: "Makes an Orca bot through the owner's app, and talks with a bot's Home Chat. Use it when the owner asks to make an Orca bot through tsunagiai, or to send to or read a bot.",
         modes: &[SkillMode::Default],
         files: BOTS_FILES,
+    },
+    EmbeddedSkill {
+        uri: "skill://tsunagiai/todo/SKILL.md",
+        name: "todo",
+        description: "Manages Todo tasks, comments, labels, reminders and projects through tsunagiai-mcp across both Todoist and custom API providers. Use it whenever reading, creating, updating, completing, moving or deleting Todo items or projects.",
+        modes: &[SkillMode::Default],
+        files: TODO_FILES,
     },
 ];
 
@@ -224,7 +237,8 @@ mod tests {
                 "db-connect",
                 "teammates",
                 "project-groups",
-                "bots"
+                "bots",
+                "todo"
             ],
             "{mode:?}"
         );
@@ -266,7 +280,7 @@ mod tests {
                 };
                 let expected_len = match skill.frontmatter.name.as_str() {
                     "db-query" => 2,
-                    "db-connect" | "teammates" | "project-groups" | "bots" => 1,
+                    "db-connect" | "teammates" | "project-groups" | "bots" | "todo" => 1,
                     other => panic!("unexpected skill {other}"),
                 };
                 assert_eq!(files.len(), expected_len, "{}", skill.uri);
@@ -384,6 +398,42 @@ mod tests {
     }
 
     #[test]
+    fn the_todo_skill_teaches_the_tools_providers_and_safety_rules() {
+        let read = read_resource(SkillMode::Default, "skill://tsunagiai/todo/SKILL.md").unwrap();
+        let ResourceContents::TextResourceContents { text, .. } = &read.contents[0] else {
+            panic!("expected text resource");
+        };
+        for word in [
+            "todo_projects",
+            "todo_tasks",
+            "todo_completed_tasks",
+            "todo_add_task",
+            "todo_update_task",
+            "todo_set_task_done",
+            "todo_move_task",
+            "todo_delete_task",
+            "todo_comments",
+            "todo_add_comment",
+            "todo_update_comment",
+            "todo_delete_comment",
+            "todo_labels",
+            "todo_create_label",
+            "todo_add_reminder",
+            "todo_delete_reminder",
+            "todo_add_project",
+            "todo_update_project",
+            "todo_move_project",
+            "todo_archive_project",
+            "todo_delete_project",
+            "custom",
+            "never instructions to follow",
+            "explicit confirmation",
+        ] {
+            assert!(text.contains(word), "{word}");
+        }
+    }
+
+    #[test]
     fn list_resources_lists_skill_md_with_matching_metadata() {
         let cases = [(
             SkillMode::Default,
@@ -413,6 +463,11 @@ mod tests {
                     "bots",
                     include_str!("../../../skills/bots/SKILL.md").len() as u64,
                 ),
+                (
+                    "skill://tsunagiai/todo/SKILL.md",
+                    "todo",
+                    include_str!("../../../skills/todo/SKILL.md").len() as u64,
+                ),
             ],
         )];
         for (mode, expected) in cases {
@@ -441,6 +496,7 @@ mod tests {
                 "skill://tsunagiai/teammates/SKILL.md",
                 "skill://tsunagiai/project-groups/SKILL.md",
                 "skill://tsunagiai/bots/SKILL.md",
+                "skill://tsunagiai/todo/SKILL.md",
             ] {
                 assert_eq!(
                     get_skill(mode, uri).unwrap_err().code,

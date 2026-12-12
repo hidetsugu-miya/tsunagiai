@@ -9392,6 +9392,7 @@ mod tests {
                     "teammates",
                     "project-groups",
                     "bots",
+                    "todo",
                 ],
             ),
             ("--calendar", (None, true), SkillMode::None, vec![]),
