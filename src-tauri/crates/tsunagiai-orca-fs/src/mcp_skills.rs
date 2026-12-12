@@ -316,7 +316,7 @@ mod tests {
             "project_group_add",
             "project_group_remove",
             "project_group_list",
-            "ListAgents",
+            "teammate_list",
             "SendMessage",
             "teammate_start",
             "teammate_stop",
@@ -339,6 +339,7 @@ mod tests {
         }
         // The tools of the talk, the state, the folders and the options work from the PC of a saved environment too (#2051): no line says they are refused there.
         for gone in [
+            "ListAgents",
             "this Mac's sessions only",
             "for this Mac only",
             "for a project of this Mac only",

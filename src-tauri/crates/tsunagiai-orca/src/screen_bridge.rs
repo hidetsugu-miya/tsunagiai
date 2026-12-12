@@ -141,11 +141,19 @@ pub enum Request {
         caller_terminal: String,
         #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
         kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
     },
     /// Reads the messages that wait for the calling session's terminal `caller_terminal` (A-59, #2003): no screen is asked, Rust reads them (`teammate::check_here`); the answer's one field `result` is the JSON of the messages.
     TeammateCheck { caller_terminal: String },
-    /// Reads the state of the teammate `terminal` that the app started on this Mac and the end of its screen (A-59, #2030): no screen is asked, Rust reads it (`teammate::status_here`); the answer's one field `result` is the JSON of `teammate::Status`.
-    TeammateStatus { terminal: String },
+    /// Reads the state of a live AI session `terminal` across this Mac or saved environments and the end of its screen (A-59, #2030, #2679): no screen is asked, Rust reads it (`teammate::status_here`); the answer's one field `result` is the JSON of `teammate::Status`.
+    TeammateStatus {
+        terminal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
+    },
+    /// Lists live AI sessions across this Mac and every saved environment (A-59, #2678): no screen is asked, Rust reads them (`teammate::list_here`); the answer's one field `result` is the JSON of `teammate::LiveSessions`.
+    TeammateList {},
     TeammateFolder {
         project: String,
         name: String,
@@ -306,21 +314,26 @@ pub fn check(request: &Request, rules: &Rules) -> Result<(), String> {
         Request::ProjectGroupStart { group, prompt, .. } => {
             crate::teammate::check_group(group, prompt).map(|_| ())
         }
-        Request::TeammateStop { terminal } | Request::TeammateStatus { terminal } => {
-            crate::orca_preview::check_terminal(terminal)
-        }
+        Request::TeammateStop { terminal } => crate::orca_preview::check_terminal(terminal),
+        Request::TeammateStatus {
+            terminal,
+            environment,
+        } => crate::teammate::check_status(terminal, environment.as_deref()),
+        Request::TeammateList {} => Ok(()),
         Request::TeammateSend {
             terminal,
             subject,
             body,
             caller_terminal,
             kind,
+            environment,
         } => crate::teammate::check_send(
             terminal.as_deref(),
             caller_terminal,
             subject,
             body,
             kind.as_deref(),
+            environment.as_deref(),
         )
         .map(|_| ()),
         Request::TeammateCheck { caller_terminal } => {
@@ -507,6 +520,7 @@ pub async fn handle(
         | Request::TeammateSend { .. }
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
+        | Request::TeammateList {}
         | Request::TeammateFolder { .. }
         | Request::TeammateFolderRemove { .. }
         | Request::DocumentPlace(_)
@@ -578,6 +592,17 @@ pub fn status_answer(result: Result<crate::teammate::Status, String>) -> ScreenA
     }
 }
 
+pub fn list_answer(result: Result<crate::teammate::LiveSessions, String>) -> ScreenAnswer {
+    match result {
+        Ok(list) => ScreenAnswer {
+            ok: true,
+            fields: Some(crate::teammate::list_to_fields(&list)),
+            error: None,
+        },
+        Err(e) => ScreenAnswer::failed(e),
+    }
+}
+
 pub fn folder_removed_answer(
     result: Result<crate::teammate::FolderRemoved, String>,
 ) -> ScreenAnswer {
@@ -628,6 +653,7 @@ fn call_limit(request: &Request) -> Duration {
         | Request::TeammateSend { .. }
         | Request::TeammateCheck { .. }
         | Request::TeammateStatus { .. }
+        | Request::TeammateList {}
         | Request::TeammateFolder { .. }
         // The list of Orca, the removal and the branch step of #2073 together stay below it (a test checks).
         | Request::TeammateFolderRemove { .. } => TEAMMATE_TIMEOUT,
@@ -938,6 +964,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                     body,
                     caller_terminal,
                     kind,
+                    environment,
                 } = &request
                 {
                     return match crate::teammate::send_here(
@@ -946,6 +973,7 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         subject.clone(),
                         body.clone(),
                         kind.clone(),
+                        environment.clone(),
                     )
                     .await
                     {
@@ -962,8 +990,17 @@ pub fn start(app: AppHandle, dir: PathBuf) {
                         crate::teammate::check_here(caller_terminal.clone()).await,
                     );
                 }
-                if let Request::TeammateStatus { terminal } = &request {
-                    return status_answer(crate::teammate::status_here(terminal.clone()).await);
+                if let Request::TeammateStatus {
+                    terminal,
+                    environment,
+                } = &request
+                {
+                    return status_answer(
+                        crate::teammate::status_here(terminal.clone(), environment.clone()).await,
+                    );
+                }
+                if let Request::TeammateList {} = &request {
+                    return list_answer(crate::teammate::list_here(dir).await);
                 }
                 if let Request::TeammateFolder {
                     project,
@@ -1849,6 +1886,7 @@ mod tests {
             body: body.into(),
             caller_terminal: caller.into(),
             kind: None,
+            environment: None,
         }
     }
 
@@ -1867,10 +1905,25 @@ mod tests {
             serde_json::to_string(&send("term_a", "s", "b", "term_me")).unwrap(),
             line
         );
+        let with_env = r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me","environment":"pc"}"#;
+        let parsed_env = parse(with_env).unwrap();
+        assert_eq!(
+            parsed_env,
+            Request::TeammateSend {
+                terminal: Some("term_a".into()),
+                subject: "s".into(),
+                body: "b".into(),
+                caller_terminal: "term_me".into(),
+                kind: None,
+                environment: Some("pc".into()),
+            }
+        );
+        assert_eq!(serde_json::to_string(&parsed_env).unwrap(), with_env);
+        assert!(check(&parsed_env, &LISTED).is_ok());
         for bad in [
             r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b"}"#,
             r#"{"op":"teammate_send","terminal":"term_a","subject":"s","caller_terminal":"term_me"}"#,
-            r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me","environment":"pc"}"#,
+            r#"{"op":"teammate_send","terminal":"term_a","subject":"s","body":"b","caller_terminal":"term_me","extra":1}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -1884,6 +1937,7 @@ mod tests {
                 body: "b".into(),
                 caller_terminal: "term_me".into(),
                 kind: Some("status".into()),
+                environment: None,
             }
         );
         assert_eq!(serde_json::to_string(&parsed).unwrap(), leader);
@@ -1895,8 +1949,20 @@ mod tests {
                 body: "b".into(),
                 caller_terminal: "term_me".into(),
                 kind: Some(bad_type.into()),
+                environment: None,
             };
             assert!(check(&bad, &LISTED).is_err(), "{bad_type:?}");
+        }
+        for bad_env in ["", "   ", "pc\n"] {
+            let bad = Request::TeammateSend {
+                terminal: Some("term_a".into()),
+                subject: "s".into(),
+                body: "b".into(),
+                caller_terminal: "term_me".into(),
+                kind: None,
+                environment: Some(bad_env.into()),
+            };
+            assert!(check(&bad, &LISTED).is_err(), "{bad_env:?}");
         }
         assert!(check(&send("term_a", "s", "b", "term_me"), &LISTED).is_ok());
         for bad in [
@@ -2144,6 +2210,7 @@ mod tests {
     fn status(terminal: &str) -> Request {
         Request::TeammateStatus {
             terminal: terminal.into(),
+            environment: None,
         }
     }
 
@@ -2153,9 +2220,21 @@ mod tests {
         let line = r#"{"op":"teammate_status","terminal":"term_a"}"#;
         assert_eq!(parse(line).unwrap(), status("term_a"));
         assert_eq!(serde_json::to_string(&status("term_a")).unwrap(), line);
+        let with_env = r#"{"op":"teammate_status","terminal":"term_a","environment":"pc"}"#;
+        let parsed_env = parse(with_env).unwrap();
+        assert_eq!(
+            parsed_env,
+            Request::TeammateStatus {
+                terminal: "term_a".into(),
+                environment: Some("pc".into()),
+            }
+        );
+        assert_eq!(serde_json::to_string(&parsed_env).unwrap(), with_env);
+        assert!(check(&parsed_env, &LISTED).is_ok());
         for bad in [
             r#"{"op":"teammate_status"}"#,
             r#"{"op":"teammate_status","terminal":"term_a","caller_terminal":"term_me"}"#,
+            r#"{"op":"teammate_status","terminal":"term_a","extra":1}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -2163,6 +2242,53 @@ mod tests {
         for bad in ["", "term_", "a", "term_a b"] {
             assert!(check(&status(bad), &LISTED).is_err(), "{bad:?}");
         }
+        for bad_env in ["", "   ", "pc\n"] {
+            let bad = Request::TeammateStatus {
+                terminal: "term_a".into(),
+                environment: Some(bad_env.into()),
+            };
+            assert!(check(&bad, &LISTED).is_err(), "{bad_env:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_teammate_list_takes_no_fields_asks_no_screen_and_answers_live_sessions() {
+        let parse = |text: &str| serde_json::from_str::<Request>(text);
+        let line = r#"{"op":"teammate_list"}"#;
+        assert_eq!(parse(line).unwrap(), Request::TeammateList {});
+        assert_eq!(
+            serde_json::to_string(&Request::TeammateList {}).unwrap(),
+            line
+        );
+        for bad in [
+            r#"{"op":"teammate_list","environment":"mac2"}"#,
+            r#"{"op":"teammate_list","extra":1}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(check(&Request::TeammateList {}, &LISTED).is_ok());
+        assert_eq!(call_limit(&Request::TeammateList {}), TEAMMATE_TIMEOUT);
+        let pending = Arc::new(Pending::default());
+        let (seen, emit) = screen(&pending, None);
+        let answer = handle(&pending, emit, &LISTED, Request::TeammateList {}).await;
+        assert!(!answer.ok);
+        assert!(seen.lock().unwrap().is_empty());
+
+        let listed = crate::teammate::LiveSessions {
+            sessions: vec![crate::teammate::LiveSession {
+                terminal: "term_a".into(),
+                environment: None,
+                project: "/work/a".into(),
+                agent: Some("claude".into()),
+                title: "hi".into(),
+                state: "working".into(),
+                group: Some("G".into()),
+            }],
+            warnings: Vec::new(),
+        };
+        let fields = list_answer(Ok(listed.clone())).into_result().unwrap();
+        assert_eq!(crate::teammate::list_of_fields(&fields), Ok(listed));
+        assert!(list_answer(Err("failed".into())).into_result().is_err());
     }
 
     #[tokio::test]

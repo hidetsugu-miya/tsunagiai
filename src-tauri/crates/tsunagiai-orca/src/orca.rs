@@ -79,6 +79,20 @@ pub enum OrcaStatus {
     Idle,
 }
 
+impl OrcaStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Failed => "failed",
+            Self::Working => "working",
+            Self::Monitoring => "monitoring",
+            Self::Interrupted => "interrupted",
+            Self::Done => "done",
+            Self::Idle => "idle",
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(TS))]
 #[cfg_attr(test, ts(export, export_to = crate::BINDINGS))]
@@ -2606,11 +2620,13 @@ pub fn orphaned_agent_state_of(ps: &Value, terminals: &Value, handle: &str) -> O
         .map(state_of)
 }
 
-/// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
-pub fn teammate_screen(
+/// Returns the live agent state for `handle` in `environment` (including orphaned terminals whose pane is not owned by a live terminal).
+/// `None` when the handle is not a live AI session in that environment (closed, plain terminal, or not listed).
+/// Call it in a thread of `blocking`.
+pub fn live_agent_state(
     handle: &str,
     environment: Option<&str>,
-) -> Result<Option<(AgentState, Vec<String>)>, String> {
+) -> Result<Option<AgentState>, String> {
     check_handle(handle)?;
     check_listed(environment)?;
     let ps = call(&ps_args(environment), READ_TIMEOUT).map_err(message_of)?;
@@ -2619,10 +2635,99 @@ pub fn teammate_screen(
         let terminals = call(&terminals_args(environment), READ_TIMEOUT).ok()?;
         orphaned_agent_state_of(&ps, &terminals, handle)
     });
-    let Some(state) = state else {
+    Ok(state)
+}
+
+/// The screen is read only when the list has a live agent there. Call it in a thread of `blocking`.
+pub fn teammate_screen(
+    handle: &str,
+    environment: Option<&str>,
+) -> Result<Option<(AgentState, Vec<String>)>, String> {
+    let Some(state) = live_agent_state(handle, environment)? else {
         return Ok(None);
     };
     Ok(Some((state, read_lines(handle, environment)?)))
+}
+
+/// One live AI session in Orca (`hasLivePty: true`, `hostId == local`, valid `term_` handle), with its `Located` worktree info for project group resolution (A-59, #2678).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveRow {
+    pub terminal: String,
+    pub environment: Option<String>,
+    pub path: String,
+    pub agent: Option<String>,
+    pub title: String,
+    pub state: String,
+    pub located: Option<Located>,
+}
+
+pub type PlaceLiveRows = (Option<String>, Result<Vec<LiveRow>, String>);
+
+/// Keeps only live AI sessions (`hasLivePty: true`, `hostId == local` via `rows_of`) that have a valid `term_` handle.
+pub fn live_rows_of(ps: &Value, terminals: &Value, environment: Option<&str>) -> Vec<LiveRow> {
+    rows_of(ps, terminals)
+        .into_iter()
+        .filter_map(|row| {
+            let terminal = row
+                .handle
+                .filter(|handle| crate::orca_preview::check_terminal(handle).is_ok())?;
+            let path = trimmed(&row.path).to_owned();
+            let located = located_at(ps, &row.path).map(|l| Located {
+                environment: environment.map(str::to_owned),
+                ..l
+            });
+            Some(LiveRow {
+                terminal,
+                environment: environment.map(str::to_owned),
+                path,
+                agent: row.agent,
+                title: plain_line(&row.line),
+                state: row.status.as_str().to_owned(),
+                located,
+            })
+        })
+        .collect()
+}
+
+/// Reads each place in parallel; a failure in one place does not stop the others.
+pub fn read_live_rows_in<F>(places: &[Option<String>], read: F) -> Vec<PlaceLiveRows>
+where
+    F: Fn(Option<&str>) -> Result<Vec<LiveRow>, String> + Sync,
+{
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = places
+            .iter()
+            .map(|place| {
+                let env = place.as_deref();
+                let read = &read;
+                scope.spawn(move || (place.clone(), read(env)))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+/// Reads live AI sessions of this Mac and every saved environment in parallel (`READ_TIMEOUT` per place).
+/// If `environment_names()` fails, this Mac is still read and the error is returned in the second element.
+/// Call it in a thread of `blocking`.
+pub fn read_all_live_rows() -> (Vec<PlaceLiveRows>, Option<String>) {
+    let (saved, env_error) = match crate::orca_link::environment_names() {
+        Ok(names) => (names, None),
+        Err(e) => (
+            Vec::new(),
+            Some(format!("保存した環境の一覧を読めませんでした: {e}")),
+        ),
+    };
+    let mut places: Vec<Option<String>> = Vec::with_capacity(1 + saved.len());
+    places.push(None);
+    places.extend(saved.into_iter().map(Some));
+    let results = read_live_rows_in(&places, |env| {
+        let (ps, terminals) = read_lists(env, true);
+        let ps = ps.map_err(message_of)?;
+        let terminals = terminals.map_err(message_of)?;
+        Ok(live_rows_of(&ps, &terminals, env))
+    });
+    (results, env_error)
 }
 
 fn claude_paths_of(rows: &[OrcaRow]) -> BTreeSet<String> {
@@ -9670,5 +9775,116 @@ mod tests {
                 "{handle}"
             );
         }
+    }
+
+    #[test]
+    fn live_rows_of_keeps_only_live_local_agents_with_valid_term_handles() {
+        let ps = json!({"worktrees": [
+            {
+                "path": "/work/app/",
+                "repo": "app",
+                "repoId": "repo-app",
+                "displayName": "main",
+                "isMainWorktree": true,
+                "hostId": "local",
+                "agents": [
+                    {
+                        "agentType": "claude",
+                        "hasLivePty": true,
+                        "state": "working",
+                        "paneKey": "tab1:leaf1",
+                        "conversationName": "Fix\tbug\u{200B}!",
+                        "updatedAt": 200
+                    },
+                    {
+                        "agentType": "codex",
+                        "hasLivePty": false,
+                        "state": "done",
+                        "paneKey": "tab1:leaf2",
+                        "updatedAt": 300
+                    },
+                    {
+                        "agentType": "antigravity",
+                        "hasLivePty": true,
+                        "state": "done",
+                        "paneKey": "tab1:leaf_bad",
+                        "updatedAt": 100
+                    },
+                    {
+                        "agentType": "claude",
+                        "hasLivePty": true,
+                        "state": "waiting",
+                        "paneKey": "tab1:missing",
+                        "updatedAt": 150
+                    }
+                ]
+            },
+            {
+                "path": "/ssh/box",
+                "repo": "box",
+                "repoId": "repo-box",
+                "hostId": "remote-ssh",
+                "agents": [
+                    {
+                        "agentType": "claude",
+                        "hasLivePty": true,
+                        "state": "working",
+                        "paneKey": "tab2:leaf1",
+                        "updatedAt": 400
+                    }
+                ]
+            }
+        ]});
+        let terminals = json!({"terminals": [
+            {"tabId": "tab1", "leafId": "leaf1", "handle": "term_live_1", "title": "t1"},
+            {"tabId": "tab1", "leafId": "leaf2", "handle": "term_dead_2", "title": "t2"},
+            {"tabId": "tab1", "leafId": "leaf_bad", "handle": "not_a_term", "title": "t3"},
+            {"tabId": "tab2", "leafId": "leaf1", "handle": "term_ssh_1", "title": "t4"},
+        ]});
+        let rows = live_rows_of(&ps, &terminals, Some("mac2"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].terminal, "term_live_1");
+        assert_eq!(rows[0].environment.as_deref(), Some("mac2"));
+        assert_eq!(rows[0].path, "/work/app");
+        assert_eq!(rows[0].agent.as_deref(), Some("claude"));
+        assert_eq!(rows[0].title, "Fix bug!");
+        assert_eq!(rows[0].state, "working");
+        assert_eq!(
+            rows[0].located.as_ref().map(|l| l.environment.as_deref()),
+            Some(Some("mac2"))
+        );
+    }
+
+    #[test]
+    fn read_live_rows_in_reads_all_places_and_keeps_partial_failures() {
+        let places = vec![None, Some("mac2".into()), Some("offline".into())];
+        let results = read_live_rows_in(&places, |env| match env {
+            None => Ok(vec![LiveRow {
+                terminal: "term_local".into(),
+                environment: None,
+                path: "/work/a".into(),
+                agent: Some("claude".into()),
+                title: "local".into(),
+                state: "working".into(),
+                located: None,
+            }]),
+            Some("mac2") => Ok(vec![LiveRow {
+                terminal: "term_remote".into(),
+                environment: Some("mac2".into()),
+                path: "/work/b".into(),
+                agent: Some("codex".into()),
+                title: "remote".into(),
+                state: "done".into(),
+                located: None,
+            }]),
+            Some(other) => Err(format!("{other} is offline")),
+        });
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].0, None);
+        assert_eq!(results[0].1.as_ref().unwrap().len(), 1);
+        assert_eq!(results[1].0.as_deref(), Some("mac2"));
+        assert_eq!(results[1].1.as_ref().unwrap().len(), 1);
+        assert_eq!(results[2].0.as_deref(), Some("offline"));
+        assert_eq!(results[2].1.as_ref().unwrap_err(), "offline is offline");
     }
 }
