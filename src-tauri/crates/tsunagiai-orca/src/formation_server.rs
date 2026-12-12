@@ -827,13 +827,7 @@ fn waits(request: &PushRequest) -> PushWaits {
             ack: MAIL_ACK_TIMEOUT,
             whole: MAIL_WAIT,
         }
-    } else if [
-        todo_push::PROJECTS_METHOD,
-        todo_push::TASKS_METHOD,
-        todo_push::ADD_TASK_METHOD,
-    ]
-    .contains(&request.method.as_str())
-    {
+    } else if todo_push::ALL_METHODS.contains(&request.method.as_str()) {
         PushWaits {
             ack: TODO_ACK_TIMEOUT,
             whole: TODO_WAIT,
@@ -2728,11 +2722,7 @@ mod tests {
         }
         assert!(MAIL_ACK > Duration::from_secs(30) * tsunagiai_core::api_error::MAX_RETRIES as u32);
         assert!(MAIL_WAIT > MAIL_ACK);
-        for method in [
-            todo_push::PROJECTS_METHOD,
-            todo_push::TASKS_METHOD,
-            todo_push::ADD_TASK_METHOD,
-        ] {
+        for &method in todo_push::ALL_METHODS {
             let todo = waits(&request(method));
             assert!(todo.ack > other.ack && todo.whole > other.whole, "{method}");
             assert!(todo.whole > todo.ack, "{method}");
