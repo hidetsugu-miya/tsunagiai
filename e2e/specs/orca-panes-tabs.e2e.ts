@@ -7,7 +7,7 @@ import { ANTIGRAVITY, antigravity, beside, CLAUDE, claudeAgent, claudeTab, files
 describe("orca: project tabs (A-57)", () => {
   const ptab = (repo: string) => `#orca-ptabs .orca-ptab[data-project="proj_${repo}"]`;
   const ptabNames = () => textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title");
-  const selectedProjectTab = () => $('#orca-ptabs [role="tab"][aria-selected="true"]');
+  const selectedProjectTab = () => $('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title');
   const lastSaved = async () => ((await callsOf("orca_selection_set")) as { selection: { projectKey: string; environment: string | null; openProjects: { environment: string | null; projectKey: string }[] } | null }[]).at(-1)!.selection;
   const keysOf = (...repos: string[]) => repos.map((repo) => ({ environment: null, projectKey: `proj_${repo}` }));
 
@@ -29,7 +29,14 @@ describe("orca: project tabs (A-57)", () => {
     await pickProject("example-app");
     expect(await ptabNames()).toEqual(["example-app", "example-api"]);
     await expect(selectedProjectTab()).toHaveText("example-app");
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-ptabs .orca-ptab .orca-ic")].map((i) => i.getAttribute("data-status")))).toEqual(["working", "question"]);
+    expect(
+      await browser.execute(() =>
+        [...document.querySelectorAll<HTMLElement>("#orca-ptabs .orca-ptab .orca-ptab-counts .orca-status-count")].map((c) => [c.dataset.kind, c.textContent, c.querySelector<HTMLElement>(".orca-ic")?.dataset.status]),
+      ),
+    ).toEqual([
+      ["working", "1", "working"],
+      ["question", "1", "question"],
+    ]);
     await $(`${ptab("example-api")} .orca-ptab-btn`).click();
     await expect(selectedProjectTab()).toHaveText("example-api");
     await expect($(`#orca-feed .orca-active[data-session="${claudeTab("example-api")}"]`)).toHaveAttribute("aria-pressed", "true");
@@ -511,7 +518,7 @@ describe("orca: the groups of the projects (A-58)", () => {
         project: n.dataset.project ?? null,
         color: n.dataset.groupColor ?? null,
         title: n.querySelector(".orca-ptab-title")!.textContent,
-        status: n.querySelector<HTMLElement>(".orca-ic")!.dataset.status,
+        counts: [...n.querySelectorAll<HTMLElement>(".orca-ptab-counts .orca-status-count")].map((c) => [c.dataset.kind, c.textContent]),
         selected: n.querySelector(".orca-ptab-btn")!.getAttribute("aria-selected"),
         hasDot: n.querySelector(".orca-ptab-dot") !== null,
       })),
@@ -522,11 +529,11 @@ describe("orca: the groups of the projects (A-58)", () => {
     await openOrca(all(), { project_groups: GROUPS });
     await open("example-app", "example-web", "example-api", "example-lib");
     expect(await strip()).toEqual([
-      { group: "feature-dev", project: null, color: "blue", title: "feature-dev", status: "question", selected: "false", hasDot: true },
-      { group: null, project: "proj_example-web", color: null, title: "example-web", status: "working", selected: "false", hasDot: true },
-      { group: "bugfix", project: null, color: "purple", title: "bugfix", status: "done", selected: "true", hasDot: true },
+      { group: "feature-dev", project: null, color: "blue", title: "feature-dev", counts: [["working", "1"], ["question", "1"]], selected: "false", hasDot: true },
+      { group: null, project: "proj_example-web", color: null, title: "example-web", counts: [], selected: "false", hasDot: true },
+      { group: "bugfix", project: null, color: "purple", title: "bugfix", counts: [["stopped", "1"]], selected: "true", hasDot: true },
     ]);
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("bugfix");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("bugfix");
     expect(await count("#orca-ptabs .orca-ptab:not([data-feature])")).toBe(3);
   });
 
@@ -561,11 +568,11 @@ describe("orca: the groups of the projects (A-58)", () => {
     await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-btn').click();
     await $('.orca-ptab[data-group="feature-dev"] .orca-ptab-close').click();
     expect(await ptabNamesOf()).toEqual(["example-web", "bugfix"]);
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
     await $('.orca-ptab[data-group="bugfix"] .orca-ptab-btn').click();
     await $('.orca-ptab[data-group="bugfix"] .orca-ptab-close').click();
     expect(await ptabNamesOf()).toEqual(["example-web"]);
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
   });
 
   it("closes the projects of a group tab whose list is not read yet too, so that the tab does not come back when the list is read (#1997)", async () => {
@@ -632,7 +639,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     const create = await mock("project_group_create", [group("example-web", "blue", "example-web")]);
     await open("example-web");
     expect(await waitForCalls(create)).toEqual([{ name: "example-web", color: null, projects: [{ environment: null, path: "/work/example-web" }] }]);
-    expect(await strip()).toEqual([{ group: "example-web", project: null, color: "blue", title: "example-web", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "example-web", project: null, color: "blue", title: "example-web", counts: [], selected: "true", hasDot: true }]);
     await settle();
     expect(await callsOf(create)).toHaveLength(1);
   });
@@ -737,7 +744,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await $(".project-group-actions .primary").click();
     await expect($(".project-group-pop")).not.toExist();
     expect(await callsOf(create)).toEqual([{ name: "web-work", color: "teal", projects: [{ environment: null, path: "/work/example-web" }] }]);
-    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "web-work", project: null, color: "teal", title: "web-work", counts: [], selected: "true", hasDot: true }]);
   });
 
   it("draws the dot before the name and the name of the group after it in the project picker, and nothing on a project of no group", async () => {
@@ -1171,7 +1178,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await pickIn("example-web", "example-api");
     await $(`${MODAL} .picker-open`).click();
     await expect($(MODAL)).not.toExist();
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
     expect([await callsOf(start), await callsOf(create), await callsOf(agent)]).toEqual([[], [], []]);
   });
 
@@ -1258,7 +1265,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       { other: "example-lib" },
     ]);
     await $('#orca-feed .orca-active-group[data-group="feature-dev"] .orca-active').click();
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feature-dev");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("feature-dev");
   });
 
   describe("worktrees of one project in two groups (A-58, #2461)", () => {
@@ -1310,7 +1317,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       await waitForCount("#orca-feed .orca-active", 2);
       const card = `#orca-feed .orca-active-group[data-group="feat-dev"] .orca-active[data-session="${FEAT_TAB}"]`;
       await $(card).click();
-      await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("feat-dev");
+      await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("feat-dev");
       expect(await shownSessions()).toEqual([FEAT_TAB]);
       const added = await mock("project_group_add_project", [
         group("main-dev", "blue", "example-app"),
@@ -1348,7 +1355,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await $(`${FEATURE} .orca-active-group-head`).click();
     await expect($(`${FEATURE} .orca-active-group-head`)).toHaveAttribute("aria-expanded", "false");
     expect(await count(`${FEATURE} .orca-active`)).toBe(0);
-    expect(await textsOf(`${FEATURE} .orca-active-count`)).toEqual(["1", "1"]);
+    expect(await textsOf(`${FEATURE} .orca-status-count`)).toEqual(["1", "1"]);
     expect(await count(`${BUGFIX} .orca-active`)).toBe(1);
     expect(await count(`${FEATURE}.has-selected`)).toBe(0);
     await $(`${FEATURE} .orca-active-group-head`).click();
@@ -1357,7 +1364,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     await (await $$(`${FEATURE} .orca-active`))[0].click();
     await expect($(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBeDisplayed();
     await $(`${BUGFIX} .orca-active-group-head`).click();
-    expect(await textsOf(`${BUGFIX} .orca-active-count`)).toEqual(["0", "1"]);
+    expect(await textsOf(`${BUGFIX} .orca-status-count`)).toEqual(["1"]);
     expect(await count(`${BUGFIX}.has-selected`)).toBe(0);
     await $(`${FEATURE} .orca-active-group-head`).click();
     expect(await count(`${FEATURE}.has-selected`)).toBe(1);
@@ -1366,7 +1373,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(await count(`${FEATURE} .orca-active[aria-pressed="true"]`)).toBe(1);
   });
 
-  it("draws bordered cards inside a group and folds an individual card without selecting it (#2385)", async () => {
+  it("draws bordered two-line cards with left agent avatar and status badge inside a group (#2385, #2670)", async () => {
     await openOrca(all(), { project_groups: [group("feature-dev", "blue", "example-app", "example-api")] });
     await waitForCount("#orca-feed .orca-active", 3);
     const FEATURE = '#orca-feed .orca-active-group[data-group="feature-dev"]';
@@ -1378,16 +1385,10 @@ describe("orca: the groups of the projects (A-58)", () => {
     expect(cardStyle).toEqual({ border: "1px", radius: "6px", bg: "rgb(255, 255, 255)" });
 
     const secondCard = `${FEATURE} .orca-active[data-session="${claudeTab("example-api")}"]`;
-    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "true");
+    await expect($(`${secondCard} .orca-active-avatar.claude`)).toExist();
+    await expect($(`${secondCard} .orca-active-status .orca-ic`)).toHaveAttribute("data-status", "question");
     await expect($(`${secondCard} .orca-active-foot`)).toExist();
-    await $(`${secondCard} .orca-active-fold`).click();
-    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "false");
-    await expect($(secondCard)).toHaveElementClass("folded");
-    await expect($(`${secondCard} .orca-active-foot`)).not.toExist();
-    await expect($(secondCard)).toHaveAttribute("aria-pressed", "false");
-    await $(`${secondCard} .orca-active-fold`).click();
-    await expect($(`${secondCard} .orca-active-fold`)).toHaveAttribute("aria-expanded", "true");
-    await expect($(`${secondCard} .orca-active-foot`)).toExist();
+    await expect($(`${secondCard} .orca-active-fold`)).not.toExist();
   });
 
   const workBoxes = () =>
@@ -1412,7 +1413,7 @@ describe("orca: the groups of the projects (A-58)", () => {
       { other: "Fix the parser" },
     ]);
     await $('#orca-feed .orca-active-tab .orca-active[data-session="orca:term_example-lib_zsh"]').click();
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-lib");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-lib");
   });
 
   it("draws a shell with no agent as a card with the terminal mark, and leaves the sessions of a project with no tab under グループなし", async () => {
@@ -1420,9 +1421,9 @@ describe("orca: the groups of the projects (A-58)", () => {
     await waitForCount("#orca-feed .orca-active", 4);
     expect(await count("#orca-feed .orca-active-tab, #orca-feed .orca-active-group, #orca-feed .orca-active-solo-head")).toBe(0);
     expect(await textsOf("#orca-feed .orca-active-badge")).toEqual(["ターミナル"]);
-    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active-foot .orca-worktree-agent")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
+    expect(await browser.execute(() => [...document.querySelectorAll("#orca-feed .orca-active .orca-active-avatar")].map((a) => a.getAttribute("aria-label")))).toEqual(["Claude", "Claude", "Claude", "ターミナル"]);
     await $('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]').click();
-    await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+    await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
     await expect($('#orca-feed .orca-active[data-session="orca:term_example-web_zsh"]')).toHaveAttribute("aria-pressed", "true");
     expect(await workBoxes()).toEqual([
       { tab: "example-web", project: "proj_example-web", cards: [["zsh", "ターミナル"]] },
@@ -1455,7 +1456,7 @@ describe("orca: the groups of the projects (A-58)", () => {
     const read = await mock("project_groups", [group("feature-dev", "green", "example-app", "example-web")]);
     await emitEvent("screen-bridge-changed", "project-groups");
     await waitForCount(".orca-ptab[data-group]", 1);
-    expect(await strip()).toEqual([{ group: "feature-dev", project: null, color: "green", title: "feature-dev", status: "working", selected: "true", hasDot: true }]);
+    expect(await strip()).toEqual([{ group: "feature-dev", project: null, color: "green", title: "feature-dev", counts: [["working", "1"]], selected: "true", hasDot: true }]);
     await waitForCount("#orca-feed .orca-active-group", 1);
     expect((await callsOf(read)).length).toBe(1);
     await mock("project_groups", []);

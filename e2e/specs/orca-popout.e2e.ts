@@ -2756,7 +2756,7 @@ describe("orca: the window of a tab (A-46)", () => {
       await pickItem("別ウィンドウで開く");
       await browser.waitUntil(async () => (await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).join() === "example-web");
       await selectProject("example-api");
-      await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-api");
+      await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-api");
       const update = await mock("orca_popout_update", null);
       await mock("project_groups", [
         {
@@ -2770,7 +2770,7 @@ describe("orca: the window of a tab (A-46)", () => {
       ]);
       await emitEvent("screen-bridge-changed", "project-groups");
       await waitForCalls(update);
-      await expect($('#orca-ptabs [role="tab"][aria-selected="true"]')).toHaveText("example-web");
+      await expect($('#orca-ptabs [role="tab"][aria-selected="true"] .orca-ptab-title')).toHaveText("example-web");
       expect(await textsOf("#orca-ptabs .orca-ptab:not([data-feature]) .orca-ptab-title")).toEqual(["example-web"]);
     });
 
