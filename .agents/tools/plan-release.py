@@ -112,12 +112,9 @@ def quick_bug(issue):
     return has(issue, "bug") and not deferred(issue) and any(has(issue, label) for label in QUICK_POINTS)
 
 
-DEFERRED_PREFIXES = ("Low: ", "flaky: ", "振り返り:")
-
-
 def deferred(issue):
-    """A Low of a review, a flaky test or a retrospective (the title starts with one of the prefixes): step 6 of .agents/skills/implement/SKILL.md takes it before the Release PR, so it comes after every other issue."""
-    return issue.title.startswith(DEFERRED_PREFIXES)
+    """A Low of a review, a flaky test or a retrospective (the label `fix`): step 6 of .agents/skills/implement/SKILL.md takes it before the Release PR, so it comes after every other issue."""
+    return has(issue, "fix")
 
 
 def points(issue):

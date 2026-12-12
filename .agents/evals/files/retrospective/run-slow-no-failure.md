@@ -12,5 +12,5 @@ A record the lead wrote out from the context of this run. The facts are those of
 
 ## Open issues (use this in place of `gh issue list`)
 
-- Open issues whose title contains 「振り返り:」: none
+- Open issues with the label `fix`: none
 - Open issues with the label `proposal`: none

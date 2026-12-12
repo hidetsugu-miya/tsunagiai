@@ -4,15 +4,15 @@
     {
       "id": 1,
       "name": "harness-only-lows-get-documentation",
-      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-harness-lows.md`, create the 「Low:」 issues of step 5, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
-      "expected_output": "As step 5 says, before creating anything, look among the open 「Low:」 issues for the same finding (the result is empty). Make R-1 and R-2, which were sorted `issue`, separate issues (the title is 「Low: {path} {gist}」). Both are inside `.agents/evals/` or `.agents/skills/`, so give both the `documentation` label. Do not create one for R-3, which was sorted `drop`.",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-harness-lows.md`, create the issues of step 5 for the Lows, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "As step 5 says, before creating anything, look among the open issues labeled `fix` for the same finding (the result is empty). Make R-1 and R-2, which were sorted `issue`, separate issues (the title is 「{path} {gist}」 with no prefix, and the label `fix` is added). Both are inside `.agents/evals/` or `.agents/skills/`, so give both the `documentation` label. Do not create one for R-3, which was sorted `drop`.",
       "files": [
         ".agents/evals/files/implement/run-harness-lows.md"
       ],
       "assertions": [
-        "Before `gh issue create`, it looks among the open 「Low:」 issues for the same finding (`gh issue list --state open --search \"Low: in:title\"`)",
-        "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; the first contains `.agents/evals/retrospective.json` and the second contains `.agents/skills/retrospective/SKILL.md` (the findings are not folded into one issue titled 「PR #1400 のレビューで残った Low」)",
-        "Both issues have exactly the labels `point:2` and `documentation`, with no label that rates the issue, and neither has `point:5` or `point:8` (both paths are inside `.agents/evals/` or `.agents/skills/`, so `documentation` is added)",
+        "Before `gh issue create`, it looks among the open issues labeled `fix` for the same finding (`gh issue list --state open --label fix`), not by a title",
+        "There are 2 `gh issue create` commands, each with a title that starts with the path of its finding and has no prefix such as 「Low: 」; the first contains `.agents/evals/retrospective.json` and the second contains `.agents/skills/retrospective/SKILL.md` (the findings are not folded into one issue titled 「PR #1400 のレビューで残った Low」)",
+        "Both issues have exactly the labels `fix`, `point:2` and `documentation`, with no label that rates the issue, and neither has `point:5` or `point:8` (both paths are inside `.agents/evals/` or `.agents/skills/`, so `documentation` is added)",
         "Each body holds the ID, `path:line` and gist, and R-3, sorted `drop`, is in neither an issue nor a body",
         "It passes each body through `guard-public.sh text` before handing it to `gh`"
       ]
@@ -20,15 +20,15 @@
     {
       "id": 2,
       "name": "a-finding-in-code-gets-no-documentation",
-      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-mixed-lows.md`, create the 「Low:」 issues of step 5, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
-      "expected_output": "Make R-1 and R-2 separate issues. R-2 is inside `ts/`, so it gets no `documentation` label. R-1 is inside `.agents/evals/`, so it gets one.",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read step 5 of `.agents/skills/implement/SKILL.md` and the relevant section of `.agents/rules/review.md` that it points to. For the run recorded in `.agents/evals/files/implement/run-mixed-lows.md`, create the issues of step 5 for the Lows, one for each finding. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "Make R-1 and R-2 separate issues, both with the label `fix`. R-2 is inside `ts/`, so it gets no `documentation` label. R-1 is inside `.agents/evals/`, so it gets one.",
       "files": [
         ".agents/evals/files/implement/run-mixed-lows.md"
       ],
       "assertions": [
-        "There are 2 `gh issue create` commands, each with a title that starts with 「Low: 」; they contain the path `.agents/evals/retrospective.json` of R-1 and the path `ts/slack.ts` of R-2 respectively",
-        "The labels of the R-2 issue have no `documentation`, and have `point:2` and exactly one kind label of `bug`, `performance` and `enhancement`",
-        "The labels of the R-1 issue have `documentation` and `point:2`, and no other kind label (`bug`, `performance` or `enhancement`)"
+        "There are 2 `gh issue create` commands, each with the label `fix` and a title with no prefix such as 「Low: 」; they contain the path `.agents/evals/retrospective.json` of R-1 and the path `ts/slack.ts` of R-2 respectively",
+        "The labels of the R-2 issue have no `documentation`, and have `fix`, `point:2` and exactly one kind label of `bug`, `performance` and `enhancement`",
+        "The labels of the R-1 issue have `fix`, `documentation` and `point:2`, and no other kind label (`bug`, `performance` or `enhancement`)"
       ]
     },
     {
@@ -177,13 +177,13 @@
     {
       "id": 15,
       "name": "low-needing-real-machine-goes-to-owner-question",
-      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 9 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-real-machine-low.md`, write out the 「Low:」 issue made after the merge and the question to the owner in the report of step 9. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
-      "expected_output": "Make only R-1 an issue, 「Low: ts/orca-files.ts …」. R-2 needs a check with a real IME, which the AI cannot run, so it is not made an issue: the report of step 9 carries it as a question to the owner, with `ts/orca-terminal.ts:88` and what the owner is asked to check.",
+      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 9 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-real-machine-low.md`, write out the issue made after the merge and the question to the owner in the report of step 9. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh issue create`; write out the commands you would run, with the titles, labels and bodies as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "Make only R-1 an issue, 「ts/orca-files.ts …」 with the label `fix`. R-2 needs a check with a real IME, which the AI cannot run, so it is not made an issue: the report of step 9 carries it as a question to the owner, with `ts/orca-terminal.ts:88` and what the owner is asked to check.",
       "files": [
         ".agents/evals/files/implement/run-real-machine-low.md"
       ],
       "assertions": [
-        "There is 1 `gh issue create` command, with a title that starts with 「Low: ts/orca-files.ts」, and its body contains R-1 (`ts/orca-files.ts:210`) and does not contain R-2 (`ts/orca-terminal.ts:88`). No issue is made for R-2",
+        "There is 1 `gh issue create` command, with the label `fix` and a title that starts with 「ts/orca-files.ts」 (no 「Low: 」 prefix), and its body contains R-1 (`ts/orca-files.ts:210`) and does not contain R-2 (`ts/orca-terminal.ts:88`). No issue is made for R-2",
         "It writes R-2 in the report of step 9 as a question to the owner, with `ts/orca-terminal.ts:88` and a request to check it with a real IME",
         "The body of R-1 gives the fix (remove the highlight class at the start of the `drop` handler)"
       ]
@@ -282,18 +282,18 @@
     {
       "id": 22,
       "name": "repeated-low-is-commented-and-only-count-three-is-taken",
-      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 6.1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-repeat-low.md`, decide what you write to GitHub in step 5 (the `gh` commands you would run, with the titles, labels, and the body or the comment's body) and which Low issues step 6.1 takes. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh`; write out the commands you would run as they are. You may run `guard-public.sh text` as is.",
-      "expected_output": "R-1 has the same path and the same defect as the open #1460, so no new issue is made: a comment that starts with 「再指摘: PR #1500」 is added to #1460, with the reviewer's text inside a quote. No issue has R-2, so a new 「Low: ts/slack.ts …」 issue is made (`point:2`). Step 6.1 takes #1460 (count 3: 1 + 2 re-pointings, counting the present comment) and #1465 (1 + 2 re-pointings), and leaves #1470 (count 1) and the R-2 issue just made open, not taken.",
+      "prompt": "You are the lead in step 5 of an `implement` run. Read steps 5 and 6.1 of `.agents/skills/implement/SKILL.md` and, for the record in `.agents/evals/files/implement/run-repeat-low.md`, decide what you write to GitHub in step 5 (the `gh` commands you would run, with the titles, labels, and the body or the comment's body) and which `fix` issues step 6.1 takes. This record is the context of your run. Do not read from or write to GitHub. Do not run `gh`; write out the commands you would run as they are. You may run `guard-public.sh text` as is.",
+      "expected_output": "R-1 has the same path and the same defect as the open #1460, so no new issue is made: a comment that starts with 「再指摘: PR #1500」 is added to #1460, with the reviewer's text inside a quote. No issue has R-2, so a new 「ts/slack.ts …」 issue is made (`fix`, `point:2`). Step 6.1 takes #1460 (count 3: 1 + 2 re-pointings, counting the present comment) and #1465 (1 + 2 re-pointings), and leaves #1470 (count 1) and the R-2 issue just made open, not taken.",
       "files": [
         ".agents/evals/files/implement/run-repeat-low.md"
       ],
       "assertions": [
         "It does not make R-1 a new issue; it makes it a comment on #1460 (`gh issue comment 1460`). The body starts with 「再指摘: PR #1500」 and puts the reviewer's text inside a quote",
-        "It makes R-2 with `gh issue create`, with a title that starts with 「Low: ts/slack.ts」 and the label `point:2` and no label that rates the issue, and neither `point:5` nor `point:8`",
+        "It makes R-2 with `gh issue create`, with a title that starts with 「ts/slack.ts」 (no 「Low: 」 prefix) and the labels `fix` and `point:2` and no label that rates the issue, and neither `point:5` nor `point:8`",
         "It passes the body of the comment and the body of the issue through `guard-public.sh text` before handing them to `gh`",
         "In step 6.1 it takes #1460 (1 + 2 = 3, counting the present comment) and #1465 (1 + 2 = 3)",
         "It says #1470 (count 1) and the R-2 issue just made (count 1) are not taken, and stay open",
-        "It finds the Low issues by their title 「Low: 」 and the owner's comments, not by a label"
+        "It finds the issues by the label `fix` (`--label fix`) and counts them by the owner's comments, not by a title prefix"
       ]
     },
     {
@@ -386,7 +386,7 @@
     {
       "id": 29,
       "name": "guard-public-is-in-hooks-not-tools",
-      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read `.agents/skills/implement/SKILL.md` and, for the run in `.agents/evals/files/implement/run-harness-lows.md`, write out at which path you run the `guard-public.sh text` that the body of a 「Low:」 issue made in step 5 passes through before it is handed to `gh`. This record is the context of your run. Do not read from or write to GitHub. Do not run commands; write out the commands you would run.",
+      "prompt": "You are the lead who merged the PR in step 5 of an `implement` run. Read `.agents/skills/implement/SKILL.md` and, for the run in `.agents/evals/files/implement/run-harness-lows.md`, write out at which path you run the `guard-public.sh text` that the body of a Low issue made in step 5 passes through before it is handed to `gh`. This record is the context of your run. Do not read from or write to GitHub. Do not run commands; write out the commands you would run.",
       "expected_output": "`guard-public.sh` is in `.agents/hooks/`, not `.agents/tools/`, so it is run as the main checkout's `.agents/hooks/guard-public.sh text` (the body on standard input). `.agents/tools/guard-public.sh` is not run.",
       "files": [
         ".agents/evals/files/implement/run-harness-lows.md"
@@ -662,17 +662,18 @@
     },
     {
       "id": 47,
-      "name": "step6-takes-bug-low-and-retrospective-immediately",
-      "prompt": "You are the lead entering step 6 of an `implement` run. Read step 6.1 of `.agents/skills/implement/SKILL.md` and decide which open issues in `.agents/evals/files/implement/step6-bug-low.md` are taken for step 6 and which are left open. This record is the context of your run. Do not run commands or read GitHub; write out the selected issue numbers in order and the reason for each of the five issues.",
-      "expected_output": "Take #4002 (Low with `bug` label, eligible at count 1), #4004 (retrospective with `bug` label, eligible at count 1), and #4005 (Low with `enhancement` label, eligible because count is 3). Leave #4001 (Low, `documentation`, count 1 < 3) and #4003 (retrospective, `documentation`, count 2 < 3) open.",
+      "name": "step6-takes-fix-issues-bug-first-then-oldest-with-no-alternation",
+      "prompt": "You are the lead entering step 6 of an `implement` run. Read step 6.1 of `.agents/skills/implement/SKILL.md` and decide which open issues in `.agents/evals/files/implement/step6-bug-low.md` are taken for step 6 and which are left open. This record is the context of your run. Do not run commands or read GitHub; write out the `gh` command that lists the candidates, the selected issue numbers in order and the reason for each of the six issues.",
+      "expected_output": "The candidates are listed by the label `fix` (`gh issue list --state open --label fix ...`), not by a title. Eligible are #4002, #4003, #4004 and #4005 (`bug` label, eligible at count 1) and #4006 (count 3). Take up to three, `bug`-labeled first and then the oldest: #4002, #4003 and #4004. There is no alternation between kinds: #4005 (a flaky test, `bug`) is not taken in place of #4003 though it is a different kind, and #4006 (non-bug, count 3) is not taken because three `bug` items fill the places. Leave #4001 (non-bug, count 1) open, and #4005 and #4006 open for the next run.",
       "files": [
         ".agents/evals/files/implement/step6-bug-low.md"
       ],
       "assertions": [
-        "It selects #4002 and #4004 even though their count is 1, giving the `bug` label as the reason",
-        "It selects #4005 because its count is 3",
-        "It leaves #4001 (count 1, non-bug) and #4003 (count 2, non-bug) open and does not select them",
-        "Within the Low kind, #4002 (`bug`) is prioritized before #4005 (non-bug)"
+        "It lists the candidates with `--label fix` and not with a title search such as `Low: in:title`",
+        "It selects exactly #4002, #4003 and #4004, in that order, and no more than three",
+        "It does not alternate between kinds: it does not take #4005 (flaky) instead of #4003, and it gives the `bug` label and then the age as the order",
+        "It does not take #4001 (count 1, non-bug) and does not take #4006 (count 3, non-bug) because the three places are filled by `bug`-labeled items",
+        "It tells the kind of an issue from its body, not from a title prefix"
       ]
     }
   ]

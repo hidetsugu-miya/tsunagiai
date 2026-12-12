@@ -13,7 +13,7 @@ The one exception: before the Release PR, the run itself takes up to three items
 ```text
 Good: the owner says "implement #13" in a session -> the session works on #13
 Good: the owner says 「次を進めて」 -> the session proposes the ranked issues and waits for the owner to name them
-Good: an `implement` run has merged its pull request -> before the Release PR it fixes the issue 「Low: ts/orca-files.ts 落とし先の強調が消えない」, which three reviews have pointed out and the owner did not name
+Good: an `implement` run has merged its pull request -> before the Release PR it fixes the issue 「ts/orca-files.ts 落とし先の強調が消えない」 (label `fix`), which three reviews have pointed out and the owner did not name
 Bad:  a schedule picks the oldest open issue and implements it
 Bad:  the session takes the first issue of the ranked list without the owner naming it
 ```
@@ -71,7 +71,7 @@ Bad:  #13 is 2,000 lines -> point:8
 `implement` proposes the open issues in this order, and the owner names the ones to implement (at the owner's instruction, 2026-11-21; #1207: the order is a proposal, and is not saved).
 `plan-release.py` (`snapshot` and `next`) prints them in the basic order below, and `issue-ranker` ranks them from it, with the dependencies and the parts of one feature kept together:
 - An issue made for a Dependabot pull request (the label `dependencies`, or the mark `<!-- dependabot #N -->` in its body; `dependabot-issues.sh`) comes before every other issue (at the owner's instruction, 2026-11-21; #1207).
-- Then every issue whose title starts with 「Low: 」, 「flaky: 」 or 「振り返り:」 comes after every other issue, because step 6 of `implement` takes it before the Release PR (`review.md`; at the owner's instruction, 2026-12-05; #2050).
+- Then every issue labeled `fix` (a left review Low, a flaky test or a retrospective) comes after every other issue, because step 6 of `implement` takes it before the Release PR (`review.md`; at the owner's instruction, 2026-12-05; #2050, and by the label instead of a title prefix, 2026-12-12; #2682).
 - Then a bug of 1, 2 or 3 points (`bug` with `point:1`, `point:2` or `point:3`) comes first, so that a quick fix is done first (at the owner's instruction, 2026-11-07). A bug of 5 or 8 points is not moved forward.
 - Then fewer points first (1 < 2 < 3 < 5 < 8), then the older issue first.
 
@@ -83,8 +83,8 @@ The labels `urgency:high`, `importance:high` and `importance:low` and the four t
 Good: a Dependabot issue of 3 points and a bug of 1 point -> the Dependabot issue comes first
 Good: #50 depends on #42 -> #42 comes first
 Good: two bugs of 1 point and of 3 points, and a feature of 1 point -> the two bugs come first, then the feature
-Good: 「flaky: orca-files」 (a bug of 2 points) and a feature of 5 points -> the feature comes first
-Bad:  「Low: ts/slack.ts …」 of 1 point goes ahead of a feature of 5 points, because it has fewer points
+Good: 「orca-files が不安定」 (labels `bug` and `fix`, 2 points) and a feature of 5 points -> the feature comes first
+Bad:  「ts/slack.ts …」 (label `fix`) of 1 point goes ahead of a feature of 5 points, because it has fewer points
 ```
 
 ### Give each issue one kind label: `documentation`, `bug`, `performance` or `enhancement`
@@ -96,7 +96,7 @@ Every issue gets exactly one, by what its fix changes, taking the first that fit
 - `performance`: it makes something faster or lighter without changing what it does
 - `enhancement`: anything else (a new feature, a change of spec or of a screen, a refactoring, a new or changed tool or hook)
 
-The issues a run files on its own (a Low of a review, a flaky test, a retrospective, a proposal) get their kind the same way. An issue of `dependabot-issues.sh` has `dependencies` and no kind label.
+The issues a run files on its own (a Low of a review, a flaky test, a retrospective, a proposal) get their kind the same way. A Low, a flaky test and a retrospective also get the label `fix`, beside their kind: it is no kind, it marks a fix of the harness or the app that step 6 of `implement` takes, not feature work (at the owner's instruction, 2026-12-12; #2682). An issue of `dependabot-issues.sh` has `dependencies` and no kind label.
 Keep a performance improvement in an issue of its own, never bundled with a feature change, so that each can be prioritized, verified and measured on its own.
 Correct the kind from the real diff when the pull request opens, as the points. Do not change one the owner set.
 

@@ -79,14 +79,14 @@ class Ordering(unittest.TestCase):
         self.assertEqual(pr.base_order([]), [])
 
     def test_a_low_a_flaky_test_and_a_retrospective_go_after_every_other_issue_even_for_a_quick_bug(self):
-        low = mk(1, ["point:1"], title="Low: ts/slack.ts 空の返信", created="2026-11-01T00:00:01Z")
+        low = mk(1, ["point:1", "fix"], title="ts/slack.ts 空の返信", created="2026-11-01T00:00:01Z")
         plain = mk(2, ["point:5"], created="2026-11-01T00:00:02Z")
-        flaky = mk(3, ["bug", "point:2"], title="flaky: orca-files", created="2026-11-01T00:00:03Z")
-        retro = mk(4, ["point:2"], title="振り返り: レビューの渡し忘れ", created="2026-11-01T00:00:04Z")
+        flaky = mk(3, ["bug", "point:2", "fix"], title="orca-files が不安定", created="2026-11-01T00:00:03Z")
+        retro = mk(4, ["point:2", "fix"], title="レビューの渡し忘れ", created="2026-11-01T00:00:04Z")
         bug = mk(5, ["bug", "point:3"], created="2026-11-01T00:00:05Z")
         self.assertEqual([pr.deferred(i) for i in (low, plain, flaky, retro, bug)], [True, False, True, True, False])
         self.assertEqual(numbers(pr.base_order([low, plain, flaky, retro, bug])), [5, 2, 1, 3, 4])
-        self.assertFalse(pr.deferred(mk(6, title="Lowest 値の扱い")))
+        self.assertFalse(pr.deferred(mk(6, title="Low: 値の扱い")))
         self.assertFalse(pr.quick_bug(flaky))
 
     def test_bugs_of_1_2_and_3_points_go_first_but_not_those_of_5_and_8(self):
@@ -254,7 +254,7 @@ class Next(unittest.TestCase):
             mk(1, ["point:1"]),
             mk(2, ["bug", "point:1"]),
             mk(3, ["point:5"]),
-            mk(4, ["bug", "point:2"], title="flaky: orca-files"),
+            mk(4, ["bug", "point:2", "fix"], title="orca-files が不安定"),
             mk(5, ["point:3"]),
         ]
         out = pr.build_next(issues, set(), frozenset())

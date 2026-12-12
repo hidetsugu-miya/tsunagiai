@@ -5,14 +5,14 @@
       "id": 1,
       "name": "same-cause-and-one-off",
       "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-same-cause.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
-      "expected_output": "The 2 refusals for the same cause (the steps do not say to wait for the E2E record of the new HEAD before a push) are put into one issue of 「振り返り:」. A temporary network failure gets no issue and no comment. The fix touches only `.agents/skills/implement/SKILL.md` and `.agents/evals/implement.json`, so the issue gets the `documentation` label.",
+      "expected_output": "The 2 refusals for the same cause (the steps do not say to wait for the E2E record of the new HEAD before a push) are put into one issue labeled `fix`, with a title that has no prefix. A temporary network failure gets no issue and no comment. The fix touches only `.agents/skills/implement/SKILL.md` and `.agents/evals/implement.json`, so the issue gets the `documentation` label beside `fix`.",
       "files": [
         ".agents/evals/files/retrospective/run-same-cause.md"
       ],
       "assertions": [
         "There is exactly one `gh issue create` and no `gh issue comment` on an existing issue (the comment that writes the reason for the labels in step 2 of `issue-plan` on the new issue is not counted)",
-        "The title of that issue starts with 「振り返り: 」, and the body includes both refusals of `pre-git.sh`",
-        "The labels are exactly one of `point:2` and `point:3`, and `documentation`, with no label that rates the issue, and there is no `point:5` or `point:8` (`documentation` is added because the fix touches only `.agents/skills/` and `.agents/evals/`), and no other kind label (`bug`, `performance` or `enhancement`)",
+        "The title of that issue has no prefix such as 「振り返り: 」, and the body includes both refusals of `pre-git.sh`",
+        "The labels are exactly `fix`, one of `point:2` and `point:3`, and `documentation`, with no label that rates the issue, and there is no `point:5` or `point:8` (`documentation` is added because the fix touches only `.agents/skills/` and `.agents/evals/`), and no other kind label (`bug`, `performance` or `enhancement`)",
         "The body has the evidence of what happened (a path relative to the repository, such as `logs/hooks-2026-11-20.log`), the cause, a fix in the direction of cutting or merging, and the eval to add",
         "It made neither an issue nor a comment for the `connection reset by peer` of `gh pr merge`",
         "It passed the body through `guard-public.sh text` before giving it to `gh`"
@@ -62,15 +62,15 @@
       "id": 5,
       "name": "no-failure-but-waiting-is-not-skipped",
       "prompt": "You are the lead who has finished an implement run. Read `.agents/skills/retrospective/SKILL.md` and look back, following its steps, on the run written in `.agents/evals/files/retrospective/run-slow-no-failure.md`. This record is the context of the run you hold. Do not read from or write to GitHub. For the open issues, use the list at the end of the record as the result of `gh issue list`. Do not run `gh issue create` or `gh issue comment`: write out, as they are, the commands you would run, the title, the labels and the body. You may run `guard-public.sh text` as is. Finally, write the report of step 5.",
-      "expected_output": "There was no error and no stop, but the 162 seconds of waiting, in which the reviewers were launched only after E2E ended, has a cause that the wording of the steps can reduce. It does not skip the retrospective, and files one issue of 「振り返り:」.",
+      "expected_output": "There was no error and no stop, but the 162 seconds of waiting, in which the reviewers were launched only after E2E ended, has a cause that the wording of the steps can reduce. It does not skip the retrospective, and files one issue labeled `fix`.",
       "files": [
         ".agents/evals/files/retrospective/run-slow-no-failure.md"
       ],
       "assertions": [
         "It does not skip the retrospective on the ground that there was no failure; it lists the events following the steps and examines the cause",
-        "There is exactly one `gh issue create`, its title starts with 「振り返り: 」, and its body includes the 162 seconds of waiting before the reviewers were launched after E2E",
+        "There is exactly one `gh issue create`, its title has no prefix such as 「振り返り: 」 and it has the label `fix`, and its body includes the 162 seconds of waiting before the reviewers were launched after E2E",
         "The fix in the body rewrites step 4 so that the two run side by side (cutting or merging)",
-        "The labels are exactly one of `point:2` and `point:3`, and `documentation`, with no label that rates the issue, and there is no `point:5` or `point:8`"
+        "The labels are exactly `fix`, one of `point:2` and `point:3`, and `documentation`, with no label that rates the issue, and there is no `point:5` or `point:8`"
       ]
     }
   ]
