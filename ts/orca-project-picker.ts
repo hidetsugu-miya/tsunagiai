@@ -197,9 +197,6 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   let chosen: ProjectRow[] = [];
   const chosenHead = tag("h3", "picker-chosen-head");
   const chosenList = tag("div", "picker-chosen-list");
-  const allBar = tag("div", "picker-all");
-  const allKinds = tag("div", "picker-kinds");
-  allBar.append(tag("span", "picker-all-label", "すべて"), allKinds);
   const picks = new Map<string, Set<string>>();
   const trees = new Map<string, string>();
   const fresh = new Map<string, { branch: string; base: string }>();
@@ -212,7 +209,7 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
   open.type = "button";
   if (multiple) {
     const right = tag("div", "picker-right");
-    right.append(chosenHead, allBar, chosenList);
+    right.append(chosenHead, chosenList);
     cols.append(right);
   }
   if (multiple || options.addProject !== undefined || options.addBot !== undefined) {
@@ -284,7 +281,6 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
     return list.find((w) => w.path === chose)?.path ?? list[0]?.path ?? null;
   };
   const on = (p: ProjectRow, kind: string) => picks.get(idOf(p))?.has(kind) === true;
-  const offering = (kind: string) => chosen.filter((p) => (fresh.has(idOf(p)) || treeOf(p) !== null) && kindsOf(p).some((k) => k.id === kind));
   // The pressed state of every toggle, set in place so that a press keeps the focus.
   const syncKinds = () => {
     for (const row of chosenList.querySelectorAll<HTMLElement>(".picker-chosen-row")) {
@@ -292,27 +288,11 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       if (project === undefined) continue;
       for (const b of row.querySelectorAll<HTMLElement>(".picker-kind")) b.setAttribute("aria-pressed", String(on(project, b.dataset.kind!)));
     }
-    for (const b of allKinds.querySelectorAll<HTMLButtonElement>(".picker-kind")) {
-      const rows = offering(b.dataset.kind!);
-      b.disabled = rows.length === 0;
-      b.setAttribute("aria-pressed", String(rows.length > 0 && rows.every((p) => on(p, b.dataset.kind!))));
-    }
   };
   const pressKind = (p: ProjectRow, kind: string) => {
     const set = picks.get(idOf(p)) ?? new Set<string>();
     if (!set.delete(kind)) set.add(kind);
     picks.set(idOf(p), set);
-    syncKinds();
-  };
-  const pressAll = (kind: string) => {
-    const rows = offering(kind);
-    const all = rows.every((p) => on(p, kind));
-    for (const p of rows) {
-      const set = picks.get(idOf(p)) ?? new Set<string>();
-      if (all) set.delete(kind);
-      else set.add(kind);
-      picks.set(idOf(p), set);
-    }
     syncKinds();
   };
   // A row that makes a worktree needs its branch, and is not opened without it.
@@ -427,15 +407,6 @@ export function openProjectPicker(anchor: Element, projects: ProjectRow[], pick:
       setChecked(row, isChosen(shown[i]));
     });
     chosenHead.textContent = `選んだプロジェクト（${chosen.length}）`;
-    const others = new Map<string, Kind>();
-    for (const p of chosen) for (const k of kindsOf(p)) if (k.id.startsWith(AGENT_KIND)) others.set(k.id, k);
-    allKinds.replaceChildren(
-      ...[CLAUDE_KIND, ...others.values(), TERMINAL_KIND, SCRATCHPAD_KIND].map((kind) => {
-        const b = kindButton(kind);
-        b.onclick = () => pressAll(kind.id);
-        return b;
-      }),
-    );
     chosenList.replaceChildren(...chosen.map(chosenRow));
     syncKinds();
     // A worktree that is made is in no group, so it makes a group of its own even when it is the only one.
