@@ -1329,9 +1329,9 @@ where
     Fut: Future<Output = Result<Value, String>>,
 {
     let push = parsed?;
-    let adds = matches!(push, todo_push::TodoPush::AddTask { .. });
+    let writes = push.is_write();
     let value = answer(push).await?;
-    if adds {
+    if writes {
         changed();
     }
     Ok(value)
@@ -2215,10 +2215,19 @@ mod tests {
         );
         assert_eq!(told.get(), 0);
         assert_eq!(
+            run(todo(
+                "todo.update_task",
+                serde_json::json!({"id": "t1", "description": "updated"})
+            ))
+            .await,
+            Ok(serde_json::json!({"providers": []}))
+        );
+        assert_eq!(told.get(), 1);
+        assert_eq!(
             run(todo("todo.add_task", serde_json::json!({"content": "a"}))).await,
             Ok(serde_json::json!({"added": true}))
         );
-        assert_eq!(told.get(), 1);
+        assert_eq!(told.get(), 2);
     }
 
     #[tokio::test]

@@ -1336,10 +1336,77 @@ pub struct TaskDraft {
     pub content: String,
     pub due: Option<String>,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
     pub description: Option<String>,
     /// As the Todoist apps number it: 1 is the most urgent, 4 the natural one.
     pub priority: Option<u8>,
     pub labels: Vec<String>,
+}
+
+/// The fields of an existing task to update from `tsunagiai-mcp` or `todo_push`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskUpdate {
+    pub content: Option<String>,
+    pub description: Option<String>,
+    /// `""` clears the due date; otherwise `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+    pub due: Option<String>,
+    /// Replaces the task's whole label list; empty removes all labels.
+    pub labels: Option<Vec<String>>,
+    /// As the Todoist apps number it: 1 is the most urgent, 4 the natural one.
+    pub priority: Option<u8>,
+}
+
+/// Target of `move_task` from `tsunagiai-mcp` or `todo_push`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskDestination {
+    Project(String),
+    Parent(String),
+}
+
+fn mcp_update_body(update: &TaskUpdate) -> Result<Value, String> {
+    let mut body = serde_json::Map::new();
+    if let Some(c) = update.content.as_deref() {
+        let c = c.trim();
+        if c.is_empty() {
+            return Err("タスクの名前を入力してください".into());
+        }
+        if c.chars().count() > CONTENT_LIMIT {
+            return Err(format!(
+                "タスクの名前が長すぎます（{CONTENT_LIMIT} 文字まで）"
+            ));
+        }
+        body.insert("content".into(), c.into());
+    }
+    if let Some(d) = update.description.as_deref() {
+        if d.chars().count() > DESCRIPTION_LIMIT {
+            return Err(format!("説明が長すぎます（{DESCRIPTION_LIMIT} 文字まで）"));
+        }
+        body.insert("description".into(), d.into());
+    }
+    if let Some(d) = update.due.as_deref() {
+        let d = d.trim();
+        if d.is_empty() {
+            body.insert("due_string".into(), "no date".into());
+        } else {
+            if !is_plain_due(d) {
+                return Err(PLAIN_DUE_FORM.into());
+            }
+            body.insert("due_string".into(), d.into());
+        }
+    }
+    if let Some(l) = update.labels.as_deref() {
+        body.insert("labels".into(), json!(checked_labels(l)?));
+    }
+    if let Some(p) = update.priority {
+        if !(1..=4).contains(&p) {
+            return Err(PRIORITY_RANGE.into());
+        }
+        body.insert("priority".into(), flip_priority(p).into());
+    }
+    if body.is_empty() {
+        return Err("変更する項目がありません".into());
+    }
+    Ok(Value::Object(body))
 }
 
 fn checked_labels(labels: &[String]) -> Result<Vec<&str>, String> {
@@ -1391,6 +1458,15 @@ fn proposal_task_body(draft: &TaskDraft, projects: &[(String, String)]) -> Resul
         let id = claude::known_project(Some(project.to_owned()), projects)
             .ok_or("プロジェクトが見つかりません")?;
         body["project_id"] = id.into();
+    }
+    if let Some(parent) = draft
+        .parent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        valid_id(parent, "親タスク ID")?;
+        body["parent_id"] = parent.into();
     }
     if let Some(description) = draft
         .description
@@ -1637,11 +1713,43 @@ fn build_todo_for<Tz: TimeZone>(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
+    Todo {
+        labels: label_items(labels, &tasks),
+        projects: projects
+            .into_iter()
+            .map(|(p, depth)| {
+                let url = if provider == TodoProvider::Todoist {
+                    project_web_url(&p.id).unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                ProjectItem {
+                    color: color_hex(&p.color).to_owned(),
+                    id: p.id,
+                    name: p.name,
+                    inbox: p.inbox_project,
+                    parent_id: p.parent_id,
+                    depth,
+                    url,
+                }
+            })
+            .collect(),
+        tasks: items,
+        completed: build_completed_items(completed, &by_id, tz),
+        offline: None,
+    }
+}
+
+fn build_completed_items<Tz: TimeZone>(
+    completed: &[ApiTask],
+    active: &HashMap<&str, &ApiTask>,
+    tz: &Tz,
+) -> Vec<CompletedTaskItem> {
     let mut seen_done: HashSet<&str> = HashSet::new();
     let mut completed_items: Vec<(Option<i64>, CompletedTaskItem)> = completed
         .iter()
         .filter(|t| {
-            !t.is_deleted && !by_id.contains_key(t.id.as_str()) && seen_done.insert(t.id.as_str())
+            !t.is_deleted && !active.contains_key(t.id.as_str()) && seen_done.insert(t.id.as_str())
         })
         .map(|t| {
             let (ms, completed_date, completed_time) = t
@@ -1678,31 +1786,7 @@ fn build_todo_for<Tz: TimeZone>(
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
-    Todo {
-        labels: label_items(labels, &tasks),
-        projects: projects
-            .into_iter()
-            .map(|(p, depth)| {
-                let url = if provider == TodoProvider::Todoist {
-                    project_web_url(&p.id).unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                ProjectItem {
-                    color: color_hex(&p.color).to_owned(),
-                    id: p.id,
-                    name: p.name,
-                    inbox: p.inbox_project,
-                    parent_id: p.parent_id,
-                    depth,
-                    url,
-                }
-            })
-            .collect(),
-        tasks: items,
-        completed: completed_items.into_iter().map(|(_, c)| c).collect(),
-        offline: None,
-    }
+    completed_items.into_iter().map(|(_, c)| c).collect()
 }
 
 /// A stretch of a text that a search word hit, counted in UTF-16 code units (what a JS string counts), so the screen can cut the text with `slice`.
@@ -2864,7 +2948,7 @@ async fn add_task(
     command: &str,
     draft: &TaskDraft,
     projects: &[(String, String)],
-) -> Result<Option<bool>, String> {
+) -> Result<Option<String>, String> {
     let body =
         proposal_task_body(draft, projects).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let created = send_json_at(
@@ -2877,7 +2961,7 @@ async fn add_task(
         Some(body),
     )
     .await?;
-    Ok(created.map(|_| true))
+    Ok(created.map(|v| v.get("id").and_then(Value::as_str).unwrap_or("").to_owned()))
 }
 
 /// Adds one task from values that were confirmed: `content` is its name, `due` its date (`YYYY-MM-DD` or `YYYY-MM-DD HH:MM`, none for no date)
@@ -2919,7 +3003,7 @@ pub async fn todoist_add_task(
     if created.is_none() {
         state.forget_token(target.provider).await;
     }
-    Ok(created)
+    Ok(created.map(|_| true))
 }
 
 /// Kept nowhere. `None` means the API rejected the token.
@@ -3103,13 +3187,13 @@ impl Connected {
         Ok(json!({ "providers": self.providers(), "tasks": tasks }))
     }
 
-    /// Adds the task to the provider `writable` picks, checking the values as `todoist_add_task` does, and gives that provider back.
+    /// Adds the task to the provider `writable` picks, checking the values as `todoist_add_task` does, and gives `{provider, id, added}` back.
     /// The projects are those of that provider now, read only when a project is named.
     pub async fn add_task(
         &self,
         provider: Option<TodoProvider>,
         draft: &TaskDraft,
-    ) -> Result<TodoProvider, String> {
+    ) -> Result<(TodoProvider, String), String> {
         let command = "todoist_add_task";
         let target = self.writable(provider)?;
         let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
@@ -3122,13 +3206,482 @@ impl Connected {
         } else {
             Vec::new()
         };
-        add_task(
+        let id = add_task(
             &http,
             &target.api_url,
             &target.token,
             command,
             draft,
             &projects,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok((target.provider, id))
+    }
+
+    /// `{providers, tasks}`: recent completed tasks (up to 90 days) across readable providers, each with its `provider`.
+    pub async fn read_completed_tasks(
+        &self,
+        provider: Option<TodoProvider>,
+    ) -> Result<Value, String> {
+        let command = "todoist_completed";
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let since =
+            (Utc::now() - Duration::days(DONE_DAYS)).to_rfc3339_opts(SecondsFormat::Secs, true);
+        let until = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut tasks = Vec::new();
+        for target in self.readable(provider)? {
+            let fetched = fetch_all::<ApiTask>(
+                &http,
+                &target.api_url,
+                &target.token,
+                "/tasks/completed/by_completion_date",
+                vec![("since", since.clone()), ("until", until.clone())],
+                MAX_DONE_PAGES,
+            )
+            .await;
+            let raw = match fetched {
+                Ok(all) => all,
+                Err(e) if rejected(&e) => return Err(rejected_text(target.provider)),
+                Err(e) => return Err(log_failure(command, TOKEN_USER, e)),
+            };
+            let items = build_completed_items(&raw, &HashMap::new(), &Local);
+            tasks.extend(with_provider(json!(items), target.provider));
+        }
+        Ok(json!({ "providers": self.providers(), "tasks": tasks }))
+    }
+
+    pub async fn update_task(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        update: &TaskUpdate,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_update";
+        let target = self.writable(provider)?;
+        let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let body = mcp_update_body(update).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            &url,
+            Some(body),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn set_task_done(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        done: bool,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_set_done";
+        let target = self.writable(provider)?;
+        let action = if done { "close" } else { "reopen" };
+        let url =
+            task_api_url(id, Some(action)).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            &url,
+            None,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn move_task(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        destination: &TaskDestination,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_move";
+        let target = self.writable(provider)?;
+        let (url, body) = match destination {
+            TaskDestination::Project(project_id) => {
+                let url = task_api_url(id, Some("move"))
+                    .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+                valid_id(project_id, "プロジェクト ID")
+                    .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+                (url, json!({ "project_id": project_id }))
+            }
+            TaskDestination::Parent(parent_id) => move_under_request(id, parent_id)
+                .map_err(|e| log_failure(command, TOKEN_USER, e))?,
+        };
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            &url,
+            Some(body),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn delete_task(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_delete";
+        let target = self.writable(provider)?;
+        let url = task_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::DELETE,
+            &url,
+            None,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn read_comments(
+        &self,
+        provider: Option<TodoProvider>,
+        task_id: &str,
+        project_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let command = "todoist_comments";
+        let target = self.writable(provider)?;
+        valid_id(task_id, "タスク ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        if let Some(pid) = project_id {
+            valid_id(pid, "プロジェクト ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        }
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let fetched = fetch_all::<ApiComment>(
+            &http,
+            &target.api_url,
+            &target.token,
+            "/comments",
+            vec![("task_id", task_id.to_owned())],
+            MAX_COMMENT_PAGES,
+        )
+        .await;
+        let comments = match fetched {
+            Ok(all) => live_comments(all),
+            Err(e) if rejected(&e) => return Err(rejected_text(target.provider)),
+            Err(e) => return Err(log_failure(command, TOKEN_USER, e)),
+        };
+        let items: Vec<Comment> = if comments.is_empty() {
+            Vec::new()
+        } else {
+            let names = comment_names_at(
+                &http,
+                &target.api_url,
+                &target.token,
+                command,
+                &comments,
+                project_id,
+            )
+            .await;
+            comments
+                .iter()
+                .map(|c| comment_of(&Local, c, &names))
+                .collect()
+        };
+        Ok(json!({ "provider": target.provider, "comments": items }))
+    }
+
+    pub async fn add_comment(
+        &self,
+        provider: Option<TodoProvider>,
+        task_id: &str,
+        content: &str,
+    ) -> Result<Value, String> {
+        let command = "todoist_add_comment";
+        let target = self.writable(provider)?;
+        valid_id(task_id, "タスク ID").map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let body = comment_body(task_id, content, None)
+            .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let created = send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            "/comments",
+            Some(body),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        let created: ApiComment = serde_json::from_value(created).map_err(|e| {
+            log_failure(
+                command,
+                TOKEN_USER,
+                format!("Todoist の応答を読めません: {e}"),
+            )
+        })?;
+        let names = comment_names_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            std::slice::from_ref(&created),
+            None,
+        )
+        .await;
+        Ok(json!({
+            "provider": target.provider,
+            "comment": comment_of(&Local, &created, &names),
+        }))
+    }
+
+    pub async fn update_comment(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        content: &str,
+    ) -> Result<Value, String> {
+        let command = "todoist_update_comment";
+        let target = self.writable(provider)?;
+        let url = comment_api_url(id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let body = update_comment_body(content).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let updated = update_comment(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            &Local,
+            &url,
+            body,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(json!({ "provider": target.provider, "comment": updated }))
+    }
+
+    pub async fn delete_comment(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_delete_comment";
+        let target = self.writable(provider)?;
+        let url = comment_api_url(id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::DELETE,
+            &url,
+            None,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn read_labels(&self, provider: Option<TodoProvider>) -> Result<Value, String> {
+        let mut labels = Vec::new();
+        for target in self.readable(provider)? {
+            let todo = self.read_target(target).await?;
+            labels.extend(with_provider(json!(todo.labels), target.provider));
+        }
+        Ok(json!({ "providers": self.providers(), "labels": labels }))
+    }
+
+    pub async fn create_label(
+        &self,
+        provider: Option<TodoProvider>,
+        name: &str,
+    ) -> Result<Value, String> {
+        let command = "todoist_create_label";
+        let target = self.writable(provider)?;
+        let input = [name.to_owned()];
+        let checked = checked_labels(&input).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let name = checked[0].to_owned();
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            "/labels",
+            Some(json!({ "name": name })),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(json!({ "provider": target.provider, "name": name }))
+    }
+
+    pub async fn add_reminder(
+        &self,
+        provider: Option<TodoProvider>,
+        item_id: &str,
+        kind: &str,
+        minute_offset: Option<i64>,
+        due_date: Option<&str>,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_add_reminder";
+        let target = self.writable(provider)?;
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|e| log_failure(command, TOKEN_USER, e.to_string()))?;
+        let temp_id = uuid_v4(random);
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        sync_command_at(&http, &target.api_url, &target.token, command, |uuid| {
+            reminder_add_commands(item_id, kind, minute_offset, due_date, uuid, &temp_id)
+        })
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn delete_reminder(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_delete_reminder";
+        let target = self.writable(provider)?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        sync_command_at(&http, &target.api_url, &target.token, command, |uuid| {
+            reminder_delete_commands(id, uuid)
+        })
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn add_project(
+        &self,
+        provider: Option<TodoProvider>,
+        name: &str,
+        parent_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let command = "todoist_add_project";
+        let target = self.writable(provider)?;
+        let body =
+            add_project_body(name, parent_id).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let reply = send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            "/projects",
+            Some(body),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        let project = created_project(reply, target.provider)
+            .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        Ok(json!({ "provider": target.provider, "project": project }))
+    }
+
+    pub async fn update_project(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        name: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_update_project";
+        let target = self.writable(provider)?;
+        let url = project_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let body = update_project_body(name).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            &url,
+            Some(body),
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn move_project(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+        parent_id: Option<&str>,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_move_project";
+        let target = self.writable(provider)?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        sync_command_at(&http, &target.api_url, &target.token, command, |uuid| {
+            project_move_commands(id, parent_id, uuid)
+        })
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn archive_project(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_archive_project";
+        let target = self.writable(provider)?;
+        let url = project_api_url(id, Some("archive"))
+            .map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::POST,
+            &url,
+            None,
+        )
+        .await?
+        .ok_or_else(|| rejected_text(target.provider))?;
+        Ok(target.provider)
+    }
+
+    pub async fn delete_project(
+        &self,
+        provider: Option<TodoProvider>,
+        id: &str,
+    ) -> Result<TodoProvider, String> {
+        let command = "todoist_delete_project";
+        let target = self.writable(provider)?;
+        let url = project_api_url(id, None).map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+        send_json_at(
+            &http,
+            &target.api_url,
+            &target.token,
+            command,
+            Method::DELETE,
+            &url,
+            None,
         )
         .await?
         .ok_or_else(|| rejected_text(target.provider))?;
@@ -3153,14 +3706,219 @@ pub async fn read_tasks_now(dir: &Path, provider: Option<TodoProvider>) -> Resul
         .await
 }
 
+pub async fn read_completed_tasks_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+) -> Result<Value, String> {
+    connected(dir, "todoist_completed")
+        .await?
+        .read_completed_tasks(provider)
+        .await
+}
+
 pub async fn add_task_now(
     dir: &Path,
     provider: Option<TodoProvider>,
     draft: &TaskDraft,
-) -> Result<TodoProvider, String> {
+) -> Result<(TodoProvider, String), String> {
     connected(dir, "todoist_add_task")
         .await?
         .add_task(provider, draft)
+        .await
+}
+
+pub async fn update_task_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    update: &TaskUpdate,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_update")
+        .await?
+        .update_task(provider, id, update)
+        .await
+}
+
+pub async fn set_task_done_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    done: bool,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_set_done")
+        .await?
+        .set_task_done(provider, id, done)
+        .await
+}
+
+pub async fn move_task_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    destination: &TaskDestination,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_move")
+        .await?
+        .move_task(provider, id, destination)
+        .await
+}
+
+pub async fn delete_task_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_delete")
+        .await?
+        .delete_task(provider, id)
+        .await
+}
+
+pub async fn read_comments_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    task_id: &str,
+    project_id: Option<&str>,
+) -> Result<Value, String> {
+    connected(dir, "todoist_comments")
+        .await?
+        .read_comments(provider, task_id, project_id)
+        .await
+}
+
+pub async fn add_comment_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    task_id: &str,
+    content: &str,
+) -> Result<Value, String> {
+    connected(dir, "todoist_add_comment")
+        .await?
+        .add_comment(provider, task_id, content)
+        .await
+}
+
+pub async fn update_comment_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    content: &str,
+) -> Result<Value, String> {
+    connected(dir, "todoist_update_comment")
+        .await?
+        .update_comment(provider, id, content)
+        .await
+}
+
+pub async fn delete_comment_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_delete_comment")
+        .await?
+        .delete_comment(provider, id)
+        .await
+}
+
+pub async fn read_labels_now(dir: &Path, provider: Option<TodoProvider>) -> Result<Value, String> {
+    connected(dir, "todoist_read")
+        .await?
+        .read_labels(provider)
+        .await
+}
+
+pub async fn create_label_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    name: &str,
+) -> Result<Value, String> {
+    connected(dir, "todoist_create_label")
+        .await?
+        .create_label(provider, name)
+        .await
+}
+
+pub async fn add_reminder_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    item_id: &str,
+    kind: &str,
+    minute_offset: Option<i64>,
+    due_date: Option<&str>,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_add_reminder")
+        .await?
+        .add_reminder(provider, item_id, kind, minute_offset, due_date)
+        .await
+}
+
+pub async fn delete_reminder_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_delete_reminder")
+        .await?
+        .delete_reminder(provider, id)
+        .await
+}
+
+pub async fn add_project_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    name: &str,
+    parent_id: Option<&str>,
+) -> Result<Value, String> {
+    connected(dir, "todoist_add_project")
+        .await?
+        .add_project(provider, name, parent_id)
+        .await
+}
+
+pub async fn update_project_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    name: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_update_project")
+        .await?
+        .update_project(provider, id, name)
+        .await
+}
+
+pub async fn move_project_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+    parent_id: Option<&str>,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_move_project")
+        .await?
+        .move_project(provider, id, parent_id)
+        .await
+}
+
+pub async fn archive_project_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_archive_project")
+        .await?
+        .archive_project(provider, id)
+        .await
+}
+
+pub async fn delete_project_now(
+    dir: &Path,
+    provider: Option<TodoProvider>,
+    id: &str,
+) -> Result<TodoProvider, String> {
+    connected(dir, "todoist_delete_project")
+        .await?
+        .delete_project(provider, id)
         .await
 }
 
@@ -3182,6 +3940,7 @@ pub fn tasks_answer(todo: &Todo) -> Value {
                     "priority": t.priority,
                     "due": t.due,
                     "labels": t.labels,
+                    "reminders": t.reminders,
                 })
             })
             .collect(),
@@ -3500,10 +4259,11 @@ pub async fn todoist_delete_reminder(
     .await
 }
 
-/// `Ok(None)` means a token is needed.
-async fn sync_command(
-    dir: &Path,
-    state: &TodoistState,
+/// `Ok(None)` means Todoist rejected the token.
+async fn sync_command_at(
+    http: &reqwest::Client,
+    api_url: &str,
+    token: &str,
     command: &str,
     build: impl FnOnce(&str) -> Result<String, String>,
 ) -> Result<Option<bool>, String> {
@@ -3511,18 +4271,10 @@ async fn sync_command(
     getrandom::fill(&mut random).map_err(|e| log_failure(command, TOKEN_USER, e.to_string()))?;
     let uuid = uuid_v4(random);
     let commands = build(&uuid).map_err(|e| log_failure(command, TOKEN_USER, e))?;
-    let Some(target) = state
-        .active_target(dir)
-        .await
-        .map_err(|e| log_failure(command, TOKEN_USER, e))?
-    else {
-        return Ok(None);
-    };
-    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
     // The Sync API reads a form, and `commands` is JSON text inside it.
     let res = http
-        .post(format!("{}/sync", target.api_url))
-        .bearer_auth(&target.token)
+        .post(format!("{api_url}/sync"))
+        .bearer_auth(token)
         .form(&[("commands", commands)])
         .send()
         .await
@@ -3531,11 +4283,32 @@ async fn sync_command(
         .await
         .map_err(|e| log_failure(command, TOKEN_USER, e))?;
     let Some(text) = sent else {
-        state.forget_token(target.provider).await;
         return Ok(None);
     };
     check_sync_status(&text, &uuid).map_err(|e| log_failure(command, TOKEN_USER, e))?;
     Ok(Some(true))
+}
+
+/// `Ok(None)` means a token is needed.
+async fn sync_command(
+    dir: &Path,
+    state: &TodoistState,
+    command: &str,
+    build: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<Option<bool>, String> {
+    let Some(target) = state
+        .active_target(dir)
+        .await
+        .map_err(|e| log_failure(command, TOKEN_USER, e))?
+    else {
+        return Ok(None);
+    };
+    let http = no_redirect_client().map_err(|e| log_failure(command, TOKEN_USER, e))?;
+    let sent = sync_command_at(&http, &target.api_url, &target.token, command, build).await?;
+    if sent.is_none() {
+        state.forget_token(target.provider).await;
+    }
+    Ok(sent)
 }
 
 /// A task's comments are read up to this many pages (200 each), and so are a project's collaborators.
@@ -6766,6 +7539,7 @@ mod tests {
                 "priority": 1,
                 "due": {"date": "2026-10-30", "time": null, "string": "明日", "recurring": false},
                 "labels": ["a"],
+                "reminders": [],
             })
         );
         assert_eq!(tasks[1]["id"], "k2");
@@ -7477,7 +8251,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(added, Some(true));
+        assert!(added.is_some());
 
         let requests = seen.await.unwrap();
         assert_eq!(requests.len(), 2);
@@ -7697,7 +8471,8 @@ mod tests {
             labels: vec!["買い物".into()],
             ..TaskDraft::default()
         };
-        assert_eq!(both.add_task(None, &draft).await, Ok(TodoProvider::Custom));
+        let (added_provider, _id) = both.add_task(None, &draft).await.unwrap();
+        assert_eq!(added_provider, TodoProvider::Custom);
         let requests = custom_seen.await.unwrap();
         // The project is looked up in the provider that gets the task, then the task is posted.
         assert!(requests[0].starts_with("POST /api/v1/sync HTTP/1.1\r\n"));
@@ -7864,5 +8639,74 @@ mod tests {
         apply_sync(&mut data, &mut done, inc);
         assert!(done.is_empty());
         assert!(data.tasks.iter().any(|t| t.id == "b"));
+    }
+
+    #[test]
+    fn proposal_task_body_accepts_parent_id_and_refuses_bad_one() {
+        let draft = TaskDraft {
+            content: "子タスク".into(),
+            parent_id: Some("T1".into()),
+            ..TaskDraft::default()
+        };
+        let body = proposal_task_body(&draft, &[]).unwrap();
+        assert_eq!(body["parent_id"], "T1");
+
+        let bad = TaskDraft {
+            content: "子タスク".into(),
+            parent_id: Some("../bad".into()),
+            ..TaskDraft::default()
+        };
+        assert!(proposal_task_body(&bad, &[]).is_err());
+    }
+
+    #[test]
+    fn mcp_update_body_validates_fields_and_clears_due_and_description() {
+        assert!(mcp_update_body(&TaskUpdate::default()).is_err());
+        let cleared = mcp_update_body(&TaskUpdate {
+            description: Some("".into()),
+            due: Some("".into()),
+            labels: Some(vec![]),
+            ..TaskUpdate::default()
+        })
+        .unwrap();
+        assert_eq!(
+            cleared,
+            json!({ "description": "", "due_string": "no date", "labels": [] })
+        );
+
+        let full = mcp_update_body(&TaskUpdate {
+            content: Some("更新後".into()),
+            description: Some("新しい説明".into()),
+            due: Some("2026-12-20 10:00".into()),
+            labels: Some(vec!["仕事".into()]),
+            priority: Some(1),
+        })
+        .unwrap();
+        assert_eq!(
+            full,
+            json!({
+                "content": "更新後",
+                "description": "新しい説明",
+                "due_string": "2026-12-20 10:00",
+                "labels": ["仕事"],
+                "priority": 4,
+            })
+        );
+
+        assert!(mcp_update_body(&TaskUpdate {
+            due: Some("tomorrow".into()),
+            ..TaskUpdate::default()
+        })
+        .is_err());
+        assert!(mcp_update_body(&TaskUpdate {
+            content: Some("  ".into()),
+            ..TaskUpdate::default()
+        })
+        .is_err());
+        assert!(mcp_update_body(&TaskUpdate {
+            priority: Some(5),
+            ..TaskUpdate::default()
+        })
+        .is_err());
     }
 }
