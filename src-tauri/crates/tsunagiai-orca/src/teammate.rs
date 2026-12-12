@@ -1604,6 +1604,114 @@ pub fn status_of_fields(fields: &Fields) -> Result<Status, String> {
         .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
 }
 
+/// One live AI session across this Mac or a saved environment (A-59, #2678).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveSession {
+    pub terminal: String,
+    pub environment: Option<String>,
+    pub project: String,
+    pub agent: Option<String>,
+    pub title: String,
+    pub state: String,
+    pub group: Option<String>,
+}
+
+/// An environment whose live sessions could not be read (A-59, #2678).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListWarning {
+    pub environment: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveSessions {
+    pub sessions: Vec<LiveSession>,
+    pub warnings: Vec<ListWarning>,
+}
+
+fn assemble_live_sessions(
+    reads: Vec<orca::PlaceLiveRows>,
+    env_error: Option<String>,
+    groups: &[project_groups::ProjectGroup],
+) -> LiveSessions {
+    let mut sessions = Vec::new();
+    let mut warnings = Vec::new();
+    if let Some(reason) = env_error {
+        warnings.push(ListWarning {
+            environment: None,
+            reason,
+        });
+    }
+    for (environment, result) in reads {
+        match result {
+            Ok(rows) => {
+                for row in rows {
+                    let group = row
+                        .located
+                        .as_ref()
+                        .and_then(|loc| loc.group_name(groups))
+                        .or_else(|| {
+                            project_groups::group_of_path(
+                                groups,
+                                row.environment.as_deref(),
+                                &row.path,
+                            )
+                        })
+                        .map(str::to_owned);
+                    sessions.push(LiveSession {
+                        terminal: row.terminal,
+                        environment: row.environment,
+                        project: row.path,
+                        agent: row.agent,
+                        title: row.title,
+                        state: row.state,
+                        group,
+                    });
+                }
+            }
+            Err(reason) => warnings.push(ListWarning {
+                environment,
+                reason,
+            }),
+        }
+    }
+    LiveSessions { sessions, warnings }
+}
+
+pub async fn list_here(dir: PathBuf) -> Result<LiveSessions, String> {
+    orca::blocking(move || {
+        let (reads, env_error) = orca::read_all_live_rows();
+        let (groups, group_error) = match project_groups::read_groups(&dir) {
+            Ok(groups) => (groups, None),
+            Err(e) => (Vec::new(), Some(e)),
+        };
+        let mut out = assemble_live_sessions(reads, env_error, &groups);
+        if let Some(reason) = group_error {
+            out.warnings.push(ListWarning {
+                environment: None,
+                reason,
+            });
+        }
+        Ok(out)
+    })
+    .await?
+}
+
+pub fn list_to_fields(list: &LiveSessions) -> Fields {
+    [(
+        RESULT_FIELD.to_owned(),
+        serde_json::to_string(list).unwrap_or_default(),
+    )]
+    .into()
+}
+
+pub fn list_of_fields(fields: &Fields) -> Result<LiveSessions, String> {
+    fields
+        .get(RESULT_FIELD)
+        .and_then(|text| serde_json::from_str(text).ok())
+        .ok_or_else(|| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
 pub const FOLDERS_FILE: &str = "teammate-folders.json";
 const FOLDERS_BROKEN: &str =
     "teammate-folders.json を読めません（壊れているので、何も書き換えません）";
@@ -2133,13 +2241,15 @@ pub fn folder_of_fields<T: serde::de::DeserializeOwned>(fields: &Fields) -> Resu
 pub const SEND_PUSH_METHOD: &str = "teammate.send";
 pub const CHECK_PUSH_METHOD: &str = "teammate.check";
 pub const STATUS_PUSH_METHOD: &str = "teammate.status";
+pub const LIST_PUSH_METHOD: &str = "teammate.list";
 pub const FOLDER_PUSH_METHOD: &str = "teammate.folder";
 pub const FOLDER_REMOVE_PUSH_METHOD: &str = "teammate.folder_remove";
 /// The methods whose push waits as long as a `teammate.start` does (`formation_server::waits`): each runs the CLI of Orca of the environment, and a `teammate.folder` makes a worktree.
-pub const TALK_PUSH_METHODS: [&str; 5] = [
+pub const TALK_PUSH_METHODS: [&str; 6] = [
     SEND_PUSH_METHOD,
     CHECK_PUSH_METHOD,
     STATUS_PUSH_METHOD,
+    LIST_PUSH_METHOD,
     FOLDER_PUSH_METHOD,
     FOLDER_REMOVE_PUSH_METHOD,
 ];
@@ -2239,6 +2349,24 @@ impl StatusPush {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListPush {}
+
+impl ListPush {
+    pub fn to_push(&self) -> PushRequest {
+        push_of_value(LIST_PUSH_METHOD, self)
+    }
+
+    pub fn of_push(request: &PushRequest) -> Option<Result<Self, String>> {
+        read_push(
+            request,
+            LIST_PUSH_METHOD,
+            "稼働中セッション一覧の依頼の形式が正しくありません",
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FolderPush {
@@ -2301,6 +2429,10 @@ pub fn status_of_value(value: Value) -> Result<Status, String> {
     serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
 }
 
+pub fn list_of_value(value: Value) -> Result<LiveSessions, String> {
+    serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
+}
+
 pub fn folder_of_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|_| "つなぎAIの答えの形式が正しくありません".to_owned())
 }
@@ -2343,6 +2475,10 @@ pub async fn answer_status_push(environment: String, push: StatusPush) -> Result
     })
     .await??;
     Ok(json!(status))
+}
+
+pub async fn answer_list_push(dir: PathBuf, _push: ListPush) -> Result<Value, String> {
+    Ok(json!(list_here(dir).await?))
 }
 
 pub async fn answer_folder_push(
@@ -5583,6 +5719,7 @@ mod tests {
             SEND_PUSH_METHOD,
             CHECK_PUSH_METHOD,
             STATUS_PUSH_METHOD,
+            LIST_PUSH_METHOD,
             FOLDER_PUSH_METHOD,
             FOLDER_REMOVE_PUSH_METHOD,
         ] {
@@ -6363,5 +6500,182 @@ mod tests {
         let again = Started::open(&dir);
         assert_eq!(*again.book.lock().unwrap(), *book.book.lock().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn assemble_live_sessions_aggregates_environments_resolves_groups_and_keeps_warnings() {
+        let groups = vec![
+            project_groups::ProjectGroup {
+                name: "Backend".into(),
+                color: "blue".into(),
+                projects: vec![
+                    GroupProject {
+                        environment: None,
+                        path: "/work/api".into(),
+                    },
+                    GroupProject {
+                        environment: Some("mac2".into()),
+                        path: "/remote/worker".into(),
+                    },
+                ],
+            },
+            project_groups::ProjectGroup {
+                name: "Feature".into(),
+                color: "green".into(),
+                projects: vec![GroupProject {
+                    environment: None,
+                    path: "/work/api-feat".into(),
+                }],
+            },
+        ];
+        let reads = vec![
+            (
+                None,
+                Ok(vec![
+                    orca::LiveRow {
+                        terminal: "term_main".into(),
+                        environment: None,
+                        path: "/work/api".into(),
+                        agent: Some("claude".into()),
+                        title: "Main work".into(),
+                        state: "working".into(),
+                        located: Some(project_groups::Located {
+                            environment: None,
+                            name: "api".into(),
+                            paths: vec!["/work/api".into(), "/work/api-branch".into()],
+                            worktree: "/work/api".into(),
+                        }),
+                    },
+                    // Branch worktree not explicitly in a group inherits its main worktree's group.
+                    orca::LiveRow {
+                        terminal: "term_branch".into(),
+                        environment: None,
+                        path: "/work/api-branch".into(),
+                        agent: Some("codex".into()),
+                        title: "Branch work".into(),
+                        state: "done".into(),
+                        located: Some(project_groups::Located {
+                            environment: None,
+                            name: "api".into(),
+                            paths: vec!["/work/api".into(), "/work/api-branch".into()],
+                            worktree: "/work/api-branch".into(),
+                        }),
+                    },
+                    // Worktree explicitly in another group gets its own group.
+                    orca::LiveRow {
+                        terminal: "term_feat".into(),
+                        environment: None,
+                        path: "/work/api-feat".into(),
+                        agent: Some("antigravity".into()),
+                        title: "Feat work".into(),
+                        state: "question".into(),
+                        located: Some(project_groups::Located {
+                            environment: None,
+                            name: "api".into(),
+                            paths: vec!["/work/api".into(), "/work/api-feat".into()],
+                            worktree: "/work/api-feat".into(),
+                        }),
+                    },
+                    // Project not in any group gets group: None.
+                    orca::LiveRow {
+                        terminal: "term_solo".into(),
+                        environment: None,
+                        path: "/work/solo".into(),
+                        agent: None,
+                        title: "Solo".into(),
+                        state: "idle".into(),
+                        located: None,
+                    },
+                ]),
+            ),
+            (
+                Some("mac2".into()),
+                Ok(vec![orca::LiveRow {
+                    terminal: "term_mac2".into(),
+                    environment: Some("mac2".into()),
+                    path: "/remote/worker".into(),
+                    agent: Some("claude".into()),
+                    title: "Worker".into(),
+                    state: "working".into(),
+                    located: None,
+                }]),
+            ),
+            (Some("offline".into()), Err("接続できません".into())),
+        ];
+
+        let out = assemble_live_sessions(reads, None, &groups);
+        assert_eq!(out.sessions.len(), 5);
+        assert_eq!(out.sessions[0].group.as_deref(), Some("Backend"));
+        assert_eq!(out.sessions[1].group.as_deref(), Some("Backend"));
+        assert_eq!(out.sessions[2].group.as_deref(), Some("Feature"));
+        assert_eq!(out.sessions[3].group, None);
+        assert_eq!(out.sessions[4].environment.as_deref(), Some("mac2"));
+        assert_eq!(out.sessions[4].group.as_deref(), Some("Backend"));
+        assert_eq!(
+            out.warnings,
+            vec![ListWarning {
+                environment: Some("offline".into()),
+                reason: "接続できません".into(),
+            }]
+        );
+
+        let with_env_err = assemble_live_sessions(Vec::new(), Some("一覧失敗".into()), &groups);
+        assert!(with_env_err.sessions.is_empty());
+        assert_eq!(
+            with_env_err.warnings,
+            vec![ListWarning {
+                environment: None,
+                reason: "一覧失敗".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn list_push_and_answers_roundtrip_and_reject_unknown_fields() {
+        let push = ListPush {};
+        let req = push.to_push();
+        assert_eq!(req.method, LIST_PUSH_METHOD);
+        assert_eq!(req.params, json!({}));
+        assert_eq!(ListPush::of_push(&req), Some(Ok(ListPush {})));
+
+        let other = PushRequest {
+            method: STATUS_PUSH_METHOD.into(),
+            params: json!({}),
+        };
+        assert_eq!(ListPush::of_push(&other), None);
+
+        for bad_params in [
+            json!({"environment": "mac2"}),
+            json!({"extra": 1}),
+            json!(null),
+        ] {
+            let bad = PushRequest {
+                method: LIST_PUSH_METHOD.into(),
+                params: bad_params,
+            };
+            let err = ListPush::of_push(&bad).unwrap().unwrap_err();
+            assert!(!err.contains("mac2"), "{err}");
+            assert!(!err.contains("extra"), "{err}");
+        }
+
+        let listed = LiveSessions {
+            sessions: vec![LiveSession {
+                terminal: "term_a".into(),
+                environment: None,
+                project: "/work/a".into(),
+                agent: Some("claude".into()),
+                title: "t".into(),
+                state: "working".into(),
+                group: Some("G".into()),
+            }],
+            warnings: vec![ListWarning {
+                environment: Some("mac2".into()),
+                reason: "offline".into(),
+            }],
+        };
+        assert_eq!(list_of_fields(&list_to_fields(&listed)), Ok(listed.clone()));
+        assert_eq!(list_of_value(json!(listed.clone())), Ok(listed));
+        assert!(list_of_fields(&Fields::new()).is_err());
+        assert!(list_of_value(json!("bad")).is_err());
     }
 }

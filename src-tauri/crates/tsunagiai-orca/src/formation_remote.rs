@@ -1198,6 +1198,11 @@ fn push_handler(app: tauri::AppHandle, config: PathBuf, environment: String) -> 
                     .await
                     .map(Some);
             }
+            if let Some(push) = crate::teammate::ListPush::of_push(&request) {
+                return crate::teammate::answer_list_push(config, push?)
+                    .await
+                    .map(Some);
+            }
             if let Some(push) = crate::teammate::FolderPush::of_push(&request) {
                 return crate::teammate::answer_folder_push(config, environment, push?)
                     .await

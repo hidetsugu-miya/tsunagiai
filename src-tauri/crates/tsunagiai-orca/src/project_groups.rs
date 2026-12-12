@@ -486,6 +486,25 @@ impl Located {
         let member = self.member(groups);
         groups.iter().find(|g| g.projects.contains(&member))
     }
+
+    pub fn group_name<'a>(&self, groups: &'a [ProjectGroup]) -> Option<&'a str> {
+        self.group(groups).map(|g| g.name.as_str())
+    }
+}
+
+pub fn group_of_path<'a>(
+    groups: &'a [ProjectGroup],
+    environment: Option<&str>,
+    path: &str,
+) -> Option<&'a str> {
+    groups
+        .iter()
+        .find(|g| {
+            g.projects
+                .iter()
+                .any(|p| p.environment.as_deref() == environment && p.path == path)
+        })
+        .map(|g| g.name.as_str())
 }
 
 /// The name of a group made for a project, that no group has: the project's name, then `{name} 2`, `{name} 3` and so on.
@@ -606,6 +625,10 @@ pub fn join(
         Ok(true)
     })?;
     Ok((joined, changed))
+}
+
+pub fn read_groups(dir: &Path) -> Result<Vec<ProjectGroup>, String> {
+    groups_of(dir)
 }
 
 fn groups_of(dir: &Path) -> Result<Vec<ProjectGroup>, String> {
