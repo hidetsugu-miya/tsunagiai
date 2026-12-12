@@ -2039,9 +2039,20 @@ async function leaveGroup(run: ReleaseRun) {
   }
 }
 
-async function refreshPlace(environment: string | null) {
-  if (streaming() && environment === null) await loadHere(true);
-  else await refreshOrca(true);
+async function refreshPlace(environment: string | null, ignoreStream = false) {
+  if ((streaming() || (ignoreStream && localStreaming())) && environment === null && view?.target !== null) {
+    await loadHere(true, ignoreStream);
+    return;
+  }
+  if (ignoreStream && streaming() && view !== null && view.target === environment) {
+    const read = await readDestination(environment, false);
+    if (read.state === "ready" && view?.target === environment) {
+      adopt({ ...view, state: "ready", message: "", rows: read.rows, worktrees: read.worktrees, projects: read.projects, terminals: read.terminals, known: false, local: null }, true);
+      draw();
+    }
+    return;
+  }
+  await refreshOrca(true);
 }
 
 // The login of a Claude account runs on the machine whose Orca takes it, in a terminal of the first project of that machine's list (A-63).
@@ -2118,7 +2129,7 @@ async function openCheckedTerminal(path: string, command: string, environment: s
   const tabDeadline = Date.now() + waitMs;
   while (tab === undefined && Date.now() < tabDeadline) {
     polls++;
-    await refreshPlace(environment);
+    await refreshPlace(environment, true);
     tab = findTab();
     if (tab !== undefined) break;
     await sleep(pollMs);
@@ -2138,6 +2149,9 @@ async function openCheckedTerminal(path: string, command: string, environment: s
       "error",
       `step=timeout env=${envName} handle=${handle} project=${worktree.projectKey} streaming=${streaming() ? 1 : 0} localStreaming=${localStreaming() ? 1 : 0} target=${view?.target ?? "-"} polls=${polls} sameProjectTabs=${tabsOf(worktree.projectKey, environment).length} inTerminals=${mix.terminals.filter((t) => placeOf(t) === environment).length} inRows=${mix.rows.filter((r) => placeOf(r) === environment).length} terminalMatch=${terminalMatch} rowMatch=${rowMatch}`,
     );
+    await invoke("orca_close", { handle, environment }).catch(() => {
+      logTerminalOpen("error", `step=cleanup-failed env=${envName} handle=${handle} project=${worktree.projectKey}`);
+    });
     throw new Error("開いたターミナルが一覧に現れませんでした");
   }
   logTerminalOpen("info", `step=shown env=${envName} handle=${handle} project=${worktree.projectKey} polls=${polls}`);
@@ -2478,9 +2492,9 @@ async function load(scope: Scope, force = false) {
 }
 
 // The stream gives the target's list, so `orca_overview` is not read by the clock then. It is the read of `orca_destination` for this machine, which changes nothing else of the screen.
-async function loadHere(force = false) {
+async function loadHere(force = false, ignoreStream = false) {
   const target = view?.target ?? null;
-  if ((hereLoading && !force) || target === null || !streaming() || localStreaming()) return;
+  if ((hereLoading && !force) || target === null || (!ignoreStream && (!streaming() || localStreaming()))) return;
   const seq = ++hereSeq;
   hereLoading = true;
   hereTry = Date.now();
@@ -2488,7 +2502,7 @@ async function loadHere(force = false) {
   if (seq !== hereSeq) return;
   hereLoading = false;
   hereTry = Date.now();
-  if (view?.target !== target || !streaming() || localStreaming()) return;
+  if (view?.target !== target || (!ignoreStream && (!streaming() || localStreaming()))) return;
   adoptHere(read);
   settle();
   draw();
